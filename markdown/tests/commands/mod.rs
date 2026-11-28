@@ -74,6 +74,12 @@ fn commands_read_a_crlf_line_as_the_styler_does() {
         ("#|\r\nb", Command::Heading(1), "|\r\nb"),
         ("```\r\nco|de\r\n```\r\nb", Command::CodeBlock, "co|de\r\nb"),
         ("a\r\n```\r\nco|de\r\n```", Command::CodeBlock, "a\r\nco|de"),
+        ("~~~\r\n|\r\n~~~", Command::Newline, "~~~\r\n\n|\r\n~~~"),
+        (
+            "~~~\r\n  |\r\n~~~",
+            Command::Newline,
+            "~~~\r\n  \n  |\r\n~~~",
+        ),
     ] {
         assert_eq!(
             run(before, command.clone()),

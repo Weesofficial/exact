@@ -733,7 +733,8 @@ fn newline(source: &str, mut sel: B) -> Draft {
         }
     };
     if coded {
-        let text = &source[line.clone()];
+        // A CRLF line's `\r` is its line break, not indentation.
+        let text = source[line.clone()].trim_end_matches('\r');
         let lead = &text[..text.len() - text.trim_start().len()];
         return plain(format!("\n{lead}"));
     }
