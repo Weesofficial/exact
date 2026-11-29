@@ -249,6 +249,18 @@ impl Projection {
         )
     }
 
+    /// A selection after an edit: a caret by [`Self::canonical`]; a range
+    /// takes an atom it enters whole ([`Self::outward`]), and its start
+    /// moves by the caret rule only where that keeps it before the end, so
+    /// the range stays forward and never collapses.
+    pub fn settle(&self, (a, b): (u32, u32)) -> (u32, u32) {
+        if a == b {
+            return (self.canonical(a), self.canonical(a));
+        }
+        let (a, b) = self.outward((a, b));
+        (Some(self.canonical(a)).filter(|&s| s < b).unwrap_or(a), b)
+    }
+
     /// Whether `from..to` is exactly one atom, with only hidden syntax beside it.
     pub fn one_atom(&self, from: u32, to: u32) -> Option<(u32, u32)> {
         match self.visible_parts(from, to).as_slice() {

@@ -491,6 +491,35 @@ fn a_command_on_a_range_in_a_list_marker_never_reverses_the_selection() {
 }
 
 #[test]
+fn a_command_whose_range_enters_an_atom_selects_the_atom_whole() {
+    // Linking `Quote` as a citation makes it a chip: the range's start would
+    // sit inside it, so the range takes the atom whole (LLP 1045.000 D5).
+    let mut e = Editor::new();
+    e.load(&u("Quote"));
+    e.set_atoms(exact_markdown::Atoms::parse(
+        r#"[{"name":"citation","link":"t3-citation:"}]"#,
+        "[]",
+    ));
+    e.set_selection(0, 5);
+    e.command("link", "t3-citation:1", 0.0);
+    assert_eq!(e.source(), u("[Quote](t3-citation:1)"));
+    assert_eq!(e.selection(), (0, 22));
+}
+
+#[test]
+fn a_command_on_a_whole_list_marker_keeps_a_range() {
+    // Bold on all of `- ` changes nothing; the range stays, so the app's
+    // next `setRangeText` replaces the marker rather than inserting after it.
+    let mut p = Page::open("- ab");
+    p.e.set_selection(0, 2);
+    p.tool("bold");
+    assert_eq!(p.source(), "- ab");
+    let (from, to) = p.e.selection();
+    p.e.replace(from, to, &u("1. "), SelectionMode::End, 0.0);
+    assert_eq!(p.source(), "1. ab");
+}
+
+#[test]
 fn return_and_code_beside_a_backtick_pad_the_span_and_undo_in_one_step() {
     // Return after a literal backtick: the left half's padding is hidden
     // syntax, and the caret starts the right half's text.

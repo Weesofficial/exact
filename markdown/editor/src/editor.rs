@@ -843,12 +843,7 @@ impl Editor {
         };
         let sim = self.simulate(&edit.reps, false);
         let change = self.commit(sim.result, edit.sel, false, Kind::Edit);
-        let (s, e) = self.sel;
-        // A range keeps its start where snapping would carry it past the end.
-        let start = Some(self.snap(s))
-            .filter(|&p| s == e || p <= e)
-            .unwrap_or(s);
-        self.sel = (start, if s == e { start } else { e });
+        self.sel = self.proj.settle(self.sel);
         change
     }
 
