@@ -1780,7 +1780,6 @@ sits on that list carries the trade it would take.
 
 - An app-set window frame is saved like any other (#1412). Expand with `setBounds`, quit and relaunch: the window reopens expanded. To restore the saved compact frame after quitting during or after expansion, the host needs to distinguish a person’s move or resize (including through Accessibility) from AppKit correcting the app’s animation between vertically offset displays. Only the person’s change should replace the saved frame.
 - An embedder's plain `NSWindow` still freezes page layout during an animated `setFrame` inside `native.call`. Run the window-frame fixture's 300-by-200 resize in an embedder window and compare the root and viewport at each resize notification (#1412).
-- The viewport test in `host/web-js/facts.test.mjs` leaves `globalThis.matchMedia` installed. Run that file with a Bun `afterAll` hook comparing `matchMedia` with its value before the tests.
 - `tree --ax` action-list parity is deferred in LLP 1114.008 D5. Compare the quantity spinbutton’s Chromium CDP actions relation with the names in the Apple agent reply.
 - UIKit's painted swipe row still lists Delete when its button is disabled. Disable Delete before adopting the row in SwipeActionsIOSTests and inspect the row’s custom actions.
 - On macOS 27.0.1, restarting twice after focusing the second field restores launch autofocus. Run AccessibilityTests.testARestartThatLosesAChosenFocusConsumesTheLaunchAutofocus.
