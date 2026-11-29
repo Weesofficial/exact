@@ -450,6 +450,14 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
             w,
             Err(DataError::Unavailable(r.preload_refusal().unwrap().into())),
         ),
+        // Protocols on work other than a WebSocket stream (LLP 1016.000) are
+        // refused, never dropped so the host admits the request without them.
+        Ok(Answer::Later(r)) if r.protocols_refusal().is_some() => encode_result(
+            w,
+            Err(DataError::Unavailable(
+                r.protocols_refusal().unwrap().into(),
+            )),
+        ),
         // A long poll that is no stream's independent GET, or with bad terms (LLP
         // 1016.000 D8), is refused before it crosses, ahead of every other kind.
         Ok(Answer::Later(r))
