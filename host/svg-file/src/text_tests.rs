@@ -208,6 +208,24 @@ fn svg_relative_font_sizes_keep_their_inherited_basis() {
     }
 }
 
+/// CSS Fonts 4 §2.5: a percentage `font-size` is of the parent's font size.
+#[test]
+fn svg_percentage_font_sizes_scale_the_inherited_size() {
+    for (body, expected) in [
+        (
+            r#"<text font-size="10"><tspan font-size="150%">x</tspan></text>"#,
+            15.0,
+        ),
+        (
+            r#"<g font-size="24"><text style="font-size: 50%">x</text></g>"#,
+            12.0,
+        ),
+        (r#"<text font-size="50%">x</text>"#, 8.0),
+    ] {
+        assert_eq!(runs(body)[0].style.font_size, expected, "{body}");
+    }
+}
+
 #[test]
 fn svg_relative_weights_resolve_in_each_use_instance() {
     let runs = runs(
