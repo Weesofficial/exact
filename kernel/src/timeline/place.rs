@@ -129,7 +129,7 @@ pub(super) fn place(arena: &mut NodeArena) -> Vec<(u64, Option<Binding>)> {
             scroller: None,
             anonymous: style.rare.animation_timeline.anonymous(),
             source_inset: None,
-            range: style.animation_range.clone(),
+            range: style.animation_range,
         });
         placed.push((consumer, binding, pkey));
     }
@@ -194,7 +194,7 @@ pub(super) fn placement_key(
         scroller: Some(target),
         anonymous,
         source_inset,
-        range: style.animation_range.clone(),
+        range: style.animation_range,
     })
 }
 
