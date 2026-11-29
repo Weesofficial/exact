@@ -245,7 +245,8 @@ impl Perform for Decoder {
                         self.out
                             .push(Input::Wheel(x, y, if b & 1 == 0 { -3 } else { 3 }));
                     }
-                } else if action == 'M' && b & 32 == 0 && b & 3 == 0 {
+                } else if action == 'M' && b & (32 | 128) == 0 && b & 3 == 0 {
+                    // Only button 1: not a drag (32), nor buttons 8 to 11 (128).
                     self.out.push(Input::Click(x, y));
                 }
             }
@@ -843,6 +844,17 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn extra_mouse_buttons_do_not_click() {
+        // Buttons 8 to 11 (back, forward and the rest) add 128 to the
+        // button number (ctlseqs, "Mouse Tracking"); only button 1 clicks.
+        for button in [128, 129, 130, 131, 128 + 4, 128 + 8, 128 + 16] {
+            let report = format!("\x1b[<{button};3;2M");
+            assert_eq!(keys(report.as_bytes()), vec![], "button code {button}");
+        }
+        assert_eq!(keys(b"\x1b[<0;3;2M"), vec![Input::Click(2, 1)]);
     }
 
     #[test]
