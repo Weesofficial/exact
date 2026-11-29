@@ -352,7 +352,7 @@ private final class InlineAccessibility: UIAccessibilityElement, InspectionOwned
         get { owner?.appendingActions(to: super.accessibilityCustomActions, from: id, offeredBy: self) }
         set { super.accessibilityCustomActions = newValue }
     }
-    override func accessibilityActivate() -> Bool { owner?.activateInline(id) ?? false }
+    override func accessibilityActivate() -> Bool { ExactSession.personAct(at: owner) { owner?.activateInline(id) ?? false } }
     #if os(iOS)
     /// A draggable node's drag around its paragraph (D9)
     override var accessibilityDragSourceDescriptors: [UIAccessibilityLocationDescriptor]? {

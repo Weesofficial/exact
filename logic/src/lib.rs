@@ -589,7 +589,7 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Swappable<D> {
         if let Some(embedded) = &mut self.embedded {
             embedded.bind(plan);
         } else {
-            self.plan = Some(plan.encode());
+            self.plan = Some(plan.for_data_bind().encode());
         }
     }
     /// A replaced module is not told: its values cross as copies.
@@ -713,7 +713,7 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Swappable<D> {
                 preloader: self.preloader,
                 revision: Some(format!("rust:{}:{:x}", self.mode, Sha256::digest(&module))),
                 bytes: Some(module),
-                plan: Some(plan.to_vec()),
+                plan: Some(decoded.for_data_bind().encode()),
                 executor: None,
                 canvas_surfaces: self.canvas_surfaces.clone(),
                 native: self.native,

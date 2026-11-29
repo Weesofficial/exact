@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { appleExecutableName } from '../../scripts/app.mjs';
-import { stopBuildTree } from './dev-startup.mjs';
+import { childTreeOptions, stopBuildTree } from './dev-startup.mjs';
 import { canPromptInteractive, resolveHumanSimulator } from '../apple/sim-pick.mjs';
 import { parseLaunchedPid, streamSimulatorLogs } from '../apple/sim-logs.mjs';
 
@@ -41,7 +41,7 @@ export function openBrowserURL(url, { platform = process.platform, spawnTool = s
   const [cmd, args] = platform === 'darwin' ? ['open', [url]]
     : platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
       : ['xdg-open', [url]];
-  const child = spawnTool(cmd, args, { stdio: 'ignore', detached: true });
+  const child = spawnTool(cmd, args, childTreeOptions({ stdio: 'ignore' }, platform));
   child.unref?.();
   return child;
 }
@@ -199,12 +199,11 @@ export function attachDevControls({
         log(`${kind}: launching ${app.displayName ?? app.name}${kind === 'mac' ? ` (${url})` : ''}`);
       }
       const spec = platformLaunchCommand(kind, { app, root, url, simUdid: sim?.udid ?? null });
-      const child = spawnTool(spec.command, spec.args, {
+      const child = spawnTool(spec.command, spec.args, childTreeOptions({
         cwd: spec.cwd,
         env: { ...env, EXACT_APP_DIR: app.dir, EXACT_NON_INTERACTIVE: '1' },
         stdio: kind === 'ios' ? ['ignore', 'pipe', 'inherit'] : ['ignore', 'inherit', 'inherit'],
-        detached: true,
-      });
+      }));
       if (kind === 'mac') macChild = child; else activeChild = child;
       let launchedPid = null;
       if (kind === 'ios') {

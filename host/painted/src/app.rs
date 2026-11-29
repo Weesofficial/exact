@@ -214,6 +214,9 @@ fn has_explicit_locator(plan: Option<&str>, dev_plan: Option<&str>) -> bool {
 pub struct Services {
     pub(crate) start_executor: crate::executor::Start,
     pub(crate) open_images: fn(crate::image::Assets) -> crate::image::Images,
+    /// The shell marks the person's acts in its window ([`Presenter::person`]), so the session
+    /// keeps the budget of geometry corrections from its boot (LLP 1123 D6).
+    pub(crate) marked: bool,
 }
 
 impl Services {
@@ -222,6 +225,7 @@ impl Services {
         Self {
             start_executor,
             open_images: crate::image::Images::with_assets,
+            marked: false,
         }
     }
 
@@ -230,6 +234,16 @@ impl Services {
         Self {
             start_executor,
             open_images: crate::image::Images::local,
+            marked: false,
+        }
+    }
+
+    /// These services, for a shell that runs each input the person makes in its window as their
+    /// act ([`Presenter::person`]).
+    pub const fn marking_acts(self) -> Self {
+        Self {
+            marked: true,
+            ..self
         }
     }
 }
@@ -394,6 +408,17 @@ impl Config {
     /// Decide before starting device workers; call after [`prepare_environment`].
     pub fn windowed_from_env() -> bool {
         window_mode_from(|key| std::env::var(key).ok())
+    }
+
+    /// A shell whose window a person drives marks their acts there ([`Presenter::person`]), so
+    /// the session keeps the budget of geometry corrections from its boot (LLP 1123 D6). The
+    /// agent, a smoke run, a screenshot and a headless display drive it without a person, and a
+    /// VNC viewer's input is none D6 identifies, so a session driven through one would never
+    /// renew the budget: each keeps the chain rule. Call before the boot.
+    pub fn mark_the_persons_acts(&mut self) {
+        if self.windowed() && self.vnc.is_none() {
+            self.services = self.services.marking_acts();
+        }
     }
 
     /// Read the environment; `baked` is the plan compiled into the binary
@@ -1265,6 +1290,23 @@ mod scale_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_window_a_person_drives_marks_their_acts() {
+        // The agent, a smoke run, a screenshot and a VNC viewer drive the window with no input D6
+        // identifies, so each keeps the chain rule (LLP 1123 D6)
+        let marked = |set: fn(&mut Config)| {
+            let mut config = Config::from_bake::<true>(b"baked", "{}", Services::default());
+            set(&mut config);
+            config.mark_the_persons_acts();
+            config.services.marked
+        };
+        assert!(marked(|_| {}));
+        assert!(!marked(|c| c.agent = true));
+        assert!(!marked(|c| c.smoke = true));
+        assert!(!marked(|c| c.shot = Some("out.png".into())));
+        assert!(!marked(|c| c.vnc = Some("1".into())));
+    }
     #[cfg(target_os = "macos")]
     #[test]
     fn the_window_background_comes_from_the_literal_root_before_boot() {

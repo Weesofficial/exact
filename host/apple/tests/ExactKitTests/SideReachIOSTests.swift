@@ -162,6 +162,63 @@ final class SideReachIOSTests: XCTestCase {
         XCTAssertEqual(node.reach, UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 0), "and is the host's no more")
     }
 
+    /// A row in the scroller that scrolls only sideways reaches as far as the scroller does (`nestedSideReach`), as a
+    /// collection view nested in a vertical scroll view does (LLP 1123 C33): its cards scroll under the side, its first
+    /// and last rest clear of it, and its CSS `scrollLeft` at rest is 0, written back or not.
+    func testARowThatScrollsSidewaysReachesAsFarAsItsScroller() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "a route's side clearance is a scene window's safe area") }
+        let (band, route) = try booted(scene)
+        let strip = try node("strip"), scroll = try XCTUnwrap(strip.scroll)
+        func frame(_ v: UIView) -> CGRect { v.convert(v.bounds, to: route) }
+        waitFor("the row reaches") { frame(scroll).minX <= 0.5 && frame(scroll).maxX >= route.bounds.width - 0.5 }
+        XCTAssertEqual(scroll.contentOffset.x + strip.scrollLeftInset(scroll), 0, accuracy: 0.5, "CSS scrollLeft")
+        XCTAssertEqual(frame(try node("card-0")).minX, band.left + 16, accuracy: 0.5, "the first card rests clear")
+        strip.pendingScrollLeft = 0
+        strip.applyPendingScroll(instant: true)
+        XCTAssertEqual(frame(try node("card-0")).minX, band.left + 16, accuracy: 0.5, "a scrollLeft of 0 written back")
+        scroll.setContentOffset(CGPoint(x: scroll.contentSize.width + scroll.adjustedContentInset.right - scroll.bounds.width, y: 0), animated: false)
+        XCTAssertEqual(frame(try node("card-7")).maxX, route.bounds.width - band.right - 16, accuracy: 0.5, "the last card rests clear")
+        XCTAssertTrue(scroll.alwaysBounceHorizontal, "a row bounces sideways whatever its content's width")
+    }
+
+    /// A picture that mirrors itself on its sides (`-exact-safe-area-extend`), laid out clear of the side clearance in
+    /// the scroller that reaches across it, mirrors to the route's edge (`sideExtension`) while the kernel gives it none.
+    func testAPictureThatMirrorsItselfMirrorsAcrossTheSideClearance() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "a route's side clearance is a scene window's safe area") }
+        let (band, route) = try booted(scene)
+        let picture = try node("picture")
+        func frame(_ v: UIView) -> CGRect { v.convert(v.bounds, to: route) }
+        XCTAssertNil(picture.props["boxExtension"], "the kernel gives it none")
+        XCTAssertEqual([frame(picture).minX, frame(picture).maxX], [band.left, route.bounds.width - band.right])
+        waitFor("the picture mirrors to the route's edges") {
+            picture.boxExtension.map { frame($0.view).minX <= 0.5 && frame($0.view).maxX >= route.bounds.width - 0.5 } ?? false
+        }
+    }
+
+    /// A mirror and a scroller's reach read the route's covers, UIKit's safe area and the kernel's boxes together. While
+    /// those come from two layouts (a covers report the runtime has not answered, its boxes not yet moved for it), the
+    /// edge pass keeps what it placed instead of reading a side as none, which made a picture's mirror go and come back
+    /// as UIKit moved a column; once they agree it reads them again, and a side the picture no longer meets has none.
+    func testSidesStandWhileTheirReadingsComeFromTwoLayouts() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "a route's side clearance is a scene window's safe area") }
+        _ = try booted(scene)
+        let session = try XCTUnwrap(session), navigation = session.presenter.navigationHost
+        let picture = try node("picture"), scroller = try node("scroll")
+        waitFor("the picture mirrors") { picture.boxExtension != nil }
+        let mirror = try XCTUnwrap(picture.boxExtension?.view), outsets = picture.extras?.extensionAsked, reach = scroller.reach
+        // A report the runtime has not answered, and the picture off the edge, as a box the kernel has yet to move is
+        navigation.coversReported += 1
+        picture.frame = picture.frame.offsetBy(dx: -8, dy: 0)
+        session.presenter.reachPageEdges()
+        XCTAssertTrue(picture.boxExtension?.view === mirror, "the mirror stands")
+        XCTAssertEqual(picture.extras?.extensionAsked, outsets, "with its reach")
+        XCTAssertEqual(scroller.reach, reach, "and so does the scroller's")
+        // The answer counted, the readings agree: the picture no longer meets the route's edge, so it mirrors nothing
+        navigation.coversAnswered = navigation.coversReported
+        session.presenter.reachPageEdges()
+        XCTAssertNil(picture.boxExtension, "a side the picture does not meet")
+    }
+
     func testTheReachGoesWithItsScrollView() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "a route's side clearance is a scene window's safe area") }
         _ = try booted(scene)

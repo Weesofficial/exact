@@ -352,7 +352,7 @@ fn parse_declarations(text: &str, count: &mut usize) -> Result<Vec<(String, Stri
             continue;
         };
         let name = name.trim().to_ascii_lowercase();
-        let value = value.trim().trim_end_matches("!important").trim();
+        let value = without_important(value);
         if !name.is_empty() && !value.is_empty() {
             if *count >= MAX_STYLE_DECLARATIONS {
                 return Err(Limit::Declarations);
@@ -377,12 +377,21 @@ pub fn declarations_bounded(
             continue;
         };
         let name = name.trim().to_ascii_lowercase();
-        let value = value.trim().trim_end_matches("!important").trim();
+        let value = without_important(value);
         if !name.is_empty() && !value.is_empty() {
             out.push((name, value.to_string()));
         }
     }
     Ok(out)
+}
+
+/// `value` trimmed, without a trailing `!important` in any case and spacing.
+fn without_important(value: &str) -> &str {
+    let value = value.trim();
+    match value.rfind('!') {
+        Some(i) if value[i + 1..].trim().eq_ignore_ascii_case("important") => value[..i].trim(),
+        _ => value,
+    }
 }
 
 fn strip_comments(text: &str) -> Cow<'_, str> {
@@ -518,6 +527,30 @@ mod tests {
                 ("stroke-width".to_string(), "2".to_string())
             ]
         );
+    }
+
+    /// CSS Syntax 3 (consume a declaration): `!` then `important`, matched
+    /// ASCII case-insensitively, with white space allowed between.
+    #[test]
+    fn important_is_read_in_any_case_and_spacing() {
+        let mut budget = MAX_STYLE_WORK;
+        let expected = vec![
+            ("fill".to_string(), "red".to_string()),
+            ("stroke".to_string(), "blue".to_string()),
+        ];
+        let text = "fill: red !IMPORTANT; stroke: blue ! important";
+        assert_eq!(declarations_bounded(text, &mut budget).unwrap(), expected);
+        let mut sheet = Sheet::default();
+        sheet
+            .parse(&format!("rect{{{text}}}"), &mut Vec::new())
+            .unwrap();
+        let hits: Vec<_> = sheet
+            .matching("rect", None, &[], &mut budget)
+            .unwrap()
+            .into_iter()
+            .cloned()
+            .collect();
+        assert_eq!(hits, expected);
     }
 
     #[test]

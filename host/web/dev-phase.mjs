@@ -4,6 +4,7 @@
 // `application/vnd.exact.dev-status+json` (llp/1023.001-serving-stage-1.spec.md);
 // a `phase: failed: ` line before the first plan is the error it answers.
 import { spawn, spawnSync } from 'node:child_process';
+import { childTreeOptions } from './dev-startup.mjs';
 import { closeSync, mkdtempSync, openSync, readSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -75,7 +76,7 @@ export function phased(what, command, args, options, log = console.log, echo = (
 export async function phasedAsync(what, command, args, options, own, log = console.log, echo = (bytes) => process.stderr.write(bytes)) {
   log(`${PHASE}building ${what}`);
   const started = Date.now();
-  const child = spawn(command, args, { ...options, detached: true, stdio: ['ignore', 'inherit', 'pipe'] });
+  const child = spawn(command, args, childTreeOptions({ ...options, stdio: ['ignore', 'inherit', 'pipe'] }));
   own(child);
   let tail = '';
   child.stderr.on('data', bytes => { echo(bytes); tail = (tail + bytes.toString('utf8')).slice(-16 * 1024); });

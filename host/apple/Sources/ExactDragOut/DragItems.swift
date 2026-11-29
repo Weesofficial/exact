@@ -1,6 +1,6 @@
-// What a lift carries (LLP 1094.000 D3, D4, D14): the node's admitted
-// `dataTransferFiles` with their `dataTransferNames`, `dataTransferUrl` and
-// `dataTransferText`, read when the lift begins. No file is read or opened then: each file's load handler
+// What a lift carries (LLP 1094.000 D3, D4, D14, D19): the node's admitted
+// `dataTransferFiles` with their `dataTransferNames`, `dataTransferUrl`,
+// `dataTransferText` and `dataTransferHtml`, read when the lift begins. No file is read or opened then: each file's load handler
 // reads its own when a destination asks.
 #if os(iOS)
 import ExactCore
@@ -39,25 +39,45 @@ enum DragItems {
     /// `url` Foundation cannot read (`URL(string:)`), which the sources
     /// journal as it arrives.
     /// Each `app:/` file is opened when a destination asks, through `open`.
+    /// The formatted text's part of each item (D19) follows its file, and
+    /// `NodeItem.type`'s data names the file's type, so an Exact drop reads
+    /// the file among them.
     static func items(of node: NodeView, in session: ExactSession?, open: @escaping DragFiles.Opener = DragFiles.open) -> [UIDragItem] {
         let files = DragFiles.files(of: node)
         let url = url(of: node)
         let text = node.props["dataTransferText"].flatMap { $0.isEmpty ? nil : $0 }
         let journal = DragFiles.Journal(session: session)
         let scratch = Scratch()
-        var providers = files.map { entry, name in
+        let html = node.props["dataTransferHtml"].flatMap { $0.isEmpty ? nil : $0 }
+        let parts = html.map { DragHtml.parts($0, files: files.map(\.entry)) }
+        // The roles the text names, as the app shows them now, in the node's appearance
+        let look = html.map { DragHtml.Look.of($0, dark: node.traitCollection.userInterfaceStyle == .dark, role: SystemColor.role) } ?? DragHtml.Look()
+        let formatted = { (provider: NSItemProvider, at: Int) in
+            if let part = parts?[at], !part.isEmpty { formats(part, look: look, on: provider, session?.app.resolver, journal, open: open) }
+        }
+        let type = { (entry: String) in UTType(filenameExtension: (entry as NSString).pathExtension) ?? .data }
+        var providers = files.enumerated().map { at, file in
+            let (entry, name) = file
             let provider = NSItemProvider()
             provider.suggestedName = name
-            let type = UTType(filenameExtension: (entry as NSString).pathExtension) ?? .data
-            provider.registerFileRepresentation(forTypeIdentifier: type.identifier, fileOptions: [], visibility: .all,
+            provider.registerFileRepresentation(forTypeIdentifier: type(entry).identifier, fileOptions: [], visibility: .all,
                                                 loadHandler: entry.hasPrefix("app:/") ? appFile(entry, name, scratch, journal, open: open) : shipped(entry, session?.app.resolver, journal))
+            // The file first: WebKit loads an item's first type of public.content as its file, which flat RTFD ahead of it was
+            formatted(provider, at)
             return provider
         }
         let words = ([url.map { $0 as NSURL }, text.map { $0 as NSString }] as [NSItemProviderWriting?]).compactMap { $0 }
-        let lead = providers.first.flatMap { first in first.registeredTypeIdentifiers.first.flatMap(UTType.init).map { $0.conforms(to: .text) } == true ? nil : first }
-        if lead == nil, !words.isEmpty { providers.append(NSItemProvider()) }
+        // The lead is the first file's item unless that file is itself text, by its own type
+        let lead = files.first.map { type($0.entry).conforms(to: .text) } == false ? providers.first : nil
+        if lead == nil, !words.isEmpty {
+            providers.append(NSItemProvider())
+            if files.isEmpty { formatted(providers[0], 0) }
+        }
         words.forEach { (lead ?? providers.last)?.registerObject($0, visibility: .all) }
-        providers.prefix(files.count).forEach { $0.registerDataRepresentation(forTypeIdentifier: NodeItem.type, visibility: .all) { done in done(Data(), nil); return nil } }
+        for (provider, file) in zip(providers, files) {
+            let named = Data(type(file.entry).identifier.utf8)
+            provider.registerDataRepresentation(forTypeIdentifier: NodeItem.type, visibility: .all) { done in done(named, nil); return nil }
+        }
         let lifted = Lifted(node)
         return providers.map { provider in
             let item = UIDragItem(itemProvider: provider)
@@ -67,6 +87,49 @@ enum DragItems {
     }
 
     private static func url(of node: NodeView) -> URL? { node.props["dataTransferUrl"].flatMap { $0.isEmpty ? nil : URL(string: $0) } }
+
+    /// A part of the formatted text as forms of its provider (D19), after a
+    /// file's item's file: RTFD when it shows a picture, then RTF and HTML,
+    /// made once, when a destination first asks for one, on the copy queue,
+    /// which reads its pictures: a shipped one through the resolver found
+    /// at the lift, an `app:/` one through `open`.
+    static func formats(_ part: DragHtml.Part, look: DragHtml.Look, on provider: NSItemProvider, _ resolver: AssetResolver?, _ journal: DragFiles.Journal, open: @escaping DragFiles.Opener) {
+        let made = Made {
+            let pictures = DragHtml.pictures(part.sources, read: { entry in
+                if entry.hasPrefix("app:/") {
+                    guard case .success(let fd) = open(entry, journal) else { return nil }
+                    defer { Darwin.close(fd) }
+                    return DragHtml.read(fd)
+                }
+                guard let url = DragFiles.shipped(entry, in: resolver) else { return nil }
+                return try? Data(contentsOf: url, options: .alwaysMapped).prefix(DragHtml.pictureBytes + 1)
+            }, left: journal.leftOut)
+            return DragHtml.forms(part, pictures: pictures, look: look)
+        }
+        let types: [UTType] = (part.hasPicture ? [.flatRTFD] : []) + [.rtf, .html]
+        for type in types {
+            provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .all) { done in
+                DragFiles.copies.addOperation { done(made.forms().first { $0.0 == type }?.1, nil) }
+                return nil
+            }
+        }
+    }
+
+    /// A part's forms, made once by whichever request comes first.
+    final class Made {
+        private let make: () -> [(UTType, Data)]
+        private var made: [(UTType, Data)]?
+        private let lock = NSLock()
+        init(_ make: @escaping () -> [(UTType, Data)]) { self.make = make }
+        func forms() -> [(UTType, Data)] {
+            lock.lock()
+            defer { lock.unlock() }
+            if let made { return made }
+            let forms = make()
+            made = forms
+            return forms
+        }
+    }
 
     typealias Load = (@escaping (URL?, Bool, Error?) -> Void) -> Progress?
 

@@ -356,6 +356,8 @@
   /* A split's list column: a 1 px line at its inline end, the shown row on the neutral fill. */
   #exact-root [data-exact-split="list"] { box-shadow: none; border-inline-end: 1px solid var(--exact-separator); }
   #exact-root [data-exact-split="list"] [data-exact-split-row] { background-color: var(--exact-tertiary-fill); box-shadow: -64px 0 0 var(--exact-tertiary-fill); background-image: none; }
+  /* A split's list and detail bars, level: each as tall as the taller (split-bars.js). */
+  #exact-root [data-exact-split-bar] { min-height: var(--exact-split-bar); }
 
   /* A route's `header` is a plain bar: the page's ground, opaque, over a 1 px line, in the label's ink whatever the
      page's `color` (its own, written, wins). Its title is the route's heading at its level's size; nothing collapses.

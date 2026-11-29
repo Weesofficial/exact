@@ -1,0 +1,3 @@
+component App
+  view
+    audio "https://example.invalid/station" preload="none" paused=true testId="station" metadata=MediaMetadata(title="Station", artist="", album="", artwork="")

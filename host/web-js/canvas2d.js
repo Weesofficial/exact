@@ -32,6 +32,7 @@ function client(logic) {
   const call = fill => {
     const w = writer(); w.u32(ABI); w.u8(5); fill(w);
     const { exports: e, session } = logic, bytes = w.done(), p = e.exact_logic_alloc(bytes.length);
+    if (!p && bytes.length) throw new Error(`Rust module refused to allocate ${bytes.length} bytes for draw`);
     new Uint8Array(e.memory.buffer, p, bytes.length).set(bytes);
     const rc = e.exact_logic_draw(session, p, bytes.length);
     e.exact_logic_dealloc(p, bytes.length);
@@ -315,8 +316,8 @@ export function engine(rt) {
       for (const [id, r] of records) if (r.c === c) {
         records.delete(id);
         glue.op({ id, forget: true });
-        module?.retire(r.lifetime);
         if (r.waiting) inflight.n--;
+        module?.retire(r.lifetime);
       }
     },
   };

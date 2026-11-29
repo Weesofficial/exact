@@ -1,9 +1,9 @@
-// @ref LLP 1094.000 D10, D14 — what a draggable node's drag carries, read from the props the runner admitted, as a
+// @ref LLP 1094.000 D10, D14, D19 — what a draggable node's drag carries, read from the props the runner admitted, as a
 // `tree` reply has them on every host: `expect drag` asserts it. A file's type is its extension's, and its name the one
 // `dataTransferNames` gives it, else its own.
 import { EXTENSION_TYPES } from './share-target.mjs';
 
-/** A node's drag, `{ text, url, files: [{ path, name, type }] }`, or null when it carries nothing now. */
+/** A node's drag, `{ text, url, html, files: [{ path, name, type }] }`, or null when it carries nothing now. */
 export function dragOf(node) {
   const p = node?.props ?? {};
   if (p.draggable !== true && p.draggable !== 'true') return null;
@@ -13,13 +13,15 @@ export function dragOf(node) {
     const type = (dot > 0 && EXTENSION_TYPES[own.slice(dot).toLowerCase()]) || 'application/octet-stream';
     return { path, name: names[at] || own, type, named: !!names[at] };
   });
-  const text = p.dataTransferText || null, url = p.dataTransferUrl || null;
-  return text || url || files.length ? { text, url, files } : null;
+  const text = p.dataTransferText || null, url = p.dataTransferUrl || null, html = p.dataTransferHtml || null;
+  return text || url || files.length ? { text, url, html, files } : null;
 }
 
-/** What a drag offers, one entry a type: each file, then `url` as `text/uri-list` and `text` as `text/plain`. */
+/** What a drag offers, one entry a type: each file, then its formatted text as `text/html` (D19), `url` as
+ * `text/uri-list` and `text` as `text/plain`. */
 const offered = (drag) => [
   ...(drag?.files ?? []).map((f) => ({ type: f.type, name: f.name, path: f.path, named: f.named })),
+  ...(drag?.html ? [{ type: 'text/html', value: drag.html }] : []),
   ...(drag?.url ? [{ type: 'text/uri-list', value: drag.url }] : []),
   ...(drag?.text ? [{ type: 'text/plain', value: drag.text }] : []),
 ];

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { localImports } from './glue.mjs';
-import { runtimeSource } from '../web/tests/stand-ins.mjs';
+import { runtimeSource, stageHostHelpers } from '../web/tests/stand-ins.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 // Each source's plan type and its type code (shape.js `conforms`).
@@ -38,9 +38,10 @@ export function answer(name) {
   return name.endsWith('later') ? Promise.resolve(globalThis.answering) : globalThis.answering;
 }
 `);
-  writeFileSync(resolve(dir, 'ts-data.js'), readFileSync(resolve(root, 'host/web-js/ts-data.js'), 'utf8')
+  writeFileSync(resolve(dir, 'ts-data.js'), runtimeSource('ts-data.js')
     .replace('__APP_TS__', pathToFileURL(app).href).replace('__AUTH_IMPORT__', '').replace('__AUTH_INSTALL__', '').replace("'__FETCH_MODULE__'", "'./ts-fetch.js'"));
   for (const name of ['ts-fetch.js', 'ts-stream.js', 'ts-body-from.js', 'shape.js', 'uploads.js']) writeFileSync(resolve(dir, name), runtimeSource(name));
+  stageHostHelpers(dir);
   for (const name of ['grant-admission.js', 'faults.js', 'address-space.js', 'navigation.js', 'storage-environment.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(root, 'host/web', name)));
   writeFileSync(resolve(dir, 'admission.js'), localImports(readFileSync(resolve(root, 'host/web-js/admission.js'), 'utf8')));
   writeFileSync(resolve(dir, 'admission-data.js'), "import { createGrantSet } from './admission.js'; export const tsGrantSet = createGrantSet(null);\n");

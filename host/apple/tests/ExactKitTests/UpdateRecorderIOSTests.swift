@@ -10,6 +10,7 @@ import XCTest
 /// makes, observed passively and timed by its phases, with the presentation
 /// probe hearing when its frames reached the screen.
 final class UpdateRecorderIOSTests: XCTestCase {
+    override func setUp() { super.setUp(); sampleFramesFromBoot() }
     /// A recording keeps each UI update as a frame, timed by its phases,
     /// with the recorder's own time and a probe drawable presented in each,
     /// and asks for no update or rate of its own; the simulator's Metal
@@ -66,6 +67,43 @@ final class UpdateRecorderIOSTests: XCTestCase {
         XCTAssertNotNil(sampler.recorder)
         sampler.batch((1, 2), ms: 0.5)
         XCTAssertTrue(sampler.turnObservers.isEmpty, "a batch opens no segment")
+    }
+
+    /// Record Frames records through the developer menu's own path in a session the agent did not launch (LLP 1079
+    /// D3): no sampler before it, a passive recording with the view in a window scene, a saved trace when it stops and
+    /// no sampler after; an app's stop ends the menu's recording, which is the same one.
+    func testRecordFramesRecordsPassivelySavesItsTraceAndLeavesNoSampler() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("n/a: UIUpdateLink is iOS 18") }
+        guard hostedWindowScene() != nil else { throw missing("scene", "a UI update link observes a window scene's updates") }
+        FrameSampler.atBoot = false
+        let command = TraceLink.command
+        if command == nil { ExactTraces.install() }
+        defer { TraceLink.command = command }
+        let (session, window) = try windowed()
+        defer { session.destroy(); window.isHidden = true }
+        XCTAssertNil(session.sampler, "no sampler from boot")
+        session.recordFrames(true)
+        XCTAssertTrue(session.recordsFrames)
+        let sampler = try XCTUnwrap(session.sampler)
+        XCTAssertNotNil(sampler.recorder, "a passive recording")
+        sampler.batch((1, 2), ms: 0.5)
+        XCTAssertTrue(sampler.turnObservers.isEmpty, "a batch opens no display-link segment")
+        // Save Trace meanwhile says where the frames are rather than showing the empty display-link ring as measured
+        let snapshot = try session.saveTrace().get()
+        defer { try? FileManager.default.removeItem(at: snapshot) }
+        let trace = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: snapshot)) as? [String: Any])
+        XCTAssertEqual((trace["frames"] as? [String: Any])?["unmeasured"] as? String, FrameSampler.ringlessReason)
+        session.recordFrames(false)
+        let url = try XCTUnwrap(session.lastRecordedTrace)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "stopping saved the trace")
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        XCTAssertEqual(saved["source"] as? String, "ui-updates", "the trace names what it read")
+        XCTAssertNil(session.sampler, "the recording's sampler goes with it")
+        session.recordFrames(true)
+        _ = session.stopTrace()
+        XCTAssertFalse(session.recordsFrames, "the app's stop ends the menu's recording")
+        if let last = session.lastRecordedTrace { try? FileManager.default.removeItem(at: last) }
     }
 
     /// An update whose display-link callbacks run past its completion
@@ -294,9 +332,12 @@ final class UpdateRecorderIOSTests: XCTestCase {
     }
 
     /// The render inventory names what costs the render server a pass of
-    /// its own: a blur's backdrop and a shadow without a path in a scroller's
-    /// content, at their content offsets, and a blur outside it in the
-    /// window's; a hidden layer is left out.
+    /// its own, in the scroll-feel recorder's vocabulary (LLP 1144 D6): a
+    /// material and a shadow without a path in a scroller's content, placed
+    /// at their content offsets wherever they lie, a material outside it in
+    /// the window's; its counts and pixels only for what the window shows. A
+    /// hidden layer and a layer masked by an empty mask are not mounted, and
+    /// a material's own layers count only as the material.
     func testTheRenderInventoryNamesWhatCostsTheRenderServer() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "the inventory reads a window's layers") }
         let window = UIWindow(windowScene: scene)
@@ -311,13 +352,22 @@ final class UpdateRecorderIOSTests: XCTestCase {
         let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
         blur.frame = CGRect(x: 0, y: 1200, width: 390, height: 80)
         scroll.addSubview(blur)
-        let card = UIView(frame: CGRect(x: 20, y: 400, width: 350, height: 100))
-        card.layer.shadowOpacity = 0.2
-        scroll.addSubview(card)
-        let hidden = UIView(frame: CGRect(x: 20, y: 600, width: 350, height: 100))
-        hidden.layer.shadowOpacity = 0.2
-        hidden.isHidden = true
-        scroll.addSubview(hidden)
+        func box(_ frame: CGRect, in parent: UIView, _ change: (UIView) -> Void = { _ in }) -> UIView {
+            let view = UIView(frame: frame)
+            change(view)
+            parent.addSubview(view)
+            return view
+        }
+        // A shadow above the port, one in it, and a hidden one
+        _ = box(CGRect(x: 20, y: 400, width: 350, height: 100), in: scroll) { $0.layer.shadowOpacity = 0.2 }
+        _ = box(CGRect(x: 20, y: 900, width: 350, height: 100), in: scroll) { $0.layer.shadowOpacity = 0.2 }
+        _ = box(CGRect(x: 20, y: 600, width: 350, height: 100), in: scroll) { $0.layer.shadowOpacity = 0.2; $0.isHidden = true }
+        // A group's opacity and a rounded clip over sublayers, and a masked-out shadow
+        let group = box(CGRect(x: 20, y: 1000, width: 100, height: 50), in: scroll) { $0.alpha = 0.5 }
+        _ = box(CGRect(x: 0, y: 0, width: 10, height: 10), in: group)
+        let corner = box(CGRect(x: 200, y: 1000, width: 100, height: 50), in: scroll) { $0.layer.cornerRadius = 8; $0.clipsToBounds = true }
+        _ = box(CGRect(x: 0, y: 0, width: 10, height: 10), in: corner)
+        _ = box(CGRect(x: 20, y: 1060, width: 100, height: 50), in: scroll) { $0.layer.shadowOpacity = 0.2; $0.layer.mask = CALayer() }
         let bar = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
         bar.frame = CGRect(x: 0, y: 760, width: 390, height: 84)
         root.addSubview(bar)
@@ -326,15 +376,27 @@ final class UpdateRecorderIOSTests: XCTestCase {
         let inventory = FrameSampler.renderInventory(in: window, scroller: scroll)
         let rows = try XCTUnwrap(inventory["rows"] as? [[Any]])
         func row(_ kind: String, _ place: String) -> [Any]? { rows.first { $0[0] as? String == kind && $0[1] as? String == place } }
-        // The blur's row ends at its content offset's bottom. Since iOS 26, the
-        // scroller's top edge effect is a backdrop of the content too, at the
-        // port's top (500), so the row starts there.
-        let backdrop = try XCTUnwrap(row("backdrop", "content"))
-        XCTAssertEqual((backdrop[3] as? Double ?? 0) + (backdrop[4] as? Double ?? 0), 1280, "the scrolled blur at its content offset")
-        XCTAssertEqual(try XCTUnwrap(row("shadow", "content"))[3] as? Double, 400, "the shadow without a path")
-        XCTAssertEqual(try XCTUnwrap(row("backdrop", "fixed"))[3] as? Double, 760, "the bar's blur in the window")
-        XCTAssertEqual(rows.filter { $0[0] as? String == "shadow" }.count, 1, "not the hidden one")
-        XCTAssertGreaterThan(inventory["layers"] as? Int ?? 0, 5)
+        let material = try XCTUnwrap(row("material", "content"))
+        XCTAssertEqual((material[3] as? Double ?? 0) + (material[4] as? Double ?? 0), 1280, "the scrolled material at its content offset")
+        XCTAssertEqual(try XCTUnwrap(row("material", "fixed"))[3] as? Double, 760, "the bar's material in the window")
+        let shadowRows = rows.filter { $0[0] as? String == "shadow" }
+        XCTAssertEqual(shadowRows.count, 1, "one row of the shown shadows: not the hidden one, nor the one an empty mask hides")
+        XCTAssertEqual(shadowRows.first?[3] as? Double, 400, "the row reaches above the port")
+        XCTAssertEqual(shadowRows.first?[5] as? Int, 2)
+        XCTAssertNotNil(row("backdrop", "fixed"), "a development build names the material's backdrop layer")
+        XCTAssertNil(row("filter", "fixed"), "the material's own layers count only as the material")
+        let scale = Double(window.traitCollection.displayScale)
+        let features = try XCTUnwrap(inventory["features"] as? [String: [Double]])
+        XCTAssertEqual(features["shadow"], [1, (350 * 100 * scale * scale).rounded()], "only the shadow the port shows counts")
+        XCTAssertEqual(features["group"]?.first, 1)
+        XCTAssertEqual(features["corner"]?.first, 1)
+        let materialPixels = ((390 * 80 + 390 * 84) * scale * scale).rounded()
+        XCTAssertEqual(features["material"], [2, materialPixels], "the two materials, each once")
+        XCTAssertEqual((inventory["private"] as? [String: Any])?["backdrop"] as? [Double], [2, materialPixels], "each material's backdrop layer")
+        let mounted = try XCTUnwrap(inventory["mounted"] as? Int), layers = try XCTUnwrap(inventory["layers"] as? Int)
+        XCTAssertGreaterThan(mounted, layers, "the shadow above the port is mounted and shows nothing")
+        XCTAssertGreaterThan(layers, 5)
+        XCTAssertGreaterThan(inventory["bounds"] as? Double ?? 0, 390 * 844 * scale * scale, "the window's own layers fill it")
         // A kind on more than four nodes in one place is one row of their span and count; four keep theirs
         let masks = (0..<6).map { FrameSampler.RenderRow(kind: "mask", place: "content", node: "text-\($0)", top: 1500 + Double($0) * 40, bottom: 1520 + Double($0) * 40, count: 1) }
         let shadows = (0..<4).map { FrameSampler.RenderRow(kind: "shadow", place: "content", node: "card-\($0)", top: Double($0) * 100, bottom: Double($0) * 100 + 80, count: 2) }

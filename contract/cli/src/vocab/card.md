@@ -66,7 +66,7 @@ scroll | scrollTop scrollZoom navigationScroll keyboardDismissMode | scroll scro
 dialog | closedby | cancel close
 
 ## rules
-- After captured arguments, fields, selects and dates pass text. Checkboxes and switches pass bools. Ranges pass numbers. `press` and `submit` pass none. `change=set(i.id)` calls `set(id, payload)`.
+- After captured arguments, fields, selects and dates pass text; checkboxes and switches bools; ranges numbers; `press` and `submit` none. `change=set(i.id)` calls `set(id, payload)`.
 
 ```contract
 component App
@@ -146,7 +146,7 @@ text `${now}`
 state units = "C" persist
 ```
 ### colour
-Leave the accent unsaid (a brand is an app.forma) and controls unpainted; elsewhere a role (follows the scheme): text `label`, `secondary-label`; a card `secondary-background`; a fill `secondary-fill`; a hue `system-red`…. No hex.
+Leave the accent unsaid (a brand is an app.forma) and controls unpainted; elsewhere a role (follows the scheme): text `label`, `secondary-label`; a card `secondary-background`; a fill `secondary-fill`; a hue `system-red`… No hex.
 ```contract
 main
   text "Total" color="-exact-secondary-label"

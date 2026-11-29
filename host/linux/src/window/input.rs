@@ -143,7 +143,7 @@ impl Input {
             } => self.button(presenter, window, bit_of(button), pressed, now_ms),
             Pointed::Wheel { lines, x, y } => {
                 let line = if lines { SCROLL_LINE } else { 1. };
-                self.wheel(presenter, window, x * line, y * line);
+                self.wheel(presenter, window, (x * line, y * line), now_ms);
                 Ok(())
             }
             Pointed::Lost => presenter.pointer_lost(now_ms),
@@ -357,7 +357,7 @@ impl Input {
                         (-position.x, -position.y)
                     }
                 };
-                self.wheel(presenter, window, dx, dy);
+                self.wheel(presenter, window, (dx, dy), now_ms);
             }
             WindowEvent::ModifiersChanged(modifiers) => {
                 sync_modifiers(presenter, modifiers.state())
@@ -375,17 +375,23 @@ impl Input {
                 } else {
                     presenter.ime_end();
                     self.preedit = Preedit::Idle;
-                    if down && code == "Escape" {
-                        presenter.pointer_abandoned(now_ms)?;
-                    }
-                    press(
-                        presenter,
-                        &code,
-                        &key,
-                        event.text.as_deref(),
-                        down,
-                        event.repeat,
-                    );
+                    // A key is the person's act. A release winit makes up as the window loses
+                    // focus and text an input method commits are not identified on this host
+                    // (LLP 1123 D6)
+                    presenter.person_if(now_ms, !is_synthetic, |presenter| {
+                        if down && code == "Escape" {
+                            presenter.pointer_abandoned(now_ms)?;
+                        }
+                        press(
+                            presenter,
+                            &code,
+                            &key,
+                            event.text.as_deref(),
+                            down,
+                            event.repeat,
+                        );
+                        Ok::<(), String>(())
+                    })?;
                 }
             }
             WindowEvent::Ime(event) => self.ime(presenter, event),
@@ -488,8 +494,11 @@ impl Input {
             return Ok(());
         }
         presenter.set_pointer_kind(PointerKind::Mouse);
-        // The cursor follows the point even when a handler of the move fails
-        let moved = presenter.pointer_move(point.0, point.1, now_ms);
+        // The cursor follows the point even when a handler of the move fails. A move with a
+        // button held is the person's drag; a hover is no act (LLP 1123 D6)
+        let moved = presenter.person_if(now_ms, self.buttons != 0, |p| {
+            p.pointer_move(point.0, point.1, now_ms)
+        });
         let cursor = presenter
             .cursor_at(point.0, point.1)
             .name()
@@ -516,25 +525,36 @@ impl Input {
         Ok(())
     }
 
-    /// The wheel turned by (`dx`, `dy`) points, down and right positive.
+    /// The wheel turned by (`dx`, `dy`) points, down and right positive: the person's act.
     fn wheel<D: DataSource>(
         &mut self,
         presenter: &mut Presenter<D>,
         window: &Window,
-        dx: f32,
-        dy: f32,
+        (dx, dy): (f32, f32),
+        now_ms: f64,
     ) {
         self.previous_click = None;
         if !pointer_mapped(presenter, window) {
             return;
         }
         if let Some((x, y)) = self.pointer {
-            presenter.wheel_at(x, y, dx, dy);
+            presenter.person(now_ms, |p| p.wheel_at(x, y, dx, dy));
         }
     }
 
-    /// Button `bit` went down or up at the pointer.
+    /// Button `bit` went down or up at the pointer: the person's act.
     fn button<D: DataSource>(
+        &mut self,
+        presenter: &mut Presenter<D>,
+        window: &Window,
+        bit: u32,
+        down: bool,
+        now_ms: f64,
+    ) -> Result<(), String> {
+        presenter.person(now_ms, |p| self.button_in_act(p, window, bit, down, now_ms))
+    }
+
+    fn button_in_act<D: DataSource>(
         &mut self,
         presenter: &mut Presenter<D>,
         window: &Window,

@@ -152,7 +152,7 @@
       leftOpen();
     });
   // Natively: `(op, name, arrayBuffer) -> string`, the byte work in Rust.
-  var bytesDoor = global.__exact_bytes;
+  var bytesDoor = global.__exact_bytes, moduleWide = bytesDoor !== undefined;
   delete global.__exact_bytes;
   // LLP 1133.003 §9's stub decode, natively and under the agent only (op
   // 11 answers there): the gate's fixture calls it until `VideoDecoder`.
@@ -246,6 +246,7 @@
   // in a module turn; `route` keeps a live answer's async step in its own turn.
   var work = global.__exact_module_work({
     host: host,
+    route: moduleWide,
     live: function (c) {
       return !!c && c !== background && !c.stream && !c.module && c.status === "pending" && !c.replied && !c.letGo;
     },
@@ -596,7 +597,6 @@
   var ok = replies.ok,
     fail = replies.fail;
   // A fetch with no live owner is claimed by one waiter (LLP 1162 D2).
-  var moduleWide = bytesDoor !== undefined;
   function claim(call, ticket) {
     var p = pending.get(ticket);
     p.claimed = true;

@@ -6,6 +6,15 @@ import { resolve } from 'node:path';
 import { localImports } from '../../web-js/glue.mjs';
 
 const WEB_JS = resolve(import.meta.dirname, '../../web-js');
+// These pure helpers keep their promise and cache contracts even beside inert modules.
+export const ALWAYS_REAL = ['load-once.js'];
+
+export const hostHelperSource = file => readFileSync(resolve(WEB_JS, '../web', file), 'utf8');
+
+/** The pure host helpers beside a manually copied runtime. */
+export function stageHostHelpers(dir) {
+  for (const file of ALWAYS_REAL) writeFileSync(resolve(dir, file), hostHelperSource(file));
+}
 // Names whose do-nothing function would break their caller: `router.js` spreads `launchVisits()`'s list, and
 // mount.js iterates `checkpointFaults()`'s.
 const VALUES = { 'navigation.js': { launchVisits: '() => []' }, 'faults.js': { checkpointFaults: '() => []' } };
@@ -14,6 +23,7 @@ const VALUES = { 'navigation.js': { launchVisits: '() => []' }, 'faults.js': { c
  * the stage puts each as it does a sibling, real or a stand-in. A module that only forwards the web host's module of
  * its own name is that module, as the build copies it. */
 export function runtimeSource(file) {
+  if (ALWAYS_REAL.includes(file)) return hostHelperSource(file);
   const source = readFileSync(resolve(WEB_JS, file), 'utf8');
   const forwarded = new RegExp(`^export \\* from (['"])\\.\\./web/${file}\\1;?$`).test(source.trim());
   return localImports(forwarded ? readFileSync(resolve(WEB_JS, '../web', file), 'utf8') : source);
@@ -29,7 +39,8 @@ export function imports(file) {
   return out;
 }
 
-/** Each module the `real` files of host/web-js import from and `real` does not hold, as a stand-in's source. A name
+/** Each module the `real` files of host/web-js import from and `real` does not hold, as a stand-in's source;
+ * ALWAYS_REAL keeps its implementation. A name
  * is a function that does nothing, so a class can extend it too (rt.js extends shape.js's `Refusal`); `given` maps a
  * module to names whose values it states as source text, exported whether or not `real` imports them. */
 export function standIns(real, given = {}) {
@@ -39,12 +50,14 @@ export function standIns(real, given = {}) {
     // A module imported for its side effects alone (native.js's `import './native-glue.js'`): an empty stand-in.
     for (const [, from] of runtimeSource(file).matchAll(/import\s*['"]\.\/([\w-]+\.js)['"]/g)) if (!real.includes(from) && !taken.has(from)) taken.set(from, new Set());
   }
-  return new Map([...taken].map(([file, names]) => {
+  const sources = new Map([...taken].map(([file, names]) => {
     const stated = { ...VALUES[file], ...given[file] };
     const lines = Object.entries(stated).map(([n, value]) => `export const ${n} = ${value};`);
     for (const n of names) if (!(n in stated)) lines.push(`export function ${n}() {}`);
     return [file, lines.join('\n')];
   }));
+  for (const file of ALWAYS_REAL) sources.set(file, hostHelperSource(file));
+  return sources;
 }
 
 /** The `real` files of host/web-js in `dir`, each as `runtimeSource` gives it, beside stand-ins for what they import

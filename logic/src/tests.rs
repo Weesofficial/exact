@@ -544,3 +544,18 @@ fn wasm_fuel_stops_a_runaway_loop_at_the_inputs_budget() {
         "{refused}"
     );
 }
+
+#[test]
+fn replacement_binds_projected_plan_for_large_ui_plans() {
+    let mut full = exact_plan::Plan::decode(&plan()).unwrap();
+    full.strings
+        .push("x".repeat(exact_runner::MAX_HOST_WORK_BYTES + 1024));
+    let encoded = full.encode();
+    assert!(encoded.len() > exact_runner::MAX_HOST_WORK_BYTES);
+    let module = wasm("");
+    let mut candidate = Swappable::wasm(Fixture)
+        .replacement(&encoded, &receipt(&encoded, &module), module)
+        .unwrap();
+    candidate.activate().unwrap();
+    assert_eq!(candidate.query("x", &[]).unwrap(), Value::Number(42.));
+}

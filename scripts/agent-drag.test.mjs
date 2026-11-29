@@ -1,7 +1,7 @@
 // `drag`'s reply carries what the host journaled about a reorder during it (LLP 1102 §3.17), and
 // keeps every field of the carrier's reply. `bun test ./scripts/agent-drag.test.mjs`.
 import { test, expect } from 'bun:test';
-import { dragTap, dragArguments, duringOp, parseDrag, heldDown, heldPhase, heldRead, heldTick, HELD_LEAD, HELD_READ, HELD_STEP, STROKES, TICK_STEP } from './agent-drag.mjs';
+import { dragTap, dragArguments, duringOp, fileDrag, parseDrag, heldDown, heldPhase, heldRead, heldTick, HELD_LEAD, HELD_READ, HELD_STEP, STROKES, TICK_STEP } from './agent-drag.mjs';
 import { DRAG_BOUNDS, realFingers, realTap, reaches, REACH_MS, TICK_MARGIN } from '../host/apple/touches.mjs';
 
 import assert from 'node:assert/strict';
@@ -979,4 +979,35 @@ test('duringOp routes screenshot display to the live display capture form', asyn
     ['/tmp/mid.png', true, 'display', true],
     ['/tmp/mid.png', true, undefined, true],
   ]);
+});
+
+// The Chrome driver's drop (LLP 1094.000 D18): a release Chrome refuses, or that the page's probe refuses while a drag
+// is held, runs every step that takes the drag out of the page though the one before failed, ends the page's hover,
+// and reports its own error with no drag held, whatever came of the cleanup; a release Chrome takes runs none of that,
+// and lands though its page's context went
+test('a refused release cleans up every step and reports its own error', async () => {
+  const drop = async (fails, dragged = null) => {
+    const steps = [];
+    const step = (name) => {
+      steps.push(name);
+      if (fails.includes(name)) throw new Error(`${name} failed`);
+    };
+    const call = async (_, { type, x }) => step(x < 0 ? `${type} away` : type);
+    const evaluate = async (js) => {
+      const name = js.includes('endHover?.()') ? 'endHover' : js.includes('releasing?.(false)') ? 'end' : js.includes('releasing?.(true)') ? 'hold' : js.includes('holds?.(false)') ? 'let go' : 'probe';
+      step(name);
+      return name !== 'probe' || !fails.includes('refusing probe');
+    };
+    const reply = await fileDrag({ kind: 'drop', opts: { drop: [], text: 'Fuji' }, id: 1, x: 10, y: 10, dragged, call, evaluate })
+      .then((dragged) => ({ dragged }), (e) => ({ error: e.message, dragged: e.dragged }));
+    return { steps, ...reply };
+  };
+  const released = ['probe', 'hold', 'dragEnter', 'dragOver', 'drop'];
+  expect(await drop([])).toEqual({ steps: [...released, 'end'], dragged: null });
+  expect(await drop(['end'])).toEqual({ steps: [...released, 'end'], dragged: null }, 'a drop whose action took the page');
+  const away = ['let go', 'dragOver away', 'dragCancel away', 'endHover'];
+  expect(await drop(['drop', 'dragOver away'])).toEqual({ steps: [...released, ...away, 'end'], error: 'drop failed', dragged: null });
+  expect(await drop(['drop', 'end'])).toEqual({ steps: [...released, ...away, 'end'], error: 'drop failed', dragged: null });
+  const held = { x: 10, y: 10, data: { items: [{ mimeType: 'text/plain', data: 'Fuji' }], files: [], dragOperationsMask: 1 } };
+  expect(await drop(['refusing probe', 'dragOver away'], held)).toEqual({ steps: ['probe', ...away], error: 'view 1 took no drop: nothing at its middle takes this drag', dragged: null });
 });

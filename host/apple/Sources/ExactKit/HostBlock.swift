@@ -12,7 +12,7 @@ package struct HostBlock: Equatable {
     /// a container sizes to the content, measured as a region with the box's
     /// own percentages there cyclic (`BlockAxis::Content`, LLP 1123 D7).
     package enum Axis: Equatable {
-        case size(CGFloat), fill(CGFloat), atMost(CGFloat), fit(CGFloat), region(CGFloat), content(CGFloat)
+        case size(CGFloat), fill(CGFloat), atMost(CGFloat), fit(CGFloat), region(CGFloat), content(CGFloat), stretch(CGFloat)
         fileprivate var wire: (length: CGFloat, policy: CGFloat) {
             switch self {
             case .size(let length): (length, 0)
@@ -21,6 +21,7 @@ package struct HostBlock: Equatable {
             case .fit(let length): (length, 2)
             case .region(let length): (length, 3)
             case .content(let length): (length, 5)
+            case .stretch(let length): (length, 6)
             }
         }
     }
@@ -34,6 +35,8 @@ package struct HostBlock: Equatable {
     package init(width: Axis, height: Axis, tactic: Tactic = .none) { (self.width, self.height, self.tactic) = (width, height, tactic) }
     /// A pane's: the block is its size.
     package static func size(_ size: CGSize) -> HostBlock { HostBlock(width: .size(size.width), height: .size(size.height)) }
+    /// A native results viewport stretches its root on auto-sized axes.
+    static func stretch(_ size: CGSize) -> HostBlock { HostBlock(width: .stretch(size.width), height: .stretch(size.height)) }
     /// A sheet's: as large as its content, at most this.
     static func atMost(_ size: CGSize) -> HostBlock { HostBlock(width: .atMost(size.width), height: .atMost(size.height)) }
     /// A modal route fits an automatic size; its authored size and minimum win.
@@ -58,12 +61,14 @@ package struct BlockPlacement: Equatable {
     package init(rect: CGRect, within: UInt32, contentOffset: CGPoint? = nil) { (self.rect, self.within, self.contentOffset) = (rect, within, contentOffset) }
 }
 
-/// How a host shows a route's block against its stack's top (LLP 1127 D8),
+/// How a host shows a route's block against its stack's top (LLP 1127 D5),
 /// as claim kind 23 says it: in its stack, beside the top and live (a
-/// split's list beside its detail), or under a pane over it and not live (a
-/// split's detail under the list over it, its columns under a sheet).
+/// split's list beside its detail), under a pane over it and not live (a
+/// split's detail under the list over it, its columns under a sheet), or
+/// hidden though its stack selects it (a split's detail the router keeps
+/// behind the folded list, D12), which holds no lock.
 package enum BlockShown: Float {
-    case inStack = 0, beside = 1, under = 2
+    case inStack = 0, beside = 1, under = 2, hidden = 3
 }
 
 extension Runtime {
@@ -81,7 +86,7 @@ extension Runtime {
     func blocks(_ records: Data) -> Batch { on(layout: true) { read(exact_host_covers(rt, write(records))) } }
 
     /// `shown` says how blocks show against their stacks' tops (kind 23,
-    /// LLP 1127 D8), applied once the blocks stand.
+    /// LLP 1127 D5), applied once the blocks stand.
     static func blockRecords(_ blocks: [(UInt32, HostBlock?)], placements: [(UInt32, BlockPlacement?)] = [], shows: [(UInt32, Bool)] = [],
                              shown: [(UInt32, BlockShown)] = [], barItems: [(UInt32, Bool)] = [], sideBars: [(UInt32, (CGFloat, CGFloat))] = []) -> Data {
         var bytes = Data(capacity: (blocks.count + placements.count + shows.count + shown.count + barItems.count + sideBars.count) * 36)

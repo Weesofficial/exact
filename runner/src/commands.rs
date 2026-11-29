@@ -21,9 +21,27 @@ pub struct Command {
     pub args: Vec<Value>,
     /// The node whose input ran the action, when a host event did: where a command that shows system UI anchors it (LLP 1069.003 D3). `None` for a timer, an answer, or anything else no input dispatched.
     pub source: Option<ViewId>,
+    /// The commit that issued it carries an identified independent input's lineage (LLP 1123 D6):
+    /// a person's act's own dispatch, or work traced to one or to the boot. What the host
+    /// dispatches in running it carries a person's act's mark, so the work it starts keeps that
+    /// lineage; nothing else does.
+    pub lineage: bool,
 }
 
 impl Command {
+    /// A command the runner issues of its own accord, for no input's node, with the lineage of the
+    /// work running.
+    pub(crate) fn own(name: &str, args: Vec<Value>, lineage: bool) -> Command {
+        let (name, window_reach, source) = (name.into(), None, None);
+        Command {
+            window_reach,
+            name,
+            args,
+            source,
+            lineage,
+        }
+    }
+
     /// Requests that can show the session's page, open another app window,
     /// or start the app again. Show and restore of the session's window
     /// are both bare `focus()`. An element's focus stays inside the page.

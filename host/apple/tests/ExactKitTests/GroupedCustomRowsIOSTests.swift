@@ -141,7 +141,7 @@ final class GroupedCustomRowsIOSTests: GroupedListFixture {
         let l = try list(p)
         l.collection.layoutIfNeeded()
         // Read the card's width and UIKit's cell margins, which the device decides
-        let card = try cell(p, 10).bounds.width, margins = try XCTUnwrap(l.margins()), left = margins[2], right = margins[3]
+        let card = try cell(p, 10).bounds.width, margins = try XCTUnwrap(l.margins()), left = margins.cellLeft, right = margins.cellRight
         // The kernel's boxes for a row of a leading symbol (the sheet's 24 by 20, at the left margin), its content 40
         // points from the symbol's leading edge to the right margin, and its chevron at the right margin.
         p.apply(wireBatch([

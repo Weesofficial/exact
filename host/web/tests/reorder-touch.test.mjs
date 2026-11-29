@@ -173,3 +173,131 @@ for (const grouped of [false, true]) engineTest.chromium(`${grouped ? 'grouped' 
     }
   } finally { await page.close(); }
 }, 60000);
+
+const contactCases = [
+  { name: 'row pan-x', row: 'pan-x', begins: 1 },
+  { name: 'row none', row: 'none', begins: 1 },
+  { name: 'port pan-x', port: 'pan-x', begins: 1 },
+  { name: 'port none', port: 'none', begins: 1 },
+  { name: 'boxed child none', child: 'block', policy: 'none', begins: 1 },
+  { name: 'atomic inline child none', child: 'inline-block', policy: 'none', begins: 1 },
+  { name: 'inline image none', child: 'inline', tag: 'img', policy: 'none', begins: 1 },
+  { name: 'inline canvas none', child: 'inline', tag: 'canvas', policy: 'none', begins: 1 },
+  { name: 'inline SVG root none', child: 'inline', tag: 'svg', policy: 'none', begins: 1 },
+  ...['inline', 'contents', 'none', 'table-row', 'table-row-group', 'table-column', 'table-column-group'].map(child =>
+    ({ name: `${child} child none is inapplicable`, child, policy: 'none', begins: 0 })),
+  ...['hidden', 'clip', 'visible'].map(overflow => ({ name: `none above ${overflow}`, root: 'none', overflow, begins: 1 })),
+  ...['auto', 'scroll'].map(overflow => ({ name: `none above ${overflow}`, root: 'none', overflow, begins: 0 })),
+  { name: 'none above no-range auto', root: 'none', overflow: 'auto', noRange: true, begins: 0 },
+  { name: 'horizontal-only boundary keeps current behavior', root: 'none', overflow: 'auto hidden', begins: 0 },
+  { name: 'inapplicable contents still ends the walk', row: 'none', child: 'contents', policy: 'none', childOverflow: 'auto', begins: 0 },
+  { name: 'inapplicable table row still ends the walk', row: 'none', child: 'table-row', policy: 'none', childOverflow: 'auto', begins: 0 },
+  { name: 'root policy above propagated body overflow', documentPolicy: 'none', bodyOverflow: 'auto', overflow: 'visible', begins: 1 },
+  { name: 'body boundary when root keeps its overflow', documentPolicy: 'none', bodyOverflow: 'auto', htmlOverflow: 'hidden', overflow: 'visible', begins: 0 },
+  { name: 'same upward direction', row: 'pan-up', child: 'block', policy: 'pan-up', begins: 0 },
+  { name: 'same downward direction', row: 'pan-down', child: 'block', policy: 'pan-down', begins: 0 },
+  { name: 'opposing vertical directions', row: 'pan-up', child: 'block', policy: 'pan-down', begins: 1 },
+  ...['auto', 'pan-y', 'manipulation'].map(row => ({ name: `${row} permits native pan`, row, begins: 0 })),
+  { name: 'down reserves the axis before style changes', row: 'none', after: 'auto', begins: 1 },
+  { name: 'down permits pan before style changes', row: 'auto', after: 'none', begins: 0 },
+];
+
+async function contactFixture(page, grouped, spec) {
+  await fixture(page, grouped);
+  await page.evaluate(spec => {
+    const root = document.getElementById('root'), row = f.grip.parentElement;
+    const outer = document.createElement('div'); outer.id = 'outer';
+    outer.style.cssText = 'width:300px;height:300px;overflow:auto';
+    root.before(outer); outer.append(root);
+    const tail = document.createElement('div'); tail.style.height = '1500px'; outer.append(tail);
+    if (spec.documentPolicy) {
+      document.documentElement.style.touchAction = spec.documentPolicy;
+      document.documentElement.style.overflow = spec.htmlOverflow ?? 'visible';
+      document.body.style.overflow = spec.bodyOverflow; outer.style.overflow = 'visible';
+    }
+    root.style.touchAction = spec.root ?? 'auto';
+    f.port.style.overflow = spec.overflow ?? 'auto'; f.port.style.touchAction = spec.port ?? 'auto';
+    row.style.touchAction = spec.row ?? 'auto';
+    if (spec.noRange) f.port.lastElementChild.remove();
+    let target = f.grip;
+    if (spec.child) {
+      target = spec.tag === 'svg' ? document.createElementNS('http://www.w3.org/2000/svg', 'svg') : document.createElement(spec.tag ?? 'span');
+      target.id = 'child'; target.style.cssText = `display:${spec.child};touch-action:${spec.policy};font:40px sans-serif`;
+      if (spec.child !== 'inline') { target.style.width = '250px'; target.style.height = '100px'; }
+      if (spec.tag) { target.setAttribute('width', '250'); target.setAttribute('height', '100'); }
+      if (!spec.tag) target.textContent = 'Hold to move';
+      if (spec.childOverflow) target.style.overflow = spec.childOverflow;
+      f.grip.replaceChildren(target);
+    }
+    f.target = target; f.outer = outer; f.seen = [];
+    for (const name of ['pointerdown', 'pointermove', 'pointercancel', 'pointerup'])
+      document.addEventListener(name, e => f.seen.push({ type: e.type, target: e.target.id, stamp: e.timeStamp }));
+  }, spec);
+}
+
+for (const grouped of [false, true]) engineTest.chromium(`${grouped ? 'grouped' : 'in-list'} reorder intersects vertical touch-action through a user-scrollable boundary`, async () => {
+  const browser = await suiteBrowser(), page = await browser.newPage();
+  try {
+    for (const type of ['touch', 'pen']) for (const spec of contactCases) {
+      await contactFixture(page, grouped, spec);
+      const result = await page.evaluate(async ({ type, spec }) => {
+        const timers = new Map(), originalSet = window.setTimeout, originalClear = window.clearTimeout;
+        let serial = 0;
+        window.setTimeout = (fn, delay) => { timers.set(++serial, { fn, delay }); return serial; };
+        window.clearTimeout = id => timers.delete(id);
+        f.grip.setPointerCapture = () => {};
+        const event = (name, y) => new PointerEvent(name, { pointerType: type, pointerId: 9, clientX: 100, clientY: y,
+          bubbles: true, cancelable: true, isPrimary: true, button: 0 });
+        try {
+          f.target.dispatchEvent(event('pointerdown', 150));
+          if (spec.after) f.grip.parentElement.style.touchAction = spec.after;
+          document.dispatchEvent(event('pointermove', 130));
+          const begins = f.calls.filter(op => op === 'reorder-begin').length, pending = timers.size;
+          document.dispatchEvent(event('pointerup', 130));
+          // Finish the grouped ghost's landing and its one-turn click suppression.
+          const animations = document.getAnimations();
+          animations.forEach(a => a.finish()); await Promise.all(animations.map(a => a.finished));
+          for (const [id, timer] of timers) if (timer.delay === 0) { timers.delete(id); timer.fn(); }
+          return { begins, pending, remaining: timers.size, pins: f.pins.size,
+            terminals: f.calls.filter(op => op === 'reorder-terminal').length };
+        } finally { f.arrange.reset(); window.setTimeout = originalSet; window.clearTimeout = originalClear; }
+      }, { type, spec });
+      expect(result, `${type}: ${spec.name}`).toEqual({ begins: spec.begins, pending: 0, remaining: 0, pins: 0, terminals: spec.begins });
+    }
+  } finally { await page.close(); }
+}, 60000);
+
+for (const grouped of [false, true]) engineTest.chromium(`${grouped ? 'grouped' : 'in-list'} Chromium contacts reorder an ancestor-reserved axis and retain native scrolling`, async () => {
+  const browser = await suiteBrowser(), page = await browser.newPage({ viewport: { width: 400, height: 600 }, hasTouch: true });
+  try {
+    const cdp = await page.context().newCDPSession(page);
+    const realCases = contactCases.filter(spec => ['row pan-x', 'row none', 'port pan-x', 'port none', 'boxed child none',
+      'none above hidden', 'none above auto', 'none above scroll', 'none above no-range auto', 'inline child none is inapplicable'].includes(spec.name));
+    for (const spec of realCases) {
+      await contactFixture(page, grouped, spec);
+      const target = spec.child ? '#child' : '#grip', box = await page.locator(target).boundingBox();
+      const x = box.x + Math.min(90, box.width / 2), y = box.y + box.height / 2, stamp = Date.now() / 1000;
+      const touch = (type, delta, time) => cdp.send('Input.dispatchTouchEvent', { type, timestamp: stamp + time,
+        touchPoints: type === 'touchEnd' ? [] : [{ x, y: y - delta }] });
+      await touch('touchStart', 0, 0);
+      for (const [i, delta] of [10, 30, 60, 90].entries()) await touch('touchMove', delta, (i + 1) * 0.03);
+      await touch('touchEnd', 90, 0.15);
+      await page.waitForFunction(() => f.seen.some(e => ['pointerup', 'pointercancel'].includes(e.type)) && f.pins.size === 0);
+      if (!spec.begins) await page.waitForFunction(() => f.outer.scrollTop + f.port.scrollTop > 0);
+      const result = await page.evaluate(() => ({ begins: f.calls.filter(op => op === 'reorder-begin').length,
+        terminals: f.calls.filter(op => op === 'reorder-terminal').length, cancelled: f.calls.includes('reorder-cancel'),
+        outer: f.outer.scrollTop, inner: f.port.scrollTop, pointercancel: f.seen.some(e => e.type === 'pointercancel'),
+        target: f.seen.find(e => e.type === 'pointerdown')?.target,
+        duration: f.seen.at(-1).stamp - f.seen[0].stamp }));
+      console.log(JSON.stringify({ grouped, case: spec.name, ...result }));
+      expect(result.target, spec.name).toBe(target.slice(1));
+      expect(result.duration, spec.name).toBeLessThan(500);
+      expect(result.begins, spec.name).toBe(spec.begins);
+      expect(result.terminals, spec.name).toBe(spec.begins);
+      expect(result.cancelled, spec.name).toBe(false);
+      expect(result.pointercancel, spec.name).toBe(!spec.begins);
+      if (spec.begins) expect([result.outer, result.inner], spec.name).toEqual([0, 0]);
+      await page.evaluate(() => f.arrange.reset());
+    }
+  } finally { await page.close(); }
+}, 60000);

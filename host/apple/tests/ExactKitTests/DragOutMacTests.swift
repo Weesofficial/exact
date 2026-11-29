@@ -336,9 +336,9 @@ final class DragOutMacTests: XCTestCase {
             XCTAssertEqual(heard, [], "nothing runs inside AppKit's callback")
             settle()
             drag.didEnd(operation)
-            XCTAssertEqual(heard, ["10 69 150.0,20.0,"])
+            XCTAssertEqual(heard, ["10 69 150.0,20.0,170.0,40.0,"])
             settle()
-            XCTAssertEqual(heard, ["10 69 150.0,20.0,", "10 70 150.0,20.0,\n\(effect)"])
+            XCTAssertEqual(heard, ["10 69 150.0,20.0,170.0,40.0,", "10 70 150.0,20.0,170.0,40.0,\n\(effect)"])
             drag.cancel()
         }
         // A row renewed for another item during the drag (LLP 1078) hears no end, nor one renewed between AppKit's end
@@ -353,7 +353,7 @@ final class DragOutMacTests: XCTestCase {
             drag.didEnd(.copy)
             if !renewedFirst { p.renew(10) }
             settle()
-            XCTAssertEqual(heard, ["10 69 150.0,20.0,"], "renewed first: \(renewedFirst)")
+            XCTAssertEqual(heard, ["10 69 150.0,20.0,170.0,40.0,"], "renewed first: \(renewedFirst)")
             drag.cancel()
         }
         // A node a batch removed during the drag hears no end
@@ -365,7 +365,7 @@ final class DragOutMacTests: XCTestCase {
         p.apply(wireBatch([["op": "destroy", "id": 12], ["op": "destroy", "id": 14], ["op": "destroy", "id": 10]]))
         drag.didEnd(.copy)
         settle()
-        XCTAssertEqual(heard, ["10 69 150.0,20.0,"])
+        XCTAssertEqual(heard, ["10 69 150.0,20.0,170.0,40.0,"])
     }
 
     /// Each promise is written under the name `dataTransferNames` holds at its

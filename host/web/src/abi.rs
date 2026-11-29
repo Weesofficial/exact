@@ -544,6 +544,7 @@ impl<D: DataSource> Bridge<D> {
     /// 42 a text field's `input`, `change` and `select` with its selection
     /// (x2apps codeedit #2); 48 is replacement input with that selection payload.
     pub fn dispatch(&mut self, view: u32, kind: u32, len: usize, now_ms: f64) -> u32 {
+        let (kind, act) = Event::unmark_kind(kind);
         let payload =
             String::from_utf8_lossy(&self.input[..len.min(self.input.len())]).into_owned();
         let event = match kind {
@@ -572,9 +573,9 @@ impl<D: DataSource> Bridge<D> {
             // with its code and repeat, and focusin (46) and focusout (47) with
             // their targets, toggle (50), scrollend (51), a file drag's enter
             // and leave (55, 56), a paste with files (57), an iframe's record (58), an atom's press (59),
-            // a left swipe (61), a scroll drag's start (62) and release (63), and a drag source's start (69) and end
-            // (70) (`Event::of_host_kind`).
-            6 | 10 | 13 | 19 | 20 | 21 | 28..=48 | 50..=59 | 61..=63 | 65 | 69 | 70 => {
+            // a left swipe (61), a scroll drag's start (62) and release (63), a drag source's start (69) and end
+            // (70), and a drag's `dragover` (71) (`Event::of_host_kind`).
+            6 | 10 | 13 | 19 | 20 | 21 | 28..=48 | 50..=59 | 61..=63 | 65 | 69..=71 => {
                 match Event::of_host_kind(kind, &payload) {
                     Ok(event) => event,
                     Err(error) => return self.refuse(error),
@@ -630,10 +631,13 @@ impl<D: DataSource> Bridge<D> {
                     Event::Input(on)
                 }
             }
+            1 => Event::Change(payload.into()),
+            Event::ACT_END_KIND if act && len == 0 => Event::ActEnd,
+            _ if act => return self.refuse(&format!("unknown event kind {kind}")),
             _ => Event::Change(payload.into()),
         };
         let out = match self.host.as_mut() {
-            Some(h) => h.dispatch_at(view, event, now_ms),
+            Some(h) => h.dispatch_at(view, event.acted(act), now_ms),
             None => "{\"ops\":[],\"timers\":false,\"error\":\"not booted\"}".to_string(),
         };
         self.emit(out)

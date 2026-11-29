@@ -581,7 +581,7 @@ extension NodeView {
     package override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { FileDrag.moved(self, sender) ?? [] }
     package override func draggingExited(_ sender: NSDraggingInfo?) { FileDrag.exited(self, sender) }
     package override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { FileDrag.perform(self, sender) ?? false }
-    package override func draggingEnded(_ sender: NSDraggingInfo) { FileDrag.ended() }
+    package override func draggingEnded(_ sender: NSDraggingInfo) { FileDrag.ended(sender) }
 
     /// The innermost node from `view` up that hears `drop`: what a drag
     /// over it lands on, a field inside it included (the agent's `tap … drop`).
@@ -622,10 +622,11 @@ extension NodeView {
         urls.filter(\.isFileURL).compactMap { url in (accepts(url) ? keep(url) : nil) ?? mint(url) }
     }
 
-    /// A `DragEvent`'s point line: from the content box, and the modifiers held.
-    package func dragLine(_ windowPoint: NSPoint) -> String {
-        let point = local(windowPoint), box = contentBox()
-        return "\(Double(point.x - box.minX)),\(Double(point.y - box.minY)),\(KeyCodes.held(NSEvent.modifierFlags))"
+    /// A `DragEvent`'s point line: from the content box, from the viewport
+    /// (LLP 1094.000 D18), and the modifiers held.
+    package func dragLine(_ windowPoint: NSPoint, held: NSEvent.ModifierFlags = NSEvent.modifierFlags) -> String {
+        let point = local(windowPoint), box = contentBox(), client = presenter?.client(windowPoint) ?? windowPoint
+        return "\(Double(point.x - box.minX)),\(Double(point.y - box.minY)),\(Double(client.x)),\(Double(client.y)),\(KeyCodes.held(held))"
     }
 }
 

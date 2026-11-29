@@ -44,7 +44,7 @@ import { frameLoops, galleryLoop } from './dev-gallery.mjs';
 import { inlineWhy as inlineWhyOf, same, sameShape } from './dev-inline.mjs';
 import { DEV_STATUS_TYPE, FAILED, PHASE, gist } from '../web/dev-phase.mjs';
 import { startupBuilds, stopBuildTree } from '../web/dev-startup.mjs';
-import { watchDirectoryInputs } from '../web/dev-watch.mjs';
+import { findMovedInput, watchDirectoryInputs } from '../web/dev-watch.mjs';
 import { devAttach } from './dev-attach.mjs';
 import { fileURLToPath } from 'node:url';
 import { declaredSources, installedFileDependencies } from '../../scripts/file-dependencies.mjs';
@@ -84,6 +84,7 @@ let building = null; // the build in flight, stopped with the server
 /** Stop the build in flight and what it runs (its own process group). */
 const stopBuild = (signal = 'SIGTERM') => {
   if (!building) return;
+  if (process.platform === 'win32') { void stopBuildTree(building); return; }
   const pid = building.pid;
   try { process.kill(-pid, signal); } catch { building.kill(signal); }
   // One that does not stop is killed in 5 s, its group with it (not once
@@ -149,7 +150,7 @@ function build(app, dist, keep = () => false, compiler = null, superseded = null
     // The JS target's build itself, rendering no pages (every route is the
     // shell), with the completion marker host/web/build.mjs writes.
     const child = building = spawn(process.execPath, [resolve(root, 'host/web-js/build.mjs'), app.name, '--out', stage, '--render', 'none', '--dev'],
-      { cwd: root, env: { ...process.env, EXACT_APP_DIR: app.dir, ...(compiler ? { EXACT_WEB_COMPILER: compiler } : {}) }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+      { cwd: root, env: { ...process.env, EXACT_APP_DIR: app.dir, ...(compiler ? { EXACT_WEB_COMPILER: compiler } : {}) }, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true });
     let log = '';
     child.stdout.on('data', (d) => { log += d; });
     child.stderr.on('data', (d) => { log += d; });
@@ -434,7 +435,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
     }
     tool.path = ownTool;
     const started = new Date();
-    const child = tool.child = spawn('cargo', ['build', '-q', '--profile', 'host-dev', '-p', 'exact-web-js'], { cwd: root, stdio: ['ignore', 'ignore', 'pipe'], detached: true });
+    const child = tool.child = spawn('cargo', ['build', '-q', '--profile', 'host-dev', '-p', 'exact-web-js'], { cwd: root, stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32', windowsHide: true });
     let err = '';
     child.stderr.on('data', (d) => { err = (err + d).slice(-64000); });
     child.on('error', (e) => { if (tool.child === child) { tool.child = null; console.log(`the design reader did not build (design edits take the full build): ${e.message}`); resumeAfterReader(); } });
@@ -456,7 +457,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
         cleaned = true;
         console.log(`the design reader did not link (stale incremental state in ${stale.join(', ')}): cleaning ${stale.length === 1 ? 'it' : 'them'} from host-dev and building it again`);
         // A group of its own, which the loop's stop ends too.
-        const clean = tool.cleaner = spawn('cargo', ['clean', '-q', '--profile', 'host-dev', ...stale.flatMap((c) => ['-p', c])], { cwd: root, stdio: 'ignore', detached: true });
+        const clean = tool.cleaner = spawn('cargo', ['clean', '-q', '--profile', 'host-dev', ...stale.flatMap((c) => ['-p', c])], { cwd: root, stdio: 'ignore', detached: process.platform !== 'win32', windowsHide: true });
         clean.on('exit', (code) => {
           if (tool.cleaner !== clean) return;
           tool.cleaner = null;
@@ -494,7 +495,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
       } catch (error) { return done({ error: error.message }); }
       // The Cargo fallback can start compilers of its own.
       const child = spawn(compiler.cmd, [...compiler.pre, ...args], { cwd: root, env: compiler.env,
-        stdio: inspect ? ['ignore', 'ignore', 'pipe'] : ['pipe', 'pipe', 'pipe'], detached: true });
+        stdio: inspect ? ['ignore', 'ignore', 'pipe'] : ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true });
       readers.add(child);
       const untrack = () => readers.delete(child);
       let out = '', err = '';
@@ -809,37 +810,34 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
   };
   // A build reading a tree (the assets it copies) is reported too on macOS:
   // a path not modified since the last build started is no edit.
-  const changed = (base, skip = skipped, fresh = true) => (_, name) => {
+  const changed = (base, skip = skipped, fresh = true, only = null, scanRoot = base) => (_, name) => {
     if (stopping) return;
-    const path = resolve(base, name ?? '');
-    // A compiler input remains watched in dot directories and node_modules.
-    if (name && (skip.test(name) || skipCargoTarget(path)) && !compilerInput(path)
-      && !(base === app.dir && (backendFile(name) || settingsFile(name)))) return;
-    // `.exact/` is an input only for `backend-origin`: the loop's own design
-    // server makes the directory for its lock, which is none. An event for
-    // either is an edit when that file's bytes (or its being there) differ
-    // from the last build's, whatever its time says.
+    let path = resolve(base, name ?? '');
+    const appDir = base === app.dir;
+    const isFrameOnly = (n, p) => appDir && (n === 'frames' || (n?.startsWith('frames/') && (n.endsWith('.contract') || n.endsWith('.fixture.mts')))) && !compilerInput(p);
+    // Skip build outputs, editor temporaries, and generated app.contract.d.ts; keep compiler inputs, settings, and backend-origin.
+    const ignored = (n, p) => ((skip.test(n) || skipCargoTarget(p)) && !compilerInput(p) && !(appDir && (backendFile(n) || settingsFile(n))))
+      || (appDir && (n === 'app.contract.d.ts' || (OUTPUT.test(n) && !outputIsInput(n)))) || temporaryOfSource(p);
+    if (name && ignored(name, path)) return;
     let backendMoved = false;
-    if (base === app.dir && backendFile(name)) {
-      if (backendOf() === backendSeen) return;
-      backendMoved = true;
+    if (appDir && name && backendFile(name)) { if (backendOf() === backendSeen) return; backendMoved = true; }
+    // A nameless watch event (e.g. Windows ReadDirectoryChangesW overflow during target/ writes) is an edit only if an input moved.
+    if (fresh && !name) {
+      if (only) { if (!movedSince(only, since)) return; path = only; }
+      else if (appDir && backendOf() !== backendSeen) { path = resolve(app.dir, '.exact/backend-origin'); backendMoved = true; }
+      else {
+        const hit = findMovedInput(scanRoot, since, { movedSince, sources: presentSources,
+          skipSource: (src) => appDir && (src === resolve(app.dir, 'app.contract.d.ts') || backendFile(relative(base, src).replaceAll(sep, '/'))),
+          skipDir: (rel, full) => skip.test(rel) || skipCargoTarget(full),
+          isSkipped: (rel, full) => ignored(rel, full) || isFrameOnly(rel, full) });
+        if (!hit) return;
+        name = relative(scanRoot, hit).replaceAll(sep, '/');
+        path = scanRoot === base ? hit : resolve(base, name);
+      }
     }
-    // The declarations a build writes beside app.ts, for an editor.
-    if (base === app.dir && name === 'app.contract.d.ts') return;
-    // An editor's temporary for a design beside it (an atomic save writes
-    // `app.forma.tmp` and renames it over `app.forma`; its event can come
-    // before or after the rename): never an input, whenever it comes.
-    if (name && temporaryOfSource(path)) return;
-    // Crates can include any extension; declared inputs and input trees also keep their output-looking files.
-    if (base === app.dir && OUTPUT.test(name) && !outputIsInput(name)) return;
-    // A package's events are all edits: a link replaced by one to an older
-    // file is newer than nothing, and its target's time says nothing of it.
+    // A package's events are all edits: a link replaced by one to an older file is newer than nothing.
     if (fresh && name && !backendMoved && !movedSince(path, since)) return;
-    // Frame Contract files have their own dependency watches. An app may also import one.
-    if (base === app.dir && (name === 'frames' || (name?.startsWith('frames/') && (name.endsWith('.contract') || name.endsWith('.fixture.mts')))) && !compilerInput(path)) {
-      if (name !== 'frames') frames.changed([path]);
-      return;
-    }
+    if (isFrameOnly(name, path)) { if (name !== 'frames') frames.changed([path]); return; }
     if (!timer) saved = Date.now();
     edited.add(path);
     // A resident start that failed is tried again at the next request after
@@ -867,19 +865,20 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
   for (const file of new Set([...hostModuleSources(root, ['host/web/navigation.js']),
     ...['index.html', 'neutral.css', 'look.mjs', 'scheme.js'].map(name => `host/web/${name}`)])) {
     const path = resolve(root, file);
-    watchers.push(watch(path, {}, changed(dirname(path))));
+    watchers.push(watch(path, {}, changed(dirname(path), skipped, true, path)));
   }
   // Compiler source trees and recorded files, wherever installed or linked.
   const packages = new Set(), packageEntries = new Map();
-  const compilerSources = new Set();
+  const compilerSources = new Set(), presentSources = new Set();
   let skipCargoTarget = () => false;
   // A source, or a directory holding one (its event names the directory).
   const compilerInput = path => compilerSources.has(path) || [...compilerSources].some(s => s.startsWith(path + sep));
   const watchPackages = ({ trees = [], shallow = [], sources = [], roots } = {}) => {
     // A successful build replaces the input set. A failed build can still
     // report new reads whose next edit will repair it.
-    if (roots) compilerSources.clear();
-    for (const source of sources) compilerSources.add(resolve(source));
+    if (roots) { compilerSources.clear(); presentSources.clear(); }
+    for (const source of sources) { const full = resolve(source); compilerSources.add(full); if (existsSync(full)) presentSources.add(full); }
+    for (const own of ['.env', '.env.local', 'app.forma', 'app.json', 'app.ts']) { const full = resolve(app.dir, own); if (existsSync(full)) presentSources.add(full); }
     for (const dir of trees) {
       if (packages.has(dir) || !existsSync(dir)) continue;
       packages.add(dir);
@@ -917,12 +916,13 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
       const key = `cargo:${at}:${file ?? ''}`;
       if (packages.has(key) || !existsSync(at)) return;
       packages.add(key);
-      const notify = changed(dir);
+      const notify = changed(dir, skipped, true, file ? resolve(at, basename(file)) : null, at);
       watchers.push(watch(at, { recursive: !file }, (event, name) => {
+        if (file && !name) name = basename(file);
         if (file && name !== basename(file)) return;
         const path = resolve(dir, name ?? '');
         if (/(?:^|[\\/])\.exact[\\/]shells(?:[\\/]|$)/.test(path)) return;
-        if (!compilerInput(path) && !existsSync(path)) return;
+        if (name && !compilerInput(path) && !existsSync(path)) return;
         notify(event, name);
       }));
     };
@@ -941,7 +941,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
   // built again now, its edits seen by the watchers from here.
   if (startMoved) { edited.add(resolve(app.dir, 'app.contract')); rebuild(); }
   // The one TypeScript configuration app.ts is checked with (js/bake/src/typescript.mjs).
-  watchers.push(watch(resolve(root, 'js/bake/src/typescript.mjs'), {}, changed(resolve(root, 'js/bake/src'))));
+  watchers.push(watch(resolve(root, 'js/bake/src/typescript.mjs'), {}, changed(resolve(root, 'js/bake/src'), skipped, true, resolve(root, 'js/bake/src/typescript.mjs'))));
   // The page's side: reload on a new build, the errors of a failed one in an
   // overlay, and a beacon when the reloaded page's runtime is up. Its build
   // channel (as host/web/dev.js's): a pin's scheme is the system's, a rule
@@ -1022,7 +1022,7 @@ for(;;){
     const identity = `${executable.dev}:${executable.ino}:${executable.mtimeMs}:${executable.size}`;
     if (!patcher.child || patcher.path !== tool.path || patcher.identity !== identity) {
       stopGroup(patcher.child);
-      const child = patcher.child = spawn(tool.path, ['design-serve', resolve(app.dir, 'app.contract')], { cwd: root, env: toolEnv(), stdio: ['pipe', 'pipe', 'ignore'], detached: true });
+      const child = patcher.child = spawn(tool.path, ['design-serve', resolve(app.dir, 'app.contract')], { cwd: root, env: toolEnv(), stdio: ['pipe', 'pipe', 'ignore'], detached: process.platform !== 'win32', windowsHide: true });
       patcher.path = tool.path;
       patcher.identity = identity;
       const asks = patcher.asks = new Map();

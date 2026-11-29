@@ -11,7 +11,9 @@ import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import { basename, dirname, resolve, sep } from 'node:path';
 import { spawnOwned, stopAll } from '../../scripts/test-children.mjs';
-import { claimDevLoop, stopBuildTree } from './dev-startup.mjs';
+import { childTreeOptions, claimDevLoop, stopBuildTree } from './dev-startup.mjs';
+import { openBrowserURL } from './dev-keys.mjs';
+import { prebuildCompilerSpawn } from '../../scripts/tools.mjs';
 import { applyStaticChange, applyStaticTreeChange } from './serve.mjs';
 import { createHash } from 'node:crypto';
 
@@ -490,3 +492,63 @@ test('a Cargo watcher sees an edit made at a linked file: package\'s declared di
     rmSync(dir, { recursive: true, force: true });
   }
 }, 20_000);
+
+test('Windows dev child options, browser launch, and compiler prebuild avoid DETACHED_PROCESS console windows (#2225)', () => {
+  expect(childTreeOptions({ cwd: '/tmp', stdio: ['ignore', 'pipe', 'pipe'] }, 'win32'))
+    .toEqual({ cwd: '/tmp', stdio: ['ignore', 'pipe', 'pipe'], detached: false, windowsHide: true });
+  expect(childTreeOptions({ cwd: '/tmp' }, 'darwin'))
+    .toEqual({ cwd: '/tmp', detached: true, windowsHide: true });
+  expect(childTreeOptions({ cwd: '/tmp' }, 'linux'))
+    .toEqual({ cwd: '/tmp', detached: true, windowsHide: true });
+
+  const browserCalls = [];
+  const fakeChild = () => ({ pid: 42, unrefCalls: 0, on() {}, unref() { this.unrefCalls++; } });
+  const fakeSpawn = (cmd, args, opts) => { const c = fakeChild(); browserCalls.push({ cmd, args, opts, child: c }); return c; };
+  openBrowserURL('http://127.0.0.1:4173', { platform: 'win32', spawnTool: fakeSpawn });
+  openBrowserURL('http://127.0.0.1:4173', { platform: 'darwin', spawnTool: fakeSpawn });
+  expect(browserCalls[0]).toMatchObject({ cmd: 'cmd', args: ['/c', 'start', '', 'http://127.0.0.1:4173'], opts: { stdio: 'ignore', detached: false, windowsHide: true } });
+  expect(browserCalls[1]).toMatchObject({ cmd: 'open', args: ['http://127.0.0.1:4173'], opts: { stdio: 'ignore', detached: true, windowsHide: true } });
+
+  // Compiler prebuild: POSIX detaches & unrefs cargo directly; Windows uses hidden cmd `start /b` without expanding `%`.
+  const preCalls = [];
+  const preSpawn = (cmd, args, opts) => { const c = fakeChild(); preCalls.push({ cmd, args, opts, child: c }); return c; };
+  const plainRoot = 'C:\\Users\\dev\\exact', plainManifest = resolve(plainRoot, 'Cargo.toml');
+  const plainPre = ['+1.94.0', 'build', '-q', '--manifest-path', plainManifest, '-p', 'contract'];
+  const posixChild = prebuildCompilerSpawn(plainPre, { A: '1' }, { platform: 'darwin', root: plainRoot, spawnTool: preSpawn });
+  expect(posixChild.unrefCalls).toBe(1);
+  expect(preCalls[0]).toMatchObject({ cmd: 'cargo', args: plainPre, opts: { detached: true, stdio: 'ignore', env: { A: '1' } } });
+
+  // Normal local Windows path or UNC share without `%` passes full manifest path (avoiding cmd.exe UNC cwd fallback).
+  const winPlain = prebuildCompilerSpawn(plainPre, { A: '1' }, { platform: 'win32', root: plainRoot, comspec: 'C:\\Windows\\System32\\cmd.exe', spawnTool: preSpawn });
+  expect(winPlain.unrefCalls).toBe(0);
+  expect(preCalls[1]).toMatchObject({
+    cmd: 'C:\\Windows\\System32\\cmd.exe',
+    args: ['/d', '/s', '/c', `"start "" /b "cargo" "+1.94.0" "build" "-q" "--manifest-path" "${plainManifest}" "-p" "contract""`],
+    opts: { stdio: 'ignore', env: { A: '1' }, windowsHide: true, windowsVerbatimArguments: true },
+  });
+  expect(preCalls[1].opts.cwd).toBeUndefined();
+
+  // Local Windows path containing `%` uses `cwd: root` + relative `Cargo.toml` so cmd does not expand `%VAR%`.
+  const pctRoot = resolve('/tmp/exact%20path with spaces'), pctManifest = resolve(pctRoot, 'Cargo.toml');
+  const pctPre = ['+1.94.0', 'build', '-q', '--manifest-path', pctManifest, '-p', 'contract'];
+  const winPct = prebuildCompilerSpawn(pctPre, { A: '1' }, { platform: 'win32', root: pctRoot, comspec: 'cmd.exe', spawnTool: preSpawn });
+  expect(winPct.unrefCalls).toBe(0);
+  expect(preCalls[2]).toMatchObject({
+    cmd: 'cmd.exe',
+    args: ['/d', '/s', '/c', '"start "" /b "cargo" "+1.94.0" "build" "-q" "--manifest-path" "Cargo.toml" "-p" "contract""'],
+    opts: { cwd: pctRoot, stdio: 'ignore', env: { A: '1' }, windowsHide: true, windowsVerbatimArguments: true },
+  });
+
+  // UNC path without `%` keeps the full manifest path; UNC path with `%` skips prebuild safely.
+  const uncRoot = '\\\\server\\share\\exact', uncManifest = resolve(uncRoot, 'Cargo.toml');
+  expect(prebuildCompilerSpawn(['+1.94.0', 'build', '--manifest-path', uncManifest], {}, { platform: 'win32', root: uncRoot, comspec: 'cmd.exe', spawnTool: preSpawn })).not.toBeNull();
+  expect(preCalls[3].opts.cwd).toBeUndefined();
+  const uncPctRoot = '\\\\server\\share%20x\\exact', uncPctManifest = resolve(uncPctRoot, 'Cargo.toml');
+  expect(prebuildCompilerSpawn(['+1.94.0', 'build', '--manifest-path', uncPctManifest], {}, { platform: 'win32', root: uncPctRoot, comspec: 'cmd.exe', spawnTool: preSpawn })).toBeNull();
+  expect(preCalls.length).toBe(4);
+
+  // None of the cross-platform web dev loop or headless web agent files hardcode `detached: true`.
+  for (const file of ['host/web/dev.mjs', 'host/web/dev-phase.mjs', 'host/web/dev-startup.mjs', 'host/web/dev-keys.mjs', 'host/web-js/dev.mjs', 'host/web-js/dev-gallery.mjs', 'scripts/agent-web.mjs']) {
+    expect(readFileSync(resolve(root, file), 'utf8'), file).not.toMatch(/\bdetached:\s*true\b/);
+  }
+});

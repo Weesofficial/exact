@@ -5,7 +5,7 @@ import { rt } from './rt-link.js'; // (rt.js's own, as a lazy chunk takes them)
 import { heldReply } from './held.js';
 // A Rust data module on the JS runtime (LLP 1029.000's seam, ABI 12,
 // `logic/abi/src/lib.rs`): the app's importless module wasm and its plan's
-// declarations (`app.bind.plan`, the plan without the bake's answers),
+// source signatures (`app.bind.plan`),
 // fetched after first pixel; once bound and activated, every answer is a
 // synchronous call, as the runner's `DataSource::answer` is. Until then the
 // runtime shows its compiled value or placeholder and asks again at `ready`.
@@ -90,6 +90,7 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
     let rc;
     try {
       const p = e.exact_logic_alloc(bytes.length);
+      if (!p && bytes.length) throw new Error(`Rust module refused to allocate ${bytes.length} bytes for operation ${bytes[4]}`);
       new Uint8Array(e.memory.buffer, p, bytes.length).set(bytes);
       rc = e.exact_logic_call(session, p, bytes.length);
       e.exact_logic_dealloc(p, bytes.length);

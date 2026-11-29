@@ -771,6 +771,12 @@
       "_comment": "@ref LLP 1127 D1: on a stack's root route, \"split\" or a width, a whole number from 1 to 999999 in digits with no leading zero (CSS px, points: the list column's preferred width), asks for the split, and \"none\" pushes on every host; unsaid, the web and an iPhone push, and the Mac (LLP 1115.002 D4), the painted hosts and an iPad outside a tab (LLP 1127 D19, D22) split a list whose rows push. On iPad, \"split\" on the first route puts a split view in its tab or window at the platform column width, even for a custom primary without a directory list; a tab stays a stack by default. @ref LLP 1116.006 D2: \"placeholder\" on a plain box that is the root route's own child is the detail pane's while nothing is selected, in place of the platform's, and asks for the split; the lowerer makes it `display: none`, which the web shell overrides there."
     },
     {
+      "id": 356,
+      "name": "navigationSplitRestore",
+      "kind": "str",
+      "_comment": "@ref LLP 1127 D12: on the root route of a stack that splits, whether it shows again what a Back to the list at a compact width left: \"auto\" or unsaid is the platform's (kept on iOS; the empty detail on the web and the painted hosts), \"none\" the empty detail."
+    },
+    {
       "id": 328,
       "name": "arrangement",
       "kind": "str",
@@ -978,6 +984,12 @@
       "name": "scrollZoom",
       "kind": "float",
       "_comment": "@ref LLP 1057.001.000 D2: a zoomable scroll container's zoom, as `scrollTop` is its offset: the scale it opens at and moves to when the written value changes, clamped to its range."
+    },
+    {
+      "id": 352,
+      "name": "navigationInspector",
+      "kind": "bool",
+      "_comment": "@ref LLP 1127 §7: on a sheet route (`navigationPresentation=\"modal\"`), the sheet is an inspector: where iOS shows its stack as an expanded split, the route is the split's inspector column beside the detail, as SwiftUI's `inspector(isPresented:)` is; a compact width and every other host keep the sheet."
     },
     {
       "id": 110,
@@ -1741,6 +1753,24 @@
       "_comment": "@ref LLP 1094.000 D14: the name a destination is offered for each admitted file, newline-joined beside `dataTransferFiles`, empty for a file's own. The runner's, never authored."
     },
     {
+      "id": 357,
+      "name": "dataTransferMarkup",
+      "kind": "str",
+      "_comment": "@ref LLP 1094.000 D19: `DataTransfer(html=)` as the compiler binds it, markup the author wrote with data as `escapeHtml` and `cssValue` give it. The runner reads it, admits its pictures, links, attributes and declarations and writes `dataTransferHtml`; it reaches no host. The compiler's, never authored."
+    },
+    {
+      "id": 358,
+      "name": "dataTransferHtml",
+      "kind": "str",
+      "_comment": "@ref LLP 1094.000 D19: the drag's formatted text in its canonical form (plan/src/drag_html): D19's elements, each `style` its longhands in the property table's order, attributes quoted, text escaped, UTF-8; each picture's `src` an admitted file or picture. Its colour roles are names, which each host resolves as the drag begins. The runner's, never authored."
+    },
+    {
+      "id": 359,
+      "name": "dataTransferPictures",
+      "kind": "str",
+      "_comment": "@ref LLP 1094.000 D19: `DataTransfer(pictures=)`, the pictures of a drag whose `files` are empty as bound, newline-joined; the runner admits them in place, as D2 admits a file. The compiler's, never authored."
+    },
+    {
       "id": 255,
       "name": "statusBarAnimation",
       "kind": "str",
@@ -2040,6 +2070,12 @@
       "_comment": "@ref LLP 1115 §2 (what the author writes wins): on a menu's popover column (a menu or a submenu) or on one of its rows, whether a pick on the row leaves the menu open. The row's own value wins over its popover's, which reaches no submenu. Unset, a pick closes the menu, the platform's. A row that follows a link, opens something, or hides a menu it is in closes it anyway. iOS sets UIKit's `keepsMenuPresented` on the row and updates the open menu after each pick, except in the edit menu a keyboard's menu key opens; the web keeps a menu open until a row hides it, as before; macOS, tvOS, Android, Linux and Windows close it at every pick and ignore it."
     },
     {
+      "id": 351,
+      "name": "rowDisclosure",
+      "kind": "str",
+      "_comment": "@ref LLP 1084.000 D1, D5, D6: on a forward chevron a list's row owns, the row's disclosure: `semantic`, which each host shows or hides by its platform's convention for the list it is in (D3), or `always`, shown on every host. Set by Contract on each such image, never written by an author; the author's `disclosure=\"always\"` on the image says `always`."
+    },
+    {
       "id": 303,
       "name": "glassInteractive",
       "kind": "bool",
@@ -2236,6 +2272,24 @@
       "name": "navigationWidthFollowsPreferredContentSize",
       "kind": "str",
       "_comment": "@ref LLP 1123 D7: `true` or `false` (the default): whether a sheet attached to a compact-height window's bottom edge takes its content's preferred width, as a popover route's sheet in a compact width does. UIKit's `widthFollowsPreferredContentSizeWhenEdgeAttached`."
+    },
+    {
+      "id": 353,
+      "name": "keyboardAvoidance",
+      "kind": "str",
+      "_comment": "@ref LLP 1123 D7: 'none' leaves the paired search viewport's platform and root keyboard policy in effect."
+    },
+    {
+      "id": 354,
+      "name": "searchStyle",
+      "kind": "str",
+      "_comment": "@ref LLP 1141.002 D4: 'minimized' opens a projected iOS header search from its native bar button."
+    },
+    {
+      "id": 355,
+      "name": "searchResultsPlacement",
+      "kind": "str",
+      "_comment": "@ref LLP 1127.000 D1: 'detail' puts paired header search results in an iOS split's secondary column while the split is expanded."
     }
   ],
   "_enums": "Wire discriminant is the 0-based index. An unknown discriminant is a typed decode rejection, never a fallback. refused: keywords the wire carries and the compiler refuses an author, because no presenter builds them (LLP 1043.000 §3 D1); `contract vocab` lists the others. No wire reads it, so it is outside the digest.",
@@ -6520,6 +6574,9 @@
         "name": "presence"
       },
       {
+        "name": "shareAck"
+      },
+      {
         "name": "svg"
       },
       {
@@ -9449,7 +9506,7 @@
     ["grouped-separator-gap", "style length", "unset", 1, "unset", "unset"],
     ["grouped-separator-end", "style length", 0, 10, 0, 0],
     ["grouped-row-min-height", "style length", 52, 36, 52, 52, 56],
-    ["grouped-row-padding-block", "style length", "unset", 10, "unset", "unset", 8],
+    ["grouped-row-padding-block", "style length", 15, 10, 15, 15, 8],
     ["grouped-row-inset", "style length", 16, 10, 16, 16, 16],
     ["grouped-row-padding-end", "style length", 16, 10, 16, 16, 16],
     ["grouped-swipe-margin", "style length", 0, 10, 0, 0],
@@ -9460,7 +9517,7 @@
     ["grouped-value-gap", "style length", "-exact-accessibility-stack-gap", 8, "-exact-accessibility-stack-gap", "-exact-accessibility-stack-gap"],
     ["grouped-stack-min-height", "style length", 52, 36, 52, 52, 72],
     ["grouped-stack-padding-block", "style length", 15, 10, 15, 15, 8],
-    ["grouped-lines-padding-block", "style length", 15, 0, 15, 15, 0],
+    ["grouped-lines-padding-block", "style length", 0, 0, 0, 0, 0],
     ["grouped-stack-gap", "style length", 0, 3, 0, 0],
     ["grouped-subtitle-gap", "style length", "unset", 3, "unset", "unset"],
     ["grouped-symbol-width", "style length", "-exact-list-symbol-width", 16, "-exact-list-symbol-width", "-exact-list-symbol-width"],

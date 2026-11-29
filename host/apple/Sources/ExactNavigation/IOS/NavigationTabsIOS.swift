@@ -876,6 +876,7 @@ extension NavigationHost {
         guard scrollsToTopAnimated else { return restAtTop(sv, in: c) }
         let top = openTop(sv, in: c)
         guard abs(top - sv.contentOffset.y) > 0.5 else { return }
+        if node?.scrollView === sv { node?.scrollsToTop() }
         let aim = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: top), in: sv, clamped: false)
         sv.setContentOffset(aim, animated: true)
         // The bar can change in flight (a filter projected into it, a fold): where the scroll landed as aimed, it goes

@@ -414,6 +414,7 @@ export function attach(el, id, handlers) {
       "drop",
       "beforeunload",
       "dragenter",
+      "dragover",
       "dragleave"
     ].includes(kind)) {
       // with their records (input-glue `mouse`; studio diary R22, R3, R19, R17); a running wheel or beforeunload is the event its `preventDefault()` prevents
@@ -432,13 +433,16 @@ export function attach(el, id, handlers) {
       if (kind === "beforeunload") {
         el.exactUnload = new AbortController();
         addEventListener(kind, (e) => go(kind, e), { signal: el.exactUnload.signal });
-      } else if (kind === "dragenter" || kind === "dragleave") {
-        documentsGlue().then(() => globalThis.exact.documents.hearDrags(el, kind, () => !el.matches(":disabled") && !inertAncestor(el), (e) => go(kind, e)));
+      } else if (kind === "dragenter" || kind === "dragleave" || kind === "dragover") {
+        // LLP 1094.000 D18: the hover's `dragover` is the tracker's, at a display frame, not the browser's own event
+        documentsGlue().then(() => globalThis.exact.documents.hearDrags(el, kind, () => !el.matches(":disabled") && !inertAncestor(el), (e) => go(kind === "dragover" ? "dragover-heard" : kind, e), (e) => host.inputHandlers?.dragLine(el, e)));
       } else {
         on(kind, (e) => go(kind, e));
       }
       if (kind === "drop") {
-        on("dragover", (e) => go("dragover", e));
+        // The tracker answers a `dragover` from the node that takes the drop there (LLP 1094.000 D18)
+        el.exactDrop = { allowed: () => !el.matches(":disabled") && !inertAncestor(el), capture: (e) => host.inputHandlers?.dragLine(el, e) };
+        for (const type of ["dragenter", "dragover"]) on(type, (e) => go("ask", e));
       }
     } else if (kind === "dragstart" || kind === "dragend") {
       // A drag of the node itself, which drag-out.js tells a node so marked (LLP 1094.000 D16): the point it began at,
@@ -448,7 +452,7 @@ export function attach(el, id, handlers) {
         if (views.get(id) !== el || retiredViews.has(el)) {
           return;
         }
-        const line = `${d.x},${d.y},${d.shift ? "Shift+" : ""}${d.ctrl ? "Control+" : ""}${d.alt ? "Alt+" : ""}${d.meta ? "Meta+" : ""}`;
+        const line = `${d.x},${d.y},${d.cx},${d.cy},${d.shift ? "Shift+" : ""}${d.ctrl ? "Control+" : ""}${d.alt ? "Alt+" : ""}${d.meta ? "Meta+" : ""}`;
         send(host.wasm.exact_dispatch(id, kind === "dragstart" ? 69 : 70, writeIn(kind === "dragend" ? `${line}\n${d.effect}` : line), now()));
       });
     } else if ((kind === "change" || kind === "cancel") && el.type === "file") {

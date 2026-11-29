@@ -1,3 +1,4 @@
+import { runtimeSource } from './stand-ins.mjs';
 // The JS target over a baked plan (host/web-js/rt.js `res`): a build-time
 // answer is the first frame. A source not ready yet (a Rust module loads after
 // first paint) leaves it shown, not pending, and asks it at `ready`, as a native
@@ -13,7 +14,6 @@ import { resolve } from 'node:path';
 import { runtimeHarness, webJs } from './js-runtime-harness.mjs';
 import { fileURLToPath } from 'node:url';
 const { root, dir, freshRuntime } = runtimeHarness();
-
 // ts-data.js over a scripted store (the storage test below), written before
 // anything is imported from here: the loader reads this directory once.
 const stub = (file, text) => writeFileSync(resolve(dir, file), text);
@@ -68,7 +68,7 @@ stub('late.mjs', `export const appId = 'test'; export const answer = () => 'x';
 stub('topped.mjs', `export const appId = 'test'; export const answer = () => 'x';
   export let overlay = (source, args, answer) => answer.concat(['overlaid']);
   export function setOverlay(on) { overlay = on ? (source, args, answer) => answer.concat(['overlaid']) : undefined; }`);
-const tsData = "import './ts-link.js';\n" + readFileSync(webJs('ts-data.js'), 'utf8').replace("'__APP_TS__'", JSON.stringify(resolve(dir, 'app.mjs'))).replace('__AUTH_IMPORT__', '').replace('__AUTH_INSTALL__', '').replace("'__FETCH_MODULE__'", "'./ts-fetch.js'");
+const tsData = "import './ts-link.js';\n" + runtimeSource('ts-data.js').replace("'__APP_TS__'", JSON.stringify(resolve(dir, 'app.mjs'))).replace('__AUTH_IMPORT__', '').replace('__AUTH_INSTALL__', '').replace("'__FETCH_MODULE__'", "'./ts-fetch.js'");
 writeFileSync(resolve(dir, 'ts-data.js'), tsData);
 for (const name of ['late', 'topped']) writeFileSync(resolve(dir, `ts-data-${name}.js`), tsData.replace(JSON.stringify(resolve(dir, 'app.mjs')), JSON.stringify(resolve(dir, `${name}.mjs`))));
 

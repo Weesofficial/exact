@@ -15,6 +15,7 @@ import { changedContractReads, contractReadReceipt } from '../../scripts/web-bui
 import { filesystemRead } from '../../scripts/filesystem.mjs';
 import { within } from '../../scripts/paths.mjs';
 import { compilerFrom, freshCompiler, toolEnv } from '../../scripts/tools.mjs';
+import { childTreeOptions, stopBuildTree } from '../web/dev-startup.mjs';
 import { watchDirectoryInputs } from '../web/dev-watch.mjs';
 import { buildFileCards, buildTreeFileAsync as buildTreeFile, copyStaticTreeIfPresent, replaceBuild, sendStaticBody, webContentType } from '../web/serve.mjs';
 import { EXE, frameFixturePath, frameURL } from './module.mjs';
@@ -53,7 +54,7 @@ export function galleryLoop(options) {
 // Every running preview shares one process-exit listener, including when many frames are open.
 const children = new Set();
 function killChildren() {
-  for (const child of children) { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } }
+  for (const child of children) { try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill(); } catch { /* gone */ } } }
 }
 async function sharedFile(root, rest) {
   let path;
@@ -108,7 +109,7 @@ function previewLoop({ app, root, appDist, base, label, cache, frame, inputs, qu
    * group is gone (the builder's own children, its `git`, outlive it a moment), killed after 5 s more. */
   function step(cmd, args, options) {
     return new Promise((done) => {
-      const c = spawn(cmd, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], detached: true, ...options });
+      const c = spawn(cmd, args, childTreeOptions({ cwd: root, stdio: ['ignore', 'pipe', 'pipe'], ...options }));
       procs.add(c);
       if (!children.size) process.once('exit', killChildren);
       children.add(c);
@@ -252,6 +253,7 @@ function previewLoop({ app, root, appDist, base, label, cache, frame, inputs, qu
     inputs?.forget(schedule);
     clearTimeout(idle); idle = null; run += 1; again = false; tables.clear();
     return Promise.all([...procs].map((c) => {
+      if (process.platform === 'win32') return stopBuildTree(c);
       const gone = new Promise((ok) => { if (c.exitCode !== null || c.signalCode !== null) ok(); c.once('exit', ok); setTimeout(ok, 5000); });
       try { process.kill(-c.pid, 'SIGKILL'); } catch { try { c.kill('SIGKILL'); } catch { /* gone */ } }
       return gone;

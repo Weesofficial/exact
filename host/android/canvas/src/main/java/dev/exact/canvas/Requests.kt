@@ -283,13 +283,13 @@ internal class Requests(private val activity: ExactActivity) {
     }
 
     /** A node's drag out of the app ([DragOut]): the node, its box and the finger in the view's pixels, 1 when an
-     * assistive service started it, its text and URL, then its files' count and each file as the node names it and
-     * the name it is offered under. */
+     * assistive service started it, its text and URL, its files' count and each file as the node names it and the
+     * name it is offered under, then its formatted text and its pictures (LLP 1094.000 D19). */
     private fun drag(w: IntArray, at: Int) {
         val ask = DragOut.read(w, at)
         val lift = DragOut.Lift(ask.lift, activity)
         val view = view ?: return DragOut.refused(lift, "drag: not begun: the window has no view to drag from")
-        val clip = DragOut.clip(activity, ask.text, ask.url, ask.files)
+        val clip = DragOut.clip(activity, ask.text, ask.url, ask.files, ask.html, ask.pictures)
             ?: return DragOut.refused(lift, "drag: nothing to drag: the node carries no text, no URL and no file the app has")
         if (!ask.service) return DragOut.start(activity, view, ask.box, ask.finger, clip, lift) { activity.windowDragging }
         if (activity.windowDragging) return DragOut.refused(lift, DragOut.UNHEARD)

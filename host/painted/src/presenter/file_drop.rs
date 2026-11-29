@@ -13,6 +13,14 @@ const EDGE_BAND: f32 = 32.;
 const EDGE_SPEED: f32 = 720.;
 const EDGE_CATCH_UP: f64 = 0.032;
 
+/// The events a node in the hover's chain hears (LLP 1094.001 D2, LLP
+/// 1094.000 D18).
+const HOVER: [EventKind; 3] = [
+    EventKind::Dragenter,
+    EventKind::Dragover,
+    EventKind::Dragleave,
+];
+
 /// What a drag drops: files by path, minted as `doc:` handles when they are
 /// delivered, its plain text and its first link that is not a file, each
 /// empty when it carries none.
@@ -57,12 +65,32 @@ pub(super) struct DragIn {
     /// its speed, and the time of its last step.
     edge: Option<(ViewId, bool, f32)>,
     edge_clock: Option<f64>,
-    /// A step moved a scroller: the drag is found again on the next frame,
-    /// once the picture shows the move.
+    /// A scroll or motion moved what is under the drag: it is found again
+    /// at a display frame once the picture the hit test reads was rendered
+    /// after `moved`, the `boxes_serial` of the first move no found picture
+    /// shows, and again for `moved_last`, the latest's, while one keeps
+    /// coming (LLP 1094.000 D15, D18).
     refind: bool,
+    moved: u64,
+    moved_last: u64,
     /// A commit landed while the drag was over the window: the drag is
     /// found again once the painted picture shows the kernel at this epoch.
     committed: Option<u64>,
+    /// A frame's look is owed (LLP 1094.000 D18): the drag moved or its
+    /// offer changed, a scroll, motion or a commit moved what is under it,
+    /// or an enter went out, while a node in the window hears `dragover`.
+    look: bool,
+    /// What the drag offers, as its host's last report gave it, which the
+    /// look answers from (LLP 1094.000 D18).
+    offer: Offer,
+    /// The host reported the drag's exit, which it ends on a later turn
+    /// (Android, whose exit from the page view may be the drag moving onto
+    /// a hosted field): the host looks no more until the drag is reported
+    /// again, and the chain keeps its visits until it leaves.
+    paused: bool,
+    /// The paths, text and link of the agent's drag held over the window,
+    /// which a `dragenter` of the same moves (LLP 1094.000 D18).
+    agent: Option<Dropped>,
     /// The lifts under way, heard at their source (LLP 1094.000 D16), and
     /// the last lift's number, kept across a new plan as `last` is.
     pub(super) lifting: Vec<super::drag_source::Lifting>,
@@ -71,17 +99,49 @@ pub(super) struct DragIn {
 
 /// A node under the drag, and whether it heard the drag's `dragenter`: one
 /// a pending drop is over has not, until that drop lands or this drag drops
-/// (LLP 1094.001 D2).
+/// (LLP 1094.001 D2). `over` is the last `dragover` record it heard on this
+/// visit, which the next must differ from (LLP 1094.000 D18).
 #[derive(Clone, Copy, PartialEq)]
 struct Member {
     key: NodeKey,
     entered: bool,
+    over: Option<Over>,
+}
+
+/// What a drag offers: whether it carries files, which decides whether an
+/// Android field keeps it (LLP 1094.001 D5), and whether its source allows
+/// a copy, the one operation a drop here takes.
+#[derive(Clone, Copy, PartialEq)]
+struct Offer {
+    files: bool,
+    copy: bool,
+}
+
+/// A host that reports no offer allows a copy, as Android's drags all do.
+impl Default for Offer {
+    fn default() -> Self {
+        Offer {
+            files: false,
+            copy: true,
+        }
+    }
+}
+
+/// A `dragover`'s record, compared whole: the offsets, the point from the
+/// viewport, the modifiers and the host's answer for the node there.
+#[derive(Clone, Copy, PartialEq)]
+struct Over {
+    offset: (f64, f64),
+    client: (f64, f64),
+    held: KeyModifiers,
+    copy: bool,
 }
 
 /// An enter or a leave to send, with its record's point and modifiers, for
 /// the drag under way (`drop` none) or for pending drop `drop`; held, with
 /// what is queued after it, while a pending drop numbered `after` or lower
-/// has not landed.
+/// has not landed. `record` is its offsets and viewport point, taken as the
+/// flush that sends it begins (`drag_flush`).
 struct Sent {
     key: NodeKey,
     kind: EventKind,
@@ -89,6 +149,7 @@ struct Sent {
     held: KeyModifiers,
     drop: Option<u32>,
     after: Option<u32>,
+    record: Option<Record>,
 }
 
 impl DragIn {
@@ -117,6 +178,7 @@ impl DragIn {
             held,
             drop,
             after: self.behind,
+            record: None,
         });
     }
 
@@ -153,26 +215,100 @@ struct Pending {
     id: u32,
     target: Option<NodeKey>,
     offsets: (f64, f64),
+    /// The release's point from the viewport (LLP 1094.000 D18).
+    client: (f64, f64),
     point: (f32, f32),
     held: KeyModifiers,
     chain: Vec<Member>,
+    /// Each chain node's offsets and viewport point at the release, which
+    /// the failed drop's leave carries.
+    records: Vec<(NodeKey, Record)>,
 }
+
+/// A record's offsets and viewport point, `None` for a node with no box.
+type Record = Option<((f64, f64), (f64, f64))>;
 
 impl<D: DataSource> Presenter<D> {
     /// The drag is at `point`: the nodes under it hear their enters and
     /// leaves, then the innermost node that takes a drop there, if any, is
     /// what a host shows its copy feedback for.
     pub fn drag_over(&mut self, point: (f32, f32), held: KeyModifiers) -> Option<ViewId> {
+        // A host that asks again at the same point (Linux's turn, Windows' repeated `DragOver`) owes no look
+        let moved = !self.drag_in.over
+            || self.drag_in.paused
+            || self.drag_in.point != point
+            || self.drag_in.held != held;
         self.drag_in.native = true;
-        self.drag_hover(point, held)
+        self.drag_in.paused = false;
+        self.drag_in.agent = None;
+        let target = self.drag_hover(point, held);
+        if moved {
+            self.drag_owes_look();
+        }
+        target
+    }
+
+    /// The host reported the drag's exit, which it ends on a later turn: no
+    /// look and no frame of the drag until it is reported again.
+    pub fn drag_paused(&mut self) {
+        if self.drag_in.over {
+            self.drag_in.paused = true;
+            self.drag_in.look = false;
+        }
+    }
+
+    /// The frame's look is owed, while the drag is over the window and a
+    /// node in it hears `dragover`.
+    fn drag_owes_look(&mut self) {
+        if self.drag_in.over && !self.drag_in.paused {
+            self.drag_in.look |= self.host.runner().hears_any(&[EventKind::Dragover]);
+        }
+    }
+
+    /// Something under a drag moved (a scroll, motion): while a node in the
+    /// window hears `dragover`, the drag is found again on the next frame,
+    /// once the picture shows the move.
+    pub(super) fn drag_moved(&mut self) {
+        if self.drag_in.over
+            && !self.drag_in.paused
+            && self.host.runner().hears_any(&[EventKind::Dragover])
+        {
+            if !self.drag_in.refind {
+                self.drag_in.moved = self.boxes_serial;
+            }
+            self.drag_in.moved_last = self.boxes_serial;
+            self.drag_in.refind = true;
+        }
     }
 
     /// `drag_over` for a drag the agent makes, which scrolls nothing.
     fn drag_hover(&mut self, point: (f32, f32), held: KeyModifiers) -> Option<ViewId> {
-        self.drag_at(point, held);
+        // The platform's answer comes from the declarations before any action runs (LLP 1094.000 D16, D18)
+        let hit = self.drag_at(point, held);
+        let target = self.drop_target(hit);
         self.drag_flush();
-        let hit = self.drag_hit(point);
-        self.drop_target(hit)
+        target
+    }
+
+    /// Whether a node under the drag at its last reported point takes it now,
+    /// asking nothing more of it: a host's feedback after a commit (Linux).
+    pub fn drag_takes(&mut self) -> bool {
+        self.drag_in.over && {
+            let hit = self.drag_hit(self.drag_in.point);
+            self.drop_target(hit).is_some()
+        }
+    }
+
+    /// What the drag over the window offers, as its host's report gives it:
+    /// whether it carries files (an Android field keeps a drag of text or a
+    /// link, LLP 1094.001 D5) and whether its source allows a copy, which
+    /// `dragover`'s answer reads (LLP 1094.000 D18).
+    pub fn drag_offer(&mut self, files: bool, copy: bool) {
+        let offer = Offer { files, copy };
+        if self.drag_in.offer != offer {
+            self.drag_in.offer = offer;
+            self.drag_owes_look();
+        }
     }
 
     /// The scroller the drag scrolls, its axis and its speed, while it is
@@ -191,9 +327,11 @@ impl<D: DataSource> Presenter<D> {
     /// step's move is yet to be found under it.
     pub(super) fn drag_needs_frame(&self) -> bool {
         self.drag_in.over
+            && !self.drag_in.paused
             && (self.drag_in.edge.is_some()
                 || self.drag_in.refind
-                || self.drag_in.committed.is_some())
+                || self.drag_in.committed.is_some()
+                || self.drag_in.look)
     }
 
     /// A frame of a drag over the window (LLP 1094.000 D15). After a step,
@@ -201,8 +339,9 @@ impl<D: DataSource> Presenter<D> {
     /// move, so the nodes there hear their enters and leaves and the host
     /// learns what takes it; then the scroller it is near moves on at
     /// `EDGE_SPEED`, by at most `EDGE_CATCH_UP` since the last step.
-    pub(super) fn tick_drag_edge(&mut self, now: f64) {
-        if !self.drag_in.over {
+    pub(super) fn tick_drag_edge(&mut self, now: f64, display: bool) {
+        // A drag's frame is a display frame: the Canvas reader's input turns between them leave it waiting
+        if !self.drag_in.over || self.drag_in.paused || !display {
             return;
         }
         let (point, held) = (self.drag_in.point, self.drag_in.held);
@@ -214,10 +353,20 @@ impl<D: DataSource> Presenter<D> {
         if shown {
             self.drag_in.committed = None;
         }
-        if std::mem::take(&mut self.drag_in.refind) || shown {
-            self.drag_at(point, held);
-            self.drag_flush();
+        // A move is found once the picture the hit test reads shows it, or when none is coming (a paint that failed)
+        let none_coming = !self.picture_coming();
+        let moved = self.drag_in.refind && (self.hit_after(self.drag_in.moved) || none_coming);
+        if moved {
+            // A later move the picture does not show yet is found at a later frame, on each newer picture until one
+            // shows the latest
+            self.drag_in.refind = !(self.hit_after(self.drag_in.moved_last) || none_coming);
+            self.drag_in.moved = self.hit_serial();
         }
+        if moved || shown {
+            self.drag_at(point, held);
+            self.drag_owes_look();
+        }
+        self.drag_look();
         // What the drag may scroll is found on this frame's picture, after any enter it heard ran: a commit, or a
         // handler that made the scroller inert or took the last listener away, may have changed it
         if self.drag_in.native {
@@ -259,7 +408,9 @@ impl<D: DataSource> Presenter<D> {
     /// have changed though it did not move (a timer that mounts the first
     /// `drop`, a scroller that grows under it).
     pub(super) fn drag_committed(&mut self) {
-        if self.drag_in.over && self.drag_in.native {
+        // The agent's drag holds still, and is found again only where a node hears `dragover` (LLP 1094.000 D18)
+        let found = self.drag_in.native || self.host.runner().hears_any(&[EventKind::Dragover]);
+        if self.drag_in.over && !self.drag_in.paused && found {
             self.drag_in.committed = Some(self.host.kernel().epoch());
         }
     }
@@ -272,6 +423,10 @@ impl<D: DataSource> Presenter<D> {
         self.drag_in.edge_clock = None;
         self.drag_in.refind = false;
         self.drag_in.committed = None;
+        self.drag_in.look = false;
+        self.drag_in.offer = Offer::default();
+        self.drag_in.paused = false;
+        self.drag_in.agent = None;
     }
 
     /// The scroller a drag at `point` scrolls (LLP 1094.000 D15): of the
@@ -282,9 +437,14 @@ impl<D: DataSource> Presenter<D> {
     /// within `EDGE_BAND` of an edge it can still move toward, vertically
     /// first, the nearer edge where the two bands meet; one a route covers,
     /// and a field, are passed over. None unless a node in the window hears
-    /// `drop`, `dragenter` or `dragleave`.
+    /// `drop`, `dragenter`, `dragover` or `dragleave`.
     fn drag_edge_at(&mut self, point: (f32, f32)) -> Option<(ViewId, bool, f32)> {
-        let kinds = [EventKind::Drop, EventKind::Dragenter, EventKind::Dragleave];
+        let kinds = [
+            EventKind::Drop,
+            EventKind::Dragenter,
+            EventKind::Dragover,
+            EventKind::Dragleave,
+        ];
         if !self.host.runner().hears_any(&kinds) {
             return None;
         }
@@ -360,6 +520,7 @@ impl<D: DataSource> Presenter<D> {
     pub fn drag_dropped(&mut self, point: (f32, f32), held: KeyModifiers) {
         self.drag_at(point, held);
         self.drag_ended();
+        self.drag_take_records();
         self.drag_flush();
     }
 
@@ -418,16 +579,27 @@ impl<D: DataSource> Presenter<D> {
         let found = self.drop_target(hit).and_then(|t| {
             let key = self.host.kernel().node(t)?.key;
             let record = self.pointer_record(t, point.0, point.1, -1, 0)?;
-            Some((key, (record.offset_x, record.offset_y)))
+            Some((
+                key,
+                (record.offset_x, record.offset_y),
+                (record.client_x, record.client_y),
+            ))
         });
-        let Some((target, offsets)) = found else {
+        let Some((target, offsets, client)) = found else {
             self.drag_ended();
+            self.drag_take_records();
             self.drag_flush();
             return None;
         };
         self.drag_in.over = false;
         self.drag_edge_ended();
         let mut chain = std::mem::take(&mut self.drag_in.chain);
+        // A failed drop's leaves carry the release's records, taken with the rest
+        let records = chain.iter().map(|m| m.key).collect::<Vec<_>>();
+        let records = records
+            .into_iter()
+            .map(|key| (key, self.drag_record(key, point)))
+            .collect();
         self.drag_in.last += 1;
         let id = self.drag_in.last;
         // The release's own enters are this drop's now, as its chain is
@@ -441,15 +613,19 @@ impl<D: DataSource> Presenter<D> {
             self.drag_in
                 .send(m.key, EventKind::Dragenter, (point, held), Some(id));
         }
+        // Its enters and leaves are measured now, though a drop it is released behind may hold their delivery
+        self.drag_take_records();
         let target = Some(target);
         self.lift_drops(id, lift);
         self.drag_in.pending.push(Pending {
             id,
             target,
             offsets,
+            client,
             point,
             held,
             chain,
+            records,
         });
         self.drag_flush();
         Some(id)
@@ -534,12 +710,18 @@ impl<D: DataSource> Presenter<D> {
                     held: pending.held,
                     drop: Some(id),
                     after: None,
+                    record: pending
+                        .records
+                        .iter()
+                        .find(|(key, _)| *key == m.key)
+                        .map(|(_, r)| *r),
                 });
             }
         }
         self.drag_flush();
         self.lift_landed(id, delivered.is_some());
-        if self.drag_in.over {
+        // A drag whose exit was reported (Android's, ended on a later turn) is found again only by its next report
+        if self.drag_in.over && !self.drag_in.paused {
             self.drag_at(self.drag_in.point, self.drag_in.held);
             self.drag_flush();
         }
@@ -660,7 +842,20 @@ impl<D: DataSource> Presenter<D> {
         {
             return Err(format!("{} is no file on the device: the reader's carrier puts a drop's files there, and the headless one does not", path.display()));
         }
+        // The same paths, text and link move the agent's held drag; another payload ends it first (LLP 1094.000 D18)
+        if self.drag_in.over
+            && self
+                .drag_in
+                .agent
+                .as_ref()
+                .is_some_and(|held| *held != dropped)
+        {
+            self.drag_left();
+        }
+        // A field that keeps the drop ends the drag as a person's release there does: the enters it held, then every
+        // leave, at the release's point (`drag_dropped`)
         if kind == "drop" && cfg!(target_os = "android") && self.field_keeps(point, &dropped) {
+            self.drag_dropped(point, held);
             return Err(format!("view {id} is under a field, which keeps a drop of text or a link on Android when its own node takes none (LLP 1094.001 D2), and the driver inserts nothing: drop a file with it, or drop on a node that is not a field"));
         }
         let target = if kind == "drop" {
@@ -668,8 +863,13 @@ impl<D: DataSource> Presenter<D> {
                 format!("view {id} took no drop: nothing under it declares `drop`, or none of its files could be opened")
             })?
         } else {
+            self.drag_in.agent = Some(dropped.clone());
             self.drag_in.native = false;
-            self.drag_hover(point, held);
+            self.drag_offer(!dropped.paths.is_empty(), true);
+            // The step runs one hover frame of its own, so the next step reads what its `dragover`s did
+            self.drag_at(point, held);
+            self.drag_owes_look();
+            self.drag_look();
             id
         };
         Ok(serde_json::json!({"tapped":target, "at":point, (kind):dropped.paths.len(), "delivery":"presenter"}).to_string())
@@ -680,9 +880,31 @@ impl<D: DataSource> Presenter<D> {
     /// that carries a file goes to the `drop` above it (LLP 1094.001 D5).
     fn field_keeps(&mut self, point: (f32, f32), dropped: &Dropped) -> bool {
         dropped.paths.is_empty()
-            && self.drag_hit(point).is_some_and(|hit| {
-                self.hosts_field(hit) && !self.field_inert(hit) && self.drop_owner(hit) != 1
-            })
+            && self
+                .drag_hit(point)
+                .is_some_and(|hit| self.field_keeps_at(hit, point))
+    }
+
+    /// Whether `hit`, under `point`, is a hosted field that keeps a drag of
+    /// text or a link: it takes touches, its own node takes no drop, and
+    /// `point` is in its content box. Android gives the field's view that
+    /// box alone, of a drag as of a touch, so in the field's padding the
+    /// root takes the drop and delivers it to the node that takes it there
+    /// (LLP 1094.001 D5).
+    fn field_keeps_at(&mut self, hit: ViewId, point: (f32, f32)) -> bool {
+        if !self.hosts_field(hit) || self.field_inert(hit) || self.drop_owner(hit) == 1 {
+            return false;
+        }
+        let Some(within) = self.brush.field_content.get(&hit).copied() else {
+            return false;
+        };
+        self.box_of(hit).is_some_and(|b| {
+            let (x, y) = (
+                point.0 - b.rect.0 - within[0],
+                point.1 - b.rect.1 - within[1],
+            );
+            x >= 0. && y >= 0. && x < within[2] && y < within[3]
+        })
     }
 
     fn drag_hit(&mut self, point: (f32, f32)) -> Option<ViewId> {
@@ -690,14 +912,12 @@ impl<D: DataSource> Presenter<D> {
             .filter(|id| !self.brush.region_blocks_action(*id))
     }
 
-    /// `hit` and its listener ancestors that hear `dragenter` or
-    /// `dragleave`, innermost first.
+    /// `hit` and its listener ancestors that hear `dragenter`, `dragover`
+    /// or `dragleave`, innermost first.
     fn drag_chain(&self, hit: Option<ViewId>) -> Vec<NodeKey> {
         let mut chain = Vec::new();
         let mut at = hit;
-        while let Some(node) =
-            at.and_then(|id| self.pointer_node(id, &[EventKind::Dragenter, EventKind::Dragleave]))
-        {
+        while let Some(node) = at.and_then(|id| self.pointer_node(id, &HOVER)) {
             let kernel = self.host.kernel();
             let Some(key) = kernel.node(node).map(|n| n.key) else {
                 break;
@@ -743,11 +963,14 @@ impl<D: DataSource> Presenter<D> {
         let chain: Vec<Member> = keys
             .into_iter()
             .map(|key| {
-                let was = previous.iter().any(|m| m.key == key && m.entered);
+                let before = previous.iter().find(|m| m.key == key);
+                let was = before.is_some_and(|m| m.entered);
                 let waits = pending.iter().any(|p| p.chain.iter().any(|m| m.key == key));
                 Member {
                     key,
                     entered: was || !waits,
+                    // A node still under the drag keeps its visit, and what it last heard
+                    over: before.and_then(|m| m.over),
                 }
             })
             .collect();
@@ -792,6 +1015,19 @@ impl<D: DataSource> Presenter<D> {
     /// hears drags and has a box, and one that does not then hears no leave
     /// either.
     fn drag_flush(&mut self) {
+        // Every record this flush sends is taken before any of its handlers runs, since one may move what the next
+        // measures
+        let mut taken = 0;
+        while let Some(sent) = self.drag_in.outbox.get(taken) {
+            if waits(&self.drag_in.pending, sent) {
+                break;
+            }
+            if sent.record.is_none() {
+                let record = self.drag_record(sent.key, sent.point);
+                self.drag_in.outbox[taken].record = Some(record);
+            }
+            taken += 1;
+        }
         loop {
             let DragIn {
                 outbox, pending, ..
@@ -802,32 +1038,178 @@ impl<D: DataSource> Presenter<D> {
             let Some(id) = self.host.kernel().node_by_key(sent.key).map(|n| n.id) else {
                 continue;
             };
-            let kinds = [EventKind::Dragenter, EventKind::Dragleave];
             let enter = sent.kind == EventKind::Dragenter;
-            let heard = (!enter || self.pointer_node(id, &kinds) == Some(id))
-                && self.drag_event(id, sent.kind, sent.point, sent.held);
+            // Checked again as it goes: a node an earlier handler hid has no box now
+            let boxed = self
+                .pointer_record(id, sent.point.0, sent.point.1, -1, 0)
+                .is_some();
+            let heard = boxed
+                && (!enter || self.pointer_node(id, &HOVER) == Some(id))
+                && self.drag_event(id, sent.kind, sent.record.flatten(), sent.held);
             if enter && !heard {
                 self.drag_in.unentered(sent.key, sent.drop);
+            }
+            // An enter of the drag under way that went out, a held one included, owes the frame's look
+            if enter && heard && sent.drop.is_none() {
+                self.drag_owes_look();
             }
         }
     }
 
+    /// A frame of the drag (LLP 1094.000 D18): the `dragover` records owed
+    /// and the queued enters' and leaves' records are all taken before any
+    /// handler runs, then the enters and leaves go out, then each node still
+    /// in the chain, still entered and still hearing `dragover` hears its
+    /// record when it differs from the last it heard on this visit.
+    fn drag_look(&mut self) {
+        let looked = self.drag_in.look;
+        let records = self.drag_overs_owed();
+        self.drag_flush();
+        // The enters this frame sent were looked at with it
+        if looked {
+            self.drag_in.look = false;
+        }
+        self.drag_overs_send(records);
+    }
+
+    /// The look's records: each node in the chain that is entered or about
+    /// to be, and hears `dragover`, at the latest point, with the host's
+    /// answer for it from the saved offer. None unless a look is owed.
+    fn drag_overs_owed(&mut self) -> Vec<(NodeKey, Over)> {
+        if !std::mem::take(&mut self.drag_in.look) || !self.drag_in.over || self.drag_in.paused {
+            return Vec::new();
+        }
+        let (point, held) = (self.drag_in.point, self.drag_in.held);
+        let hit = self.drag_hit(point);
+        let target = self.drop_target(hit);
+        // An Android field keeps a drag that carries no file, unless its own node takes drops (LLP 1094.001 D5)
+        let kept = !self.drag_in.offer.files
+            && cfg!(target_os = "android")
+            && hit.is_some_and(|hit| self.field_keeps_at(hit, point));
+        let members: Vec<NodeKey> = self
+            .drag_in
+            .chain
+            .iter()
+            .filter(|m| m.entered)
+            .map(|m| m.key)
+            .collect();
+        let mut records = Vec::new();
+        for key in members {
+            let Some(id) = self.host.kernel().node_by_key(key).map(|n| n.id) else {
+                continue;
+            };
+            if self.pointer_node(id, &[EventKind::Dragover]) != Some(id) {
+                continue;
+            }
+            let Some(record) = self.pointer_record(id, point.0, point.1, -1, 0) else {
+                continue;
+            };
+            let over = Over {
+                offset: (record.offset_x, record.offset_y),
+                client: (record.client_x, record.client_y),
+                held,
+                copy: self.drag_in.offer.copy && target == Some(id) && !kept,
+            };
+            records.push((key, over));
+        }
+        records
+    }
+
+    /// Each record goes to its node if it is still entered (its enter went
+    /// out, and no pending drop holds it), still hears `dragover` and heard
+    /// a different one last, each checked as it goes, so an action that
+    /// disables an ancestor or replaces a row stops that node's.
+    fn drag_overs_send(&mut self, records: Vec<(NodeKey, Over)>) {
+        for (key, over) in records {
+            let queued = self.drag_in.outbox.iter().any(|s| s.key == key);
+            let member = self
+                .drag_in
+                .chain
+                .iter()
+                .find(|m| m.key == key && m.entered);
+            if queued || member.is_none_or(|m| m.over == Some(over)) {
+                continue;
+            }
+            let Some(id) = self.host.kernel().node_by_key(key).map(|n| n.id) else {
+                continue;
+            };
+            // Checked again as it goes: a node an earlier handler hid has no box now, though its record was taken
+            let point = self.drag_in.point;
+            if self.pointer_node(id, &[EventKind::Dragover]) != Some(id)
+                || self.pointer_record(id, point.0, point.1, -1, 0).is_none()
+            {
+                continue;
+            }
+            if let Some(member) = self.drag_in.chain.iter_mut().find(|m| m.key == key) {
+                member.over = Some(over);
+            }
+            let data = DropEvent {
+                offset_x: over.offset.0,
+                offset_y: over.offset.1,
+                client_x: over.client.0,
+                client_y: over.client.1,
+                held: over.held,
+                files: Vec::new(),
+                text: String::new(),
+                url: String::new(),
+                drop_effect: if over.copy {
+                    exact_runner::DropEffect::Copy
+                } else {
+                    exact_runner::DropEffect::None
+                },
+            };
+            if let Some(error) = self.pointer_dispatch(
+                id,
+                EventKind::Dragover,
+                Event::Dragover(data),
+                self.pointer_now(),
+            ) {
+                self.host.log(error);
+            }
+        }
+    }
+
+    /// Every queued enter and leave not yet measured is measured now: a
+    /// release's, before any of its handlers runs, though a drop it is
+    /// released behind may hold their delivery.
+    fn drag_take_records(&mut self) {
+        for at in 0..self.drag_in.outbox.len() {
+            let (key, point, taken) = {
+                let sent = &self.drag_in.outbox[at];
+                (sent.key, sent.point, sent.record.is_some())
+            };
+            if !taken {
+                let record = self.drag_record(key, point);
+                self.drag_in.outbox[at].record = Some(record);
+            }
+        }
+    }
+
+    /// `key`'s offsets and viewport point at `point` as laid out now.
+    fn drag_record(&mut self, key: NodeKey, point: (f32, f32)) -> Record {
+        let id = self.host.kernel().node_by_key(key).map(|n| n.id)?;
+        let r = self.pointer_record(id, point.0, point.1, -1, 0)?;
+        Some(((r.offset_x, r.offset_y), (r.client_x, r.client_y)))
+    }
+
     /// Send an enter or a leave, which carry no data (LLP 1094.001 D1), to
-    /// `id`, its record at `point` with `held`; false when it has no box to
-    /// take a record from.
+    /// `id`, its offsets and viewport point as `drag_flush` took them, with
+    /// `held`; false when it had no box to take a record from.
     fn drag_event(
         &mut self,
         id: ViewId,
         kind: EventKind,
-        point: (f32, f32),
+        record: Option<((f64, f64), (f64, f64))>,
         held: KeyModifiers,
     ) -> bool {
-        let Some(record) = self.pointer_record(id, point.0, point.1, -1, 0) else {
+        let Some((offset, client)) = record else {
             return false;
         };
         let data = DropEvent {
-            offset_x: record.offset_x,
-            offset_y: record.offset_y,
+            offset_x: offset.0,
+            offset_y: offset.1,
+            client_x: client.0,
+            client_y: client.1,
             held,
             files: Vec::new(),
             text: String::new(),
@@ -856,6 +1238,8 @@ impl<D: DataSource> Presenter<D> {
         let data = DropEvent {
             offset_x: drop.offsets.0,
             offset_y: drop.offsets.1,
+            client_x: drop.client.0,
+            client_y: drop.client.1,
             held: drop.held,
             files,
             text,
@@ -878,3 +1262,7 @@ impl<D: DataSource> Presenter<D> {
 #[cfg(test)]
 #[path = "file_drop_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "file_drop_hover_tests.rs"]
+mod hover_tests;

@@ -217,13 +217,13 @@ final class PopoverRelayIOSTests: XCTestCase {
         XCTAssertTrue(p.menus.isOpen(popover))
     }
 
-    /// An authored parent that scrolls holds the popover's place in Exact's
-    /// `ScrollView`, which is no step: the press reaches the node, as the agent's does.
+    /// An authored parent that scrolls holds the popover's place in its
+    /// `ScrollView`'s content view, which is no step: the press reaches the node, as the agent's does.
     func testABubbledPressReachesAnAuthoredParentThatScrolls() throws {
         let session = page(rootStyle: ["overflow_y": "auto"]), p = session.presenter, agent = Agent(session: session)
         let root = try XCTUnwrap(p.views[1]), popover = try XCTUnwrap(p.views[2]), row = try XCTUnwrap(p.views[3])
         let scroll = try XCTUnwrap(root.scroll)
-        XCTAssertTrue(p.listenerParent(of: popover) === scroll, "the popover's authored place is in the scroller")
+        XCTAssertTrue(p.listenerParent(of: popover) === scroll.content, "the popover's authored place is in the scroller's content")
         root.handlers = ["press"]
         var presses: [UInt32] = []
         p.onPress = { presses.append($0) }

@@ -51,6 +51,9 @@ fn same_carried(a: &exact_runner::Carried, b: &exact_runner::Carried) -> bool {
         picked_count,
         shared_tokens,
         shared_claims,
+        shared_visits,
+        shared_ids,
+        shared_file_tokens,
         keeps_answers,
         slots,
         panels,
@@ -82,6 +85,9 @@ fn same_carried(a: &exact_runner::Carried, b: &exact_runner::Carried) -> bool {
         && data_revision == &b.data_revision
         && picked_count == &b.picked_count
         && shared_claims == &b.shared_claims
+        && shared_visits == &b.shared_visits
+        && shared_ids == &b.shared_ids
+        && shared_file_tokens == &b.shared_file_tokens
         && shared_tokens.len() == b.shared_tokens.len()
         && shared_tokens
             .iter()

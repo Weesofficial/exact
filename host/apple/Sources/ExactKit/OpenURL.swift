@@ -30,16 +30,21 @@ extension ExactSession {
     /// open the system could not perform (no app registered) is journaled too.
     /// `answer` hears whether it opened; under the agent, whether `registered`
     /// finds an app for it (true where the host cannot ask).
-    public func openDeclaredScheme(_ url: URL, open: (URL, @escaping (Bool) -> Void) -> Void,
-                                   registered: (URL) -> Bool = { _ in true }, answer: @escaping (Bool) -> Void = { _ in }) -> Bool {
-        guard let scheme = url.scheme?.lowercased(), ExactEnv.openURLSchemes.contains(scheme) else { return false }
+    package func openDeclaredScheme(_ url: URL, open: (URL, @escaping (Bool) -> Void) -> Void,
+                                   registered: (URL) -> Bool = { _ in true },
+                                   schemes: Set<String> = ExactEnv.openURLSchemes, agent: Bool = ExactEnv.agentMode,
+                                   answer: @escaping (Bool) -> Void = { _ in }) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), schemes.contains(scheme) else { return false }
         let shown = url.absoluteString.prefix(200)
-        log("openURL \(scheme): \(shown)\(ExactEnv.agentMode ? " (journaled, not opened under the agent)" : "")")
+        log(agent ? "openURL \(scheme): \(shown) (journaled, not opened under the agent)"
+                  : "openURL \(scheme): opens the declared scheme")
         let done = { [weak self] (opened: Bool) in
-            if !opened { self?.log("openURL \(scheme): not opened, no app registered for \(scheme): (\(shown))") }
+            if !opened {
+                self?.log("openURL \(scheme): not opened, no app registered for \(scheme):\(agent ? " (\(shown))" : "")")
+            }
             answer(opened)
         }
-        if ExactEnv.agentMode { done(registered(url)) } else { open(url, done) }
+        if agent { done(registered(url)) } else { open(url, done) }
         return true
     }
 

@@ -627,7 +627,7 @@ fn chrome_fact(chrome: Option<OwnerChrome>, place: impl Fn([f64; 4]) -> Option<[
 }
 
 /// An `exactGeometry` answer for a node that is gone or was not laid out.
-fn unavailable(generation: u64) -> Fact {
+pub(crate) fn unavailable(generation: u64) -> Fact {
     Fact::Record(
         GEOMETRY_FIELDS
             .iter()
@@ -638,6 +638,16 @@ fn unavailable(generation: u64) -> Fact {
             })
             .collect(),
     )
+}
+
+/// What `source` answers before any delivery has measured it: unavailable, with no entries, or
+/// with no box unsettled.
+pub(crate) fn unmeasured(source: &str, generation: u64) -> Fact {
+    match source {
+        GEOMETRY => unavailable(generation),
+        CHAIN => chain_fact(false, generation, Fact::Absent),
+        _ => unsettled_fact(false, generation, 0, Vec::new()),
+    }
 }
 
 fn unsettled_fact(available: bool, generation: u64, count: usize, ids: Vec<Fact>) -> Fact {

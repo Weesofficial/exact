@@ -7,15 +7,16 @@
 // NucBox"), it opens on the desktop of the user signed in at the console, through a one-off scheduled task, as
 // host/windows/reference/draw.mjs opens WinUI's, and returns once the window is up.
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { bakeTarget, buildBake, copyShaders, developmentBuildEnv, resolveApp, windowsFile } from '../../scripts/app.mjs';
+import { awaitBuildOutput, bakeTarget, buildBake, copyShaders, developmentBuildEnv, resolveApp, windowsFile } from '../../scripts/app.mjs';
 import { namesPlatform } from '../../scripts/app-shells.mjs';
 import { guardFlags, reportBuilt } from '../../scripts/help.mjs';
 import { unclaimedNote } from '../../scripts/links.mjs';
-import { pickIcon, readPng, WINDOWS_ICON_SIZES, windowsIconRes } from '../../scripts/app-icons.mjs';
+import { pickWindowsIcons, windowsIconRes } from '../../scripts/app-icons.mjs';
+import { decodePng } from '../../scripts/png.mjs';
 import { syncStaticTree } from '../web/serve.mjs';
 
 const quote = (s) => `'${String(s).replaceAll("'", "''")}'`;
@@ -147,13 +148,186 @@ public static class ExactDesktop {
   }
 }
 
+const VC_RUNTIME_DLL = /^(vcruntime|msvcp|concrt|vccorlib)\d+.*\.dll$/i;
+const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+
+export function writeAtomic(path, content) {
+  const temporary = `${path}.${process.pid}.tmp`;
+  writeFileSync(temporary, content);
+  renameSync(temporary, path);
+}
+
+/** Imported DLL names from a Windows PE32 or PE32+ image (both normal and delay-load import tables,
+ * including PE32 virtual-address delay descriptors), or `null` when `bytes` does not start with a PE `MZ`
+ * header. Fails closed on malformed PE images so unreadable binaries cannot bypass CRT import checks. */
+export function peImports(bytes) {
+  if (!Buffer.isBuffer(bytes)) bytes = Buffer.from(bytes);
+  if (bytes.length < 2 || bytes[0] !== 0x4d || bytes[1] !== 0x5a) return null;
+  if (bytes.length < 0x40) throw new Error('malformed PE image: truncated DOS header');
+  const peOffset = bytes.readUInt32LE(0x3c);
+  if (peOffset + 24 > bytes.length || bytes.readUInt32LE(peOffset) !== 0x00004550) {
+    throw new Error('malformed PE image: missing PE signature');
+  }
+  const sectionCount = bytes.readUInt16LE(peOffset + 6);
+  const optionalSize = bytes.readUInt16LE(peOffset + 20);
+  const optionalStart = peOffset + 24, sectionsStart = optionalStart + optionalSize;
+  if (optionalSize < 2 || optionalStart + optionalSize > bytes.length || sectionsStart + sectionCount * 40 > bytes.length) {
+    throw new Error('malformed PE image: truncated optional header or section table');
+  }
+  const magic = bytes.readUInt16LE(optionalStart);
+  const countOffset = magic === 0x10b ? 92 : magic === 0x20b ? 108 : -1;
+  if (countOffset < 0 || countOffset + 4 > optionalSize) {
+    throw new Error(`malformed PE image: unsupported optional header magic 0x${magic.toString(16)}`);
+  }
+  const imageBase32 = magic === 0x10b ? bytes.readUInt32LE(optionalStart + 28) : 0;
+  const dirCount = bytes.readUInt32LE(optionalStart + countOffset);
+  const dirStart = optionalStart + countOffset + 4;
+  if (dirStart + Math.min(dirCount, 16) * 8 > optionalStart + optionalSize) {
+    throw new Error('malformed PE image: truncated data directory');
+  }
+  const sections = [];
+  for (let i = 0; i < sectionCount; i++) {
+    const s = sectionsStart + i * 40;
+    sections.push({
+      virtualSize: bytes.readUInt32LE(s + 8), virtualAddress: bytes.readUInt32LE(s + 12),
+      rawSize: bytes.readUInt32LE(s + 16), rawOffset: bytes.readUInt32LE(s + 20),
+    });
+  }
+  const rvaToOffset = rva => {
+    for (const s of sections) {
+      const span = Math.max(s.virtualSize, s.rawSize);
+      if (rva >= s.virtualAddress && rva < s.virtualAddress + span) {
+        const delta = rva - s.virtualAddress;
+        return delta < s.rawSize && s.rawOffset + delta < bytes.length ? s.rawOffset + delta : -1;
+      }
+    }
+    return -1;
+  };
+  const readCString = (rva, label) => {
+    const offset = rvaToOffset(rva);
+    if (offset < 0 || offset >= bytes.length) throw new Error(`malformed PE image: ${label} RVA 0x${rva.toString(16)} outside mapped sections`);
+    const end = bytes.indexOf(0, offset);
+    if (end <= offset) throw new Error(`malformed PE image: unterminated ${label}`);
+    return bytes.subarray(offset, end).toString('ascii');
+  };
+  const imports = [];
+  if (dirCount > 1) {
+    const rva = bytes.readUInt32LE(dirStart + 8), size = bytes.readUInt32LE(dirStart + 12);
+    if (rva) {
+      const start = rvaToOffset(rva);
+      if (start < 0) throw new Error(`malformed PE image: import directory RVA 0x${rva.toString(16)} outside mapped sections`);
+      const limit = size ? Math.min(bytes.length, start + size) : bytes.length;
+      for (let at = start; at + 20 <= limit; at += 20) {
+        const nameRva = bytes.readUInt32LE(at + 12);
+        if (!nameRva && !bytes.readUInt32LE(at) && !bytes.readUInt32LE(at + 16)) break;
+        if (!nameRva) throw new Error('malformed PE image: import descriptor has null DLL name RVA');
+        imports.push(readCString(nameRva, 'import DLL name'));
+      }
+    }
+  }
+  if (dirCount > 13) {
+    const rva = bytes.readUInt32LE(dirStart + 13 * 8), size = bytes.readUInt32LE(dirStart + 13 * 8 + 4);
+    if (rva) {
+      const start = rvaToOffset(rva);
+      if (start < 0) throw new Error(`malformed PE image: delay-import directory RVA 0x${rva.toString(16)} outside mapped sections`);
+      const limit = size ? Math.min(bytes.length, start + size) : bytes.length;
+      for (let at = start; at + 32 <= limit; at += 32) {
+        const attributes = bytes.readUInt32LE(at), rawName = bytes.readUInt32LE(at + 4);
+        if (!rawName && !attributes && !bytes.readUInt32LE(at + 12)) break;
+        const nameRva = (attributes & 1) === 1 ? rawName
+          : magic === 0x10b && rawName >= imageBase32 ? rawName - imageBase32
+          : -1;
+        if (nameRva <= 0) throw new Error(`malformed PE image: unreadable delay-import descriptor (attributes=0x${attributes.toString(16)})`);
+        imports.push(readCString(nameRva, 'delay-import DLL name'));
+      }
+    }
+  }
+  return imports;
+}
+
+/** Refuse a static-CRT Windows release product if its PE import table still depends on a Visual C++ runtime DLL. */
+export function assertNoVcRuntimeImports(path, bytes = readFileSync(path)) {
+  const imports = peImports(bytes);
+  if (!imports) return;
+  const runtimeImports = imports.filter(name => VC_RUNTIME_DLL.test(name));
+  if (runtimeImports.length) {
+    throw new Error(`Windows static-CRT release ${basename(path)} still imports Visual C++ runtime DLL(s): ${runtimeImports.join(', ')}`);
+  }
+}
+
+/** Read the previously packaged products list from `output/receipt.json`, or `null` if absent or unreadable. */
+export function readPackagedProducts(output) {
+  try {
+    const parsed = JSON.parse(readFileSync(resolve(output, 'receipt.json'), 'utf8'));
+    return Array.isArray(parsed?.build?.products) ? parsed.build.products : null;
+  } catch { return null; }
+}
+
 /** Beside a packaged copy in `output`, the backend `build` was baked for and each executable and DLL it copied there,
  * by digest: the driver reads it there (agent-launch.mjs `refuseBinaryBackend`), as the bake cache keeps only the
  * latest build of the target and another package would replace it. */
 export function writePackagedReceipt(app, build, output, runtime = []) {
   const products = build.products.filter((product) => /\.(exe|dll)$/.test(product.path)).concat(runtime)
     .map((product) => ({ path: windowsFile(app, product.path), sha256: product.sha256 }));
-  writeFileSync(resolve(output, 'receipt.json'), JSON.stringify({ build: { backendOrigin: build.backendOrigin ?? null, products } }, null, 2) + '\n');
+  writeAtomic(resolve(output, 'receipt.json'), JSON.stringify({ build: { backendOrigin: build.backendOrigin ?? null, products } }, null, 2) + '\n');
+}
+
+/** Remove DLLs from `previousProducts` (captured before publishing the new `receipt.json`) that this packaging
+ * no longer carries, deleting a file only when it is a safe local regular `.dll` whose current SHA-256 still
+ * matches the prior receipt. User-modified DLLs and unowned files are left untouched with a warning. */
+export function removeStalePackagedDlls(output, previousProducts, keptNames, { staticCrt = false, warn = line => console.error(line) } = {}) {
+  const kept = new Set(keptNames.map(name => name.toLowerCase()));
+  if (!Array.isArray(previousProducts)) {
+    if (staticCrt && existsSync(output)) {
+      const leftover = readdirSync(output).filter(name => VC_RUNTIME_DLL.test(name) && !kept.has(name.toLowerCase()));
+      if (leftover.length) warn(`Windows: ${output} contains Visual C++ runtime DLL(s) not owned by a prior receipt (${leftover.join(', ')}); remove them or package into a clean --out directory`);
+    }
+    return;
+  }
+  for (const entry of previousProducts) {
+    const name = entry?.path;
+    if (typeof name !== 'string' || !/\.dll$/i.test(name) || name.includes('/') || name.includes('\\') || name.includes(':')
+      || basename(name) !== name || WINDOWS_RESERVED_NAME.test(name)) continue;
+    if (kept.has(name.toLowerCase())) continue;
+    if (typeof entry?.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(entry.sha256)) continue;
+    const stale = resolve(output, name);
+    let stat;
+    try { stat = lstatSync(stale); } catch { continue; }
+    if (!stat.isFile()) continue;
+    const actual = createHash('sha256').update(readFileSync(stale)).digest('hex');
+    if (actual !== entry.sha256.toLowerCase()) {
+      warn(`Windows: leaving modified ${name} in ${output} (digest differs from prior receipt)`);
+      continue;
+    }
+    try { rmSync(stale, { force: true }); }
+    catch (error) {
+      if (!['EBUSY', 'EPERM'].includes(error.code)) throw error;
+      throw new Error(`${stale} is in use: quit it, or package into another directory with --out <dir> (drive that copy with EXACT_WINDOWS_BIN)`);
+    }
+  }
+}
+
+/** Build the executable's `.res` icon (LLP 1163 D6) at a content-addressed path under `cacheDir`, returning its path
+ * or `''` when the manifest names no Windows icon. Atomic publish keeps concurrent builds sharing a target directory
+ * isolated and avoids relinking when the picked PNGs are unchanged. */
+export function prepareWindowsIcon(app, cacheDir = process.env.EXACT_WINDOWS_OUTPUT ?? app.target) {
+  const icons = pickWindowsIcons(app.manifest, app.dir);
+  if (!icons) return '';
+  const unique = new Map();
+  for (const { icon } of icons) {
+    if (!unique.has(icon.path)) unique.set(icon.path, { bytes: icon.bytes, sha256: createHash('sha256').update(icon.bytes).digest('hex') });
+  }
+  const digest = createHash('sha256').update(JSON.stringify(['res-v2', icons.map(({ side, icon }) => [side, unique.get(icon.path).sha256])])).digest('hex');
+  const iconRes = resolve(cacheDir, 'windows-icons', `${digest.slice(0, 16)}.res`);
+  if (!existsSync(iconRes)) {
+    const decoded = new Map([...unique.entries()].map(([path, { bytes }]) => [path, decodePng(bytes)]));
+    const bySide = new Map(icons.map(({ side, icon }) => [side, decoded.get(icon.path)]));
+    mkdirSync(dirname(iconRes), { recursive: true });
+    const temporary = `${iconRes}.${process.pid}.tmp`;
+    writeFileSync(temporary, windowsIconRes(bySide));
+    renameSync(temporary, iconRes);
+  }
+  return iconRes;
 }
 
 if (import.meta.main) {
@@ -169,50 +343,65 @@ if (import.meta.main) {
   prepareShaders(app.manifest);
   const target = bakeTarget('windows');
   const profile = args.includes('--release') ? 'release' : 'gpu-dev';
-  const runtime = profile === 'release' ? windowsRuntime(target) : [];
   const trust = process.env.EXACT_UPDATE_TRUST ?? (profile === 'release' ? 'production' : 'development');
-  // The executable's icon (LLP 1163 D6), which the app crate's build script links. Made again only
-  // when the picked file changes, since a new file relinks the executable; its source's digest is kept beside it.
-  let icon;
-  try { icon = pickIcon(app.manifest, app.dir, { purposes: ['any', 'maskable'], px: 256, formats: ['png'], native: true, name: 'the Windows icon' }); }
+  // The executable's icon (LLP 1163 D6), which the app crate's build script links.
+  let iconRes = '';
+  try { iconRes = prepareWindowsIcon(app); }
   catch (error) { console.error(`${app.name}: ${error.message}`); process.exit(1); }
-  const iconRes = icon ? resolve(process.env.EXACT_WINDOWS_OUTPUT ?? app.target, 'windows-icon.res') : '';
-  if (icon) {
-    const source = createHash('sha256').update(JSON.stringify(['res-v1', WINDOWS_ICON_SIZES])).update(readFileSync(icon.path)).digest('hex'), made = `${iconRes}.sha256`;
-    if (!existsSync(iconRes) || !existsSync(made) || readFileSync(made, 'utf8') !== source) {
-      mkdirSync(dirname(iconRes), { recursive: true });
-      writeFileSync(iconRes, windowsIconRes(readPng(icon.path)));
-      writeFileSync(made, source);
-    }
-  }
   // A running copy holds its executable and DLL open, so another directory lets
-  // a second copy be packaged beside it.
+  // a second copy be packaged beside it. Key the output lock by canonical path under tmpdir so concurrent
+  // builds using different CARGO_TARGET_DIRs or junctions/symlinks to the same destination still serialize.
   const output = outAt >= 0 ? resolve(args[outAt + 1]) : resolve(process.env.EXACT_WINDOWS_OUTPUT ?? resolve(app.dir, 'dist-windows'));
-  const build = buildBake(app, 'windows', target, { profile, env: { ...developmentBuildEnv(), EXACT_UPDATE_TRUST: trust, EXACT_WINDOWS_ICON_RES: iconRes }, capture(build) {
-    mkdirSync(output, { recursive: true });
-    const exe = build.products.find(product => product.path.endsWith(`${app.crate('windows')}.exe`));
+  mkdirSync(output, { recursive: true });
+  const canonicalOutput = realpathSync(output);
+  const outputLock = resolve(tmpdir(), 'exact-windows-locks', `${createHash('sha256').update(canonicalOutput.toLowerCase()).digest('hex').slice(0, 16)}.lock`);
+  const releaseOutput = awaitBuildOutput(app, outputLock, owner => console.error(`waiting for the Windows package of ${owner}`));
+  let build, executable;
+  try {
+    const previousProducts = readPackagedProducts(output);
+    let runtime = [], useStaticCrt = false, packagedNames = [];
+    build = buildBake(app, 'windows', target, { profile, env: { ...developmentBuildEnv(), EXACT_UPDATE_TRUST: trust, EXACT_WINDOWS_ICON_RES: iconRes },
+      beforeBuild({ staticCrt }) {
+        useStaticCrt = staticCrt;
+        runtime = profile === 'release' && !staticCrt ? windowsRuntime(target) : [];
+      },
+      capture(build) {
+        mkdirSync(output, { recursive: true });
+        const exe = build.products.find(product => product.path.endsWith(`${app.crate('windows')}.exe`));
+        if (!exe) throw new Error('Windows bake produced no executable');
+        const packaged = build.products.filter(p => /\.(exe|dll)$/.test(p.path)).concat(runtime);
+        packagedNames = packaged.map(product => windowsFile(app, product.path));
+        // Verify product digests and static-CRT PE imports before replacing live files in `output`.
+        for (const product of packaged) {
+          const sourceBytes = readFileSync(product.path);
+          if (createHash('sha256').update(sourceBytes).digest('hex') !== product.sha256) throw new Error(`Product changed before Windows capture: ${product.path}`);
+          if (useStaticCrt) assertNoVcRuntimeImports(windowsFile(app, product.path), sourceBytes);
+        }
+        closeOpened(resolve(output, windowsFile(app, exe.path)));
+        for (const product of packaged) {
+          const destination = resolve(output, windowsFile(app, product.path));
+          try { copyFileSync(product.path, destination); }
+          catch (error) {
+            if (!['EBUSY', 'EPERM'].includes(error.code)) throw error;
+            throw new Error(`${destination} is in use: quit it, or package into another directory with --out <dir> (drive that copy with EXACT_WINDOWS_BIN)`);
+          }
+          if (createHash('sha256').update(readFileSync(destination)).digest('hex') !== product.sha256) throw new Error(`Product changed before Windows capture: ${product.path}`);
+        }
+      } });
+    mkdirSync(output, {recursive:true});
+    const exe = build.products.find((product) => product.path.endsWith(`${app.crate('windows')}.exe`));
     if (!exe) throw new Error('Windows bake produced no executable');
-    closeOpened(resolve(output, windowsFile(app, exe.path)));
-    for (const product of build.products.filter(p => /\.(exe|dll)$/.test(p.path)).concat(runtime)) {
-      const destination = resolve(output, windowsFile(app, product.path));
-      try { copyFileSync(product.path, destination); }
-      catch (error) {
-        if (!['EBUSY', 'EPERM'].includes(error.code)) throw error;
-        throw new Error(`${destination} is in use: quit it, or package into another directory with --out <dir> (drive that copy with EXACT_WINDOWS_BIN)`);
-      }
-      if (createHash('sha256').update(readFileSync(destination)).digest('hex') !== product.sha256) throw new Error(`Product changed before Windows capture: ${product.path}`);
+    executable = resolve(output, windowsFile(app, exe.path));
+    for (const name of ['assets','deck']) {
+      syncStaticTree(resolve(app.dir, name), resolve(output, name));
     }
-  } });
-  mkdirSync(output, {recursive:true});
-  const exe = build.products.find((product) => product.path.endsWith(`${app.crate('windows')}.exe`));
-  if (!exe) throw new Error('Windows bake produced no executable');
-  const executable = resolve(output, windowsFile(app, exe.path));
-  for (const name of ['assets','deck']) {
-    syncStaticTree(resolve(app.dir, name), resolve(output, name));
-  }
-  copyShaders(app, resolve(output, 'shaders'), {replace:true});
-  writeFileSync(resolve(output, 'compat.json'), JSON.stringify(build.compat, null, 2) + '\n');
-  writePackagedReceipt(app, build, output, runtime);
+    copyShaders(app, resolve(output, 'shaders'), {replace:true});
+    writeAtomic(resolve(output, 'compat.json'), JSON.stringify(build.compat, null, 2) + '\n');
+    // Remove stale DLLs while the prior receipt still records their ownership so a retry after EBUSY/EPERM
+    // still knows to delete them; publish the new receipt once cleanup completes.
+    removeStalePackagedDlls(output, previousProducts, packagedNames, { staticCrt: useStaticCrt });
+    writePackagedReceipt(app, build, output, runtime);
+  } finally { releaseOutput(); }
   console.log(`Windows: ${executable}`);
   const unclaimed = unclaimedNote(app.manifest, 'windows');
   if (unclaimed) console.log(`Windows: ${unclaimed}`);

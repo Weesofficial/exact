@@ -1415,6 +1415,27 @@ final class FrameHealthIOSTests: XCTestCase {
         XCTAssertEqual(DevMenuController.frameHealth(demand, container: true).title, "Frame Health")
     }
 
+    /// Record Frames sits above Save Trace where the build links recordings, unchecked until a recording runs, and
+    /// choosing it starts the recording an app starts (LLP 1079 D3).
+    func testRecordFramesStartsTheAppsRecordingFromTheDiagnostics() throws {
+        let previous = (DevMenu.session, TraceLink.command, DevMenu.traceShown)
+        var sent: [String] = [], shown: [String] = []
+        TraceLink.command = { _, name, _ in sent.append(name) }
+        DevMenu.traceShown = { _, failure in shown.append(failure) }
+        let session = ExactApp.shared.makeSession()
+        defer { session.destroy(); (DevMenu.session, TraceLink.command, DevMenu.traceShown) = previous }
+        XCTAssertNil(session.boot(size: CGSize(width: 390, height: 844)).error)
+        DevMenu.session = session
+        let menu = try XCTUnwrap(DevMenuController.navigation().viewControllers.first as? DevMenuController)
+        menu.loadViewIfNeeded()
+        let record = try XCTUnwrap(menu.groups[1].first { $0.title == "Record Frames" })
+        XCTAssertEqual(menu.groups[1].map(\.title).suffix(2), ["Record Frames", "Save Trace"])
+        XCTAssertFalse(record.checked)
+        try XCTUnwrap(record.action)()
+        XCTAssertEqual(sent, ["startTrace_EXPERIMENTAL"])
+        XCTAssertEqual(shown, ["Not started: the session's journal says why."], "a start that records nothing says so")
+    }
+
     func testMenuUsesNativeRowsAndBuildDetailsHaveTheirOwnScreen() throws {
         let navigation = DevMenuController.navigation()
         navigation.view.frame = CGRect(x: 0, y: 0, width: 430, height: 900)

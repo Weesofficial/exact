@@ -311,17 +311,14 @@ impl Collection {
     /// A restored list's anchor is its kept item, `within` into it, until the
     /// reader moves it or that item is measured: its estimate may be
     /// shorter than `within`, so the offset alone would name the next item.
-    pub(super) fn restoring(
-        &mut self,
-        feedback: &CollectionFeedback,
-        travel: bool,
-    ) -> Option<index::Anchor> {
+    /// `offset` is where the port is, as a report says.
+    pub(super) fn restoring(&mut self, offset: f64, travel: bool) -> Option<index::Anchor> {
         let position = self.restored_at.clone()?;
         // A kept scroller may report its old offset before applying the first
         // correction. A gesture still takes the port over immediately.
         let moved = (travel || self.geometry.is_some())
-            && (feedback.offset - self.start_offset).abs() > 0.5
-            && feedback.offset > 0.5;
+            && (offset - self.start_offset).abs() > 0.5
+            && offset > 0.5;
         let measured = match &position.point {
             ReadingPoint::Row(key) => self.index.is_measured(key),
             ReadingPoint::Fixed(_) => true,
@@ -380,7 +377,7 @@ impl Collection {
         let offset = start + position.within;
         self.start_reading(position, offset);
         self.realize_window(u, frames, false, CollectionFill::default())?;
-        advance(&mut self.revision)?;
+        self.bump_revision()?;
         Ok(())
     }
     pub(super) fn start_reading(&mut self, position: ReadingPosition, offset: f64) {

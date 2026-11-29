@@ -244,6 +244,11 @@ public enum DevMenu {
         a.addAction(UIAlertAction(title: "Copy Info", style: .default) { _ in UIPasteboard.general.string = text })
         #endif
         // LLP 1079 D5: the session's journal, frames and work, for the agent (`agent.mjs trace <file>`).
+        if let session, ExactSession.canRecordFrames {
+            a.addAction(UIAlertAction(title: session.recordsFrames ? "Stop Recording Frames" : "Record Frames", style: .default) { _ in
+                toggleRecording(session)
+            })
+        }
         if FrameSampler.measured { a.addAction(UIAlertAction(title: "Save Trace", style: .default) { _ in saveTrace() }) }
         a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         sheet = a
@@ -254,22 +259,32 @@ public enum DevMenu {
     /// Save Trace (LLP 1079 D5): where it went, or why not, as an alert.
     static func saveTrace() {
         guard controller != nil, let session else { return }
-        let message: String, saved: URL?
         switch session.saveTrace() {
-        case .success(let url): message = url.path; saved = url
-        case .failure(let error): message = "Not saved: \(error)"; saved = nil
+        case .success(let url): showTrace(url, failure: "")
+        case .failure(let error): showTrace(nil, failure: "Not saved: \(error)")
         }
+    }
+
+    /// Where a trace went, or `failure`, as an alert: Save Trace's, or a recording's when Record Frames stops it.
+    static func showTrace(_ saved: URL?, failure: String) {
+        if let traceShown { return traceShown(saved, failure) }
+        guard controller != nil else { return }
+        let message = saved?.path ?? failure
         let a = UIAlertController(title: "Trace", message: message, preferredStyle: .alert)
         // tvOS has no pasteboard and no share sheet.
         #if !os(tvOS)
         // A phone's trace reaches the Mac the agent reads it on: AirDrop or
-        // Files from the share sheet, or `agent.mjs trace --phone` over the cable.
+        // Files from the share sheet, and Save Trace's also by
+        // `agent.mjs trace --phone` over the cable.
         if let saved { a.addAction(UIAlertAction(title: "Share…", style: .default) { _ in share(saved) }) }
         a.addAction(UIAlertAction(title: "Copy Path", style: .default) { _ in UIPasteboard.general.string = message })
         #endif
         a.addAction(UIAlertAction(title: "OK", style: .cancel))
         present(a)
     }
+
+    /// What `showTrace` would show, for a test
+    nonisolated(unsafe) static var traceShown: ((URL?, String) -> Void)?
 
     #if !os(tvOS)
     /// The share sheet for a saved trace, anchored mid-screen on an iPad.

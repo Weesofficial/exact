@@ -1,6 +1,7 @@
 import { leaving, live, liveChildren, viewChildren, viewParent } from "./lists.js";
 import { placeTabBar, inFlow } from "./tab-bar.js";
 import { fold, foldColumns, launched, onFold, launchLocation, launchVisits } from "./environment.js";
+import { levelBars } from "./split-bars.js";
 import { agentParameters } from "./agent-parameters.js";
 import { inertAncestor } from "./layers.js";
 import { popoverObservation } from "./popover.js";
@@ -1378,6 +1379,7 @@ export const navigation = {
         }
         // A split's detail shown is the top, or the route a sheet covers; its row is the one whose press pushed it, or pushed a route beneath it in its column, else (a detail the app opened itself, at launch or after Back) the row the app says is current.
         const detail = split ? routes.findLastIndex((r, i) => i > 0 && i <= selected && !sheet(r) && sheetAt(routes, i) < 0) : -1;
+        levelBars(routes[0], detail > 0 ? routes[detail] : null, headerOf);
         let row = null;
         for (let i = detail; i > 0 && !row; i--) {
           row = rowOf.get(routes[i])?.isConnected ? rowOf.get(routes[i]) : null;

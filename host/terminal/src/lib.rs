@@ -24,6 +24,7 @@
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
+mod act;
 mod argv;
 pub mod cli;
 mod collection;

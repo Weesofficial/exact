@@ -1,6 +1,6 @@
 // @ref LLP 1094.001 D4 — a drag into the app on UIKit is a linked capability,
 // `drag_in`: the `ExactDragIn` module, which an app's composition links when
-// its plan hears `drop`, `dragenter` or `dragleave`, and installs here.
+// its plan hears `drop`, `dragenter`, `dragover` or `dragleave`, and installs here.
 // Without it no node takes a drag from another app, and such a plan is
 // refused at boot (`Unlinked("drag_in")`). The Mac takes drops in its core
 // (FileDragMac.swift).
@@ -20,6 +20,9 @@ package protocol DragInTarget: AnyObject {
     /// node declares `drop` (D2).
     func sync()
     func reset()
+    /// A scroller moved: a drag held still over the window is found again at
+    /// the next display frame (LLP 1094.000 D18).
+    func scrolled()
     /// The drop point VoiceOver offers on `view` (D4): its own node's, or
     /// its nearest authored ancestor's that declares `drop`; none, rather
     /// than UIKit's own, where that node takes no drop now.

@@ -369,6 +369,7 @@ pub fn run<D: DataSource + Default>(config: &mut Config, started: Instant) -> i3
             }
         }
     }
+    config.mark_the_persons_acts();
     let boot = match ink {
         Some(device) => exact_painted::app::boot_scanout_presenter::<D>(config, viewport, device),
         None => exact_painted::app::boot_presenter::<D>(config, viewport),
@@ -505,14 +506,9 @@ impl<D: DataSource> event_loop::Events<D> for Events {
             }
         }
         for event in events {
-            if let Err(error) = pointer::dispatch(
-                p,
-                &mut self.pointer,
-                self.viewport,
-                self.scale,
-                crate::rotation::input(self.rotation, event),
-                wall(),
-            ) {
+            let event = crate::rotation::input(self.rotation, event);
+            let at = (self.viewport, self.scale);
+            if let Err(error) = pointer::dispatch(p, &mut self.pointer, at, event, wall()) {
                 eprintln!("exact: {error}");
             }
         }

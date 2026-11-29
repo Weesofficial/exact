@@ -49,19 +49,29 @@ final class GroupedCell: UICollectionViewListCell {
         paintGroundReach()
     }
     /// Continues the ground past the frame at each side the list's band reaches (`sideReach`) where the ground meets that
-    /// edge, with no inset there and square corners, in the color it resolves to now (clear at rest). A strip's color
-    /// changes with any animation the ground's change runs in; its frame is placed without one. A ground inset from that
-    /// edge stays inside the cell, measured from the cell's edge rather than the band's, until the kernel's reach lays
-    /// the cell across the band (LLP 1123 D13).
+    /// edge, with no inset there and square corners, in the color it resolves to now (clear at rest). A strip moves with
+    /// the cell in any animation this runs in, as `layoutSubviews` moves it: one made now starts where the last frame
+    /// showed the cell's edge, never at an edge no frame showed. A ground inset from that edge stays inside the cell,
+    /// measured from the cell's edge rather than the band's, until the kernel's reach lays the cell across the band (LLP
+    /// 1123 D13).
     private func paintGroundReach() {
         let ground = backgroundConfiguration
         let color = ground.flatMap { $0.cornerRadius > 0 ? nil : $0.resolvedBackgroundColor(for: tintColor) }
         let insets = ground?.backgroundInsets ?? .zero
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
         let meets = (left: (rtl ? insets.trailing : insets.leading) <= 0, right: (rtl ? insets.leading : insets.trailing) <= 0)
+        let held = (left: groundReach.left, right: groundReach.right)
         groundReach.left = strip(groundReach.left, color: sideReach.left > 0 && meets.left ? color : nil)
         groundReach.right = strip(groundReach.right, color: sideReach.right > 0 && meets.right ? color : nil)
-        UIView.performWithoutAnimation(layoutGroundReach)
+        // Only the strips made now: one already shown moves from where it shows, and laid out there again it would take
+        // a second animation of the same change
+        let shown = UIView.inheritedAnimationDuration > 0 ? layer.presentation()?.bounds : nil
+        let start = groundReachFrames(in: shown ?? bounds)
+        UIView.performWithoutAnimation {
+            if held.left == nil { groundReach.left?.frame = start.left }
+            if held.right == nil { groundReach.right?.frame = start.right }
+        }
+        layoutGroundReach()
     }
     private func strip(_ view: UIView?, color: UIColor?) -> UIView? {
         guard let color else {
@@ -92,11 +102,17 @@ final class GroupedCell: UICollectionViewListCell {
         return path
     }
     private func layoutGroundReach() {
+        let frames = groundReachFrames(in: bounds)
+        if let left = groundReach.left, left.frame != frames.left { left.frame = frames.left }
+        if let right = groundReach.right, right.frame != frames.right { right.frame = frames.right }
+    }
+    /// The strips' frames beside `box`, the cell's bounds or where a frame shows them.
+    private func groundReachFrames(in box: CGRect) -> (left: CGRect, right: CGRect) {
         let insets = backgroundConfiguration?.backgroundInsets ?? .zero
         // The ground's span down the cell, none where its insets meet or cross (a negative height would draw)
-        let top = max(0, insets.top), height = max(0, bounds.height - top - max(0, insets.bottom))
-        groundReach.left?.frame = CGRect(x: bounds.minX - sideReach.left, y: bounds.minY + top, width: sideReach.left, height: height)
-        groundReach.right?.frame = CGRect(x: bounds.maxX, y: bounds.minY + top, width: sideReach.right, height: height)
+        let top = max(0, insets.top), height = max(0, box.height - top - max(0, insets.bottom))
+        return (CGRect(x: box.minX - sideReach.left, y: box.minY + top, width: sideReach.left, height: height),
+                CGRect(x: box.maxX, y: box.minY + top, width: sideReach.right, height: height))
     }
     private var activeBounds = CGRect.null
     var refreshActiveOnLayout = false
@@ -225,12 +241,14 @@ final class GroupedCell: UICollectionViewListCell {
         set { super.accessibilityActivationPoint = newValue }
     }
     override func accessibilityActivate() -> Bool {
-        guard let toggle = accessibleToggle else { return checkRadio?() ?? super.accessibilityActivate() }
-        if toggle.isEnabled {
-            toggle.setOn(!toggle.isOn, animated: true)
-            toggle.sendActions(for: .valueChanged)
+        ExactSession.personAct(at: self) {
+            guard let toggle = accessibleToggle else { return checkRadio?() ?? super.accessibilityActivate() }
+            if toggle.isEnabled {
+                toggle.setOn(!toggle.isOn, animated: true)
+                toggle.sendActions(for: .valueChanged)
+            }
+            return true
         }
-        return true
     }
     private var switchTraits: UIAccessibilityTraits { accessibleToggle?.accessibilityTraits ?? [] }
     #else

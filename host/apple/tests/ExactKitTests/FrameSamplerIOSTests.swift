@@ -6,6 +6,7 @@ import XCTest
 /// The frame sampler's run-loop watch (LLP 1079, the overrun amendment)
 /// on a real display link.
 final class FrameSamplerIOSTests: XCTestCase {
+    override func setUp() { super.setUp(); sampleFramesFromBoot() }
     /// The turns are watched while the sampler's link runs, in the common
     /// modes (a scroll's tracking turns too), and no longer once it stops.
     func testTheTurnsAreWatchedWhileTheLinkRuns() throws {

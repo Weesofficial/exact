@@ -159,7 +159,7 @@ final class TextIndex {
                 let port = ports[key] ?? Port(view)
                 ports[key] = port
                 found = (port, .zero)
-            } else if view is NodeView || view is PlainView, identity(view), let parent = view.superview, let above = origin(parent) {
+            } else if view is NodeView || view is PlainView || view is ScrollContent, identity(view), let parent = view.superview, let above = origin(parent) {
                 found = (above.port, CGPoint(x: above.shift.x + view.frame.minX - view.bounds.minX,
                                              y: above.shift.y + view.frame.minY - view.bounds.minY))
             }

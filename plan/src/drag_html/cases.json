@@ -1,0 +1,571 @@
+{
+  "_comment": "LLP 1094.000 D19: markup in, the canonical form and its refusals out, read by the tests of plan/src/drag_html, host/web-js/drag-html.js and each host's rich forms. Every case is admitted against `files` and `pictures` (pictures count only with `noFiles`), and `roles` are the `-exact-` roles that exist.",
+  "cases": [
+    {
+      "html": "<p><b>Fuji</b> and <i>Rainier</i></p><p>Two<br>lines</p>",
+      "markup": "  <p> <strong>Fuji</strong>\n\n and <em>Rainier</em> </p>\n <p>Two<br>  lines </p>",
+      "name": "whitespace collapses and blocks lose their ends",
+      "refused": []
+    },
+    {
+      "html": "<div>Fuji &amp; <b>富士</b> &lt;3</div><p>next</p>",
+      "markup": "Fuji &amp; <b>富士</b> &lt;3<p>next</p>",
+      "name": "runs at the top go in a p of their own",
+      "refused": []
+    },
+    {
+      "html": "<p>abc AB &#39;&quot;</p>",
+      "markup": "<p>a\u0001bc &#x41;&#66;&nbsp;&apos;&quot;</p>",
+      "name": "controls and DEL go, references read",
+      "refused": []
+    },
+    {
+      "html": "<p dir=\"rtl\">Case <b>insensitive</b></p>",
+      "markup": "<P DIR=\"RTL\">Case <B>insensitive</B></P>",
+      "name": "tag and attribute names are read in any case",
+      "refused": []
+    },
+    {
+      "html": "<p>a <b>b</b> c<b>d </b>e</p>",
+      "markup": "<p>a <b> b</b> c<b>d </b> e</p>",
+      "name": "a space stays where it was written",
+      "refused": []
+    },
+    {
+      "html": "<p>a<br>b</p>",
+      "markup": "<p>a <br> b</p>",
+      "name": "a space before a line break goes",
+      "refused": []
+    },
+    {
+      "html": "<p></p><div></div><ul><li></li></ul>",
+      "markup": "<p></p><div> </div><ul><li></li></ul>",
+      "name": "an empty element stays",
+      "refused": []
+    },
+    {
+      "html": "<p><b>b</b><i>i</i><s>s</s><u>u</u></p>",
+      "markup": "<p><strong>b</strong><em>i</em><del>s</del><ins>u</ins></p>",
+      "name": "aliases",
+      "refused": []
+    },
+    {
+      "html": "<h1>One</h1><h6>Six</h6><blockquote>Said <b>so</b></blockquote>",
+      "markup": "<h1>One</h1><h6>Six</h6><blockquote>Said <b>so</b></blockquote>",
+      "name": "headings and quotes",
+      "refused": []
+    },
+    {
+      "html": "<div><div>Lead <b>in</b></div><p>Body</p><div>tail</div></div>",
+      "markup": "<div>Lead <b>in</b><p>Body</p>tail</div>",
+      "name": "runs beside a block get a div",
+      "refused": []
+    },
+    {
+      "html": "<div>Only <i>runs</i></div><blockquote>Quoted</blockquote>",
+      "markup": "<div>Only <i>runs</i></div><blockquote> Quoted </blockquote>",
+      "name": "a block of runs alone keeps them bare",
+      "refused": []
+    },
+    {
+      "html": "<ul><li>One</li><li><div>Two</div><ol start=\"3\"><li>Three</li></ol></li></ul>",
+      "markup": "<ul>\n  <li>One</li>\n  <li>Two <ol start=\"3\"><li>Three</li></ol></li>\n</ul>",
+      "name": "lists",
+      "refused": []
+    },
+    {
+      "html": "<ul><li><div>Lead</div><p>Para</p></li></ul>",
+      "markup": "<ul><li>Lead<p>Para</p></li></ul>",
+      "name": "a list item with a paragraph",
+      "refused": []
+    },
+    {
+      "html": "<dl><dt>Term</dt><dd>Meaning <b>bold</b></dd></dl>",
+      "markup": "<dl> <dt>Term</dt> <dd>Meaning <b>bold</b></dd> </dl>",
+      "name": "definition lists",
+      "refused": []
+    },
+    {
+      "html": "<table><caption>Places</caption><thead><tr><th>Name</th><th>Height</th></tr></thead><tbody><tr><td colspan=\"2\">Fuji</td></tr><tr><td rowspan=\"2\">3776</td><td>m</td></tr></tbody><tfoot><tr><td>Sum</td></tr></tfoot></table>",
+      "markup": "<table>\n<caption> Places </caption>\n<thead><tr><th>Name</th><th>Height</th></tr></thead>\n<tbody><tr><td colspan=\"2\">Fuji</td></tr><tr><td rowspan=\"2\"> 3776 </td><td>m</td></tr></tbody>\n<tfoot><tr><td>Sum</td></tr></tfoot></table>",
+      "name": "a table",
+      "refused": []
+    },
+    {
+      "html": "<table><tr><td><div>Lead</div><p>Para</p></td></tr></table>",
+      "markup": "<table><tr><td>Lead<p>Para</p></td></tr></table>",
+      "name": "a cell holds blocks",
+      "refused": []
+    },
+    {
+      "html": "<p>Above</p><hr><p>Below</p>",
+      "markup": "<p>Above</p><hr><p>Below</p>",
+      "name": "hr",
+      "refused": []
+    },
+    {
+      "html": "<pre>  one\n\ttwo  \n three</pre>",
+      "markup": "<pre>\n  one\r\n\ttwo  \r three</pre>",
+      "name": "pre keeps its text but a first newline",
+      "refused": []
+    },
+    {
+      "html": "<pre><b>\nx</b>\n</pre>",
+      "markup": "<pre><b>\nx</b>\n</pre>",
+      "name": "pre's first newline only",
+      "refused": []
+    },
+    {
+      "html": "<p style=\"white-space: pre;\">a   b\n c</p><p style=\"white-space: pre;\">x <span style=\"white-space: normal;\"> y z </span> w</p>",
+      "markup": "<p style=\"white-space: pre\">a   b\n c</p><p style=\"white-space:pre\">x <span style=\"white-space: normal\"> y   z </span> w</p>",
+      "name": "white-space pre in a style",
+      "refused": []
+    },
+    {
+      "html": "<p>Press <kbd>⌘ C</kbd> to copy <code>text</code>.</p>",
+      "markup": "<p>Press <kbd>⌘ C</kbd> to copy <code>text</code>.</p>",
+      "name": "code and kbd",
+      "refused": []
+    },
+    {
+      "html": "<p><mark>m</mark><small>s</small>x<sup>2</sup>H<sub>2</sub>O</p>",
+      "markup": "<p><mark>m</mark><small>s</small>x<sup>2</sup>H<sub>2</sub>O</p>",
+      "name": "mark, small, sup, sub",
+      "refused": []
+    },
+    {
+      "html": "<p dir=\"rtl\">שלום</p><div><span dir=\"ltr\">ltr</span></div>",
+      "markup": "<p dir=\"rtl\">שלום</p><span dir=\"LTR\">ltr</span>",
+      "name": "dir on any element",
+      "refused": []
+    },
+    {
+      "html": "<p>Fuji</p><div><img src=\"assets/fuji.jpg\" alt=\"Mount &quot;Fuji&quot;\" width=\"120\" height=\"80\"><a href=\"https://example.com/fuji\">a link</a></div>",
+      "markup": "<p>Fuji</p><img src=\"assets/fuji.jpg\" alt=\"Mount &quot;Fuji&quot;\" width=\"120\" height=\"80\"><a href=\"https://example.com/fuji\">a link</a>",
+      "name": "pictures and links",
+      "refused": []
+    },
+    {
+      "html": "<div>kept</div>",
+      "markup": "<img src=\"assets/card.jpg\"><img src=\"assets/other.jpg\"><a href=\"javascript:alert(1)\">kept</a>",
+      "name": "a refused picture and a refused link",
+      "refused": [
+        "html: the picture \"assets/card.jpg\" is none of the drag's files or pictures, so it is left out",
+        "html: the picture \"assets/other.jpg\" is none of the drag's files or pictures, so it is left out",
+        "html: a link is not an http:, https:, mailto: or tel: link (its scheme is not `http:` or `https:`), so its text goes without it"
+      ]
+    },
+    {
+      "html": "<p>Card</p><div><img src=\"assets/card.jpg\"></div>",
+      "markup": "<p>Card</p><img src=\"assets/card.jpg\">",
+      "name": "pictures count while files are empty",
+      "noFiles": true,
+      "refused": []
+    },
+    {
+      "html": "",
+      "markup": "<img src=\"app:/data/rainier.jpg\"><img src=\"assets/fuji.jpg\">",
+      "name": "pictures out of order refuse the whole",
+      "refused": [
+        "html: the picture of \"assets/fuji.jpg\" comes again, or before a picture of a file listed ahead of it in `files=`; the drag carries no formatted text"
+      ]
+    },
+    {
+      "html": "",
+      "markup": "<img src=\"assets/fuji.jpg\"><img src=\"assets/fuji.jpg\">",
+      "name": "a picture twice refuses the whole",
+      "refused": [
+        "html: the picture of \"assets/fuji.jpg\" comes again, or before a picture of a file listed ahead of it in `files=`; the drag carries no formatted text"
+      ]
+    },
+    {
+      "html": "<p><a href=\"mailto:someone@example.com\">mail</a> <a href=\"tel:+15550100\">call</a> none</p>",
+      "markup": "<p><a href=\"mailto:someone@example.com\">mail</a> <a href=\"tel:+15550100\">call</a> <a href=\"mailto:\">none</a></p>",
+      "name": "mailto and tel links",
+      "refused": [
+        "html: a link is not an http:, https:, mailto: or tel: link (it names no address), so its text goes without it"
+      ]
+    },
+    {
+      "html": "<div><img src=\"assets/fuji.jpg\" alt=\"\"></div>",
+      "markup": "<img src=\"assets/fuji.jpg\" alt=\"\">",
+      "name": "an empty alt stays",
+      "refused": []
+    },
+    {
+      "html": "<ol><li>a</li></ol><ol start=\"-3\"><li>b</li></ol><table><tr><td>c</td></tr></table><div><img src=\"assets/fuji.jpg\" height=\"12\"></div>",
+      "markup": "<ol start=\"x\"><li>a</li></ol><ol start=\"-3\"><li>b</li></ol><table><tr><td colspan=\"0\" rowspan=\"70000\">c</td></tr></table><img src=\"assets/fuji.jpg\" width=\"10001\" height=\" 12 \">",
+      "name": "integer attributes out of bounds go",
+      "refused": [
+        "html: `start=\"x\"` is not an integer from -2147483648 to 2147483647, so it is left out",
+        "html: `colspan=\"0\"` is not an integer from 1 to 1000, so it is left out",
+        "html: `rowspan=\"70000\"` is not an integer from 1 to 65534, so it is left out",
+        "html: `width=\"10001\"` is not an integer from 0 to 10000, so it is left out"
+      ]
+    },
+    {
+      "html": "<p>a</p>",
+      "markup": "<p dir=\"auto\">a</p>",
+      "name": "dir outside its values goes",
+      "refused": [
+        "html: `dir=\"auto\"` is neither `ltr` nor `rtl`, so it is left out"
+      ]
+    },
+    {
+      "html": "<table><tr><td colspan=\"999\">a</td><td colspan=\"1\">b</td></tr></table>",
+      "markup": "<table><tr><td colspan=\"999\">a</td><td colspan=\"5\">b</td><td>c</td></tr></table>",
+      "name": "a row past 1,000 columns",
+      "refused": [
+        "html: a table's row passes 1,000 columns, so its cells past the 1,000th are left out"
+      ]
+    },
+    {
+      "html": "<p style=\"font-family: &quot;Georgia&quot;, &quot;Source Sans 3&quot;, &quot;Times New Roman&quot;, serif;\">f</p>",
+      "markup": "<p style=\"font-family: Georgia, 'Source Sans 3', Times   New Roman, serif\">f</p>",
+      "name": "font family names",
+      "refused": []
+    },
+    {
+      "html": "<p style=\"font-size: 16px;\">a</p><p style=\"font-size: 1.5em;\">b</p><p style=\"font-size: 1.2rem;\">c</p><p style=\"font-size: 1.5em;\">d</p><p style=\"font-size: 2rem;\">e</p><p style=\"font-size: 0.833em;\">f</p>",
+      "markup": "<p style=\"font-size: 12pt\">a</p><p style=\"font-size: 150%\">b</p><p style=\"font-size: large\">c</p><p style=\"font-size: 1.5em\">d</p><p style=\"font-size: 2rem\">e</p><p style=\"font-size: smaller\">f</p>",
+      "name": "font sizes",
+      "refused": []
+    },
+    {
+      "html": "<p>a</p><p>b</p><p>c</p><p>d</p><p>e</p><p>f</p>",
+      "markup": "<p style=\"font-size: 0\">a</p><p style=\"font-size: 1001px\">b</p><p style=\"font-size: 0.5px\">c</p><p style=\"font-size: 0.05em\">d</p><p style=\"font-size: 5%\">e</p><p style=\"font-size: 63rem\">f</p>",
+      "name": "font sizes out of bounds",
+      "refused": [
+        "html: `font-size: 0` is outside the property's values, so it is left out",
+        "html: `font-size: 1001px` is outside the property's values, so it is left out",
+        "html: `font-size: 0.5px` is outside the property's values, so it is left out",
+        "html: `font-size: 0.05em` is outside the property's values, so it is left out",
+        "html: `font-size: 5%` is outside the property's values, so it is left out",
+        "html: `font-size: 63rem` is outside the property's values, so it is left out"
+      ]
+    },
+    {
+      "html": "<div><span style=\"font-weight: 700; font-style: italic; font-variant-caps: small-caps; font-stretch: 75%; font-variant-ligatures: none;\">x</span><span style=\"font-weight: 650; font-stretch: 112.5%;\">y</span></div>",
+      "markup": "<span style=\"font-weight: bold; font-style: italic; font-variant-caps: small-caps; font-stretch: condensed; font-variant-ligatures: none\">x</span><span style=\"font-weight: 650; font-stretch: 112.5%\">y</span>",
+      "name": "weights, styles, caps, stretch, ligatures",
+      "refused": []
+    },
+    {
+      "html": "<div><span>x</span><span>y</span></div>",
+      "markup": "<span style=\"font-weight: 950\">x</span><span style=\"font-weight: lighter\">y</span>",
+      "name": "weights out of bounds",
+      "refused": [
+        "html: `font-weight: 950` is outside the property's values, so it is left out",
+        "html: `font-weight: lighter` is outside the property's values, so it is left out"
+      ]
+    },
+    {
+      "html": "<div><span style=\"color: #ff0000; background-color: #aabbcc;\">a</span><span style=\"color: #0a141e80;\">b</span><span style=\"color: #008000;\">c</span><span style=\"color: color(display-p3 1 0.5 0 / 1);\">d</span><span style=\"color: #00000000;\">e</span><span style=\"color: #11223344;\">f</span></div>",
+      "markup": "<span style=\"color: red; background-color: #ABC\">a</span><span style=\"color: rgb(10 20 30 / 50%)\">b</span><span style=\"color: hsl(120 100% 25%)\">c</span><span style=\"color: color(display-p3 1 0.5 0)\">d</span><span style=\"color: transparent\">e</span><span style=\"color: #11223344\">f</span>",
+      "name": "colours",
+      "refused": []
+    },
+    {
+      "html": "<div><span style=\"color: CanvasText; background-color: AccentColor;\">a</span><span style=\"color: -exact-label;\">b</span><span>c</span></div>",
+      "markup": "<span style=\"color: CanvasText; background-color: accentcolor\">a</span><span style=\"color: -Exact-Label\">b</span><span style=\"color: -exact-labl\">c</span>",
+      "name": "roles",
+      "refused": [
+        "html: `color: -exact-labl` names none of Exact's colour roles, so it is left out"
+      ]
+    },
+    {
+      "html": "<div><span>a</span><span>b</span><span>c</span><span>d</span><span>e</span></div>",
+      "markup": "<span style=\"color: currentcolor\">a</span><span style=\"color: color-mix(in srgb, red, blue)\">b</span><span style=\"color: oklch(0.5 0.1 120)\">c</span><span style=\"color: rgb(from red r g b)\">d</span><span style=\"background-color: url(x.png)\">e</span>",
+      "name": "colours refused",
+      "refused": [
+        "html: `color: currentcolor` is outside the property's values, so it is left out",
+        "html: `color: color-mix(in srgb, red, blue)` is outside the property's values, so it is left out",
+        "html: `color: oklch(0.5 0.1 120)` is outside the property's values, so it is left out",
+        "html: `color: rgb(from red r g b)` is outside the property's values, so it is left out",
+        "html: `background-color: url(x.png)` names a URL, which a drag's formatted text does not carry, so it is left out"
+      ]
+    },
+    {
+      "html": "<div><span style=\"text-decoration-line: underline; text-decoration-style: wavy; text-decoration-color: #ff0000;\">a</span><span style=\"text-decoration-line: underline line-through; text-decoration-style: double; text-decoration-color: #0000ff;\">b</span><span style=\"text-decoration-line: none; text-decoration-style: solid;\">c</span></div>",
+      "markup": "<span style=\"text-decoration: underline wavy red\">a</span><span style=\"text-decoration-line: line-through underline; text-decoration-style: double; text-decoration-color: #00f\">b</span><span style=\"text-decoration: none\">c</span>",
+      "name": "text decoration",
+      "refused": []
+    },
+    {
+      "html": "<div><span style=\"vertical-align: super; letter-spacing: 0.1em; text-shadow: 1px 2px 0px #000000;\">a</span><span style=\"vertical-align: -2.667px; -webkit-text-stroke-width: 1px; -webkit-text-stroke-color: #ff0000;\">b</span></div>",
+      "markup": "<span style=\"vertical-align: super; letter-spacing: 0.1em; text-shadow: 1px 2px #000\">a</span><span style=\"vertical-align: -2pt; -webkit-text-stroke: 1px red\">b</span>",
+      "name": "baseline, kerning, shadow, stroke",
+      "refused": []
+    },
+    {
+      "html": "<div><span>a</span><span>b</span></div>",
+      "markup": "<span style=\"text-shadow: 1px 1px 1px 1px red\">a</span><span style=\"text-shadow: 1px 1px red, 2px 2px blue\">b</span>",
+      "name": "shadows refused",
+      "refused": [
+        "html: `text-shadow: 1px 1px 1px 1px red` is outside the property's values, so it is left out",
+        "html: `text-shadow: 1px 1px red, 2px 2px blue` is outside the property's values, so it is left out"
+      ]
+    },
+    {
+      "html": "<p style=\"text-align: justify; direction: rtl; text-indent: 2em; margin-left: 96px; margin-right: 37.795px; margin-top: 8px; margin-bottom: 0px; line-height: 1.4; tab-size: 4; hyphens: auto;\">p</p>",
+      "markup": "<p style=\"text-align: justify; direction: rtl; text-indent: 2em; margin-left: 1in; margin-right: 10mm; margin-top: 6pt; margin-bottom: 0; line-height: 1.4; tab-size: 4; hyphens: auto\">p</p>",
+      "name": "paragraph properties",
+      "refused": []
+    },
+    {
+      "html": "<p style=\"margin-left: 2px; margin-right: 2px; margin-top: 1px; margin-bottom: 3px;\">a</p><table><tr><td style=\"padding-top: 4px; padding-right: 8px; padding-bottom: 4px; padding-left: 8px;\">b</td></tr></table>",
+      "markup": "<p style=\"margin: 1px 2px 3px\">a</p><table><tr><td style=\"padding: 4px 8px\">b</td></tr></table>",
+      "name": "margin and padding shorthands",
+      "refused": []
+    },
+    {
+      "html": "<p style=\"line-height: 1.5;\">a</p><p style=\"line-height: normal;\">b</p><p style=\"line-height: 20px;\">c</p>",
+      "markup": "<p style=\"line-height: 150%\">a</p><p style=\"line-height: normal\">b</p><p style=\"line-height: 20px\">c</p>",
+      "name": "line heights",
+      "refused": []
+    },
+    {
+      "html": "<p>a</p><p>b</p><p>c</p>",
+      "markup": "<p style=\"margin-left: 10001px; text-indent: -10001px\">a</p><p style=\"margin-left: 10%\">b</p><p style=\"letter-spacing: 1vw\">c</p>",
+      "name": "lengths out of bounds",
+      "refused": [
+        "html: `margin-left: 10001px` is outside the property's values, so it is left out",
+        "html: `text-indent: -10001px` is outside the property's values, so it is left out",
+        "html: `margin-left: 10%` is outside the property's values, so it is left out",
+        "html: `letter-spacing: 1vw` is outside the property's values, so it is left out"
+      ]
+    },
+    {
+      "html": "<p style=\"font-weight: 700; color: #0000ff;\">a</p>",
+      "markup": "<p style=\"color: red; color: blue; font-weight: 700\">a</p>",
+      "name": "the last declaration of a property stands",
+      "refused": []
+    },
+    {
+      "html": "<p style=\"color: #ff0000;\">a</p>",
+      "markup": "<p style=\"display: none; position: absolute; color: red\">a</p>",
+      "name": "a property outside the table",
+      "refused": [
+        "html: `display` is a property a drag's formatted text does not carry, so it is left out",
+        "html: `position` is a property a drag's formatted text does not carry, so it is left out"
+      ]
+    },
+    {
+      "html": "<p style=\"font-weight: 700;\">a</p><p>b</p>",
+      "markup": "<p style=\"color: red /* x */; font-weight: 700\">a</p><p style=\"color: \\72 ed\">b</p>",
+      "name": "comments and backslashes",
+      "refused": [
+        "html: `color: red /* x */` holds a comment or a backslash, so it is left out",
+        "html: `color: \\72 ed` holds a comment or a backslash, so it is left out"
+      ]
+    },
+    {
+      "html": "<p style=\"color: #ff0000;\">a</p>",
+      "markup": "<p style=\"font-family: 'a;b', serif; color: red\">a</p>",
+      "name": "a semicolon in a family name is refused",
+      "refused": [
+        "html: `font-family: 'a;b', serif` is outside the property's values, so it is left out"
+      ]
+    },
+    {
+      "html": "<ul style=\"list-style-type: square;\"><li style=\"list-style-type: none;\">a</li></ul><ol style=\"list-style-type: lower-roman;\"><li>b</li></ol>",
+      "markup": "<ul style=\"list-style-type: square\"><li style=\"list-style-type: none\">a</li></ul><ol style=\"list-style-type: lower-roman\"><li>b</li></ol>",
+      "name": "list markers",
+      "refused": []
+    },
+    {
+      "html": "<table style=\"width: 50%;\"><tr><td style=\"background-color: #eeeeee; vertical-align: middle; border-top-width: 1px; border-right-width: 1px; border-bottom-width: 1px; border-left-width: 1px; border-top-style: solid; border-right-style: solid; border-bottom-style: solid; border-left-style: solid; border-top-color: #cccccc; border-right-color: #cccccc; border-bottom-color: #cccccc; border-left-color: #cccccc; width: 120px;\">a</td><th style=\"border-bottom-width: 5px; border-bottom-style: double; padding-left: 5.333px;\">b</th></tr></table>",
+      "markup": "<table style=\"width: 50%\"><tr><td style=\"width: 120px; vertical-align: middle; background-color: #eee; border: 1px solid #ccc\">a</td><th style=\"border-bottom: thick double; padding-left: 4pt\">b</th></tr></table>",
+      "name": "cells",
+      "refused": []
+    },
+    {
+      "html": "<p style=\"color: #ff0000;\">a</p>",
+      "markup": "<p style=\"width: 10px; border: 1px solid; padding: 2px; vertical-align: top; list-style-type: disc; color: red\">a</p>",
+      "name": "properties that apply elsewhere go",
+      "refused": [
+        "html: `width: 10px` stands on a `p`, and applies only to cells, tables and pictures, so it is left out",
+        "html: `border-top-width: 1px` stands on a `p`, and applies only to cells and `hr`, so it is left out",
+        "html: `border-top-style: solid` stands on a `p`, and applies only to cells and `hr`, so it is left out",
+        "html: `border-right-width: 1px` stands on a `p`, and applies only to cells and `hr`, so it is left out",
+        "html: `border-right-style: solid` stands on a `p`, and applies only to cells and `hr`, so it is left out",
+        "html: `border-bottom-width: 1px` stands on a `p`, and applies only to cells and `hr`, so it is left out",
+        "html: `border-bottom-style: solid` stands on a `p`, and applies only to cells and `hr`, so it is left out",
+        "html: `border-left-width: 1px` stands on a `p`, and applies only to cells and `hr`, so it is left out",
+        "html: `border-left-style: solid` stands on a `p`, and applies only to cells and `hr`, so it is left out",
+        "html: `padding-top: 2px` stands on a `p`, and applies only to cells, so it is left out",
+        "html: `padding-right: 2px` stands on a `p`, and applies only to cells, so it is left out",
+        "html: `padding-bottom: 2px` stands on a `p`, and applies only to cells, so it is left out",
+        "html: `padding-left: 2px` stands on a `p`, and applies only to cells, so it is left out",
+        "html: `vertical-align: top` stands on a `p`, and applies only to cells, so it is left out",
+        "html: `list-style-type: disc` stands on a `p`, and applies only to `ul`, `ol` and `li`, so it is left out"
+      ]
+    },
+    {
+      "html": "<hr style=\"border-top-width: 2px; border-top-style: dashed; border-top-color: #999999;\">",
+      "markup": "<hr style=\"border-top: 2px dashed #999\">",
+      "name": "hr borders",
+      "refused": []
+    },
+    {
+      "html": "<p>a</p>",
+      "markup": "<p style=\"background-color: url(https://example.com/x.png)\">a</p>",
+      "name": "data can name no URL",
+      "refused": [
+        "html: `background-color: url(https://example.com/x.png)` names a URL, which a drag's formatted text does not carry, so it is left out"
+      ]
+    },
+    {
+      "html": "<div><img src=\"assets/fuji.jpg\" style=\"width: 50%;\"></div>",
+      "markup": "<img src=\"assets/fuji.jpg\" style=\"width: 50%\">",
+      "name": "a picture's width",
+      "refused": []
+    },
+    {
+      "html": "",
+      "markup": "<p>a</p><font color=\"red\">x</font>",
+      "name": "an element outside the vocabulary",
+      "refused": [
+        "html: has a `font`, which a drag's formatted text does not carry. It takes D19's elements: `p`, `div`, `h1` to `h6`, `blockquote`, `pre`, `ul`, `ol`, `li`, `dl`, `dt`, `dd`, `hr`, `table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td`, `b`, `strong`, `i`, `em`, `u`, `s`, `del`, `ins`, `mark`, `small`, `sup`, `sub`, `code`, `kbd`, `span`, `br`, `a` and `img`; the drag carries no formatted text"
+      ]
+    },
+    {
+      "html": "",
+      "markup": "<p><p>x</p></p>",
+      "name": "a p inside a p",
+      "refused": [
+        "html: puts a `p` inside a `p`; a block stands at the top or in `div`, `blockquote`, `li`, `dd`, `th` or `td`; the drag carries no formatted text"
+      ]
+    },
+    {
+      "html": "",
+      "markup": "<b><p>x</p></b>",
+      "name": "a block inside a run",
+      "refused": [
+        "html: puts a `p` inside a `b`; a block stands at the top or in `div`, `blockquote`, `li`, `dd`, `th` or `td`; the drag carries no formatted text"
+      ]
+    },
+    {
+      "html": "",
+      "markup": "<a href=\"https://example.com\"><a href=\"https://example.com\">x</a></a>",
+      "name": "an a inside an a",
+      "refused": [
+        "html: puts an `a` inside an `a`; the drag carries no formatted text"
+      ]
+    },
+    {
+      "html": "",
+      "markup": "<b>x",
+      "name": "an element left open",
+      "refused": [
+        "html: opens a `b` it does not close; each piece of markup closes what it opens; the drag carries no formatted text"
+      ]
+    },
+    {
+      "html": "",
+      "markup": "<b><i>x</b></i>",
+      "name": "elements closed out of order",
+      "refused": [
+        "html: closes a `b` while an `i` is open; close the `i` first; the drag carries no formatted text"
+      ]
+    },
+    {
+      "html": "",
+      "markup": "<li>x</li>",
+      "name": "an li outside a list",
+      "refused": [
+        "html: puts an `li` at the top; an `li` stands only in `ul` or `ol`; the drag carries no formatted text"
+      ]
+    },
+    {
+      "html": "",
+      "markup": "<table><td>x</td></table>",
+      "name": "a cell outside a row",
+      "refused": [
+        "html: puts a `td` inside a `table`; it stands only in `tr`; the drag carries no formatted text"
+      ]
+    },
+    {
+      "html": "",
+      "markup": "<ul>x<li>y</li></ul>",
+      "name": "text in a list",
+      "refused": [
+        "html: puts text in a `ul`, which holds no text; the drag carries no formatted text"
+      ]
+    },
+    {
+      "html": "",
+      "markup": "<table>x</table>",
+      "name": "text in a table",
+      "refused": [
+        "html: puts text in a `table`, which holds no text; the drag carries no formatted text"
+      ]
+    },
+    {
+      "html": "",
+      "markup": "<p class=\"x\">a</p>",
+      "name": "an attribute outside the vocabulary",
+      "refused": [
+        "html: gives a `p` a `class`, which a drag's formatted text does not carry; it takes `dir` and `style`; the drag carries no formatted text"
+      ]
+    },
+    {
+      "html": "",
+      "markup": "<img src=\"assets/fuji.jpg\" src=\"assets/fuji.jpg\">",
+      "name": "an attribute twice",
+      "refused": [
+        "html: gives an `img` two `src`s; the drag carries no formatted text"
+      ]
+    },
+    {
+      "html": "",
+      "markup": "&copy;",
+      "name": "a named reference outside the six",
+      "refused": [
+        "html: writes `&copy;`, which a drag's formatted text does not read; write the character itself, or its numeric reference; the drag carries no formatted text"
+      ]
+    },
+    {
+      "html": "",
+      "markup": "<!-- note -->",
+      "name": "a comment",
+      "refused": [
+        "html: has a comment or a declaration (`<!…>`), which a drag's formatted text does not carry; the drag carries no formatted text"
+      ]
+    },
+    {
+      "html": "",
+      "markup": "<img alt=\"x\">",
+      "name": "a picture with no src",
+      "refused": [
+        "html: gives an `img` no `src`; the drag carries no formatted text"
+      ]
+    },
+    {
+      "html": "<div>Fuji &amp; Rainier &lt; Hood</div>",
+      "markup": "Fuji & Rainier < Hood",
+      "name": "a lone ampersand and a less-than are text",
+      "refused": []
+    },
+    {
+      "html": "",
+      "markup": "Fuji <",
+      "name": "a less-than at the end",
+      "refused": [
+        "html: ends a piece of markup with `<`, which what follows could join into a tag; write `&lt;`; the drag carries no formatted text"
+      ]
+    }
+  ],
+  "files": [
+    "assets/fuji.jpg",
+    "app:/data/rainier.jpg"
+  ],
+  "pictures": [
+    "assets/card.jpg"
+  ],
+  "roles": [
+    "label",
+    "secondary-label",
+    "accent"
+  ]
+}

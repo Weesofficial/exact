@@ -19,6 +19,10 @@ pub(crate) struct Collections {
 #[derive(Default)]
 struct Cursor {
     sequence: u64,
+    /// The offset the list was at when the person's act moved it (LLP 1123 D6): the reports of
+    /// the settlement that follows are the act's, and so are the edges they reach, while the
+    /// list is still away from it.
+    act: Option<f32>,
     corrected: Option<u64>,
     requested: Option<f64>,
     sent: Option<CollectionFeedback>,
@@ -29,6 +33,21 @@ impl<D: DataSource> Host<D> {
     pub(crate) fn collection_scrolled(&mut self, view: ViewId) {
         if let Some(cursor) = self.collections.cursors.get_mut(&view) {
             cursor.sequence = cursor.sequence.saturating_add(1);
+        }
+    }
+
+    /// The list's offset moved from `from`, by a scroll or a focus reveal: within the person's
+    /// act, the move is the act's. A request that leaves the offset where it was moves nothing.
+    pub(crate) fn collection_moved(&mut self, view: ViewId, from: f32) {
+        if let Some(cursor) = self.collections.cursors.get_mut(&view).filter(|_| self.act) {
+            cursor.act.get_or_insert(from);
+        }
+    }
+
+    /// A settlement ended, or the person's act did: a list the act moved is no longer its.
+    pub(crate) fn collections_end_act(&mut self) {
+        for cursor in self.collections.cursors.values_mut() {
+            cursor.act = None;
         }
     }
 
@@ -212,7 +231,15 @@ impl<D: DataSource> Host<D> {
                     continue;
                 }
                 cursor.sent = Some(feedback.clone());
-                let result = self.runner.collection_feedback(feedback);
+                // A report of what the person's act moved reaches its edges as the act's
+                // dispatches; one that a correction's layout or anything else moved does not
+                // (a clamp that put the list back where the act's move began, in the range it
+                // has now, leaves it bare)
+                let fill = exact_runner::CollectionFill {
+                    act: (cursor.act).is_some_and(|from| *offset != from.clamp(0.0, reach as f32)),
+                    ..Default::default()
+                };
+                let result = self.runner.collection_feedback_filled(feedback, fill);
                 match result {
                     Ok(advanced) => {
                         let committed = !advanced.receipts.is_empty();
@@ -242,6 +269,7 @@ impl<D: DataSource> Host<D> {
                 break;
             }
         }
+        self.collections_end_act();
         self.collections.settling = false;
         if let Some(layer) = self.collections.focus_layer.take() {
             if self.layers.last().is_some_and(|(top, ..)| *top == layer) {

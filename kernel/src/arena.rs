@@ -123,8 +123,9 @@ pub struct NodeArena {
     /// Which font stacks are the system's, by id, as the plan says.
     pub(crate) system_stacks: Vec<bool>,
     /// Scrollable overflow from the last layout: the content's extent in the
-    /// node's own space (width, height), Taffy's `content_size`.
-    contents: Vec<(f32, f32)>,
+    /// node's own space (width, height), Taffy's `content_size`, with whether
+    /// it flows from the end of each axis, x then y, from the same pass.
+    pub(crate) contents: Vec<((f32, f32), [bool; 2])>,
     /// Padding and border published by the document or content-region
     /// layout: the slots it published for, and of those the few whose inset
     /// is not all zero (most boxes have neither padding nor border).
@@ -335,7 +336,7 @@ impl NodeArena {
             self.prop_counts.clear();
             self.type_counts.clear();
             self.frames[slot] = Frame::default();
-            self.contents[slot] = (0.0, 0.0);
+            self.contents[slot] = Default::default();
             self.taffy[slot] = None;
             self.is_root[slot] = false;
         }
@@ -943,7 +944,7 @@ impl NodeArena {
                 self.layout_passes.push(0);
                 self.geometry_passes.push((0, 0));
                 self.frames.push(Frame::default());
-                self.contents.push((0.0, 0.0));
+                self.contents.push(Default::default());
                 self.taffy.push(None);
                 self.is_root.push(false);
                 self.text_revisions.push(TextRevisions::default());
@@ -965,7 +966,7 @@ impl NodeArena {
         self.flags[s] = NodeFlags::CREATED;
         self.layout_dirty.insert(slot);
         self.frames[s] = Frame::default();
-        self.contents[s] = (0.0, 0.0);
+        self.contents[s] = Default::default();
         self.set_inset(slot, None);
         self.intrinsic.remove(&slot);
         self.taffy[s] = None;
@@ -1012,7 +1013,7 @@ impl NodeArena {
         self.flags[s] = NodeFlags::default();
         self.layout_passes[s] = 0;
         self.frames[s] = Frame::default();
-        self.contents[s] = (0.0, 0.0);
+        self.contents[s] = Default::default();
         self.set_inset(slot, None);
         self.intrinsic.remove(&slot);
         self.covers.retain(|(s, _)| *s != slot);
@@ -1161,7 +1162,7 @@ impl NodeArena {
 
     /// The content's extent from the last layout (width, height).
     pub fn content(&self, slot: u32) -> (f32, f32) {
-        self.contents[slot as usize]
+        self.contents[slot as usize].0
     }
 
     /// A replaced element's measured or host-reported intrinsic size.
@@ -1225,8 +1226,8 @@ impl NodeArena {
         self.grouped_margins.extend(margins.map(|m| (slot, m)));
     }
 
-    pub(crate) fn set_content(&mut self, slot: u32, content: (f32, f32)) {
-        self.contents[slot as usize] = content;
+    pub(crate) fn set_content(&mut self, slot: u32, content: (f32, f32), reversed: [bool; 2]) {
+        self.contents[slot as usize] = (content, reversed);
     }
 
     pub(crate) fn set_inset(&mut self, slot: u32, inset: Option<BoxInset>) {

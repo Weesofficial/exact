@@ -96,5 +96,129 @@ final class CanvasPadsMacTests: XCTestCase {
         settle()
         XCTAssertEqual(heard(), ["held"])
     }
+
+    func testStandardInputFallbackReadsNoStickPadAndRejectsSiriRemote() throws {
+        // FlipPad-shaped controller: face buttons, shoulders, options/menu, and direction pad, no sticks.
+        let flipPadButtons: [GCButtonElementName: Float] = [
+            .a: 1, .b: 0, .x: 0, .y: 1, .leftShoulder: 0.5, .rightShoulder: 0, .options: 0, .menu: 1,
+        ]
+        let row = try XCTUnwrap(CanvasPads.standardReading(
+            button: { flipPadButtons[$0] },
+            dpad: { $0 == .directionPad ? (up: 1, down: 0, left: 0, right: 1, x: 1, y: 1) : nil }
+        ))
+        XCTAssertEqual(row.count, 22)
+        XCTAssertEqual(row[0], 1, "a pad with A, B, and a direction pad reports standard")
+        XCTAssertEqual(row[1], 1, "index 0: A")
+        XCTAssertEqual(row[2], 0, "index 1: B")
+        XCTAssertEqual(row[4], 1, "index 3: Y")
+        XCTAssertEqual(row[5], 0.5, "index 4: leftShoulder")
+        XCTAssertEqual(row[10], 1, "index 9: menu")
+        XCTAssertEqual(row[13], 1, "index 12: dpad up")
+        XCTAssertEqual(row[16], 1, "index 15: dpad right")
+        XCTAssertEqual(Array(row[18...21]), [0, 0, 0, 0], "absent sticks rest at 0 without -0")
+        XCTAssertTrue(row[18...21].allSatisfy { $0.sign == .plus }, "absent sticks must not carry -0.0")
+
+        // Sticks invert Y (positive y is down, matching extendedGamepad and W3C Gamepad).
+        let withSticks = try XCTUnwrap(CanvasPads.standardReading(
+            button: { flipPadButtons[$0] },
+            dpad: { name in
+                switch name {
+                case .directionPad: return (0, 0, 0, 0, 0, 0)
+                case .leftThumbstick: return (0, 0, 0, 0, 0.5, 0.25)
+                case .rightThumbstick: return (0, 0, 0, 0, -0.5, -0.75)
+                default: return nil
+                }
+            }
+        ))
+        XCTAssertEqual(Array(withSticks[18...21]), [0.5, -0.25, -0.5, 0.75])
+
+        // Siri Remote-shaped controller (A, X, Menu, direction pad, no B) stays non-standard.
+        let siriButtons: [GCButtonElementName: Float] = [.a: 1, .x: 0, .menu: 0]
+        XCTAssertNil(CanvasPads.standardReading(
+            button: { siriButtons[$0] },
+            dpad: { $0 == .directionPad ? (0, 0, 0, 0, 0, 0) : nil }
+        ))
+        // Missing direction pad stays non-standard.
+        XCTAssertNil(CanvasPads.standardReading(button: { flipPadButtons[$0] }, dpad: { _ in nil }))
+    }
+
+    func testBufferedDeliveryPreservesFastTapAndDropsStaleControllerAfterSlotReuse() throws {
+        _ = NSApplication.shared
+        padRows = []
+        let s = ExactApp.shared.makeSession(label: "pads-buffered-test")
+        defer { s.destroy() }
+        let m = GpuModule(create: { _, _, _, _, _ in 1 }, bind: { _, _, _ in 0 },
+            render: { _, _, _, _, _ in 0 }, dirty: { _ in 0 }, destroy: { _ in },
+            texture: { _, _, _, _, _ in 0 }, textureMetal: nil, sync: nil,
+            childrenMode: { _ in 0 }, readback: { _, _, _, _, _, _, _ in 0 },
+            child: { _, _, _, _, _, _, _, _, _, _, _, _ in 0 }, childrenCount: { _, _ in 0 }, placement: { _, _, _, _ in 0 },
+            shader: nil, validateShader: nil, clearShaders: nil, errorLen: { 0 }, errorPtr: { nil },
+            wantsInput: { _ in 1 }, input: { _, p, n in
+                let row = (try? JSONSerialization.jsonObject(with: Data(bytes: p!, count: n))) as? [String: Any] ?? [:]
+                if row["t"] as? String == "pad" { padRows.append(row) }
+                return 0
+            }, messages: nil, published: nil, agent: { _, _, _ in 0 }, outPtr: { nil })
+        s.surfaceHost.modules[""] = m; s.surfaceHost.attempted = [""]
+        let p = s.presenter
+        let window = Window(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+        p.viewport.frame = NSRect(x: 0, y: 0, width: 400, height: 400)
+        p.root.frame = p.viewport.bounds
+        window.contentView = p.viewport
+        let canvas = NodeView(id: 200, kind: "canvas", presenter: p)
+        canvas.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
+        p.root.addSubview(canvas); p.views[200] = canvas
+        let e = CanvasesHost.Entry(view: canvas, name: "world", values: Data("[]".utf8)); e.id = 2; e.wantsInput = true; e.module = m
+        s.surfaceHost.entries[200] = e
+        let input = CanvasInputHost(view: canvas)
+        canvas.canvasInput = input
+        m.wantsPads = { _ in 1 }
+        s.surfaceHost.messages(e)
+        XCTAssertTrue(canvas.focusCanvas())
+        settle()
+
+        let pads = try XCTUnwrap(CanvasPads.opened)
+        let pad1 = GCController.withExtendedGamepad()
+        NotificationCenter.default.post(name: .GCControllerDidConnect, object: pad1)
+        settle()
+        let index = try XCTUnwrap(padRows.last?["index"] as? Int)
+        padRows = []
+
+        let pressed = try XCTUnwrap(CanvasPads.standardReading(
+            button: { $0 == .a ? 1 : ($0 == .b ? 0 : nil) },
+            dpad: { $0 == .directionPad ? (0, 0, 0, 0, 0, 0) : nil }
+        ))
+        let released = try XCTUnwrap(CanvasPads.standardReading(
+            button: { $0 == .a ? 0 : ($0 == .b ? 0 : nil) },
+            dpad: { $0 == .directionPad ? (0, 0, 0, 0, 0, 0) : nil }
+        ))
+
+        // A fast press+release drained from the buffered queue delivers both transitions in order.
+        pads.deliver(pad1, rows: [pressed, released])
+        let tapEvents = padRows.filter { $0["index"] as? Int == index }.compactMap { ($0["buttons"] as? [Double])?.first }
+        XCTAssertEqual(tapEvents, [1, 0], "fast tap must deliver both press and release")
+
+        // A buffered tap captured before a focus change must not replay after focus moves.
+        let beforeFocusChange = CACurrentMediaTime()
+        pads.blurred(input)
+        XCTAssertTrue(canvas.focusCanvas())
+        pads.resync()
+        padRows = []
+        pads.deliver(pad1, rows: [pressed, released], capturedAt: beforeFocusChange)
+        XCTAssertTrue(padRows.isEmpty, "buffered tap captured before focus change must be dropped")
+
+        // Disconnect pad1 and connect pad2 into the same slot; a late callback from pad1 must be ignored.
+        NotificationCenter.default.post(name: .GCControllerDidDisconnect, object: pad1)
+        settle()
+        let pad2 = GCController.withExtendedGamepad()
+        NotificationCenter.default.post(name: .GCControllerDidConnect, object: pad2)
+        defer { NotificationCenter.default.post(name: .GCControllerDidDisconnect, object: pad2) }
+        settle()
+        let reusedIndex = try XCTUnwrap(padRows.last?["index"] as? Int)
+        XCTAssertEqual(reusedIndex, index, "replacement pad reuses the freed lowest slot")
+        padRows = []
+
+        pads.deliver(pad1, rows: [pressed])
+        XCTAssertTrue(padRows.isEmpty, "stale callback from disconnected pad must not report onto reused slot")
+    }
 }
 #endif

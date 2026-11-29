@@ -236,6 +236,11 @@ impl Event {
             70 => super::DropEvent::parse_end(payload)
                 .map(Event::Dragend)
                 .ok_or("invalid dragend event"),
+            // @ref LLP 1094.000 D18 — a drag's `dragover` (71): the point line,
+            // then the host's answer for the node there.
+            71 => super::DropEvent::parse_end(payload)
+                .map(Event::Dragover)
+                .ok_or("invalid dragover event"),
             57 => Event::paste_files_payload(payload).ok_or("invalid clipboard event"),
             // @ref LLP 1020.002 D2, D5 — an iframe's guest: its event, then the record.
             58 => super::event::frame_navigation::FrameNavigation::parse(payload)
@@ -516,19 +521,19 @@ mod tests {
             );
         }
         assert!(matches!(
-            Event::of_host_kind(55, "3,4,Shift"),
-            Ok(Event::Dragenter(d)) if d.offset_y == 4.0 && d.held.shift && d.files.is_empty()
+            Event::of_host_kind(55, "3,4,13,14,Shift"),
+            Ok(Event::Dragenter(d)) if d.offset_y == 4.0 && d.client_y == 14.0 && d.held.shift && d.files.is_empty()
         ));
         assert!(matches!(
-            Event::of_host_kind(56, "0,0"),
+            Event::of_host_kind(56, "0,0,0,0"),
             Ok(Event::Dragleave(_))
         ));
         assert!(matches!(
-            Event::of_host_kind(56, "0,0\ndoc:/1/a"),
+            Event::of_host_kind(56, "0,0,0,0\ndoc:/1/a"),
             Err("invalid drag event")
         ));
         // LLP 1094.000 D16: a source's start, the point alone, and its end with what the drag did
-        let start = Event::of_host_kind(69, "10,20,Shift+");
+        let start = Event::of_host_kind(69, "10,20,110,120,Shift+");
         assert!(matches!(&start, Ok(Event::Dragstart(d))
             if d.offset_x == 10.0 && d.held.shift && d.drop_effect == DropEffect::None));
         assert_eq!(
@@ -544,6 +549,8 @@ mod tests {
                 Value::Bool(false),
                 Value::Bool(false),
                 Value::Bool(false),
+                Value::Number(110.0),
+                Value::Number(120.0),
             ]))
         );
         // The record's sixth field is its `dropEffect`
@@ -554,17 +561,36 @@ mod tests {
             Some(Value::Record(fields)) => fields.get(5).cloned(),
             _ => None,
         };
-        assert_eq!(effect(70, "10,20,\ncopy"), Some(Value::str("copy")));
-        assert_eq!(effect(70, "10,20\nnone"), Some(Value::str("none")));
+        assert_eq!(effect(70, "10,20,1,2,\ncopy"), Some(Value::str("copy")));
+        assert_eq!(effect(70, "10,20,1,2\nnone"), Some(Value::str("none")));
         assert_eq!(
-            effect(38, "1,2\n[[],\"a\",\"\"]"),
+            effect(38, "1,2,3,4\n[[],\"a\",\"\"]"),
             Some(Value::str("copy")),
             "a drop takes a copy"
         );
-        for bad in ["10,20", "10,20\nmove", "10,20\ncopy\nx"] {
+        for bad in [
+            "10,20,1,2",
+            "10,20,1,2\nmove",
+            "10,20,1,2\ncopy\nx",
+            "10,20\ncopy",
+        ] {
             assert_eq!(
                 Event::of_host_kind(70, bad).err(),
                 Some("invalid dragend event"),
+                "{bad:?}"
+            );
+        }
+        // LLP 1094.000 D18: a drag's `dragover`, the point line and the host's answer for the node there
+        assert!(matches!(
+            Event::of_host_kind(71, "3,4,30,40,Shift\ncopy"),
+            Ok(Event::Dragover(d)) if d.offset_x == 3.0 && d.client_y == 40.0 && d.held.shift && d.files.is_empty()
+                && d.drop_effect == DropEffect::Copy
+        ));
+        assert_eq!(effect(71, "3,4,30,40\nnone"), Some(Value::str("none")));
+        for bad in ["3,4,30,40", "3,4\ncopy", "3,4,30,40\nlink"] {
+            assert_eq!(
+                Event::of_host_kind(71, bad).err(),
+                Some("invalid dragover event"),
                 "{bad:?}"
             );
         }

@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { hostFixtureFile } from '../web/tests/glue-fixture.mjs';
 import { asyncContextHelper } from '../../js/bake/src/typescript.mjs';
 import { localImports } from './glue.mjs';
-import { runtimeSource } from '../web/tests/stand-ins.mjs';
+import { runtimeSource, stageHostHelpers } from '../web/tests/stand-ins.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const GLOBALS = ['location', 'exact', '__exact_async_context', '__exact_ordinary', 'fixture', 'captureCanvas'];
@@ -25,6 +25,7 @@ beforeAll(async () => {
   globalThis.fixture = fixture;
   dir = mkdtempSync(resolve(tmpdir(), 'exact-mapper-refusals-'));
   for (const name of ['ts-fetch.js', 'ts-stream.js', 'ts-body-from.js', 'shape.js', 'uploads.js']) writeFileSync(resolve(dir, name), runtimeSource(name));
+  stageHostHelpers(dir);
   for (const name of ['grant-admission.js', 'faults.js', 'address-space.js', 'navigation.js', 'storage-environment.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(root, 'host/web', name)));
   writeFileSync(resolve(dir, 'admission-real.js'), localImports(readFileSync(resolve(root, 'host/web-js/admission.js'), 'utf8')));
   // Every grant held; a request answers at once, counted.
@@ -90,7 +91,7 @@ export function answer(name, args, store, storage) {
     return JSON.stringify(said);
   }) });
 }\n`);
-  writeFileSync(resolve(dir, 'ts-data.js'), readFileSync(resolve(root, 'host/web-js/ts-data.js'), 'utf8')
+  writeFileSync(resolve(dir, 'ts-data.js'), runtimeSource('ts-data.js')
     .replace('__APP_TS__', './source.js').replace('__AUTH_IMPORT__', '').replace('__AUTH_INSTALL__', '').replace("'__FETCH_MODULE__'", "'./ts-fetch.js'"));
   const ts = await import(pathToFileURL(resolve(dir, 'ts-data.js')).href);
   ({ journal } = await import(pathToFileURL(resolve(dir, 'rt.js')).href));

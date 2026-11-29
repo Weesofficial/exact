@@ -3,6 +3,7 @@
 // (`apps/ui-gallery/drag.test.contract`).
 import { test, expect } from 'bun:test';
 import { carries, receive, takes, words } from './drag-in.js';
+import { began, ended } from './page-drag.js';
 
 /** A drag carrying `data`, by type, as the browser hands a page its `DataTransfer`. */
 const drag = (data, files = false) => ({
@@ -76,4 +77,29 @@ test('a drop that waits for its files says so before its action and lands after 
     exactWaits: () => order.push('waits'), exactLands: () => order.push('lands') };
   await receive(event, () => ({ dropped: async () => ['doc:/1/a.pdf'] }), () => { order.push('drop'); return true; }, () => {});
   expect(order).toEqual(['waits', 'drop', 'lands']);
+});
+
+test("a drop of the page's own drag takes the files it carries as links from the page's origin", async () => {
+  const photo = 'https://app.example/assets/drag-photo.jpg', site = 'https://example.com/';
+  began([{ href: photo, name: 'Glasshouse.jpg', type: 'image/jpeg' }]);
+  const fetchBefore = globalThis.fetch, asked = [];
+  globalThis.fetch = async (href) => { asked.push(href); return new Response(new Blob(['jpeg'])); };
+  try {
+    const minted = [], delivered = [];
+    const glue = () => ({ dropped: async (handles, files) => { minted.push(...files); return files.map((f) => `doc:/1/${f.name}`); } });
+    const dropOf = (list) => ({ dataTransfer: { ...drag({ 'text/uri-list': list, 'text/plain': 'caption' }), items: [], files: [] } });
+    await receive(dropOf(`${site}\r\n${photo}`), glue, (...args) => { delivered.push(args); return true; }, () => {});
+    expect(delivered.pop()).toEqual([['doc:/1/Glasshouse.jpg'], 'caption', site]);
+    expect([asked, minted.map((f) => [f instanceof File, f.name, f.type])]).toEqual([[photo], [[true, 'Glasshouse.jpg', 'image/jpeg']]]);
+    // A drop without the drag's links is another's, and takes no file of the page's
+    await receive(dropOf(site), glue, (...args) => { delivered.push(args); return true; }, () => {});
+    expect([delivered.pop(), asked.length]).toEqual([[[], 'caption', site], 1]);
+    // Once the drag has ended, a drop with its links is another's too
+    ended();
+    await receive(dropOf(photo), glue, (...args) => { delivered.push(args); return true; }, () => {});
+    expect([delivered.pop(), asked.length]).toEqual([[[], 'caption', photo], 1]);
+  } finally {
+    globalThis.fetch = fetchBefore;
+    ended();
+  }
 });

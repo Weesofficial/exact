@@ -84,7 +84,7 @@ export async function languageHead(gen, names, storage, entry, development) {
   const input = resolve(gen, 'language-head.js');
   const browser = development ? '(["", "1"].includes(new URLSearchParams(location.search).get("agent")) ? new URLSearchParams(location.search).get("locale") ?? "en-US" : navigator.language)' : 'navigator.language';
   writeFileSync(input, `import {languageHead} from './language-assets.js'; languageHead(${JSON.stringify(names)},${JSON.stringify(storage)},${browser},${JSON.stringify('./' + entry)});`);
-  const build = await rolldown({ input, treeshake: { moduleSideEffects: false } });
+  const build = await rolldown({ input, tsconfig: false, treeshake: { moduleSideEffects: false } });
   try {
     const {output} = await build.generate({format: 'iife', minify: true, codeSplitting: false});
     return `<script>${output[0].code.trim()}</script>\n`;

@@ -25,26 +25,37 @@ pub(super) struct AdmittedFiles {
 /// the journal's line for it, which may leave that out (a URL may hold a
 /// password or a token).
 pub(super) struct Refusal {
-    what: String,
-    line: String,
+    pub what: String,
+    pub line: String,
+}
+
+/// The part of a node's drag a refusal stands on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum DragPart {
+    Url,
+    Files,
+    Pictures,
+    Html,
 }
 
 impl<D: DataSource> Runner<D> {
     pub(super) fn admit_drag_files(&mut self, ops: &mut Vec<Op>) {
         // Forget the refusals of nodes the batches before this one destroyed
-        if !self.drag_refused.is_empty() {
+        if !self.drag_refused.is_empty() || !self.drag_html.is_empty() {
             let kernel = &self.kernel;
             self.drag_refused
                 .retain(|(id, _), _| kernel.node(*id).is_some());
+            self.drag_html.retain(|id, _| kernel.node(*id).is_some());
         }
-        // Each node's names, written after its files once the pass is done
+        // Each node's names, written after its files once the pass is done, and the markup ops left out
         let mut names_after = Vec::new();
+        let mut removed = Vec::new();
         for at in 0..ops.len() {
             let (id, prop, value) = match &ops[at] {
                 Op::CreateView { id, .. } => {
                     // A node made in this batch has refused nothing yet, whatever its id held before
-                    self.drag_refused.remove(&(*id, true));
-                    self.drag_refused.remove(&(*id, false));
+                    self.drag_refused.retain(|(of, _), _| of != id);
+                    self.drag_html.remove(id);
                     continue;
                 }
                 Op::SetProp { id, prop, value } if is_drag(*prop) => match value {
@@ -57,18 +68,36 @@ impl<D: DataSource> Runner<D> {
             let (replaced, names) = match prop {
                 PropId::DataTransferUrl => {
                     let (kept, refused) = value.map(|v| self.admitted_url(v)).unwrap_or_default();
-                    self.journal_drag(id, true, refused);
+                    self.journal_drag(id, DragPart::Url, refused);
                     (set_or_clear(id, prop, kept), None)
                 }
                 PropId::DataTransferFiles => {
                     let (kept, refused) = value.map(|v| self.admitted_files(v)).unwrap_or_default();
-                    self.journal_drag(id, false, refused);
+                    self.journal_drag(id, DragPart::Files, refused);
+                    self.html_files(id, at, value.is_some_and(|v| !v.is_empty()), &kept.files);
                     (set_or_clear(id, prop, kept.files), None)
+                }
+                PropId::DataTransferPictures => {
+                    let (kept, refused) =
+                        value.map(|v| self.admitted_entries(v)).unwrap_or_default();
+                    self.journal_drag(id, DragPart::Pictures, refused);
+                    self.html_pictures(id, at, &kept.files);
+                    (set_or_clear(id, prop, kept.files), None)
+                }
+                PropId::DataTransferMarkup => {
+                    // The markup reaches no host: the formatted text admitted from it follows the batch's drag props
+                    self.html_markup(id, at, value.unwrap_or(""));
+                    removed.push(at);
+                    continue;
                 }
                 _ => {
                     let (kept, refused) =
                         value.map(|v| self.admitted_entries(v)).unwrap_or_default();
-                    self.journal_drag(id, false, refused);
+                    self.journal_drag(id, DragPart::Files, refused);
+                    let bound = value
+                        .and_then(exact_plan::decode_drag_entries)
+                        .is_some_and(|(files, _)| files.iter().any(|f| !f.is_empty()));
+                    self.html_files(id, at, bound, &kept.files);
                     let names = set_or_clear(id, PropId::DataTransferNames, kept.names);
                     (
                         set_or_clear(id, PropId::DataTransferFiles, kept.files),
@@ -81,15 +110,20 @@ impl<D: DataSource> Runner<D> {
                 names_after.push((at, names));
             }
         }
-        if names_after.is_empty() {
+        // Each node's formatted text, after its last drag prop of the batch
+        names_after.extend(self.admit_drag_html());
+        if names_after.is_empty() && removed.is_empty() {
             return;
         }
+        names_after.sort_by_key(|(after, _)| *after);
         let before = std::mem::take(ops);
         ops.reserve(before.len() + names_after.len());
-        let mut names = names_after.into_iter().peekable();
+        let mut after = names_after.into_iter().peekable();
         for (at, op) in before.into_iter().enumerate() {
-            ops.push(op);
-            if let Some((_, op)) = names.next_if(|(after, _)| *after == at) {
+            if !removed.contains(&at) {
+                ops.push(op);
+            }
+            while let Some((_, op)) = after.next_if(|(after, _)| *after == at) {
                 ops.push(op);
             }
         }
@@ -98,8 +132,8 @@ impl<D: DataSource> Runner<D> {
     /// Journals the refusals of `id`'s url (`url`) or files that did not
     /// stand before, matched one for one by what was refused, and keeps the
     /// ones that stand now.
-    fn journal_drag(&mut self, id: ViewId, url: bool, refused: Vec<Refusal>) {
-        let before = self.drag_refused.remove(&(id, url)).unwrap_or_default();
+    pub(super) fn journal_drag(&mut self, id: ViewId, part: DragPart, refused: Vec<Refusal>) {
+        let before = self.drag_refused.remove(&(id, part)).unwrap_or_default();
         // How many of each stood before, spent as the same ones stand again
         let mut stood = std::collections::HashMap::<&str, usize>::new();
         for what in &before {
@@ -114,7 +148,7 @@ impl<D: DataSource> Runner<D> {
             now.push(what);
         }
         if !now.is_empty() {
-            self.drag_refused.insert((id, url), now);
+            self.drag_refused.insert((id, part), now);
         }
     }
 
@@ -229,7 +263,11 @@ impl<D: DataSource> Runner<D> {
 fn is_drag(prop: PropId) -> bool {
     matches!(
         prop,
-        PropId::DataTransferUrl | PropId::DataTransferFiles | PropId::DataTransferEntries
+        PropId::DataTransferUrl
+            | PropId::DataTransferFiles
+            | PropId::DataTransferEntries
+            | PropId::DataTransferPictures
+            | PropId::DataTransferMarkup
     )
 }
 
@@ -246,7 +284,7 @@ fn offered_name(file: &str, name: &str) -> Result<String, String> {
     }
 }
 
-fn set_or_clear(id: ViewId, prop: PropId, value: String) -> Op {
+pub(super) fn set_or_clear(id: ViewId, prop: PropId, value: String) -> Op {
     if value.is_empty() {
         Op::ClearProp { id, prop }
     } else {

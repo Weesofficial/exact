@@ -1,0 +1,10 @@
+// Rows shaped like Duo Lab's Images rows: a padded column holding a 190-point
+// box and a caption, in a list that fills its 400-point window.
+component App
+  state items = range(300)
+  view
+    list virtualized=true appearance="none" height=400 width=400 estimated-item-height=236 testId="rows"
+      for n in items key=n
+        column padding-top=12 padding-left=16 padding-right=16
+          view width="100%" height=190 background-color="#CCCCCC"
+          text `Row ${n}` font-size=13 padding-top=6

@@ -33,6 +33,8 @@
 
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
+// A record kind two arms of one match both take fails the build, not an arm that never runs
+#![deny(unreachable_patterns)]
 
 pub mod abi;
 pub mod app_module;

@@ -16,7 +16,7 @@
  *
  * @ref LLP 1174 D1 D3 D4 D5
  */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { accessSync, chmodSync, constants, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -225,6 +225,31 @@ export function compilerCargo(verb, env = process.env, targetDir) {
   const args = [`+${channel}`, verb, '-q', '--manifest-path', resolve(ROOT, 'Cargo.toml'), '-p', 'contract'];
   if (verb === 'run') args.push('--');
   return { ...launch('cargo', args, undefined, clean), pin: channel };
+}
+
+/** Start `cargo <pre>` in the background so it outlives the caller without opening a console window on Windows.
+ * On Windows, a detached console child opens a window for each `rustc` it spawns, while an attached child ends
+ * with Bun's kill-on-close job; `cmd /d /s /c "start "" /b ..."` hands cargo off to a hidden console outside
+ * the job and exits immediately. When the checkout path contains `%` on a non-UNC drive, `cwd: root` with a
+ * relative `Cargo.toml` keeps it out of cmd's `%VAR%` expansion. Returns null if cmd cannot safely pass the args. */
+export function prebuildCompilerSpawn(pre, env, { platform = process.platform, root = ROOT, comspec = process.env.ComSpec ?? 'cmd.exe', spawnTool = spawn } = {}) {
+  if (platform !== 'win32') {
+    const child = spawnTool('cargo', pre, { detached: true, stdio: 'ignore', env });
+    child.on?.('error', () => {});
+    child.unref?.();
+    return child;
+  }
+  const unsafe = /["%\r\n]/;
+  const manifest = resolve(root, 'Cargo.toml');
+  const useRelative = unsafe.test(manifest) && !/^\\\\/.test(root);
+  const winArgs = useRelative ? pre.map((arg) => (arg === manifest ? 'Cargo.toml' : arg)) : pre;
+  if (winArgs.some((arg) => unsafe.test(arg))) return null;
+  const command = `"start "" /b ${['cargo', ...winArgs].map((arg) => `"${arg}"`).join(' ')}"`;
+  const child = spawnTool(comspec, ['/d', '/s', '/c', command], {
+    ...(useRelative ? { cwd: root } : {}), stdio: 'ignore', env, windowsHide: true, windowsVerbatimArguments: true,
+  });
+  child.on?.('error', () => {});
+  return child;
 }
 
 /** Cargo resolves its output directories from the caller's environment and configuration. */

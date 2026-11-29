@@ -103,7 +103,9 @@ component App
 
   view
     // A narrow window pushes an item; a wide one shows it beside the list, because the list's route
-    // asks (`navigationSplit="split"`, `contract vocab navigationSplit`).
+    // asks (`navigationSplit="split"`, `contract vocab navigationSplit`). After a Back while narrow,
+    // iOS shows that item again when the split widens; `navigationSplitRestore="none"` shows none
+    // (`contract vocab navigationSplitRestore`).
     main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow testId="app" width="100%" height="100%"
       for e in stack(nav) key=e.id
         if e.name == "items"

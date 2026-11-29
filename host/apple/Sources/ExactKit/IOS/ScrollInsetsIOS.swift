@@ -69,7 +69,7 @@ package struct ScrollInsetsIOS: Equatable {
                 scroll.horizontalScrollIndicatorInsets = next.horizontalIndicator
             }
             let now = scroll.adjustedContentInset
-            let target = PixelGrid.offset(CGPoint(x: left - now.left, y: atEnd?.end(under: now) ?? top - now.top), in: scroll, clamped: !free)
+            let target = PixelGrid.offset(CGPoint(x: left - now.left, y: atEnd?.heldEnd(under: now) ?? top - now.top), in: scroll, clamped: !free)
             if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { scroll.contentOffset = target }
             (scroll as? ScrollView)?.kept(under: now)
         }

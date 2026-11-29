@@ -8,10 +8,19 @@ use exact_runner::DataSource;
 
 impl<D: DataSource + Default> CanvasHost<D> {
     /// The drag is at pixels (`x`, `y`): the nodes under it hear their
-    /// enters and leaves.
-    pub fn drag_over(&mut self, x: f32, y: f32) {
+    /// enters and leaves, and their `dragover` at the next frame (LLP
+    /// 1094.000 D18). `files` is whether its description names a file type.
+    pub fn drag_over(&mut self, x: f32, y: f32, files: bool) {
         let held = self.p.modifiers();
+        self.p.drag_offer(files, true);
         self.p.drag_over((x / self.scale, y / self.scale), held);
+    }
+
+    /// The drag's exit was reported, which the reader ends on a later turn
+    /// unless it comes over a hosted field: no look until it is reported
+    /// again (LLP 1094.000 D18).
+    pub fn drag_paused(&mut self) {
+        self.p.drag_paused();
     }
 
     /// The drag left the window or was cancelled.

@@ -63,8 +63,10 @@ pub fn call(
         .ok_or(CallError::TypeMismatch)?;
     // An encoding is a string the expression builds, bounded like the rest
     // (LLP 1090 D6), checked after the route segment's empty and dot refusal.
-    if matches!(f, Stdlib::EncodeURIComponent | Stdlib::EncodeRouteSegment)
-        && v.as_str().is_some_and(|s| s.len() > crate::vm::MAX_STRING)
+    if matches!(
+        f,
+        Stdlib::EncodeURIComponent | Stdlib::EncodeRouteSegment | Stdlib::EscapeHtml
+    ) && v.as_str().is_some_and(|s| s.len() > crate::vm::MAX_STRING)
     {
         return Err(CallError::StringTooLong);
     }
@@ -146,12 +148,15 @@ fn call_value(
         | Stdlib::Params
         | Stdlib::SearchParam
         | Stdlib::Fragment
-        | Stdlib::SharedFiles => {
+        | Stdlib::SharedFiles
+        | Stdlib::ShareId => {
             return router?.call(plan, f, args);
         }
         Stdlib::EncodeURIComponent => {
             Value::str(&exact_route::encode_uri_component(args.first()?.as_str()?))
         }
+        Stdlib::EscapeHtml => Value::str(&exact_plan::escape_html(args.first()?.as_str()?)),
+        Stdlib::CssValue => Value::str(&exact_plan::css_value(args.first()?.as_str()?)),
         Stdlib::EncodeRouteSegment => {
             match exact_route::encode_route_segment(args.first()?.as_str()?) {
                 Ok(encoded) => Value::str(&encoded),

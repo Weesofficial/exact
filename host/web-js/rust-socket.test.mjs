@@ -1,3 +1,4 @@
+import { stageHostHelpers } from '../web/tests/stand-ins.mjs';
 import { hostFixtureFile } from '../web/tests/glue-fixture.mjs';
 // A Rust source's two-way socket on the web JS target (LLP 1016.003): rust-data.js's half of the module seam, against
 // a stand-in for the app's module wasm and a real WebSocket peer. The stand-in plays runner/tests/it/rust_sockets.rs's
@@ -59,7 +60,7 @@ function standIn(url) {
     return { code, source, target, outcome, kind, own, open };
   };
   const exports = {
-    memory, exact_logic_abi: () => 12, exact_logic_create: () => 1, exact_logic_alloc: () => 0, exact_logic_dealloc() {},
+    memory, exact_logic_abi: () => 12, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_dealloc() {},
     exact_logic_output: () => out, exact_logic_output_len: () => output.length,
     exact_logic_call(_session, pointer) {
       const code = new Uint8Array(memory.buffer)[pointer + 4];
@@ -139,6 +140,7 @@ test("a Rust source's socket on the JS target subscribes on open, sends from a m
       const source = readFileSync(resolve(ROOT, 'host/web-js', name), 'utf8').replace(/'\.\.\/web\/([a-z-]+\.js)'/g, "'./$1'");
       writeFileSync(resolve(dir, name), source);
     }
+    stageHostHelpers(dir);
     for (const name of ['http-body.js', 'grant-admission.js', 'faults.js', 'navigation.js', 'address-space.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
     writeFileSync(resolve(dir, 'admission-data.js'), `import {createGrantSet} from './admission.js';export const rustGrantSet=createGrantSet(${JSON.stringify(normalized(`net.websocket ${url}`))}),tsGrantSet=createGrantSet(${JSON.stringify(normalized(''))});\n`);
     writeFileSync(resolve(dir, 'rt-link.js'), 'export const rt = { journal: [], clock: { now: 0 } };\n');

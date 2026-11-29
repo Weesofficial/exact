@@ -526,12 +526,13 @@ test('Windows test, agent and verify allocate private outputs before preparing c
 });
 
 test.each([
-  [[], undefined, 'development'],
-  [['--release'], undefined, 'production'],
-  [['--release'], 'development', 'development'],
-])('Windows packaging selects the executable and trust for %j with %s trust', async (args, trust, expected) => {
+  [[], undefined, false, 'development', false],
+  [['--release'], undefined, false, 'production', true],
+  [['--release'], 'development', false, 'development', true],
+  [['--release'], undefined, true, 'production', false],
+])('Windows packaging selects executable, CRT runtime and trust for %j (trust=%p, staticCrt=%p)', async (args, trust, staticCrt, expected, expectsRuntime) => {
   const { copyFileSync } = await import('node:fs');
-  const { windowsRuntime, writePackagedReceipt } = await import('../host/windows/build.mjs');
+  const { assertNoVcRuntimeImports, readPackagedProducts, removeStalePackagedDlls, windowsRuntime, writeAtomic, writePackagedReceipt } = await import('../host/windows/build.mjs');
   const { windowsBuild } = await import('./agent-build.mjs');
   const source = readFileSync(resolve(import.meta.dir, '../host/windows/build.mjs'), 'utf8');
   const start = source.indexOf('if (import.meta.main) {') + 'if (import.meta.main) {'.length;
@@ -549,30 +550,57 @@ test.each([
       for (const dll of ['vcruntime140.dll', 'msvcp140.dll']) writeFileSync(resolve(crt, dll), arch);
       writeFileSync(resolve(crt, 'runtime.pdb'), 'symbols');
     }
+    const output = build.env.EXACT_WINDOWS_OUTPUT;
+    mkdirSync(output, { recursive: true });
+    // Seed one owned stale DLL (matching prior receipt digest), one user-modified DLL (mismatched digest),
+    // and one unrelated user DLL so cleanup deletes only unmodified prior packaged DLLs.
+    const staleSha = createHash('sha256').update('stale-owned').digest('hex');
+    const oldModifiedSha = createHash('sha256').update('original-msvcp').digest('hex');
+    writeFileSync(resolve(output, 'vcruntime140.dll'), 'stale-owned');
+    writeFileSync(resolve(output, 'msvcp140.dll'), 'user-replacement');
+    writeFileSync(resolve(output, 'user.dll'), 'keep');
+    writeFileSync(resolve(output, 'receipt.json'), JSON.stringify({
+      build: { products: [
+        { path: 'fixture.exe', sha256: createHash('sha256').update('old-exe').digest('hex') },
+        { path: 'vcruntime140.dll', sha256: staleSha },
+        { path: 'msvcp140.dll', sha256: oldModifiedSha },
+      ] },
+    }));
+    let runtimeCalls = 0;
+    const warnings = [];
     const env = { process: { platform: 'win32', argv: [], env: { ...build.env, EXACT_UPDATE_TRUST: trust } }, guardFlags: () => args, resolveApp: () => app, noWindowsHost: () => null, prepareShaders() {},
-      bakeTarget: () => 'x86_64-pc-windows-msvc', pickIcon: () => null, resolve, mkdirSync, developmentBuildEnv: () => build.env,
+      bakeTarget: () => 'x86_64-pc-windows-msvc', prepareWindowsIcon: () => '', resolve, tmpdir, mkdirSync, realpathSync: p => p, developmentBuildEnv: () => build.env,
       copyFileSync, readFileSync, writeFileSync, createHash, windowsFile: (_app, path) => path.endsWith('.exe') ? 'fixture.exe' : basename(path), closeOpened() {}, syncStaticTree() {}, copyShaders() {},
-      windowsRuntime: target => windowsRuntime(target, { VCToolsRedistDir: redist }), writePackagedReceipt, unclaimedNote: () => null, console: { log() {} },
+      awaitBuildOutput: () => () => {}, readPackagedProducts, assertNoVcRuntimeImports, writeAtomic,
+      windowsRuntime: target => { runtimeCalls++; return windowsRuntime(target, { VCToolsRedistDir: redist }); },
+      removeStalePackagedDlls: (out, prev, kept, opts) => removeStalePackagedDlls(out, prev, kept, { ...opts, warn: line => warnings.push(line) }),
+      writePackagedReceipt, unclaimedNote: () => null, console: { log() {}, error(line) { warnings.push(line); } },
       buildBake(app, kind, target, options) {
         expect(options.env.EXACT_UPDATE_TRUST).toBe(expected);
+        options.beforeBuild?.({ staticCrt });
         const receipt = { products: [{ path, sha256: createHash('sha256').update('first executable').digest('hex') }], compat: {} };
         options.capture(receipt); writeFileSync(path, 'later executable'); return receipt;
       },
     };
     await new Function('env', `return (async()=>{const {${Object.keys(env).join(',')}} = env; ${body}})();`)(env);
+    expect(runtimeCalls).toBe(expectsRuntime ? 1 : 0);
     const selected = windowsBuild(app).bin;
-    expect(selected).toBe(resolve(build.env.EXACT_WINDOWS_OUTPUT, 'fixture.exe'));
+    expect(selected).toBe(resolve(output, 'fixture.exe'));
     expect(readFileSync(selected, 'utf8')).toBe('first executable');
-    const output = build.env.EXACT_WINDOWS_OUTPUT;
     const receipt = JSON.parse(readFileSync(resolve(output, 'receipt.json'), 'utf8')).build;
-    for (const dll of ['vcruntime140.dll', 'msvcp140.dll']) {
-      const packaged = resolve(output, dll);
-      expect(existsSync(packaged)).toBe(args.includes('--release'));
-      if (args.includes('--release')) {
-        expect(readFileSync(packaged, 'utf8')).toBe('x64');
+    expect(existsSync(resolve(output, 'vcruntime140.dll'))).toBe(expectsRuntime);
+    if (expectsRuntime) {
+      for (const dll of ['vcruntime140.dll', 'msvcp140.dll']) {
+        expect(readFileSync(resolve(output, dll), 'utf8')).toBe('x64');
         expect(receipt.products).toContainEqual({ path: dll, sha256: createHash('sha256').update('x64').digest('hex') });
       }
+    } else {
+      expect(receipt.products.map(product => product.path)).toEqual(['fixture.exe']);
+      // User-modified replacement DLL is left untouched with a warning rather than deleted.
+      expect(readFileSync(resolve(output, 'msvcp140.dll'), 'utf8')).toBe('user-replacement');
+      expect(warnings.some(line => line.includes('msvcp140.dll'))).toBe(true);
     }
+    expect(readFileSync(resolve(output, 'user.dll'), 'utf8')).toBe('keep');
     expect(existsSync(resolve(output, 'runtime.pdb'))).toBe(false);
   } finally {
     if (before === undefined) delete process.env.EXACT_WINDOWS_OUTPUT; else process.env.EXACT_WINDOWS_OUTPUT = before;

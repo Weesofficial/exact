@@ -813,12 +813,17 @@ impl<D: DataSource> Runner<D> {
             && stale.is_empty()
             && self.writes.records.is_empty();
         if nothing {
+            self.boot_asks_activated();
             return Ok(None);
         }
         // What its answers open (a task, a sequence, a mounted component's
-        // task) is the work that waited (LLP 1133.023 D7a).
+        // task) has the authority of the work that waited, and no lineage
+        // (LLP 1133.023 D7a).
         let cause = self.ready_cause(&stale, change.any);
-        self.as_cause(cause, |r| r.activate_with(stale, launch))
+        let waiting = stale.clone();
+        self.as_activation(cause, change.any, &waiting, |r| {
+            r.activate_with(stale, launch)
+        })
     }
 
     /// [`Self::activate`]'s commit, once something waited.

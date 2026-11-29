@@ -38,7 +38,16 @@ extension ExactSession {
     #if EXACT_AGENT
     /// The runner's inspection API, in development builds only, as the
     /// dispatcher it reaches is (LLP 1047.001 D11).
-    public func agent(_ request: String) -> String { runtime.ask(exact_agent, request) }
+    public func agent(_ request: String) -> String {
+        guard let data = request.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return "{\"error\":\"malformed agent request\"}"
+        }
+        if obj["op"] as? String == "pictureHold" {
+            return "{\"error\":\"pictureHold is internal to the agent\"}"
+        }
+        return runtime.ask(exact_agent, request)
+    }
     #endif
     /// A line for the runner's journal (LLP 1012 §3; LLP 1035.001 D6).
     public func log(_ line: String) { runtime.log(line) }

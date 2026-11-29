@@ -36,6 +36,20 @@ pub use link::{ahead, apple_link, take_linked};
 pub use receipt::{plan_graph, write_development_artifacts};
 pub use windows_resources::link_windows_resources;
 
+/// Pair a `DataSource` expression with its Rust type path, checked at compile time against the external crate root
+/// (`::crate_name::…`), so [`host::app`] and `exact_js_bake::build_mixed_with` accept `pub use` re-exports and type
+/// aliases in `app.json`'s `rust.data.type` while still verifying type identity.
+#[macro_export]
+macro_rules! named {
+    ($head:ident :: $($tail:ident)::+, $value:expr) => {{
+        let value: ::$head::$($tail)::+ = $value;
+        $crate::host::Named::new(
+            concat!(stringify!($head), $("::", stringify!($tail)),+),
+            value,
+        )
+    }};
+}
+
 /// The Bun a bake spawns: an explicit `BUN`, the versioned home install,
 /// then PATH. Refuse an older executable before it can compile the app.
 pub fn bun() -> std::process::Command {

@@ -173,7 +173,7 @@ pub(super) fn publish(
         arena.set_inset(slot, inset);
         let mut reversed = taffy::geometry::Point { x: false, y: false };
         let frame = if hidden {
-            arena.set_content(slot, (0.0, 0.0));
+            arena.set_content(slot, (0.0, 0.0), [false; 2]);
             arena.field_content.remove(&slot);
             Frame {
                 x: ox,
@@ -193,15 +193,23 @@ pub(super) fn publish(
                 arena.field_content.remove(&slot);
             }
             // A multi-column container's overflow is its columns' (D7), which
-            // a multi-column `text`, a leaf to the engine, never reports.
-            let content = match arena.frag.multicol.get(&slot).and_then(|m| m.overflow) {
-                Some(o) => (o.right, o.bottom),
+            // a multi-column `text`, a leaf to the engine, never reports; under
+            // `rtl` they flow from its right, past its left, which its published
+            // right and bottom edges leave out (LLP 1093 D10.8)
+            let (content, flows) = match arena.frag.multicol.get(&slot).and_then(|m| m.overflow) {
+                Some(o) => {
+                    let rtl = arena
+                        .computed_source(slot, crate::StyleId::Direction)
+                        .direction
+                        == crate::Direction::Rtl;
+                    ((o.right, o.bottom), [rtl, false])
+                }
                 None => {
                     reversed = l.scrollable_overflow_rect.is_reversed();
-                    overflow_extent(&l)
+                    (overflow_extent(&l), [reversed.x, reversed.y])
                 }
             };
-            arena.set_content(slot, content);
+            arena.set_content(slot, content, flows);
             let (width, height) = placement
                 .and_then(|p| p.size)
                 .unwrap_or((l.size.width, l.size.height));
@@ -226,7 +234,8 @@ pub(super) fn publish(
                 let placed = arena.content(slot);
                 let (frame, (x, y), content) =
                     crate::kernel::ignore::place(arena, slot, frame, placed, reversed);
-                arena.set_content(slot, content);
+                let flows = arena.content_reversed(slot);
+                arena.set_content(slot, content, flows);
                 (frame, fx + x, fy + y)
             }
             false => (frame, fx, fy),

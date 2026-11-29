@@ -577,6 +577,7 @@ function moduleMeta(instance, path) {
   const e = instance.exports, abi = e.exact_logic_abi();
   if (abi !== 12) throw new Error(`${path}: Rust module ABI ${abi} is not 12; rebuild it with this checkout`);
   const session = e.exact_logic_create(), request = new Uint8Array(5), p = e.exact_logic_alloc(request.length);
+  if (!p) throw new Error(`${path}: Rust module refused to allocate ${request.length} bytes for meta`);
   new DataView(request.buffer).setUint32(0, abi, true);
   new Uint8Array(e.memory.buffer, p, request.length).set(request);
   if (e.exact_logic_call(session, p, request.length) !== 0) return null;

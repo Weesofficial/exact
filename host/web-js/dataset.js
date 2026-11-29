@@ -9,9 +9,11 @@ import { inertAncestor, modalLayers } from './navigation.js';
  * `data-datatransferfiles` and `data-datatransfernames` from the values
  * drag.js admits, the last two from `data-datatransferentries`, and
  * `data-datatransfertext` from the text prop (LLP 1094.000 D2, D14), and
- * Contract refuses them as an app's words, which a plan baked before it did
- * may still hold. */
-const CARRIERS = new Set(["datatransferurl", "datatransferfiles", "datatransferentries", "datatransfernames", "datatransfertext"]);
+ * `data-datatransferhtml` and `data-datatransferpictures` from
+ * `data-datatransfermarkup` and the pictures (D19), and Contract refuses them
+ * as an app's words, which a plan baked before it did may still hold. */
+const CARRIERS = new Set(["datatransferurl", "datatransferfiles", "datatransferentries", "datatransfernames", "datatransfertext",
+  "datatransferhtml", "datatransfermarkup", "datatransferpictures"]);
 export function ds(e, json) {
   const words = Object.fromEntries(Object.entries(JSON.parse(json ?? "{}")).filter(([w]) => !CARRIERS.has(w))), last = e.$ds ?? [];
   let changed = false;

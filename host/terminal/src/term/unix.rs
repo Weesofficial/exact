@@ -317,6 +317,10 @@ fn run_raw<D: DataSource>(host: &mut Host<D>, signals: &Signals) -> std::io::Res
     let mut parser = Parser::new();
     let mut decoder = Decoder::default();
     let mut shown: Option<crate::grid::Grid> = None;
+    // The terminal's size as the loop last read it, across a suspend too: only a change from it
+    // is the person's, so the first reading, which may differ from the size the session started
+    // with, is not
+    let mut read_size = None;
     let mut inline = Inline::new(Protocol::detect());
     let mut buf = [0u8; 8192];
     host.publish(&record(mode, inline.protocol, host.colors(), 0, ""));
@@ -342,8 +346,11 @@ fn run_raw<D: DataSource>(host: &mut Host<D>, signals: &Signals) -> std::io::Res
                 if SIGNAL.load(Ordering::SeqCst) != 0 {
                     return Ok(());
                 }
-                if let Some((cols, rows)) = size() {
-                    host.resize(cols, rows);
+                if let Some(size) = size() {
+                    match read_size.replace(size).is_some_and(|read| read != size) {
+                        true => host.resized(size.0, size.1),
+                        false => host.resize(size.0, size.1),
+                    }
                 }
                 host.tick(now());
                 if SIGNAL.load(Ordering::SeqCst) != 0 {
@@ -431,7 +438,7 @@ fn run_raw<D: DataSource>(host: &mut Host<D>, signals: &Signals) -> std::io::Res
                 if !input_ready {
                     for input in flush_escape(&mut decoder, now()) {
                         if let Input::Key(k) = input {
-                            if host.key(k) == After::Quit {
+                            if host.person(|host| host.key(k)) == After::Quit {
                                 return Ok(());
                             }
                         }
@@ -458,7 +465,7 @@ fn run_raw<D: DataSource>(host: &mut Host<D>, signals: &Signals) -> std::io::Res
                 for input in decode(&mut parser, &mut decoder, &buf[..n], now()) {
                     match input {
                         Input::Key(k) => {
-                            let after = host.key(k);
+                            let after = host.person(|host| host.key(k));
                             if after == After::Suspend {
                                 received(libc::SIGTSTP);
                                 return Ok(());
@@ -473,10 +480,10 @@ fn run_raw<D: DataSource>(host: &mut Host<D>, signals: &Signals) -> std::io::Res
                                 return Ok(());
                             }
                         }
-                        Input::Click(x, y) => host.click(x, y),
+                        Input::Click(x, y) => host.person(|host| host.click(x, y)),
                         Input::CursorAt(row, _) => inline.answered(host, row),
-                        Input::Wheel(x, y, rows) => host.wheel(x, y, rows),
-                        Input::Paste(text) => host.paste(&text),
+                        Input::Wheel(x, y, rows) => host.person(|host| host.wheel(x, y, rows)),
+                        Input::Paste(text) => host.person(|host| host.paste(&text)),
                     }
                 }
             }

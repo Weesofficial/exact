@@ -802,10 +802,12 @@ fn lint_components(
                         let coerced = svg::coerce_lengths(tag, false, attrs, None);
                         let attrs = coerced.as_deref().unwrap_or(attrs);
                         // Activity compilation consumes `slot` before lowering (LLP 1126.001 WP8).
-                        // `delete=` is lowering's, a list row's swipe (`swipe_rows.rs`).
+                        // `delete=` is lowering's, a list row's swipe (`swipe_rows.rs`), and `disclosure=` a
+                        // row's chevron (`disclosure.rs`).
                         for a in attrs.iter().filter(|a| {
                             a.name != "class"
                                 && a.name != "delete"
+                                && a.name != "disclosure"
                                 && a.name != "slot"
                                 // A swipe's selectors, which the written-view walk judges (LLP 1057.001 §8)
                                 && !(matches!(a.name.as_str(), "swipe-flick" | "swipe-follow") && !native::is_module_tag(tag))

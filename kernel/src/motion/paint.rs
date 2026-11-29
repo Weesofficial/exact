@@ -262,7 +262,12 @@ impl PaintMotion {
         let views = &self.views;
         let sync =
             kernel.paint_resync(|key| appearance(kernel, views, key, dark), &mut self.owners);
-        Some(self.apply(kernel, sync, engine, Snap::All(first)))
+        let snap = if first {
+            Snap::All(true)
+        } else {
+            Snap::Still(STILL.with(std::cell::Cell::get))
+        };
+        Some(self.apply(kernel, sync, engine, snap))
     }
 
     /// The platform's colours resolve differently (a host reported new
@@ -284,7 +289,12 @@ impl PaintMotion {
         let views = &self.views;
         let sync =
             kernel.paint_resync(|key| appearance(kernel, views, key, dark), &mut self.owners);
-        Some(self.apply(kernel, sync, engine, Snap::All(first)))
+        let snap = if first {
+            Snap::All(true)
+        } else {
+            Snap::Still(STILL.with(std::cell::Cell::get))
+        };
+        Some(self.apply(kernel, sync, engine, snap))
     }
 
     /// Report one view's appearance. Its first differing report corrects
@@ -320,7 +330,12 @@ impl PaintMotion {
             |k| appearance(kernel, views, k, session),
             &mut self.owners,
         );
-        let retired = self.apply(kernel, sync, engine, Snap::All(first && !authored));
+        let snap = if first && !authored {
+            Snap::All(true)
+        } else {
+            Snap::Still(STILL.with(std::cell::Cell::get))
+        };
+        let retired = self.apply(kernel, sync, engine, snap);
         // Dropping a slot drops its dirt; playing keyframes must be marked
         // after the rows so the host presents their corrected colours.
         engine.set_node_dark(node, own, first);

@@ -294,6 +294,9 @@ final class VideoView: VideoPlaying, VisibilityRefreshing {
         }
         // @ref LLP 1100 D11
         props["dynamicRangeLimit"] = owner.style["dynamic_range_limit"]?.string ?? "no-limit"
+        if props["mediaTitle"] != nil, let cover = (owner.presenter?.session?.app ?? ExactApp.shared).defaultMediaArtwork {
+            props["mediaDefaultArtwork"] = NodeView.resolveSource(cover, app: owner.presenter?.session?.app)?.absoluteString ?? ""
+        }
         for name in ["src", "poster", "mediaArtwork"] {
             if let source = props[name], !source.isEmpty {
                 let url: URL?

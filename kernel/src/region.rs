@@ -315,6 +315,8 @@ pub struct RegionFrame {
     pub frame: Frame,
     /// Local scrollable content extent from the same pass.
     pub content: (f32, f32),
+    /// Whether that content flows from the end of each axis, x then y.
+    pub(crate) reversed: [bool; 2],
     // LLP 1043.000 D3: proof from the engine that produced this frame.
     pub(crate) height_measured: bool,
 }

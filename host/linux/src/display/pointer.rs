@@ -7,6 +7,9 @@ use std::time::{Duration, SystemTime};
 pub(super) struct Pointer {
     position: (f32, f32),
     previous: Option<(SystemTime, (f32, f32), u32)>,
+    /// The buttons down, a finger as the primary one: a move while any is down is a drag, not a
+    /// hover.
+    held: u32,
 }
 
 impl Pointer {
@@ -14,6 +17,7 @@ impl Pointer {
         Self {
             position,
             previous: None,
+            held: 0,
         }
     }
 
@@ -38,7 +42,43 @@ impl Pointer {
     }
 }
 
+/// Deliver `event`, as the person's act where it is one (LLP 1123 D6): a button, a touch, a
+/// drag's move, the wheel or a key; a hover and a pad are no act.
 pub(super) fn dispatch<D: DataSource>(
+    p: &mut Presenter<D>,
+    mouse: &mut Pointer,
+    (viewport, scale): ((f32, f32), f32),
+    event: InputEvent,
+    now_ms: f64,
+) -> Result<(), String> {
+    let act = match event {
+        InputEvent::Motion(..) | InputEvent::Absolute(..) => mouse.held != 0,
+        InputEvent::Pad { .. } | InputEvent::Cancel => false,
+        _ => true,
+    };
+    // Each button is held from a down the presenter takes until its release; a cancel, or a
+    // release the presenter refuses, which ends every capture, lets them all go
+    let (pressed, released) = match event {
+        InputEvent::MouseDown(_) | InputEvent::TouchDown => (1, 0),
+        InputEvent::Aux(bit, true) => (bit, 0),
+        InputEvent::ButtonUp => (0, 1),
+        InputEvent::Aux(bit, false) => (0, bit),
+        InputEvent::Cancel => (0, u32::MAX),
+        _ => (0, 0),
+    };
+    mouse.held &= !released;
+    let delivered = p.person_if(now_ms, act, |p| {
+        deliver(p, mouse, viewport, scale, event, now_ms)
+    });
+    match &delivered {
+        Ok(()) => mouse.held |= pressed,
+        Err(_) if released != 0 => mouse.held = 0,
+        Err(_) => {}
+    }
+    delivered
+}
+
+fn deliver<D: DataSource>(
     p: &mut Presenter<D>,
     mouse: &mut Pointer,
     viewport: (f32, f32),
@@ -245,8 +285,8 @@ mod tests {
         ] {
             let down = InputEvent::MouseDown(std::time::UNIX_EPOCH + Duration::from_millis(ms));
             // Several old evdev reports can arrive in one display turn.
-            dispatch(&mut p, &mut at, viewport, 1., down, 1000.).unwrap();
-            dispatch(&mut p, &mut at, viewport, 1., InputEvent::ButtonUp, 1000.).unwrap();
+            dispatch(&mut p, &mut at, (viewport, 1.), down, 1000.).unwrap();
+            dispatch(&mut p, &mut at, (viewport, 1.), InputEvent::ButtonUp, 1000.).unwrap();
             assert_eq!(count(&p), format!("Selection: {selected}"));
             if !selected.is_empty() {
                 for (code, key, down) in [
@@ -271,7 +311,7 @@ mod tests {
             InputEvent::MouseDown(std::time::UNIX_EPOCH + Duration::from_millis(850)),
             InputEvent::ButtonUp,
         ] {
-            dispatch(&mut p, &mut at, viewport, 1., event, 1000.).unwrap();
+            dispatch(&mut p, &mut at, (viewport, 1.), event, 1000.).unwrap();
         }
         assert_eq!(count(&p), "Selection: ");
         // Extend the double-click by whole words as the held pointer crosses a soft wrap.
@@ -280,7 +320,7 @@ mod tests {
             InputEvent::Motion(next_word.0 - point.0, next_word.1 - point.1),
             InputEvent::ButtonUp,
         ] {
-            dispatch(&mut p, &mut at, viewport, 1., event, 1000.).unwrap();
+            dispatch(&mut p, &mut at, (viewport, 1.), event, 1000.).unwrap();
         }
         assert_eq!(count(&p), "Selection: world. More");
     }
@@ -349,18 +389,25 @@ component App
             p.dispatch_press(open, 0., false);
             assert!(on_detail(&p), "pushed");
             for event in &way {
-                dispatch(&mut p, &mut at, (400., 500.), 1., *event, 10.).unwrap();
+                dispatch(&mut p, &mut at, ((400., 500.), 1.), *event, 10.).unwrap();
             }
             assert!(!on_detail(&p), "{way:?} went back");
             // From the first screen there is nowhere to go: nothing happens.
             for event in &way {
-                dispatch(&mut p, &mut at, (400., 500.), 1., *event, 20.).unwrap();
+                dispatch(&mut p, &mut at, ((400., 500.), 1.), *event, 20.).unwrap();
             }
             assert!(find(&p, "open").is_some());
         }
         // The forward button goes where Back left, at its release.
         let mut forward = |p: &mut Presenter<()>, down| {
-            dispatch(p, &mut at, (400., 500.), 1., InputEvent::Aux(16, down), 30.).unwrap();
+            dispatch(
+                p,
+                &mut at,
+                ((400., 500.), 1.),
+                InputEvent::Aux(16, down),
+                30.,
+            )
+            .unwrap();
         };
         forward(&mut p, true);
         assert!(!on_detail(&p), "not at the press");
@@ -397,7 +444,7 @@ component App
                     down,
                     repeat: false,
                 };
-                dispatch(&mut p, &mut at, (400., 500.), 1., key, 0.).unwrap();
+                dispatch(&mut p, &mut at, ((400., 500.), 1.), key, 0.).unwrap();
             }
         }
         let k = p.host().kernel();
@@ -416,13 +463,20 @@ component App
                 (10., InputEvent::Motion(20., 0.)), // scale2: recognition at30
                 (30., InputEvent::Absolute(Some(0.275), None)), // logical110
             ] {
-                dispatch(&mut p, &mut at, (400., 500.), 2., event, time).unwrap();
+                dispatch(&mut p, &mut at, ((400., 500.), 2.), event, time).unwrap();
             }
             assert!(p.collection_interaction().is_some());
             if let Some(event) = cancel {
-                dispatch(&mut p, &mut at, (400., 500.), 2., event, 40.).unwrap();
+                dispatch(&mut p, &mut at, ((400., 500.), 2.), event, 40.).unwrap();
             }
-            dispatch(&mut p, &mut at, (400., 500.), 2., InputEvent::ButtonUp, 50.).unwrap();
+            dispatch(
+                &mut p,
+                &mut at,
+                ((400., 500.), 2.),
+                InputEvent::ButtonUp,
+                50.,
+            )
+            .unwrap();
             assert_eq!(count(&p), if cancel.is_some() { "0" } else { "1" });
             assert_eq!(p.collection_interaction(), None);
         }
@@ -439,7 +493,7 @@ component App
             let mut p = fixture();
             let mut at = Pointer::new((20., 40.));
             let mut send = |p: &mut Presenter<()>, event, time| {
-                dispatch(p, &mut at, (400., 500.), 2., event, time).unwrap()
+                dispatch(p, &mut at, ((400., 500.), 2.), event, time).unwrap()
             };
             send(&mut p, InputEvent::MouseDown(std::time::UNIX_EPOCH), 0.);
             send(&mut p, abandon, 10.);
@@ -462,20 +516,20 @@ component App
         assert!(p.resize(800., 1000.).is_none());
         let mut at = Pointer::new((20., 40.));
         let absolute = InputEvent::Absolute(Some(0.25), Some(0.5));
-        assert!(dispatch(&mut p, &mut at, (800., 1000.), 1., absolute, 1.).is_err());
+        assert!(dispatch(&mut p, &mut at, ((800., 1000.), 1.), absolute, 1.).is_err());
         assert_eq!(
             at.position,
             (20., 40.),
             "refusal must not reinterpret a pointer"
         );
-        dispatch(&mut p, &mut at, (400., 500.), 1., absolute, 1.).unwrap();
+        dispatch(&mut p, &mut at, ((400., 500.), 1.), absolute, 1.).unwrap();
         assert_eq!(at.position, (100., 250.));
         assert_eq!(b.pixels().data(), b_pixels);
         assert!(p.display_complete(&b));
         // No C paint between ACK and input. B's mapping is now authoritative.
-        assert!(dispatch(&mut p, &mut at, (400., 500.), 1., absolute, 2.).is_err());
+        assert!(dispatch(&mut p, &mut at, ((400., 500.), 1.), absolute, 2.).is_err());
         assert_eq!(at.position, (100., 250.));
-        dispatch(&mut p, &mut at, (300., 300.), 1., absolute, 2.).unwrap();
+        dispatch(&mut p, &mut at, ((300., 300.), 1.), absolute, 2.).unwrap();
         assert_eq!(at.position, (75., 150.));
         assert!(p.dirty());
         assert_eq!(b.pixels().data(), b_pixels);
@@ -491,15 +545,14 @@ component App
             assert!(dispatch(
                 &mut p,
                 &mut at,
-                extent,
-                scale,
+                (extent, scale),
                 InputEvent::Motion(8., 4.),
-                1.
+                1.,
             )
             .is_err());
             assert_eq!(at.position, (20., 40.));
-            dispatch(&mut p, &mut at, extent, scale, press(45), 1.).unwrap();
-            dispatch(&mut p, &mut at, extent, scale, InputEvent::Cancel, 1.).unwrap();
+            dispatch(&mut p, &mut at, (extent, scale), press(45), 1.).unwrap();
+            dispatch(&mut p, &mut at, (extent, scale), InputEvent::Cancel, 1.).unwrap();
         }
         let b = p.display_frame().unwrap();
         p.reload(
@@ -512,20 +565,18 @@ component App
         assert!(dispatch(
             &mut p,
             &mut at,
-            (400., 500.),
-            1.,
+            ((400., 500.), 1.),
             InputEvent::MouseDown(std::time::UNIX_EPOCH),
-            2.
+            2.,
         )
         .is_err());
         assert!(p.display_complete(&b)); // Old runtime's buffer released only.
         assert!(dispatch(
             &mut p,
             &mut at,
-            (400., 500.),
-            1.,
+            ((400., 500.), 1.),
             InputEvent::Motion(1., 1.),
-            3.
+            3.,
         )
         .is_err());
         assert_eq!(at.position, (20., 40.));
@@ -547,7 +598,7 @@ component App
                 (10., InputEvent::Motion(20., 0.)),
                 (20., InputEvent::Motion(70., 0.)),
             ] {
-                dispatch(&mut p, &mut at, (400., 500.), 1., event, time).unwrap();
+                dispatch(&mut p, &mut at, ((400., 500.), 1.), event, time).unwrap();
             }
             assert!(
                 p.collection_interaction().is_some(),
@@ -555,7 +606,9 @@ component App
             );
             assert!(p.contact_position().is_some());
             let certified_position = at.position;
-            assert!(dispatch(&mut p, &mut at, extent, scale, InputEvent::ButtonUp, 30.).is_err());
+            assert!(
+                dispatch(&mut p, &mut at, (extent, scale), InputEvent::ButtonUp, 30.,).is_err()
+            );
             assert_eq!(
                 at.position, certified_position,
                 "refusal never guesses new coordinates"
@@ -610,7 +663,7 @@ component App
                 (10., InputEvent::Motion(0., -20.)), // scale2 -> recognition y330
                 (30., InputEvent::Absolute(None, Some(0.42))), // y210 -> height300
             ] {
-                dispatch(&mut p, &mut at, (400., 500.), 2., event, time).unwrap();
+                dispatch(&mut p, &mut at, ((400., 500.), 2.), event, time).unwrap();
             }
             let k = p.host().kernel();
             assert_eq!(
@@ -621,14 +674,13 @@ component App
                 300.
             );
             if let Some(event) = cancel {
-                dispatch(&mut p, &mut at, (400., 500.), 2., event, 40.).unwrap();
+                dispatch(&mut p, &mut at, ((400., 500.), 2.), event, 40.).unwrap();
             }
             for time in [50., 60.] {
                 dispatch(
                     &mut p,
                     &mut at,
-                    (400., 500.),
-                    2.,
+                    ((400., 500.), 2.),
                     InputEvent::ButtonUp,
                     time,
                 )

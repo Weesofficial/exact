@@ -8,6 +8,7 @@
 // survive (https://html.spec.whatwg.org/multipage/media.html#playing-the-media-resource) but which an iframe reloads
 // through and focus leaves.
 import { onEnd, untracked, say } from './rt.js';
+import { rt as Link } from './rt-link.js';
 import { usePortals, adopting } from './mount.js';
 import { Mismatch } from './tree.js';
 
@@ -93,7 +94,7 @@ export function portal(e, value) {
   const anchor = document.createComment('portal');
   e.parentNode.insertBefore(anchor, e);
   const m = { e, anchor, value };
-  e.$portal = m;
+  e.$portal = anchor.$portal = m;
   Movers.add(m);
   // Its declaration ended: the element goes from wherever it is shown, after any other mover shown inside it is
   // rescued. One shown at its declaration leaves with the region around it (an exit animation included).
@@ -274,3 +275,4 @@ function placeAll(top) {
 }
 
 usePortals({ place, rescue, moveRange, path });
+Link.portalMovers = () => Movers;

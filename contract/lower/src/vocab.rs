@@ -114,7 +114,7 @@ pub struct CompileAttr {
     pub note: &'static str,
 }
 
-/// `class` (LLP 1017 P6), anatomy and the grouped row's look (LLP 1139).
+/// `class` (LLP 1017 P6), anatomy, the grouped row's look (LLP 1139) and a row chevron's `disclosure` (LLP 1084.000).
 pub const COMPILE_ATTRS: &[CompileAttr] = &[
     CompileAttr {
         name: "windowKind",
@@ -139,6 +139,12 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
         accepts: "`-exact-row-look=\"platform\"`",
         only: "an element; takes effect when it is a grouped list's row",
         note: "Yields background, border, padding and box-shadow rows to the grouped list's platform row. Elsewhere the element keeps its own look.",
+    },
+    CompileAttr {
+        name: "disclosure",
+        accepts: "the literal `\"always\"`: `image \"symbol:forward-chevron\" disclosure=\"always\"`",
+        only: "a list row's literal forward chevron, the image a row's root or its push holds (LLP 1084.000 D1)",
+        note: "Shows the row's chevron on every host. Without it each host shows or hides the chevron by its own platform's convention for the list it is in, which is what most rows want.",
     },
     CompileAttr {
         name: "swipe-flick",

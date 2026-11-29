@@ -703,6 +703,7 @@ impl RuntimeState {
             self.image_work(),
             self.image_service.get(),
             self.app_directories.get().cloned().map(Arc::new),
+            self.documents.get().cloned(),
             grants,
             from,
             to,

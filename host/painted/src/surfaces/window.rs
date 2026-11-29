@@ -181,11 +181,14 @@ impl<D: DataSource> Presenter<D> {
         }
         self.surfaces.window_layers = None;
         if self.surfaces.window_artifact.is_none() {
-            return Ok(self.frame_for(crate::paint::FrameTarget::Window));
+            let frame = self.frame_for(crate::paint::FrameTarget::Window);
+            self.keep_shown(frame.as_ref(), self.brush.scale);
+            return Ok(frame);
         }
         let frame = self
             .frame_for(crate::paint::FrameTarget::Window)
             .expect("CPU window frame has pixels");
+        self.keep_shown(Some(&frame), self.brush.scale);
         if let Some(abi) = self
             .surfaces
             .window_artifact
@@ -423,6 +426,7 @@ impl DirectWindow {
         use exact_ink::device::Device;
         device.attach_window(self.window.clone(), size)?;
         let pixels = p.frame();
+        p.keep_shown(Some(&pixels), p.brush.scale);
         let target = device.create_target(size[0], size[1])?;
         device.upload_texture(target, [0, 0], size, pixels.data())?;
         self.ever_presented |= device.present(target)? > 0.;
@@ -556,6 +560,7 @@ impl DirectWindow {
             self.use_cpu(p, "WARP composition recovery");
         }
         let pixels = p.frame();
+        p.keep_shown(Some(&pixels), p.brush.scale);
         if self.fallback.is_none() && retry_due {
             let opened = (|| {
                 let mut d = (self.open)(true)?;

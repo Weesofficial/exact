@@ -293,7 +293,7 @@ final class GlassSlot: UIVisualEffectView {
 extension NodeView {
     /// A one-axis clip holds children outside the material's rounded mask.
     var baseContainer: UIView {
-        scroll ?? overlay ?? (clipsOneAxis ? clipBox : nil)
+        scroll?.content ?? scroll ?? overlay ?? (clipsOneAxis ? clipBox : nil)
             ?? (Materials.glass(materialKind) || blurHostsChildren ? materialView?.contentView : nil) ?? clipBox ?? self
     }
 

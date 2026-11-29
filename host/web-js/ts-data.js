@@ -395,7 +395,7 @@ function imageOptions(method, from, to, options, limits) {
   if (method === 'transformImage') Object.assign(checks, { resizeWidth: [side, 'an integer from 1 to 16384'], resizeHeight: [side, 'an integer from 1 to 16384'],
     resizeQuality: [w => ['pixelated', 'low', 'medium', 'high'].includes(w), '"pixelated", "low", "medium" or "high"'], type: [t => typeof t === 'string' && /^image\/[a-z0-9.+-]+$/.test(t), 'a media type such as "image/jpeg"'],
     quality: [q => typeof q === 'number' && q >= 0 && q <= 1, 'a number from 0 to 1'], metadata: [w => ['keep', 'no-location', 'none'].includes(w), '"keep", "no-location" or "none"'] });
-  if (typeof from !== 'string' || typeof to !== 'string') return new TypeError(`${api}: from and to must be app:/ paths`);
+  if (typeof from !== 'string' || typeof to !== 'string') return new TypeError(`${api}: from must be an app:/ or doc:/ path and to an app:/ path`);
   if (typeof o !== 'object') return new TypeError(`${api}: options must be an object`);
   for (const [name, [ok, says]] of Object.entries(checks)) {
     if (o[name] === undefined) continue;
@@ -407,7 +407,7 @@ function imageOptions(method, from, to, options, limits) {
 // `maxBytes` and `quality` may each be unsaid, not both (LLP 1069.002 A1.12).
 function compressLimits(from, to, options) {
   const api = 'storage.fs.compressImage()', d = options?.maxDimension, b = options?.maxBytes, q = options?.quality;
-  if (typeof from !== 'string' || typeof to !== 'string') return new TypeError(`${api}: from and to must be app:/ paths`);
+  if (typeof from !== 'string' || typeof to !== 'string') return new TypeError(`${api}: from must be an app:/ or doc:/ path and to an app:/ path`);
   if (!options || typeof options !== 'object') return new TypeError(`${api}: options must be an object`);
   if (!Number.isInteger(d) || d < 1 || d > 8192) return new TypeError(`${api}: maxDimension must be an integer from 1 to 8192`);
   if (b !== undefined && (!Number.isInteger(b) || b < 1 || b > 67108864)) return new TypeError(`${api}: maxBytes must be an integer from 1 to 67108864`);
@@ -504,12 +504,16 @@ function storageOf(grants) {
   // The page's SQLite worker, and the module's handles over it (ts-sqlite.js), loaded at the first open.
   const databases = () => loadOnce(storageLoads, "sqlite", () => key().then(k => Promise.all([import(new URL('./storage-sqlite.js', import.meta.url).href).then(m => m.createSqlite(k, grants)), import('./ts-sqlite.js')])));
   // `compressImage` (LLP 1069.002 A1) and `transformImage` (LLP 1133.019 D14): their options are checked before either
-  // is queued (`imageOptions`); app files only.
+  // is queued (`imageOptions`). A document as the source is read in the page, as `copyFile` copies one
+  // (documents-glue.js `image`, A1.13).
   const image = (method, from, to, options, limits) => {
     const out = imageOptions(method, from, to, options, limits);
     if (out instanceof Error) return Promise.reject(out);
     if (!admitted) return denied(`fs.${method}`).catch(refused);
-    return queued(`${method} ${from}`, () => files().then(f => f[method](from, to, out))).catch(refused)
+    const run = typeof from === 'string' && from.startsWith('doc:/')
+      ? () => documents().then(files).then(f => globalThis.exact.documents.image(method, from, to, out, grants, f))
+      : () => files().then(f => f[method](from, to, out));
+    return queued(`${method} ${from}`, run).catch(refused)
       .then(written => { shared.relay(fileTopics(written?.path ?? to)); return written; });
   };
   const compressImage = (from, to, options) => {
@@ -626,6 +630,17 @@ export function install(data, rustSources = null, modules = null) {
   });
   const kept = () => loadOnce(keyLoads, "keys", () => import('./storage-environment.js').then(({ keyStore, storageKey }) =>
     keyStore(typeof location === 'object' && appId ? storageKey(appId) : null, globalThis.indexedDB)));
+  const SHARE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  globalThis.acknowledgeShare = id => {
+    if (typeof id !== 'string' || !SHARE_UUID.test(id)) {
+      const e = new TypeError('acknowledgeShare(id): id must be a canonical UUID string');
+      Object.defineProperty(e, 'status', { value: 400, enumerable: true });
+      return Promise.reject(e);
+    }
+    const e = new DOMException('acknowledgeShare: this host has no durable share inbox (LLP 1133.024 D3)', 'NotSupportedError');
+    Object.defineProperty(e, 'status', { value: 501, enumerable: true });
+    return Promise.reject(e);
+  };
   __AUTH_INSTALL__
   // A module's `kept(source, args, value)` is given the answers its page was
   // rendered with, once, before it is first asked: they are its own answers,

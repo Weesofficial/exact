@@ -27,13 +27,14 @@ extension NodeView {
         // No anchor at the start (spec §2.2): content inserted on top shows.
         guard hasScrollLayoutBox, sv.contentOffset.y > -sv.adjustedContentInset.top else { return }
         // The scrollport: what a bar or the safe area covers is not in view.
+        // The children are in its content view, whose coordinates are the scroll view's content's (`ScrollContent`)
         let i = sv.adjustedContentInset
-        scrollAnchor = ScrollAnchoring.anchor(in: self, space: sv, port: sv.bounds.inset(by: UIEdgeInsets(top: i.top, left: 0, bottom: i.bottom, right: 0)), focused: focused)
+        scrollAnchor = ScrollAnchoring.anchor(in: self, space: (sv as? ScrollView)?.content ?? sv, port: sv.bounds.inset(by: UIEdgeInsets(top: i.top, left: 0, bottom: i.bottom, right: 0)), focused: focused)
     }
 
     func restoreScrollAnchor(_ sv: UIScrollView) {
         guard let anchor = scrollAnchor,
-              let shift = ScrollAnchoring.shift(of: anchor, in: self, space: sv, changes: presenter?.anchorChanges ?? .init(),
+              let shift = ScrollAnchoring.shift(of: anchor, in: self, space: (sv as? ScrollView)?.content ?? sv, changes: presenter?.anchorChanges ?? .init(),
                                                 live: { [weak self] in self?.presenter?.views[$0.id] === $0 }),
               shift != 0 else { return }
         // An element reveal heads for where its target now is instead (`IntoView.swift`).

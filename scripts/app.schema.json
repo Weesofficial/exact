@@ -301,7 +301,7 @@
       "description": "Capabilities a native production build links ahead of use (LLP 1047 D8; LLP 1047.001). Otherwise the composition contains what the plan and grants use: auth.session selects auth_session, sqlite.open selects sqlite, and secret.keep with a presence policy selects presence. Adding a grant changes compatibility and requires a new binary even if its capability was linked ahead. Development links every capability except media_picker, auth_session, numerals and tips, which follow use. Names are the runner's (exact_runner::Capability::name)."
     },
     "icons": {
-      "description": "The app's icons, as the web manifest spells them: PNG, SVG or ICO files under assets/. Each host picks the file a slot takes by purpose, then shape and size (LLP 1163 D5): iOS and macOS a square maskable, else any, of at least 1024 px, unless host.ios.icon or host.macos.icon selects an Icon Composer project; iOS's tinted icon a square monochrome PNG; the web's favicons the smallest square raster of at least 32 px and an SVG, and its Apple touch icon the smallest opaque square PNG of at least 180 px, else the largest. An iOS distribution build requires the iOS icon.",
+      "description": "The app's icons, as the web manifest spells them: PNG, SVG or ICO files under assets/. Each host picks the file a slot takes by purpose, then shape and size (LLP 1163 D5): iOS and macOS a square maskable, else any, of at least 1024 px, unless host.ios.icon or host.macos.icon selects an Icon Composer project; iOS's tinted icon a square monochrome PNG; Windows takes for each frame size (16 to 256 px) the smallest square any, else maskable, PNG of at least that size, requiring a qualifying PNG of 256 px or larger; the web's favicons the smallest square raster of at least 32 px and an SVG, and its Apple touch icon the smallest opaque square PNG of at least 180 px, else the largest. An iOS distribution build requires the iOS icon.",
       "type": "array",
       "items": { "$ref": "#/$defs/icon" }
     },
@@ -696,6 +696,10 @@
         "action": { "type": "string", "pattern": "^/", "description": "A path one of the app's routes matches, as the router matches a location: `/share/` matches no route `/share`." },
         "method": { "enum": ["GET", "POST"] },
         "enctype": { "enum": ["application/x-www-form-urlencoded", "multipart/form-data"] },
+        "claim": {
+          "enum": ["delivered", "acknowledged"],
+          "description": "When the host retires an inbox share (LLP 1133.024 D1, D3, D4). `delivered` (default) retires once the delivery batch and any attachment copies have applied; `acknowledged` keeps the share in the inbox across kills and relaunches until data code calls `acknowledgeShare(id)`."
+        },
         "params": {
           "type": "object",
           "properties": {
@@ -1340,6 +1344,17 @@
               "why": { "type": "string", "minLength": 1 }
             }
           }
+        }
+      }
+    },
+    "media_session": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "default_artwork": {
+          "type": "string",
+          "pattern": "^assets/.+",
+          "description": "Bundled image used by the iOS and Android media card when item artwork is missing or fails to load."
         }
       }
     },

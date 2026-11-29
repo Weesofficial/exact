@@ -360,6 +360,25 @@ impl Request {
             && self.storage.is_none()
             && self.surface.is_none()
     }
+    /// A durable share acknowledgement (`acknowledgeShare`, LLP 1133.024 D3):
+    /// the body is [`crate::share_ack::AckRequest`]'s JSON; the independent lane,
+    /// a 64 KiB reply.
+    pub fn share_ack(body: Vec<u8>) -> Request {
+        Request {
+            url: crate::share_ack::SHARE_ACK_URL.into(),
+            http: HttpScheduling::Independent {
+                max_response_bytes: 64 << 10,
+            },
+            ..Request::native(body)
+        }
+    }
+    /// A durable share acknowledgement, for the host's share inbox arm, not the network.
+    pub fn is_share_ack(&self) -> bool {
+        self.url == crate::share_ack::SHARE_ACK_URL
+            && self.continuation.is_none()
+            && self.storage.is_none()
+            && self.surface.is_none()
+    }
     /// A long native call, for the source's native handler, not the network.
     pub fn is_native(&self) -> bool {
         self.url == NATIVE_URL
@@ -407,6 +426,7 @@ impl Request {
             && !self.upload_progress
             && !self.is_native()
             && !self.is_auth()
+            && !self.is_share_ack()
             && self.body_from.is_none()
             && self.body_to.is_none()
     }
@@ -425,6 +445,7 @@ impl Request {
             && !self.upload_progress
             && !self.is_native()
             && !self.is_auth()
+            && !self.is_share_ack()
             && self.body_from.is_none()
             && self.body_to.is_none()
     }
@@ -615,7 +636,7 @@ impl Request {
     /// with good terms. Every host and seam checks it before anything is sent.
     pub fn long_poll_refusal(&self) -> Option<&'static str> {
         let poll = self.long_poll.as_deref()?;
-        let other = self.is_native() || self.is_auth();
+        let other = self.is_native() || self.is_auth() || self.is_share_ack();
         if other || self.surface.is_some() || self.storage.is_some() || self.continuation.is_some()
         {
             return Some("exactLongPoll: a long poll is an HTTP request's, not other host work's");
@@ -710,6 +731,7 @@ impl Request {
             && self.surface.is_none()
             && !self.is_native()
             && !self.is_auth()
+            && !self.is_share_ack()
     }
 
     /// With its body read from the app file `path` when the host runs it
@@ -748,6 +770,7 @@ impl Request {
             || self.surface.is_some()
             || self.is_native()
             || self.is_auth()
+            || self.is_share_ack()
         {
             Some("only HTTP takes exactBodyFrom")
         } else {
@@ -784,6 +807,7 @@ impl Request {
             || self.surface.is_some()
             || self.is_native()
             || self.is_auth()
+            || self.is_share_ack()
         {
             Some("only HTTP takes exactBodyTo")
         } else {
@@ -861,6 +885,7 @@ impl Request {
             || self.surface.is_some()
             || self.is_native()
             || self.is_auth()
+            || self.is_share_ack()
         {
             Some("only HTTP takes a timeout")
         } else {

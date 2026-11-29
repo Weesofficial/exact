@@ -258,7 +258,8 @@ pub enum Capability {
     /// whose host lifts it to the system with its data.
     DragOut,
     /// A drag into the app on UIKit (LLP 1094.001 D4): a node hearing `drop`,
-    /// `dragenter` or `dragleave`, whose host takes drags from other apps.
+    /// `dragenter`, `dragover` or `dragleave`, whose host takes drags from
+    /// other apps.
     /// The Mac takes them in its core ([`Uses::MAC_CORE`]), the web in its
     /// documents glue ([`Capability::Documents`]).
     DragIn,
@@ -708,7 +709,7 @@ fn plan_uses(plan: &Plan, mut uses: Uses) -> Uses {
             }
             // Dropped and pasted files become `doc:` handles; the web's drag
             // is heard beside its drop (files.js), and UIKit's is a module's.
-            EventKind::Drop | EventKind::Dragenter | EventKind::Dragleave => {
+            EventKind::Drop | EventKind::Dragenter | EventKind::Dragover | EventKind::Dragleave => {
                 uses = uses.with(Capability::Documents).with(Capability::DragIn)
             }
             EventKind::Paste => uses = uses.with(Capability::Documents),

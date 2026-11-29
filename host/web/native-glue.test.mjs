@@ -1,4 +1,4 @@
-import { glueDeclarations } from './tests/glue-fixture.mjs';
+import { glueDeclarations, glueScript } from './tests/glue-fixture.mjs';
 import { hostFixtureFile as readFileSync } from './tests/glue-fixture.mjs';
 import { test, expect } from 'bun:test';
 
@@ -18,7 +18,7 @@ function host(table, browser = {}) {
     setTimeout: callback => { const id = timers.size + 1; timers.set(id, () => { timers.delete(id); callback(); }); return id; }, clearTimeout: id => timers.delete(id),
   };
   if (table) exact.nativeArtifact = Promise.resolve(table);
-  runInNewContext(source.replace(IMPORT, 'importArtifact(url.href)'), context);
+  runInNewContext(glueScript(source).replace(IMPORT, 'importArtifact(url.href)'), context);
   return { exact, imports, timers };
 }
 

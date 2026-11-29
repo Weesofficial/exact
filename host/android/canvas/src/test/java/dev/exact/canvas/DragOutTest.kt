@@ -56,10 +56,11 @@ class DragOutTest {
     @Test fun theRequestReadsAsThePresenterWritesIt() {
         val words = intArrayOf(7, 10, 20, 30, 40, 15, 25, 1, 4, 1768584518, 21, 1886680168, 791624307, 1835104357, 778398832,
             795701091, 49, 2, 12, 1702064993, 1630499700, 1735290926, 5, 1852845665, 103, 15, 980447329, 1952539695, 778186593,
-            6710384, 9, 1702129486, 1685073523, 102, 3)
+            6710384, 9, 1702129486, 1685073523, 102, 8, 1631481916, 1047539516, 1, 12, 1702064993, 1664054132, 1735420462, 3)
         val ask = DragOut.read(intArrayOf(99) + words, 1)
         assertEquals(DragOut.Ask(7, Rect(10, 20, 40, 60), Point(15, 25), true, "Fuji", "https://example.com/1",
-            listOf(DragOut.Dragged("assets/a.png", "a.png"), DragOut.Dragged("app:/data/b.pdf", "Notes.pdf")), 3), ask)
+            listOf(DragOut.Dragged("assets/a.png", "a.png"), DragOut.Dragged("app:/data/b.pdf", "Notes.pdf")), "<p>a</p>",
+            listOf("assets/c.jpg"), 3), ask)
     }
 
     @Test fun aShippedFileAnAppFileTheUrlAndTheTextAreItsItems() {
@@ -84,6 +85,33 @@ class DragOutTest {
         assertTrue(clip.description.hasMimeType("image/png"))
         assertFalse(clip.description.hasMimeType(ClipDescription.MIMETYPE_TEXT_URILIST))
         assertTrue(clip.description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN))
+        assertEquals(listOf<String>(), Journal.lines)
+    }
+
+    /** A drag's formatted text (LLP 1094.000 D19): with no file one item carries it, its first picture as the item's URI
+     * and each later one an item of its own; with files each file's item carries its part. The formatted text stands
+     * in for the drag's `text`; the URL keeps its item. */
+    @Test fun theFormattedTextIsEachItemsStyledTextAndHtml() {
+        shadowOf(android.webkit.MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("png", "image/png")
+        File(assets, "assets/fuji.png").writeText("png")
+        File(assets, "assets/hood.png").writeText("png")
+        val card = DragOut.clip(context, "Fuji", "https://example.com/fuji", emptyList(),
+            "<p><b>Fuji</b></p><div><img src=\"assets/fuji.png\"></div><div><img src=\"assets/hood.png\"></div>", listOf("assets/fuji.png", "assets/hood.png"))!!
+        assertEquals(3, card.itemCount)
+        val first = card.getItemAt(0)
+        assertTrue(first.text is android.text.Spanned)
+        assertEquals("Fuji", first.text.toString())
+        assertEquals("<p><b>Fuji</b></p><div></div><div></div>", first.htmlText)
+        assertEquals(listOf("shipped", "assets", "fuji.png"), first.uri.pathSegments)
+        assertEquals(listOf("shipped", "assets", "hood.png"), card.getItemAt(1).uri.pathSegments)
+        assertEquals("https://example.com/fuji", card.getItemAt(2).text)
+        assertTrue(card.description.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML))
+        val collection = DragOut.clip(context, "Peaks", "", listOf(DragOut.Dragged("assets/fuji.png", "fuji.png"), DragOut.Dragged("assets/hood.png", "hood.png")),
+            "<p>Peaks</p><p>Fuji</p><div><img src=\"assets/fuji.png\"></div><p>Hood</p><div><img src=\"assets/hood.png\"></div>")!!
+        assertEquals("one item a file, and no item of the text", 2, collection.itemCount)
+        assertEquals("Peaks\n\nFuji", collection.getItemAt(0).text.toString())
+        assertEquals("Hood", collection.getItemAt(1).text.toString())
+        assertEquals(listOf("shipped", "assets", "hood.png"), collection.getItemAt(1).uri.pathSegments)
         assertEquals(listOf<String>(), Journal.lines)
     }
 

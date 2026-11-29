@@ -111,6 +111,15 @@ impl<D: DataSource> Presenter<D> {
     }
     /// Only external layout/receipt/scroll paths call this; held transform ticks do not.
     pub(super) fn refresh_transform_geometry(&mut self) -> Option<String> {
+        // Make what layout observes the host's: no resize, intersection or fact it dispatches is
+        // the person's act (LLP 1123 D6)
+        let act = self.host.suspend_act();
+        let error = self.refresh_observed();
+        self.host.resume_act(act);
+        error
+    }
+
+    fn refresh_observed(&mut self) -> Option<String> {
         self.publish_scroll();
         if self.transform_geometry.busy {
             return None;
@@ -256,7 +265,10 @@ impl<D: DataSource> Presenter<D> {
         }
         self.transform_geometry.delivering = true;
         let mut error = None;
-        loop {
+        // Stop delivering once the person's act or change under way is to renew a spent budget: a
+        // delivery could publish nothing and would raise the development alert, and the delivery
+        // after the end compares at the layout the act left (LLP 1123 D6)
+        while !self.host.renewal_due() {
             match self.host.runner_mut().refresh_geometry() {
                 Ok(Some(receipt)) => {
                     let at_ms = self.host.now();

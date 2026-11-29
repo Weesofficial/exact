@@ -18,6 +18,10 @@ test('the frames between two reads are the window\'s, with the late frames\' pha
   expect(text).toContain('late frames spent: runtime 12 · image 3 · unattributed 4 ms');
   expect(text).toContain('scroll at app.contract:575 (App): 180 dispatched, 180 changed the tree');
   expect(text).toContain('images shown blank since launch: 2 · blank p50 120 ms p95 300 ms · lead p50 90 ms · waiting on download 2');
+  // A count no frame looked for says so, whole or during the flings
+  const none = (images) => report({ frames: f, work: { created: 0, sites: [], handlers: [] }, images, flings: 1, distance: 600 });
+  expect(none({ late: 0, framesSampled: 0 })).toContain('images shown blank: not measured');
+  expect(none({ late: 1, framesSampled: 30, sampledDuring: 0, waitingOn: {} })).toContain('(no frame looked for them during the flings)');
 });
 
 test('arguments: a target is required, and --to ops keep their order', () => {

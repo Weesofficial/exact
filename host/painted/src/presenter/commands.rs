@@ -6,9 +6,18 @@
 use super::replacement::Waiting;
 use super::{Presenter, Request};
 use crate::host::HostError;
-use exact_kernel::{NodeType, PropId};
+use exact_kernel::{NodeKey, NodeType, PropId, ViewId};
 use exact_plan::EventKind;
 use exact_runner::{DataSource, Event};
+
+/// An iframe's command: its name, arguments, frame and whether its commit carries an identified
+/// input's lineage.
+type FrameCommand = (
+    String,
+    Vec<exact_plan::Value>,
+    Option<(ViewId, NodeKey)>,
+    bool,
+);
 
 impl<D: DataSource> Presenter<D> {
     /// Close the carrier's window for a bare `close()`, without asking `beforeunload` again.
@@ -93,195 +102,220 @@ impl<D: DataSource> Presenter<D> {
     pub(super) fn run_queued_commands(&mut self) {
         let (mut floats, mut frames) = (Vec::new(), Vec::new());
         for c in std::mem::take(&mut self.commands) {
-            match c.name.as_str() {
-                // An iframe's (LLP 1020.002 D3, D7, D11), answered once the commands have run.
-                name if super::frames::is(name, &c.args) => {
-                    let target = self.frame_by_id(super::frames::id(&c.args));
-                    frames.push((c.name, c.args, target));
-                }
-                "deliveryCheck" => {
-                    if !self.check_update() {
-                        eprintln!("exact update: no store, or a check is already running");
-                    }
-                }
-                "deliveryActivate" => self.owe_update(true),
-                "relaunch" => self.host.log(if self.agent {
-                    "relaunch refused: the agent owns this process; start a new drive on the same storage".to_string()
-                } else {
-                    format!("relaunch refused: process relaunch is unsupported on {}", crate::agent::HOST_NAME)
-                }),
-                "setScheme" => self.app_scheme(super::preferences::app_dark(c.args.first())),
-                // The shell's haptic engine (LLP 1077 D14); desktop Linux has
-                // none, and there is nothing to feel there.
-                "haptic" => {
-                    let kind = c.args.first().and_then(exact_plan::Value::as_str);
-                    self.haptic(kind.unwrap_or_default());
-                }
-                // The runner's own (LLP 1096 D9): its table is the record; no output here.
-                "playSound" | "playSounds" | "stopSounds" | "setSounds" | "sendMIDI" => {}
-                // No MIDI here (LLP 1125 D6); under the agent the runner answered.
-                "requestMIDIAccess" => self.midi_unavailable(),
-                // The runner's own too: it laid out at the app's root font size (LLP 1069.000 D3).
-                "setRootFontSize" => {}
-                // Outside a bubbling event (a key's, focus's, the pointer's
-                // or a wheel's, which take theirs), nothing to prevent or stop.
-                "preventDefault" | "stopPropagation" => {}
-                // Recorded in the journal for launch parts such as Observe.
-                n @ ("observe" | "observeAttributes" | "observeError" | "observeFeedback") => {
-                    crate::journal::host_command(n, &c.args)
-                }
-                // The shell's share sheet; with no shell, refused into the
-                // journal. Held for the agent like every host (LLP 1069.003 D6).
-                "share" => self.share(&c.args, c.source),
-                "cancelReorder" => {
-                    if let Some(id) = c.args.first().and_then(exact_plan::Value::as_str) {
-                        if let Err(error) = self.cancel_reorder(id) {
-                            self.host.log(error);
-                        }
-                    }
-                }
-                "blur" => self.blur_command(&c.args),
-                "focus" => {
-                    self.focus_command(&c.args);
-                }
-                // The whole text, which the next key replaces (focus_command).
-                "selectText" => self.select_text(&c.args),
-                // A text field's selection, the focus unmoved (x2apps codeedit #2).
-                "setSelectionRange" => self.set_selection_range(&c.args),
-                "setRangeText" => self.set_range_text(&c.args),
-                // An element's, by its id (minesweeper F3); a row's is the runner's.
-                "scrollIntoView" => self.scroll_element_into_view(&c.args),
-                // The runner's own, once a fragment's route has its content (LLP 1153 D5).
-                "scrollToFragment" => self.scroll_to_fragment(&c.args),
-                // `Element.scrollBy(x, y)`, by its id.
-                "scrollBy" => self.scroll_element_by(&c.args),
-                // The inverse of `message=`: text into the named surface's
-                // canvas, stamped now and delivered in order with its input.
-                "postMessage" => {
-                    let arg = |i: usize| c.args.get(i).and_then(exact_plan::Value::as_str);
-                    let (text, name) = (arg(0).unwrap_or_default(), arg(1).unwrap_or_default());
-                    if arg(2) == Some("iframe") {
-                        self.post_frame_message(name, text);
-                        continue;
-                    }
-                    if let Err(refused) = self.post_message(name, text) {
-                        self.host.log(refused);
-                    }
-                }
-                // @ref LLP 1115.001 D5 — request the shell's file picker;
-                // without a shell, refuse or hold for the agent (LLP 1069.002 D8–D9).
-                "showPicker" => match c.args.first().and_then(exact_plan::Value::as_str) {
-                    Some(id) => self.show_picker(id),
-                    _ => eprintln!("exact: showPicker requires an element id"),
-                },
-                // @ref LLP 1069.010 D3 — no save panel here: refused with
-                // `cancel`, or held for the agent like every host.
-                "saveFile" => self.save_file(&c.args),
-                // @ref LLP 1069.010 D2 — no picker here either: refused with
-                // `cancel`, or held for the agent.
-                name @ ("showOpenFilePicker" | "showDirectoryPicker" | "showSaveFilePicker") => {
-                    self.document_picker(name, &c.args)
-                }
-                // @ref LLP 1069.010.000 D7 — answered here, as every native host does.
-                "requestPermission" => self.request_permission(&c.args),
-                // The top layer, where a shell presents one (LLP 1115 D6;
-                // LLP 1115.001 D10): a confirmation by its `id`, and its
-                // close. With no windows, the journal names the refusal.
-                name @ ("showPopover" | "hidePopover" | "togglePopover") => {
-                    self.popover_command(name, &c.args)
-                }
-                "showModal" if self.has_windows() || self.neutral_alerts() => self.show_modal(&c.args, c.source),
-                "close" if (self.has_windows() || self.neutral_alerts()) && !c.args.is_empty() => self.close_modal(&c.args),
-                "showModal" => self
-                    .host
-                    .log("showModal refused: dialogs unsupported on the headless/DRM host"),
-                "close" if !c.args.is_empty() => self
-                    .host
-                    .log("close refused: dialogs unsupported on the headless/DRM host"),
-                "close" if self.window_closer.is_some() => self.window_closer.as_ref().unwrap()(),
-                "hideWindow" if self.window_hider.is_some() => self.window_hider.as_ref().unwrap()(),
-                // The shell's clipboard, and its browser, mail app and dialer.
-                "copyText" if self.clipboard.is_some() || self.has_shell() => self.copy_text(&c.args),
-                "openURL" if self.has_shell() || self.url_opener.is_some() => self.open_url(&c.args),
-                // A reader's players take them (LLP 1042.001 §5, piece 4).
-                name @ ("fastSeek" | "load" | "requestFullscreen") if cfg!(target_os = "android") => {
-                    self.media_command(name, &c.args)
-                }
-                "exitPictureInPicture" if cfg!(target_os = "android") && self.serves_requests() => {
-                    self.request(Request::VideoPictureInPicture(None));
-                }
-                "format" => {
-                    let field = c.args.first().and_then(exact_plan::Value::as_str).unwrap_or("");
-                    self.host.log(format!("format \"{field}\" refused: this host edits Markdown as plain source"));
-                }
-                // With no shell there is no clipboard or browser; and no
-                // dev menu or window to close on any Linux host, and
-                // no media player (LLP 1042 §8) or floating window (§9): known, and named so.
-                name @ ("copyText" | "openURL" | "reload" | "close" | "fastSeek"
-                | "load" | "exitPictureInPicture") => {
-                    eprintln!("exact: {name} unsupported on the headless/DRM host");
-                    if name == "openURL" {
-                        self.answer_open(c.args.get(1).and_then(exact_plan::Value::as_str), false);
-                    }
-                }
-                // The image hears the refusal too, once the commands have run (LLP 1042 §9).
-                "requestPictureInPicture" => {
-                    if let Some(id) = c.args.first().and_then(exact_plan::Value::as_str) {
-                        let kernel = self.host.kernel();
-                        let target = kernel.find_by_id(id).into_iter().find_map(|k| kernel.node_by_key(k));
-                        let Some(node) = target else {
-                            self.host.log(format!("requestPictureInPicture \"{id}\" refused: no live node with that id"));
-                            continue;
-                        };
-                        let video = node.node_type == NodeType::Video && node.props.str(PropId::SemanticTag) != Some("audio");
-                        let reason = if video && c.args.len() > 1 {
-                            "presentation, title, width and height are image-only options"
-                        } else if cfg!(target_os = "android") && self.serves_requests() && video && node.props.str(PropId::Src).is_some() {
-                            self.request(Request::VideoPictureInPicture(Some((node.id, node.key, self.brush.native_session))));
-                            continue;
-                        } else if cfg!(target_os = "android") && video && self.serves_requests() {
-                            "Android picture in picture requires a URL-backed video"
-                        } else {
-                            "picture in picture is unsupported on the headless/DRM host"
-                        };
-                        floats.push((id.to_owned(), reason));
-                    }
-                }
-                // A window that fades or leaves full screen is the Mac's so far (LLP 1069.010).
-                "panel" => self.host.log("panel unsupported: route panels are available on macOS only"),
-                name @ ("setBounds" | "setAspectRatio" | "setWindowAlwaysOnTop" | "setWindowIgnoreMouseEvents") => self.host.log(format!("{name} refused: supported on macOS only")),
-                name @ ("exitFullscreen" | "setWindowOpacity") => self
-                    .host
-                    .log(format!("{name} refused: the window's full screen and opacity are on the Mac host only")),
-                // A window put away with the app still running is the Mac's and
-                // Windows' (`set_window_hider`, LLP 1133.025 D4).
-                "hideWindow" => self.host.log(
-                    "hideWindow refused: a window that hides while the app keeps running is on the Mac and Windows hosts only",
-                ),
-                // The commit is already drawn: it cuts, as a browser without view transitions runs the update.
-                "startViewTransition" => self
-                    .host
-                    .log("startViewTransition: cut: this host plays no view transition"),
-                // A page zoom is the Mac's so far (LLP 1021 §5.3.1).
-                "setPageZoom" => self
-                    .host
-                    .log("setPageZoom refused: page zoom is on the Mac host only"),
-                // Recording a trace is the Apple hosts'
-                name @ ("startTrace_EXPERIMENTAL" | "stopTrace_EXPERIMENTAL") => self
-                    .host
-                    .log(format!("{name} refused: trace recording is on Apple hosts only")),
-                other => eprintln!("exact: unknown command {other}"),
+            let lineage = c.lineage;
+            self.issued(lineage, |p| p.run_command(c, &mut floats, &mut frames));
+        }
+        for (id, reason, lineage) in floats {
+            self.issued(lineage, |p| p.refuse_picture_in_picture(&id, reason));
+        }
+        for (name, args, target, lineage) in frames {
+            self.issued(lineage, |p| p.frame_command(&name, &args, target));
+        }
+        // Selection events are queued tasks: the input's commands run first. They and a popover's
+        // toggle report a change, which is no act of the person's (LLP 1123 D6)
+        self.not_the_persons(|p| {
+            p.drain_field_select_tasks();
+            p.dispatch_toggles();
+        });
+    }
+
+    /// Run `f`, a command's work, so that what the command dispatches keeps the issuing commit's
+    /// lineage and no other (LLP 1123 D6): with the person's act's mark when that commit carries an
+    /// identified input's lineage, whether or not an act is still open, and bare otherwise.
+    fn issued<T>(&mut self, lineage: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        match lineage {
+            true => self.with_the_persons_mark(f),
+            false => self.not_the_persons(f),
+        }
+    }
+
+    /// Run one command a commit issued; an iframe's and a refused picture in picture are
+    /// answered once all have run, each with its commit's lineage.
+    fn run_command(
+        &mut self,
+        c: exact_runner::Command,
+        floats: &mut Vec<(String, &'static str, bool)>,
+        frames: &mut Vec<FrameCommand>,
+    ) {
+        match c.name.as_str() {
+            // An iframe's (LLP 1020.002 D3, D7, D11), answered once the commands have run.
+            name if super::frames::is(name, &c.args) => {
+                let target = self.frame_by_id(super::frames::id(&c.args));
+                frames.push((c.name, c.args, target, c.lineage));
             }
+            "deliveryCheck" => {
+                if !self.check_update() {
+                    eprintln!("exact update: no store, or a check is already running");
+                }
+            }
+            "deliveryActivate" => self.owe_update(true),
+            "relaunch" => self.host.log(if self.agent {
+                "relaunch refused: the agent owns this process; start a new drive on the same storage".to_string()
+            } else {
+                format!("relaunch refused: process relaunch is unsupported on {}", crate::agent::HOST_NAME)
+            }),
+            "setScheme" => self.app_scheme(super::preferences::app_dark(c.args.first())),
+            // The shell's haptic engine (LLP 1077 D14); desktop Linux has
+            // none, and there is nothing to feel there.
+            "haptic" => {
+                let kind = c.args.first().and_then(exact_plan::Value::as_str);
+                self.haptic(kind.unwrap_or_default());
+            }
+            // The runner's own (LLP 1096 D9): its table is the record; no output here.
+            "playSound" | "playSounds" | "stopSounds" | "setSounds" | "sendMIDI" => {}
+            // No MIDI here (LLP 1125 D6); under the agent the runner answered.
+            "requestMIDIAccess" => self.midi_unavailable(),
+            // The runner's own too: it laid out at the app's root font size (LLP 1069.000 D3).
+            "setRootFontSize" => {}
+            // Outside a bubbling event (a key's, focus's, the pointer's
+            // or a wheel's, which take theirs), nothing to prevent or stop.
+            "preventDefault" | "stopPropagation" => {}
+            // Recorded in the journal for launch parts such as Observe.
+            n @ ("observe" | "observeAttributes" | "observeError" | "observeFeedback") => {
+                crate::journal::host_command(n, &c.args)
+            }
+            // The shell's share sheet; with no shell, refused into the
+            // journal. Held for the agent like every host (LLP 1069.003 D6).
+            "share" => self.share(&c.args, c.source),
+            "cancelReorder" => {
+                if let Some(id) = c.args.first().and_then(exact_plan::Value::as_str) {
+                    if let Err(error) = self.cancel_reorder(id) {
+                        self.host.log(error);
+                    }
+                }
+            }
+            "blur" => self.blur_command(&c.args),
+            "focus" => {
+                self.focus_command(&c.args);
+            }
+            // The whole text, which the next key replaces (focus_command).
+            "selectText" => self.select_text(&c.args),
+            // A text field's selection, the focus unmoved (x2apps codeedit #2).
+            "setSelectionRange" => self.set_selection_range(&c.args),
+            "setRangeText" => self.set_range_text(&c.args),
+            // An element's, by its id (minesweeper F3); a row's is the runner's.
+            "scrollIntoView" => self.scroll_element_into_view(&c.args),
+            // The runner's own, once a fragment's route has its content (LLP 1153 D5).
+            "scrollToFragment" => self.scroll_to_fragment(&c.args),
+            // `Element.scrollBy(x, y)`, by its id.
+            "scrollBy" => self.scroll_element_by(&c.args),
+            // The inverse of `message=`: text into the named surface's
+            // canvas, stamped now and delivered in order with its input.
+            "postMessage" => {
+                let arg = |i: usize| c.args.get(i).and_then(exact_plan::Value::as_str);
+                let (text, name) = (arg(0).unwrap_or_default(), arg(1).unwrap_or_default());
+                if arg(2) == Some("iframe") {
+                    self.post_frame_message(name, text);
+                    return;
+                }
+                if let Err(refused) = self.post_message(name, text) {
+                    self.host.log(refused);
+                }
+            }
+            // @ref LLP 1115.001 D5 — request the shell's file picker;
+            // without a shell, refuse or hold for the agent (LLP 1069.002 D8–D9).
+            "showPicker" => match c.args.first().and_then(exact_plan::Value::as_str) {
+                Some(id) => self.show_picker(id),
+                _ => eprintln!("exact: showPicker requires an element id"),
+            },
+            // @ref LLP 1069.010 D3 — no save panel here: refused with
+            // `cancel`, or held for the agent like every host.
+            "saveFile" => self.save_file(&c.args),
+            // @ref LLP 1069.010 D2 — no picker here either: refused with
+            // `cancel`, or held for the agent.
+            name @ ("showOpenFilePicker" | "showDirectoryPicker" | "showSaveFilePicker") => {
+                self.document_picker(name, &c.args)
+            }
+            // @ref LLP 1069.010.000 D7 — answered here, as every native host does.
+            "requestPermission" => self.request_permission(&c.args),
+            // The top layer, where a shell presents one (LLP 1115 D6;
+            // LLP 1115.001 D10): a confirmation by its `id`, and its
+            // close. With no windows, the journal names the refusal.
+            name @ ("showPopover" | "hidePopover" | "togglePopover") => {
+                self.popover_command(name, &c.args)
+            }
+            "showModal" if self.has_windows() || self.neutral_alerts() => self.show_modal(&c.args, c.source),
+            "close" if (self.has_windows() || self.neutral_alerts()) && !c.args.is_empty() => self.close_modal(&c.args),
+            "showModal" => self
+                .host
+                .log("showModal refused: dialogs unsupported on the headless/DRM host"),
+            "close" if !c.args.is_empty() => self
+                .host
+                .log("close refused: dialogs unsupported on the headless/DRM host"),
+            "close" if self.window_closer.is_some() => self.window_closer.as_ref().unwrap()(),
+            "hideWindow" if self.window_hider.is_some() => self.window_hider.as_ref().unwrap()(),
+            // The shell's clipboard, and its browser, mail app and dialer.
+            "copyText" if self.clipboard.is_some() || self.has_shell() => self.copy_text(&c.args),
+            "openURL" if self.has_shell() || self.url_opener.is_some() => self.open_url(&c.args),
+            // A reader's players take them (LLP 1042.001 §5, piece 4).
+            name @ ("fastSeek" | "load" | "requestFullscreen") if cfg!(target_os = "android") => {
+                self.media_command(name, &c.args)
+            }
+            "exitPictureInPicture" if cfg!(target_os = "android") && self.serves_requests() => {
+                self.request(Request::VideoPictureInPicture(None));
+            }
+            "format" => {
+                let field = c.args.first().and_then(exact_plan::Value::as_str).unwrap_or("");
+                self.host.log(format!("format \"{field}\" refused: this host edits Markdown as plain source"));
+            }
+            // With no shell there is no clipboard or browser; and no
+            // dev menu or window to close on any Linux host, and
+            // no media player (LLP 1042 §8) or floating window (§9): known, and named so.
+            name @ ("copyText" | "openURL" | "reload" | "close" | "fastSeek"
+            | "load" | "exitPictureInPicture") => {
+                eprintln!("exact: {name} unsupported on the headless/DRM host");
+                if name == "openURL" {
+                    self.answer_open(c.args.get(1).and_then(exact_plan::Value::as_str), false);
+                }
+            }
+            // The image hears the refusal too, once the commands have run (LLP 1042 §9).
+            "requestPictureInPicture" => {
+                if let Some(id) = c.args.first().and_then(exact_plan::Value::as_str) {
+                    let kernel = self.host.kernel();
+                    let target = kernel.find_by_id(id).into_iter().find_map(|k| kernel.node_by_key(k));
+                    let Some(node) = target else {
+                        self.host.log(format!("requestPictureInPicture \"{id}\" refused: no live node with that id"));
+                        return;
+                    };
+                    let video = node.node_type == NodeType::Video && node.props.str(PropId::SemanticTag) != Some("audio");
+                    let reason = if video && c.args.len() > 1 {
+                        "presentation, title, width and height are image-only options"
+                    } else if cfg!(target_os = "android") && self.serves_requests() && video && node.props.str(PropId::Src).is_some() {
+                        self.request(Request::VideoPictureInPicture(Some((node.id, node.key, self.brush.native_session))));
+                        return;
+                    } else if cfg!(target_os = "android") && video && self.serves_requests() {
+                        "Android picture in picture requires a URL-backed video"
+                    } else {
+                        "picture in picture is unsupported on the headless/DRM host"
+                    };
+                    floats.push((id.to_owned(), reason, c.lineage));
+                }
+            }
+            // A window that fades or leaves full screen is the Mac's so far (LLP 1069.010).
+            "panel" => self.host.log("panel unsupported: route panels are available on macOS only"),
+            name @ ("setBounds" | "setAspectRatio" | "setWindowAlwaysOnTop" | "setWindowIgnoreMouseEvents") => self.host.log(format!("{name} refused: supported on macOS only")),
+            name @ ("exitFullscreen" | "setWindowOpacity") => self
+                .host
+                .log(format!("{name} refused: the window's full screen and opacity are on the Mac host only")),
+            // A window put away with the app still running is the Mac's and
+            // Windows' (`set_window_hider`, LLP 1133.025 D4).
+            "hideWindow" => self.host.log(
+                "hideWindow refused: a window that hides while the app keeps running is on the Mac and Windows hosts only",
+            ),
+            // The commit is already drawn: it cuts, as a browser without view transitions runs the update.
+            "startViewTransition" => self
+                .host
+                .log("startViewTransition: cut: this host plays no view transition"),
+            // A page zoom is the Mac's so far (LLP 1021 §5.3.1).
+            "setPageZoom" => self
+                .host
+                .log("setPageZoom refused: page zoom is on the Mac host only"),
+            // Recording a trace is the Apple hosts'
+            name @ ("startTrace_EXPERIMENTAL" | "stopTrace_EXPERIMENTAL") => self
+                .host
+                .log(format!("{name} refused: trace recording is on Apple hosts only")),
+            other => eprintln!("exact: unknown command {other}"),
         }
-        for (id, reason) in floats {
-            self.refuse_picture_in_picture(&id, reason);
-        }
-        for (name, args, target) in frames {
-            self.frame_command(&name, &args, target);
-        }
-        // Selection events are queued tasks: the input's commands run first.
-        self.drain_field_select_tasks();
-        self.dispatch_toggles();
     }
 }
 

@@ -273,7 +273,7 @@ fn a_board_hears_its_menu_point_its_wheel_its_drop_and_its_unload() {
         event(
             38,
             concat!(
-                "12,30,Shift\n",
+                "12,30,112,130,Shift\n",
                 r#"[["doc:/3/plan.board","doc:/4/b.board"],"",""]"#
             ),
         ),
@@ -284,13 +284,17 @@ fn a_board_hears_its_menu_point_its_wheel_its_drop_and_its_unload() {
         Some(&Value::str("2 doc:/3/plan.board+doc:/4/b.board 12"))
     );
     assert!(
-        Event::of_host_kind(38, concat!("12,30\n", r#"[["/tmp/plan.board"],"",""]"#)).is_err(),
+        Event::of_host_kind(
+            38,
+            concat!("12,30,12,30\n", r#"[["/tmp/plan.board"],"",""]"#)
+        )
+        .is_err(),
         "only minted handles drop"
     );
     // A folder is a handle as a file is (`fs.stat` tells them apart).
     r.dispatch(
         world,
-        event(38, concat!("0,0\n", r#"[["doc:/5/photos"],"",""]"#)),
+        event(38, concat!("0,0,0,0\n", r#"[["doc:/5/photos"],"",""]"#)),
     )
     .unwrap();
     assert_eq!(r.slot("dropped"), Some(&Value::str("1 doc:/5/photos 0")));
@@ -336,11 +340,71 @@ fn a_column_hears_a_file_drag_enter_and_leave() {
         r.handlers_of(column),
         vec![EventKind::Dragenter, EventKind::Dragleave]
     );
-    r.dispatch(column, Event::of_host_kind(55, "7,9").unwrap())
+    r.dispatch(column, Event::of_host_kind(55, "7,9,17,19").unwrap())
         .unwrap();
     assert_eq!(r.slot("over"), Some(&Value::Bool(true)));
     assert_eq!(r.slot("at"), Some(&Value::str("7,9,0")));
-    r.dispatch(column, Event::of_host_kind(56, "0,0").unwrap())
+    r.dispatch(column, Event::of_host_kind(56, "0,0,0,0").unwrap())
         .unwrap();
     assert_eq!(r.slot("over"), Some(&Value::Bool(false)));
+}
+
+/// A list's insertion line (LLP 1094.000 D18): `dragover` alone tells the
+/// node where a drag is, with the host's answer for it and the point from
+/// the viewport, and needs the drag in as `drop` does; an action that
+/// leaves the record still hears it.
+#[test]
+fn a_list_hears_where_a_drag_is_and_its_answer() {
+    const LIST: &str = r#"component App
+  state line = -1
+  state seen = ""
+  state moves = 0
+  action moved(e: DragEvent)
+    line = e.dropEffect == "copy" ? round(e.offsetY / 44) : -1
+    seen = `${e.offsetX},${e.offsetY},${e.clientX},${e.clientY},${e.files.length},${e.shiftKey}`
+  action counted
+    moves = moves + 1
+  view
+    column
+      column testId="list" width=300 height=200 dragover=moved
+      column testId="other" width=300 height=200 dragover=counted
+"#;
+    let plan = contract::compile(LIST).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        exact_runner::uses(&plan).has(exact_runner::Capability::DragIn),
+        "dragover alone takes the drag in"
+    );
+    let mut r = Runner::boot(
+        plan,
+        boxed(NoData),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let node = |id: &str| {
+        r.kernel()
+            .node_by_key(r.kernel().find_by_test_id(id)[0])
+            .unwrap()
+            .id
+    };
+    let (list, other) = (node("list"), node("other"));
+    assert_eq!(r.handlers_of(list), vec![EventKind::Dragover]);
+    r.dispatch(
+        list,
+        Event::of_host_kind(71, "10,100,30,160,Shift\ncopy").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(r.slot("line"), Some(&Value::Number(2.0)));
+    assert_eq!(r.slot("seen"), Some(&Value::str("10,100,30,160,0,true")));
+    // Over a field that keeps the drag, the answer is the field's: the line goes
+    r.dispatch(
+        list,
+        Event::of_host_kind(71, "10,100,30,160\nnone").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(r.slot("line"), Some(&Value::Number(-1.0)));
+    r.dispatch(other, Event::of_host_kind(71, "1,1,1,1\nnone").unwrap())
+        .unwrap();
+    assert_eq!(r.slot("moves"), Some(&Value::Number(1.0)));
 }

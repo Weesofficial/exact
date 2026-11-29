@@ -65,7 +65,7 @@ const page = (body, routePaths = [], waitForActivation = false) => style + `<div
 async function inChrome(html, test, w = 1280) {
   const server = createServer((req, res) => {
     if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); res.end(html); return; }
-    const file = req.url === '/check.js' ? resolve(WEB, '../web-js/check.js') : ['/presence-glue.js', '/motion-glue.js'].includes(req.url) ? resolve(WEB, req.url.slice(1)) : resolve(WEB, 'navigation.js');
+    const file = req.url === '/check.js' ? resolve(WEB, '../web-js/check.js') : ['/presence-glue.js', '/motion-glue.js', '/touch-action.js'].includes(req.url) ? resolve(WEB, req.url.slice(1)) : resolve(WEB, 'navigation.js');
     res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(readFileSync(file));
   });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
@@ -293,6 +293,25 @@ check('a list whose rows push is beside its detail on a wide window, and pushes 
   // so its commit lands within the click, before a listener nearer the row would hear it: its row is marked all the same.
   await evaluate(`select('1'); document.addEventListener('click', e => { if (e.target.closest('#r1-ada')) push('2', '/people/ada'); }, true); document.getElementById('r1-ada').click()`);
   expect(await evaluate(`[shown('r2'), document.getElementById('r1-ada').hasAttribute('data-exact-split-row'), document.getElementById('r1-bo').hasAttribute('data-exact-split-row')]`)).toEqual([true, true, false]);
+}), 60000);
+
+// LLP 1127 D17 on the web: a split's list and detail bars are level, each as tall as the taller, again when one's own
+// content grows; pushed on a phone, each keeps its own height.
+check("a split's list and detail bars are level, each as tall as the taller", () => inChrome(page(tabs(BAR)), async (evaluate, size) => {
+  const bar = (id) => `document.querySelector('#${id} > header').getBoundingClientRect()`;
+  const frames = `new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))`;
+  await evaluate(`select('1')`);
+  const own = await evaluate(`${bar('r1')}.height`);
+  await evaluate(`push('2', '/people/bo')`);
+  // The list's h1 bar is the taller: it keeps its height, and the detail's h2 bar ends level with it
+  expect(await evaluate(`[${bar('r1')}.height, ${bar('r1')}.bottom === ${bar('r2')}.bottom]`)).toEqual([own, true]);
+  // The detail's bar grows taller of its own (a second row in it): the list's grows to it
+  await evaluate(`document.querySelector('#r2 > header').append(Object.assign(document.createElement('div'), { style: 'height:120px;width:10px' }))`);
+  await evaluate(frames);
+  expect(await evaluate(`[${bar('r1')}.height > ${own}, ${bar('r1')}.bottom === ${bar('r2')}.bottom]`)).toEqual([true, true]);
+  // A phone pushes the stack: the detail's bar is its own height
+  await size(390);
+  expect(await evaluate(`[document.querySelector('#r2 > header').hasAttribute('data-exact-split-bar'), document.querySelector('#r1 > header').hasAttribute('data-exact-split-bar')]`)).toEqual([false, false]);
 }), 60000);
 
 check('the author\'s placeholder in the root route takes the detail pane while nothing is selected, and shows nowhere else', () => {

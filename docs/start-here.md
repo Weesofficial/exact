@@ -33,7 +33,8 @@ The only required reading; the rest is lookup. A website reads [Start here: a we
    build warns (`lower-screen-by-state`). Tabs (a sidebar) need no code; a list beside its
    detail on a wide window is one attribute on the list's route, `navigationSplit="split"`,
    on a route positioned as the patterns place it (`position="absolute" inset=0`), which the web
-   needs (in an iOS tab only an iPad splits, where the tab's first route asks). The rows of a list the person deletes from swipe to
+   needs (in an iOS tab only an iPad splits, where the tab's first route asks). What a Back while narrow leaves when the
+   split widens again is a choice (`contract vocab navigationSplitRestore`). The rows of a list the person deletes from swipe to
    delete and open a menu on a long press (`list-detail`, `contract vocab swipe`).
    `haptic("selection")` marks a choice in your own control, `haptic("success")` a task done.
    A chat's messages are bubbles in a transcript that opens at the newest and follows each
@@ -218,6 +219,7 @@ For EAS Build, use [iOS](recipes/eas-ios.md) or [Android](recipes/eas-android.md
 |rows added and removed in a form|`editable-rows`|
 |JSON from an HTTP endpoint (a `GET`, a GraphQL query) with no data module, so no JavaScript engine|`declared-source`|
 |a write that may be refused|`after-a-write`|
+|a slow screen, transition or hitch: measure, and whose it is|`performance`|
 |a failure the person must acknowledge (an alert with OK)|`error-alert`|
 |tabular digits: numeric columns or values changing in place|`numeric-readout`|
 |a number field, a stepper's `step`|`number-field`, `stepper`|

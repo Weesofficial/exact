@@ -93,6 +93,25 @@ final class NavigationPopIOSTests: XCTestCase {
         return pop
     }
 
+    /// An interactive pop no finger drives (an app's own interaction controller)
+    /// is no act of the person's (LLP 1123 D6): its Back carries no mark.
+    func testAnInteractivePopNoFingerDrivesIsNoAct() throws {
+        guard hasScene else { throw missing("scene", "UIKit animates a pop only in a window a scene holds") }
+        let s = try stack("pop-act-scripted")
+        var marked: [Bool] = []
+        s.session.presenter.onPress = { _ in
+            marked.append(s.session.marksAct)
+            s.apply([["op": "children", "id": 1, "ids": [2, 3]], ["op": "destroy", "id": 6], ["op": "destroy", "id": 5],
+                     ["op": "props", "id": 1, "set": ["navigationKey": "updates"]]])
+        }
+        let pop = swipe(s)
+        pop.interaction.finish()
+        pop.interactive = false
+        until("the pop lands on Updates") { s.nav.transitionCoordinator == nil && s.key == "updates" }
+        XCTAssertEqual(marked, [false])
+        s.session.presenter.navigationHost.setAppDelegate(s.nav, nil)
+    }
+
     /// Log's key moves while the finger is down (a route that redirects as
     /// it loads): the source rule no longer names it, and the app still goes
     /// back once UIKit's pop is over.
@@ -387,7 +406,9 @@ final class NavigationPopIOSTests: XCTestCase {
     /// Real-touch iOS 26+ integration test for expo/exact#1843: dragging rightward
     /// past 20 pt over a `touch-action="pan-y"` box with `pointermove` delivers
     /// pointer moves and keeps the pushed route, while a plain box and a leading-
-    /// edge drag still pop.
+    /// edge drag still pop. The swipe is the person's act (LLP 1123 D6): the Back
+    /// it takes is dispatched in the act it opened as UIKit began its transition
+    /// (`NavigationHost.endingSwipe`).
     func testContentPopRealTouchDeliversPointerMoveOverPanYAndKeepsRoute() throws {
         guard #available(iOS 26.0, *) else { throw XCTSkip("interactiveContentPopGestureRecognizer is iOS 26+") }
         guard hasScene, let scene = hostedWindowScene() else { throw missing("scene", "real touches need a window scene") }
@@ -398,9 +419,10 @@ final class NavigationPopIOSTests: XCTestCase {
         defer { touches.connection.cancel() }
         let s = try stack("pop-touch-action-live")
         _ = try XCTUnwrap(s.nav.interactiveContentPopGestureRecognizer, "iOS 26+ content pop recognizer")
-        var popped: [UInt32] = []
+        var popped: [UInt32] = [], marked: [Bool] = []
         s.session.presenter.onPress = { id in
             popped.append(id)
+            marked.append(s.session.marksAct)
             s.apply([["op": "children", "id": 1, "ids": [2, 3]], ["op": "destroy", "id": 20], ["op": "destroy", "id": 6], ["op": "destroy", "id": 5],
                      ["op": "props", "id": 1, "set": ["navigationKey": "updates"]]])
         }
@@ -433,6 +455,7 @@ final class NavigationPopIOSTests: XCTestCase {
         try drag(from: CGPoint(x: 4, y: 320), to: CGPoint(x: 320, y: 320))
         until("leading-edge swipe pops") { s.nav.transitionCoordinator == nil && s.nav.viewControllers.count == 2 && s.key == "updates" }
         XCTAssertEqual(popped, [6])
+        XCTAssertEqual(marked, [true], "the swipe's Back is dispatched in its act")
     }
 }
 #endif

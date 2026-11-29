@@ -157,6 +157,21 @@ private struct AnalyzerStopTest {
                     fail("failed format transition to \(label): frames=\(totalFrames)")
                 }
             }
+
+            // 5. SpeechTranscriber reporting options include .fastResults alongside .volatileResults
+            // when interim results are enabled, while leaving interim == false unchanged.
+            guard AnalyzerEngine.transcriberReportingOptions(interim: false, alternatives: false).isEmpty else {
+                fail("interim=false alternatives=false should produce empty reporting options")
+            }
+            guard AnalyzerEngine.transcriberReportingOptions(interim: true, alternatives: false) == [.volatileResults, .fastResults] else {
+                fail("interim=true must include both .volatileResults and .fastResults")
+            }
+            guard AnalyzerEngine.transcriberReportingOptions(interim: false, alternatives: true) == [.alternativeTranscriptions] else {
+                fail("interim=false alternatives=true must include only .alternativeTranscriptions")
+            }
+            guard AnalyzerEngine.transcriberReportingOptions(interim: true, alternatives: true) == [.volatileResults, .fastResults, .alternativeTranscriptions] else {
+                fail("interim=true alternatives=true must include .volatileResults, .fastResults, and .alternativeTranscriptions")
+            }
         }
         print("analyzer stop+abort ok")
     }

@@ -367,7 +367,7 @@ final class NavigationScrollerIOSTests: XCTestCase {
         let root = try XCTUnwrap(p.navigationHost.container), outer = try XCTUnwrap(root.scroll)
         let sidebar = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "sidebar" })
         let route = try XCTUnwrap(p.navigationHost.activeRoute)
-        XCTAssertTrue(sidebar.superview === outer && owner.view.superview === outer)
+        XCTAssertTrue(sidebar.superview === outer.content && owner.view.superview === outer.content)
         XCTAssertEqual(sidebar.bounds.width, 80, accuracy: 0.5)
         XCTAssertEqual(route.node.convert(route.node.bounds, to: root).minX, 0, accuracy: 0.5)
         XCTAssertEqual(sidebar.navigationPaint, .sibling)

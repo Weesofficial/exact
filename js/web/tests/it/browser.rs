@@ -1214,7 +1214,7 @@ const routes=Object.fromEntries(Object.entries(webHostFiles()).map(([name,source
 const interfaces=new Map(moduleInterfaces(resolve('apps/fieldnotes')).map(i=>[i.name,i]));
 const bindings={name:'exact-modules',resolveId:id=>interfaces.has(id)?'\0exact-module:'+id:null,
   load(id){const i=id.startsWith('\0exact-module:')&&interfaces.get(id.slice(14));return i?{code:moduleBinding(i.name,i.declaration,i.implementations.map(m=>m.json)),moduleType:'ts'}:null;}};
-const bundled=await rolldown({input:'apps/fieldnotes/app.ts',platform:'browser',plugins:[bindings]});
+const bundled=await rolldown({input:'apps/fieldnotes/app.ts',tsconfig:false,platform:'browser',plugins:[bindings]});
 const app=(await bundled.generate({format:'iife',name:'fieldnotes'})).output[0].code+'\nglobalThis.exact={...fieldnotes,abi:1};';
 await bundled.close();
 const server=createServer((req,res)=>{

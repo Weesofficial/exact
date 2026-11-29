@@ -123,9 +123,9 @@ package final class PlacedElement: UIAccessibilityElement, InspectionOwned {
     }
     package override var accessibilityIdentifier: String? { get { (native as? UIAccessibilityIdentification)?.accessibilityIdentifier } set {} }
     package override var accessibilityCustomActions: [UIAccessibilityCustomAction]? { get { native?.accessibilityCustomActions } set {} }
-    package override func accessibilityActivate() -> Bool { native?.accessibilityActivate() ?? false }
-    package override func accessibilityIncrement() { native?.accessibilityIncrement() }
-    package override func accessibilityDecrement() { native?.accessibilityDecrement() }
+    package override func accessibilityActivate() -> Bool { ExactSession.personAct(at: native as? UIView) { native?.accessibilityActivate() ?? false } }
+    package override func accessibilityIncrement() { ExactSession.personAct(at: native as? UIView) { native?.accessibilityIncrement() } }
+    package override func accessibilityDecrement() { ExactSession.personAct(at: native as? UIView) { native?.accessibilityDecrement() } }
 }
 
 /// A placed control's stand-ins, one for each of UIKit's elements, kept

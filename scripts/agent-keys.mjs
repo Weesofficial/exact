@@ -502,10 +502,17 @@ export function tapWords(args, held = false) {
     case 'fingers': return [first, { fingers: number(rest[0], 'fingers'), ...options(rest.slice(1), ['at']) }];
     // A drag from outside dropped on the target (LLP 1094.001 D6): files, each a path, plain text
     // (`--text "…"`) and a link (`--url "…"`), alone or together. `dragenter` brings the same drag over the target
-    // and holds it there, until a `drop` there or a `dragleave`, which takes it away undropped.
+    // and holds it there, until a `drop` there or a `dragleave`, which takes it away undropped. `at <x> <y>` is the
+    // point in the target's box, its middle when left out (LLP 1094.000 D18).
     case 'drop': case 'dragenter': {
       const drag = { [form]: [] };
       for (let i = 0; i < rest.length; i++) {
+        if (rest[i] === 'at') {
+          if ('at' in drag) refuse('at twice');
+          drag.at = [number(rest[i + 1], 'at'), number(rest[i + 2], 'at')];
+          i += 2;
+          continue;
+        }
         if (rest[i] !== '--text' && rest[i] !== '--url') { drag[form].push(resolve(rest[i])); continue; }
         if (rest[i + 1] === undefined) refuse(`${form} ${rest[i]} takes a value`);
         drag[rest[i].slice(2)] = String(rest[++i]);
@@ -596,7 +603,8 @@ export function tapArguments(opts) {
   const button = ['mouse', 'contextmenu', 'auxclick', 'dblclick', 'clicks'].filter((k) => opts[k] !== undefined && opts[k] !== false);
   if (button.length > 1) throw new MalformedOperation(`tap: one of mouse, dblclick, contextmenu, auxclick and clicks at a time, not ${button.join(' and ')}`);
   if (opts.clicks !== undefined && ![1, 2, 3].includes(opts.clicks)) throw new MalformedOperation('tap … clicks: 1, 2 or 3');
-  if (opts.at !== undefined && ((opts.hover && !opts.wheel) || opts.history !== undefined || opts.drop || opts.dragenter || opts.dragleave || opts.into)) throw new MalformedOperation('at is a point on a press, a click (mouse, dblclick, contextmenu, auxclick, clicks), a wheel, a contact, a pinch, a swipe, a tap of several fingers or a drag');
+  // A drag in's `dragenter` and `drop` take the point in the target's box where the drag is (LLP 1094.000 D18)
+  if (opts.at !== undefined && ((opts.hover && !opts.wheel) || opts.history !== undefined || opts.dragleave || opts.into)) throw new MalformedOperation('at is a point on a press, a click (mouse, dblclick, contextmenu, auxclick, clicks), a wheel, a contact, a pinch, a swipe, a tap of several fingers, a drag, or a drag in\'s dragenter or drop');
   if (opts.at !== undefined && (!Array.isArray(opts.at) || opts.at.length !== 2 || !opts.at.every(Number.isFinite))) throw new MalformedOperation('tap at needs two finite numbers');
   const modifiers = opts.modifiers ?? opts.drag?.modifiers;
   if (modifiers !== undefined && !String(modifiers).split('+').filter(Boolean).every(k => ['Shift', 'Control', 'Alt', 'Meta'].includes(k))) throw new MalformedOperation(`tap … modifiers: ${modifiers} is not Shift, Control, Alt and Meta joined by +`);

@@ -94,3 +94,75 @@ fn a_fact_that_moves_its_own_box_stops_at_the_bound() {
         "152, then 7 more of 8: {again}"
     );
 }
+
+#[test]
+fn with_the_persons_acts_marked_only_their_act_renews_the_corrections() {
+    // With the person's acts marked, as in the interactive loop, the session keeps one budget
+    // of 8 (LLP 1123 D6): resizes no input identifies, as a drive's, spend it and then hold the
+    // fact, and a change of size the person makes renews it for 8 more
+    let plan = contract::compile_terminal(FEEDBACK).unwrap();
+    let mut host = Host::boot(plan, (), Mode::Fullscreen, 40, 6).unwrap();
+    host.arm = false;
+    host.mark_inputs();
+    let mut vt = Vt::new(&mut host);
+    for (cols, act, width) in [(50, false, 208), (60, false, 208), (70, true, 272)] {
+        match act {
+            true => host.resized(cols, 6),
+            false => host.resize(cols, 6),
+        }
+        vt.render(&mut host);
+        let screen = vt.text(false);
+        assert!(
+            screen.contains(&format!("width {width}")),
+            "{cols}: {screen}"
+        );
+    }
+}
+
+const ARMED: &str = "shape Rect
+  x: number
+  y: number
+  width: number
+  height: number
+shape G
+  available: bool
+  frame: option<Rect>
+component App
+  state armed = false
+  state grows = 0
+  action arm
+    armed = true
+  action grow
+    grows = grows + 1
+  task tick when armed
+    after(10, grow)
+  resource g = exactGeometry(\"box\") as shape G
+  derive width = match g.frame { case some(f) => f.width, case none => 80 }
+  view
+    column width=\"100%\" height=\"100%\"
+      column id=\"box\" width=`${width + 8}px` height=\"1lh\"
+      column width=`${grows * 8}px` height=\"1lh\"
+      button \"Arm\" press=arm testId=\"arm\"
+      text `width ${width}`
+";
+
+#[test]
+fn work_the_persons_act_starts_carries_its_mark() {
+    // The person's press arms a timer: the press's dispatch carries the act's mark, so the
+    // timer's commit, which moves the layout, renews the spent budget for 8 more (LLP 1123 D6)
+    let plan = contract::compile_terminal(ARMED).unwrap();
+    let mut host = Host::boot(plan, (), Mode::Fullscreen, 40, 6).unwrap();
+    host.arm = false;
+    host.mark_inputs();
+    let mut vt = Vt::new(&mut host);
+    host.resize(50, 6);
+    vt.render(&mut host);
+    assert!(vt.text(false).contains("width 208"), "{}", vt.text(false));
+    let arm = host.by_test_id("arm").unwrap();
+    host.person(|host| host.press(arm));
+    vt.render(&mut host);
+    assert!(vt.text(false).contains("width 272"), "{}", vt.text(false));
+    host.tick(1_000.0);
+    vt.render(&mut host);
+    assert!(vt.text(false).contains("width 336"), "{}", vt.text(false));
+}

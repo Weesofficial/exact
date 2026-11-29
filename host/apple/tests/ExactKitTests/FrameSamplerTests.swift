@@ -13,6 +13,7 @@ import AppKit
 /// LLP 1079 D3–D5 on Apple: the trailer's `seq`, the sampler's arithmetic
 /// against the link's own target period, its journal line, and Save Trace.
 final class FrameSamplerTests: XCTestCase {
+    override func setUp() { super.setUp(); sampleFramesFromBoot() }
     func testObservationReturnsOnlyItsWindowAndReportsRingDrops() throws {
         let session = ExactApp.shared.makeSession()
         defer { session.destroy() }
@@ -401,15 +402,22 @@ final class FrameSamplerTests: XCTestCase {
     /// session's go leaves another's phases on.
     func testLettingOneSessionsSamplerGoLeavesAnothersPhasesOn() throws {
         let a = ExactApp.shared.makeSession(), b = ExactApp.shared.makeSession()
-        defer { a.destroy(); b.destroy(); HostPhases.shared.on = true }
+        defer { a.destroy(); b.destroy() }
         XCTAssertNil(a.boot(size: CGSize(width: 390, height: 844)).error)
         XCTAssertNil(b.boot(size: CGSize(width: 390, height: 844)).error)
         XCTAssertNotNil(b.sampler)
         a.releaseSampler()
-        XCTAssertNotNil(a.sampler, "a build that measures on its own keeps its sampler")
-        a.releaseSampler(measured: false)
+        XCTAssertNotNil(a.sampler, "a sampler the agent holds stays")
+        a.samplerHeld = false
+        a.releaseSampler()
         XCTAssertNil(a.sampler)
-        XCTAssertTrue(HostPhases.shared.on, "the other session's sampler still reads them")
+        XCTAssertTrue(HostPhases.shared.sampling, "the other session's sampler still reads them")
+        b.samplerHeld = false
+        b.releaseSampler()
+        if !ExactApp.shared.sessions.contains(where: { $0.sampler != nil && $0.state != .destroyed }) {
+            XCTAssertFalse(HostPhases.shared.sampling, "the last sampler's release stops the segments")
+        }
+        XCTAssertTrue(HostPhases.shared.on, "while the sites' work is counted, the phases' counts go on")
     }
 
     #if os(macOS)
@@ -420,7 +428,7 @@ final class FrameSamplerTests: XCTestCase {
         FrameSampler.measured = false
         defer { FrameSampler.measured = measured }
         let session = ExactApp.shared.makeSession()
-        defer { session.destroy(); HostPhases.shared.on = true }
+        defer { session.destroy() }
         XCTAssertNil(session.boot(size: CGSize(width: 390, height: 844)).error)
         XCTAssertNil(session.sampler, "a bake measures nothing on its own")
         session.startTrace()
@@ -437,7 +445,7 @@ final class FrameSamplerTests: XCTestCase {
         FrameSampler.measured = false
         defer { FrameSampler.measured = measured }
         let a = ExactApp.shared.makeSession(), b = ExactApp.shared.makeSession()
-        defer { a.destroy(); b.destroy(); HostPhases.shared.on = true }
+        defer { a.destroy(); b.destroy() }
         XCTAssertNil(a.boot(size: CGSize(width: 390, height: 844)).error)
         XCTAssertNil(b.boot(size: CGSize(width: 390, height: 844)).error)
         XCTAssertNil(a.sampler, "a bake measures nothing on its own")
@@ -1189,26 +1197,59 @@ final class FrameSamplerTests: XCTestCase {
         XCTAssertNotEqual(try Data(contentsOf: latest), first)
     }
 
+    /// A session the agent did not launch under its clock runs no frame sampler of its own, but counts its sites' work
+    /// from boot where a development build does (LLP 1079 D1, D3). Save Trace and the agent's frames reads start no
+    /// sampler, one that nothing holds goes, and one held from a launch under the agent's clock stays.
+    func testASessionTheAgentDidNotLaunchSamplesOnlyWhileARecordingOrTheAgentHoldsTheSampler() throws {
+        FrameSampler.atBoot = false
+        let session = ExactApp.shared.makeSession()
+        defer { session.destroy() }
+        XCTAssertNil(session.boot(size: CGSize(width: 390, height: 844)).error)
+        XCTAssertNil(session.sampler, "no sampler from boot")
+        XCTAssertFalse(session.samplerHeld)
+        XCTAssertTrue(session.agent(#"{"op":"perf"}"#).contains("\"sites\""), "the sites' work is counted from boot")
+        let phases = HostPhases.shared.sampling
+        let url = try session.saveTrace().get()
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertNil(session.sampler, "Save Trace starts no sampler")
+        XCTAssertEqual(HostPhases.shared.sampling, phases, "nor leaves the host phases' sampling on")
+        session.sampler = FrameSampler(session: session)
+        session.releaseSampler()
+        XCTAssertNil(session.sampler, "a sampler nothing holds goes")
+        // The agent's own dispatcher, as an attached or `--live` session's frames read reaches it: passive
+        let pipe = Pipe(), saved = Agent.out
+        Agent.out = pipe.fileHandleForWriting
+        session.agentInstance.handle(op: "perf", ["frames": true], line: "")
+        Agent.out = saved
+        XCTAssertNil(session.sampler, "a frames read outside the agent's clock starts no sampler")
+        // A launch under the agent's clock holds its sampler from boot (`fromBoot`), and a held sampler stays
+        session.sampler = FrameSampler(session: session)
+        session.samplerHeld = true
+        session.releaseSampler()
+        XCTAssertNotNil(session.sampler, "a held sampler stays")
+    }
+
     /// A release build's sessions count their sites' work from the first ask
     /// (LLP 1079 D1), and one made after it, a second window, counts from its
     /// boot: making it does not undo the ask.
     func testASessionMadeAfterTheFirstAskCountsItsWorkFromBoot() throws {
         let first = ExactApp.shared.makeSession()
         defer { first.runtime.measureWork(); first.destroy() }
-        XCTAssertNil(FrameSampler.fromBoot(first, atBoot: false), "a release build samples nothing at boot")
+        XCTAssertNil(FrameSampler.fromBoot(first, atBoot: false, workAtBoot: false), "a release build samples nothing at boot")
         XCTAssertNil(first.boot(size: CGSize(width: 390, height: 844)).error)
         first.runtime.measureWork()
         let second = ExactApp.shared.makeSession()
         defer { second.destroy() }
-        XCTAssertNil(FrameSampler.fromBoot(second, atBoot: false))
+        XCTAssertNil(FrameSampler.fromBoot(second, atBoot: false, workAtBoot: false))
         XCTAssertNil(second.boot(size: CGSize(width: 390, height: 844)).error)
         XCTAssertTrue(second.agent(#"{"op":"perf"}"#).contains("\"sites\""), "the second session counts from boot")
     }
 
     /// A release build measures nothing until something asks (LLP 1079):
     /// its first trace still has the journal and the sites' work, its frames
-    /// and hatch timings empty and saying so, and starts the measuring that
-    /// the next trace and the agent's `perf` read.
+    /// and hatch timings empty and saying so, and starts the work counting and
+    /// hatch timing the next trace and the agent's `perf` read, but no frame
+    /// sampler: frames come from a recording or the agent (D3).
     func testAReleaseBuildsFirstTraceStartsItsMeasuring() throws {
         let session = ExactApp.shared.makeSession()
         defer { session.runtime.measureWork(); session.destroy(); HatchDiagnosticsLink.measuring = true }
@@ -1232,8 +1273,8 @@ final class FrameSamplerTests: XCTestCase {
         XCTAssertEqual((trace["hatches"] as? [String: [String: Any]])?["perf"]?["measuring"] as? Bool, false)
         XCTAssertTrue("\(trace["journal"] ?? "")".contains("before the trace"), "the journal is kept")
         XCTAssertNotNil((trace["perf"] as? [String: Any])?["sites"], "the sites' work is kept")
-        XCTAssertNotNil(session.sampler, "the trace started the frames")
-        XCTAssertTrue(HatchDiagnosticsLink.measuring, "and the hatch timing")
+        XCTAssertNil(session.sampler, "the trace starts no frame sampler")
+        XCTAssertTrue(HatchDiagnosticsLink.measuring, "the trace started the hatch timing")
         session.nativeViews!.timedHatch("probe", "tick") {}
         XCTAssertEqual(probes(), 1)
     }

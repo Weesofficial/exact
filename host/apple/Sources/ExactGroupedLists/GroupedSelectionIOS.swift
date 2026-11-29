@@ -48,7 +48,7 @@ extension GroupedListView {
         guard let id = source.itemIdentifier(for: path), pressable(id), let node = host.presenter.views[id] else { return letGo() }
         // For `retainFocus`, selecting a carried row follows its authored parent
         let retains = host.presenter.retainsFocus(node, through: { self.host.logicalParent(of: $0) ?? self.host.presenter.eventParent(of: $0) })
-        if !retains { host.presenter.endEditing() }
+        if !retains { host.presenter.endEditing(pressed: view) }
         // The screen the list is on, read before the press can change it.
         let screen = self.screen
         // A radio's row checks its radio, as a click on the radio does:

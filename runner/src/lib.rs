@@ -108,6 +108,7 @@ pub mod native_geometry;
 pub mod rows;
 pub mod secrets;
 pub mod share;
+pub mod share_ack;
 pub mod sound;
 pub mod stdlib;
 pub mod store;
@@ -153,8 +154,8 @@ pub use runner::{
     Carried, Checkpoint, Command, Completion, CompletionCapability, CompletionReply,
     CompletionSubscription, Console, ControlValue, DataError, DataSource, DataSourceWrapper,
     DeviceLinks, DrawReply, DrawRequest, Drawn, DropEffect, DropEvent, Event, FieldSelection,
-    FormatLink, Geometry, GeometryLink, Hold, HoldAnswer, InFlight, InputDetails, Interrupt,
-    Intersection, KeyModifiers, KeyboardEvent, Limits, ListTextPolicy, ListTextPosition,
+    FormatLink, Geometry, GeometryLink, Hold, HoldAnswer, InFlight, InputCommit, InputDetails,
+    Interrupt, Intersection, KeyModifiers, KeyboardEvent, Limits, ListTextPolicy, ListTextPosition,
     MouseEvent, Native, NativeCall, NativeHandler, Overlaid, Picked, PickerLinks, PickerRequest,
     PointerEvent, PreloadWake, Report, Reporter, ResizeRect, ResourceChange, RouteInspector,
     RouterChange, RouterLink, Routing, Runner, RunnerError, RunnerLinks, ScrollEvent,

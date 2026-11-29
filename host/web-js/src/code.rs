@@ -205,6 +205,7 @@ fn checked(f: Stdlib) -> bool {
             | Stdlib::T
             | Stdlib::EncodeURIComponent
             | Stdlib::EncodeRouteSegment
+            | Stdlib::EscapeHtml
             | Stdlib::ReplaceAll
             | Stdlib::ToLowerCase
             | Stdlib::ToUpperCase

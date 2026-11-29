@@ -3,6 +3,8 @@
 // one (LLP 1047 D5); navigation.js stands in until then.
 // Presentation ownership is a host projection. The shared Engine owns hold
 // validity and authored targets; this controller owns actual browser sampling.
+import { reorderPansY } from './touch-action.js';
+
 export function motionBytes(facts) {
   const {op,view=0,property='translate',token=0,x=0,y=0,now=0}=facts;
   // 21 and 22 are a grouped list's `reorder-preview-into` and `reorder-step` (LLP 1094 D5).
@@ -1239,7 +1241,7 @@ export function motionController({views,now,generation,request,applyBatch,inert,
 // touch-action is fixed at pointerdown, so touchmove must cancel after the lift.
 export function reorderPress(e, el, lift, abandon) {
   if (!['touch', 'pen'].includes(e.pointerType)) return { move: () => true, block() {}, clear() {} };
-  const pansY = /(?:auto|manipulation|pan-y|pan-up|pan-down)/.test(getComputedStyle(el).touchAction);
+  const pansY = reorderPansY(e.target?.nodeType === 1 ? e.target : el);
   let active = false, stopped = false, last = e;
   const begin = () => {
     clearTimeout(timer);

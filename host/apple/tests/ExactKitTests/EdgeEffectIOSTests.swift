@@ -77,7 +77,7 @@ final class EdgeEffectIOSTests: XCTestCase {
                     && v.subviews.contains { ["ScrollEdgeEffectView", "BackdropView"].contains(String(describing: type(of: $0))) }
             }
             waitFor("UIKit's edge effect hangs after the content") {
-                sv.subviews.lastIndex { $0 is NodeView }.map { sv.subviews[($0 + 1)...].contains(where: effect) } ?? false
+                (sv as? ScrollView)?.content.flatMap(sv.subviews.firstIndex(of:)).map { sv.subviews[($0 + 1)...].contains(where: effect) } ?? false
             }
         }
         XCTAssertTrue(route.contentScrollView(for: .top) === sv, "the bar's top edge follows the scroller", file: file, line: line)
@@ -93,14 +93,15 @@ final class EdgeEffectIOSTests: XCTestCase {
             let style: UIScrollEdgeEffect.Style = name == "large" ? .soft : .automatic
             XCTAssertEqual(sv.topEdgeEffect.style, style, "the content scroller keeps its own effect", file: file, line: line)
         }
-        let rows = sv.subviews.filter { $0 is NodeView }
-        let content = rows.map(\.layer.zPosition).max() ?? 0
-        XCTAssertGreaterThan(content, 0, "the fixture ranks its content above depth 0", file: file, line: line)
-        let last = try XCTUnwrap(sv.subviews.lastIndex { $0 is NodeView })
-        let platform = sv.subviews[(last + 1)...]
-        // Later subviews draw above content at the same layer depth
+        // The rows are ranked inside the scroller's content view (`ScrollContent`), one view among UIKit's own
+        let holder = try XCTUnwrap((sv as? ScrollView)?.content, file: file, line: line)
+        let ranked = holder.subviews.filter { $0 is NodeView }.map(\.layer.zPosition).max() ?? 0
+        XCTAssertGreaterThan(ranked, 0, "the fixture ranks its content above depth 0", file: file, line: line)
+        let at = try XCTUnwrap(sv.subviews.firstIndex(of: holder))
+        let platform = sv.subviews[(at + 1)...]
+        // Later subviews draw above the content view at its depth or more, whatever depths the rows take inside it
         for view in platform {
-            XCTAssertGreaterThanOrEqual(view.layer.zPosition, content, "\(type(of: view)) draws over the content in \(type(of: sv))", file: file, line: line)
+            XCTAssertGreaterThanOrEqual(view.layer.zPosition, holder.layer.zPosition, "\(type(of: view)) draws over the content in \(type(of: sv))", file: file, line: line)
         }
     }
 

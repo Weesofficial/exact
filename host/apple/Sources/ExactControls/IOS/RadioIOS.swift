@@ -37,7 +37,7 @@ final class ExactRadio: ExactCheckbox {
     override func accessibilityActivate() -> Bool {
         guard isEnabled, !ariaUnavailable, let owner, !owner.inert, !owner.formDisabled,
               let presenter = owner.presenter else { return false }
-        if !isOn { presenter.checkRadio(owner.id) }
+        if !isOn { ExactSession.personAct(at: self) { presenter.checkRadio(owner.id) } }
         return true
     }
 

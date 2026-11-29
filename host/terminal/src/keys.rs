@@ -28,7 +28,7 @@ impl<D: DataSource> Host<D> {
         // `input=` hears every keystroke; `change=` hears the commit (Enter, blur).
         let receipt = self
             .runner
-            .dispatch(id, Event::Input(ControlValue::Text(next)));
+            .dispatch(id, Event::Input(ControlValue::Text(next)).acted(self.act));
         self.after_commit();
         let accepted = self
             .kernel()

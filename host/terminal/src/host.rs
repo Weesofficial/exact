@@ -175,6 +175,9 @@ pub(crate) struct Start {
     pub location: String,
     /// The `update` media feature: `none` in print mode.
     pub update: exact_runner::Update,
+    /// The interactive loop's: a person types here, so their acts are marked and the budget of
+    /// geometry corrections runs from the boot (`act.rs`).
+    pub marked: bool,
 }
 
 impl Default for Start {
@@ -184,6 +187,7 @@ impl Default for Start {
             assets: None,
             location: "/".into(),
             update: exact_runner::Update::Fast,
+            marked: false,
         }
     }
 }
@@ -203,6 +207,10 @@ pub struct Host<D: DataSource> {
     idle_timer_retry: bool,
     pub(crate) runner: Runner<D>,
     input_clock: Option<std::time::Instant>,
+    /// A person's act is being made (`act.rs`): each dispatch carries its mark.
+    pub(crate) act: bool,
+    /// An act's end that has not landed, set when it does: the facts are compared then.
+    pub(crate) ending: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) cols: usize,
     pub(crate) rows: usize,
     /// How the app occupies the terminal.
@@ -303,6 +311,7 @@ impl<D: DataSource> Host<D> {
             ..kernel.env().clone()
         };
         kernel.set_env(env).map_err(|e| format!("{e:?}"))?;
+        let marked = start.marked;
         let mut viewport = Viewport::sized(cols as f64 * COLUMN as f64, rows as f64 * ROW as f64);
         viewport.preferences.update = start.update;
         let (launch, notes) = crate::zone::launch(start.person, |key| std::env::var(key).ok())?;
@@ -326,6 +335,8 @@ impl<D: DataSource> Host<D> {
             runner,
             idle_timer_retry: false,
             input_clock: None,
+            act: false,
+            ending: None,
             cols,
             rows,
             mode,
@@ -353,6 +364,9 @@ impl<D: DataSource> Host<D> {
             read_at: 0,
             arm: true,
         };
+        if marked {
+            host.mark_inputs();
+        }
         host.after_commit();
         Ok(host)
     }
@@ -434,7 +448,8 @@ impl<D: DataSource> Host<D> {
         self.after_commit_inner();
         self.collections.settling = settling;
         self.settle_collections();
-        self.deliver_image_events();
+        // An image's `load` or `error` is the image's, not the person's
+        self.outside_act(Self::deliver_image_events);
         if !settling {
             let live = self.runner.kernel().live_count().max(64);
             if live <= self.trim_at / 2 {
@@ -462,20 +477,9 @@ impl<D: DataSource> Host<D> {
         }
         // Answer the geometry facts from the layout (LLP 1123 D6), laying out again after each
         // commit their answers make; the runner ends a chain of them at its bound, so this ends
-        loop {
-            match self.runner.refresh_geometry() {
-                Ok(Some(_)) => {
-                    for root in self.runner.roots() {
-                        let _ = self.runner.kernel_mut().compute_layout(root, offer);
-                    }
-                }
-                Ok(None) => break,
-                Err(error) => {
-                    crate::term::diagnostic(format_args!(
-                        "terminal geometry: the commit that answered the geometry facts again failed, so they keep their last answers: {error:?}"
-                    ));
-                    break;
-                }
+        while self.refreshed_geometry() {
+            for root in self.runner.roots() {
+                let _ = self.runner.kernel_mut().compute_layout(root, offer);
             }
         }
         let t_layout = t0.elapsed();
@@ -623,6 +627,19 @@ impl<D: DataSource> Host<D> {
                 t0.elapsed() - t_focus,
                 self.runner.kernel().live_count()
             ));
+        }
+    }
+
+    /// Deliver the geometry facts the last layout changed: whether a commit answered them.
+    pub(crate) fn refreshed_geometry(&mut self) -> bool {
+        match self.runner.refresh_geometry() {
+            Ok(receipt) => receipt.is_some(),
+            Err(error) => {
+                crate::term::diagnostic(format_args!(
+                    "terminal geometry: the commit that answered the geometry facts again failed, so they keep their last answers: {error:?}"
+                ));
+                false
+            }
         }
     }
 
@@ -783,13 +800,19 @@ impl<D: DataSource> Host<D> {
         self.runner.set_live_clock(Some(Box::new(sample)));
     }
 
-    /// Run due timers before an external input chooses its target. Internal
-    /// key, press, blur and focus dispatches stay in the same input turn.
+    /// Run due timers before an external input chooses its target, as the timers' own work,
+    /// not the input's act. Internal key, press, blur and focus dispatches stay in the same
+    /// input turn.
     pub(crate) fn advance_for_input(&mut self) {
-        let now = self.input_clock.map_or(self.runner.now_ms(), |start| {
+        let now = self.input_now();
+        self.outside_act(|host| drop(host.tick(now)));
+    }
+
+    /// The loop's clock now, else the app's.
+    pub(crate) fn input_now(&self) -> f64 {
+        self.input_clock.map_or(self.runner.now_ms(), |start| {
             start.elapsed().as_secs_f64() * 1000.0
-        });
-        self.tick(now);
+        })
     }
 
     /// Advance the app's clock: timers fire. A refusal stops it.
@@ -804,6 +827,8 @@ impl<D: DataSource> Host<D> {
                 self.after_commit();
                 pass.committed = true;
             }
+            // An act's end that due work held lands in a tick
+            self.ended_act();
             if let Some(error) = batch.advanced.error {
                 pass.error = Some(error);
                 return pass;
@@ -831,6 +856,7 @@ impl<D: DataSource> Host<D> {
                 self.after_commit();
                 self.idle_timer_retry = self.runner.waits().idle.held;
             }
+            self.ended_act();
         }
     }
 
@@ -847,7 +873,7 @@ impl<D: DataSource> Host<D> {
     /// Dispatch, then lay out. Whether a handler prevented the default is
     /// `prevented`, from the commands the dispatch emitted.
     pub(crate) fn dispatch(&mut self, view: ViewId, event: Event) {
-        let _ = self.runner.dispatch(view, event);
+        let _ = self.runner.dispatch(view, event.acted(self.act));
         self.after_commit();
     }
 
@@ -1094,13 +1120,19 @@ impl<D: DataSource> Host<D> {
                     _ if y + target.height > offset + height => y + target.height - height,
                     _ => offset,
                 };
-                changes.push((p, next.clamp(0.0, reach)));
+                changes.push((p, next.clamp(0.0, reach), reach));
             }
             at = n.parent.filter(|_| !blocked(p));
         }
-        for (view, offset) in changes {
-            if self.scroll.get(&view).copied().unwrap_or(0.0) != offset {
+        for (view, offset, reach) in changes {
+            let stored = self.scroll.get(&view).copied().unwrap_or(0.0);
+            if stored != offset {
                 self.collection_scrolled(view);
+                // Compared within the range the scroller has now, as a scroll's is
+                let from = stored.clamp(0.0, reach);
+                if from != offset {
+                    self.collection_moved(view, from);
+                }
                 self.scroll.insert(view, offset);
             }
         }
@@ -1154,7 +1186,8 @@ impl<D: DataSource> Host<D> {
                 self.runner.handlers_of(*r).contains(&EventKind::Navigate)
                     && kernel.node(*r).is_some()
             }) {
-                self.dispatch(root, Event::Navigate(href.to_string()));
+                // The work a followed link starts is not the person's (LLP 1123 D6)
+                self.outside_act(|host| host.dispatch(root, Event::Navigate(href.to_string())));
             }
             return;
         }

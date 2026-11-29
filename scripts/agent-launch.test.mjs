@@ -98,7 +98,8 @@ test('--format-locale reaches every host, and is left out when unsaid', () => {
 });
 
 test('drive clock warnings compare explicit and default epochs with the actual backend clock', async () => {
-  const {backendClock, backendClockNote, driveNotes} = await import('./agent-test.mjs');
+  const { driveNotes } = await import('./agent-test.mjs');
+  const { backendClock, backendClockNote } = await import('./agent-backend-clock.mjs');
   const epoch = Date.parse('2026-01-01T00:00:00Z');
   expect(backendClockNote(epoch, epoch + 86_400_000, 'http://backend')).toBe(null);
   expect(backendClockNote(epoch, epoch - 86_400_001, 'http://backend')).toContain('differs from the backend clock');

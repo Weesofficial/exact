@@ -1,10 +1,11 @@
-import { test, expect } from 'bun:test';
+import { test, expect, spyOn } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { webCompiler } from './module.mjs';
-import { contentNames, safeInlineScript } from './content-names.mjs';
+import { contentNames, languageHead, safeInlineScript } from './content-names.mjs';
 import { open } from '../../scripts/agent.mjs';
 
 // LLP 1153.004: a build names by content each file that only it, a renderer or code it bundles names, and `routes.json`
@@ -103,3 +104,110 @@ test('an --inline build neutralizes HTML script-data tags without diverging from
     rmSync(dir, { recursive: true, force: true });
   }
 }, 180_000);
+
+test('internal Rolldown host bundles and ambient checks ignore ancestor tsconfig.json (#2251)', async () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const { ambientDiagnostics } = await import('../../js/bake/src/typescript.mjs');
+  const { bundleHostModule, bundleModuleGlue } = await import('./glue.mjs');
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-ancestor-tsconfig-')));
+  try {
+    // A broken enclosing monorepo tsconfig.json must not affect Exact's internal Rolldown bundles.
+    writeFileSync(resolve(dir, 'tsconfig.json'), JSON.stringify({ extends: 'nonexistent-monorepo/tsconfig.base' }));
+    const gen = resolve(dir, 'gen');
+    mkdirSync(gen, { recursive: true });
+    writeFileSync(resolve(gen, 'language-assets.js'), 'export function languageHead(n, s, b, e) { globalThis.__lh = [n, s, b, e]; }\n');
+    const head = await languageHead(gen, [['en', null]], 'lang', 'app.js', false);
+    expect(head).toContain('<script>');
+
+    // Host glue helpers also ignore an enclosing tsconfig.json when resolving local imports.
+    const fakeSdk = resolve(dir, 'sdk');
+    mkdirSync(resolve(fakeSdk, 'host/web'), { recursive: true });
+    writeFileSync(resolve(fakeSdk, 'host/web/dep.js'), 'export const dep = 1;\n');
+    writeFileSync(resolve(fakeSdk, 'host/web/module-glue.js'), "import { dep } from './dep.js';\nexport const glue = dep;\n");
+    await bundleModuleGlue(fakeSdk, resolve(dir, 'module-glue.out.js'), { production: false, minify: true });
+    expect(readFileSync(resolve(dir, 'module-glue.out.js'), 'utf8')).toContain('glue');
+    expect(await bundleHostModule(fakeSdk, 'module-glue.js')).toContain('glue');
+
+    // Ambient check ignores broken ancestor tsconfig.json, while still honoring an app-local tsconfig.json.
+    const app = resolve(dir, 'app');
+    mkdirSync(app, { recursive: true });
+    writeFileSync(resolve(app, 'app.json'), JSON.stringify({ name: 'Monorepo', app: { id: 'test.monorepo', name: 'Monorepo' } }));
+    writeFileSync(resolve(app, 'app.contract'), 'component App\n  view\n    text "ok"\n');
+    writeFileSync(resolve(app, 'app.ts'), "export const grants = '';\nexport function answer(): never { throw new Error('no sources'); }\n");
+    expect(await ambientDiagnostics(app)).toEqual([]);
+    const aliased = resolve(dir, 'aliased');
+    mkdirSync(aliased, { recursive: true });
+    writeFileSync(resolve(aliased, 'tsconfig.json'), JSON.stringify({ compilerOptions: { paths: { '#helper': ['./helper.ts'] } } }));
+    writeFileSync(resolve(aliased, 'helper.ts'), 'export const tick = () => setInterval(() => {}, 10);\n');
+    writeFileSync(resolve(aliased, 'app.ts'), 'import { tick } from "#helper";\nexport const grants = "";\nexport function answer(): never { tick(); throw new Error("no sources"); }\n');
+    expect((await ambientDiagnostics(aliased)).some(d => d.file === resolve(aliased, 'helper.ts'))).toBe(true);
+
+    if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+    const tsOut = resolve(dir, 'dist-ts');
+    const tsBuild = spawnSync(process.execPath, ['host/web-js/build.mjs', 'monorepo', '--out', tsOut, '--render', 'js'], {
+      cwd: root, env: { ...process.env, EXACT_APP_DIR: app }, encoding: 'utf8',
+    });
+    expect(tsBuild.status, tsBuild.stdout + tsBuild.stderr).toBe(0);
+    // Draining `typed` before Rolldown still aggregates both TypeScript and ambient bundler errors together.
+    writeFileSync(resolve(app, 'app.ts'), "export const grants = '';\nconst bad: number = 'x';\nexport function answer(): never { setInterval(() => {}, 10); throw new Error(String(bad)); }\n");
+    const both = spawnSync(process.execPath, ['host/web-js/build.mjs', 'monorepo', '--out', resolve(dir, 'dist-err'), '--render', 'none'], {
+      cwd: root, env: { ...process.env, EXACT_APP_DIR: app }, encoding: 'utf8',
+    });
+    expect(both.status).not.toBe(0);
+    expect(both.stderr).toContain('TS2322');
+    expect(both.stderr).toContain('setInterval');
+    rmSync(resolve(app, 'app.ts'));
+    const plainOut = resolve(dir, 'dist-plain');
+    const plainBuild = spawnSync(process.execPath, ['host/web-js/build.mjs', 'monorepo', '--out', plainOut, '--render', 'js'], {
+      cwd: root, env: { ...process.env, EXACT_APP_DIR: app }, encoding: 'utf8',
+    });
+    expect(plainBuild.status, plainBuild.stdout + plainBuild.stderr).toBe(0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 120_000);
+
+test('packageOrigin caches stage package maps across repeated lookups and invalidates on edits, invalidation, or deletion (#2251)', async () => {
+  const { invalidatePackageOriginCache, packageOrigin } = await import('../../js/bake/src/__exact_env.mjs');
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-package-origin-cache-'));
+  const stage = resolve(dir, 'stage'), srcA = resolve(dir, 'src-a'), srcB = resolve(dir, 'src-b'), srcLonger = resolve(dir, 'src-longer-root'), app = resolve(dir, 'app');
+  try {
+    mkdirSync(stage, { recursive: true });
+    const pkgMap = resolve(stage, '__exact_packages.json');
+    const pathsMap = resolve(stage, '__exact_paths.json');
+    writeFileSync(pkgMap, JSON.stringify({ packages: [['pkg-a', srcA]] }));
+    writeFileSync(pathsMap, JSON.stringify({ app }));
+    const fileA = resolve(stage, 'node_modules/.packages/pkg-a/index.js');
+    const nmFile = resolve(stage, 'node_modules/other/index.js');
+
+    const spy = spyOn(fs, 'readFileSync');
+    try {
+      // Cold lookup reads each map once; 20 warm lookups do zero disk reads.
+      expect(packageOrigin(stage, fileA)).toBe(resolve(srcA, 'index.js'));
+      expect(packageOrigin(stage, nmFile)).toBe(resolve(app, 'node_modules/other/index.js'));
+      const coldReads = spy.mock.calls.filter(([p]) => p === pkgMap || p === pathsMap).length;
+      expect(coldReads).toBe(2);
+      for (let i = 0; i < 20; i++) {
+        expect(packageOrigin(stage, fileA)).toBe(resolve(srcA, 'index.js'));
+        expect(packageOrigin(stage, nmFile)).toBe(resolve(app, 'node_modules/other/index.js'));
+      }
+      expect(spy.mock.calls.filter(([p]) => p === pkgMap || p === pathsMap).length).toBe(coldReads);
+    } finally { spy.mockRestore(); }
+
+    // Same-size rewrite + explicit invalidation refreshes immediately even if timestamps match.
+    writeFileSync(pkgMap, JSON.stringify({ packages: [['pkg-a', srcB]] }));
+    invalidatePackageOriginCache(pkgMap);
+    expect(packageOrigin(stage, fileA)).toBe(resolve(srcB, 'index.js'));
+
+    // Rewriting with different metadata (size) refreshes automatically without manual invalidation.
+    writeFileSync(pkgMap, JSON.stringify({ packages: [['pkg-a', srcLonger]] }));
+    expect(packageOrigin(stage, fileA)).toBe(resolve(srcLonger, 'index.js'));
+
+    // Removing a live cached package map evicts the cache and falls back cleanly.
+    rmSync(pkgMap);
+    expect(packageOrigin(stage, fileA)).toBe(resolve(app, 'node_modules/.packages/pkg-a/index.js'));
+
+    // Malformed / null origin entry falls through instead of throwing.
+    writeFileSync(pkgMap, JSON.stringify({ packages: [['pkg-a', null]] }));
+    invalidatePackageOriginCache(pkgMap);
+    expect(packageOrigin(stage, fileA)).toBe(resolve(app, 'node_modules/.packages/pkg-a/index.js'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

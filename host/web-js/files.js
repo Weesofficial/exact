@@ -227,25 +227,38 @@ const docs = () => loadOnce(loads, "Docs", () => import(new URL('./documents-glu
 // (drag-in.js), all heard with the `DragEvent` record. The innermost element
 // with the handler takes it, over a text field too when it carries files
 // (the field's own drop is the default this prevents); a field inserts a
-// drag of plain text itself. A `dragover` it takes is accepted, or the
-// browser would open dropped files itself.
+// drag of plain text itself. A drag it takes is accepted at the `dragenter`
+// that reaches it and at each `dragover`, or the browser would open dropped
+// files itself: HTML's drag-and-drop processing model takes the drag's
+// operation from that enter, and WebKit fires no `dragover` in that step, so
+// a release right after it would drop nothing.
 const allowed = e => () => !inertAncestor(e) && !e.matches(':disabled'); // a disabled control, never a box (review b5-b 4)
 // The glue fetched after the first paint, so a drag's enter and a paste find it loaded; the agent waits for it (rt.js `pieces`).
 const warm = (then = () => {}) => { const p = painted().then(docs).then(then); OnHooks.loading = Promise.all([OnHooks.loading, p]); return p; };
 OnHooks.drop = (e, f) => {
   warm();
-  e.addEventListener('dragover', ev => { if (allowed(e)() && takes(e, ev)) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; } });
+  // The hover answers a `dragover` from the node that takes the drop there (documents-glue.js, LLP 1094.000 D18)
+  e.exactDrop = { allowed: allowed(e), capture: ev => record(e, ev).slice(0, 2) };
+  const accept = ev => { if (allowed(e)() && takes(e, ev)) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; } };
+  e.addEventListener('dragenter', accept);
+  e.addEventListener('dragover', accept);
   e.addEventListener('drop', ev => {
-    if (!allowed(e)() || !takes(e, ev)) return;
+    // The tracker found the drop's target at the release, before any crossing ran (`exactDropAt`, LLP 1094.000 D18):
+    // no other node takes it
+    if (!allowed(e)() || (ev.exactDropAt ? ev.exactDropAt.el !== e : !takes(e, ev))) return;
     ev.preventDefault(); ev.stopPropagation(); ev.exactTaken = true;
-    const [offsetX, offsetY] = record(e, ev), held = [ev.shiftKey, ev.ctrlKey, ev.altKey, ev.metaKey];
-    counted(receive(ev, docs, (found, text, url) => e.isConnected && (f([offsetX, offsetY, found, text, url, 'copy', ...held]), true), say));
+    const [offsetX, offsetY] = ev.exactDropAt?.line ?? record(e, ev), held = [ev.shiftKey, ev.ctrlKey, ev.altKey, ev.metaKey];
+    // A node gone, or made inert or disabled while its files were read, takes nothing
+    counted(receive(ev, docs, (found, text, url) => e.isConnected && allowed(e)() && (f([offsetX, offsetY, found, text, url, 'copy', ...held, ev.clientX, ev.clientY]), true), say));
   });
 };
-// A drag's `dragenter` and `dragleave` (documents-glue.js `hearDrags`): the
-// point and no data (the DOM keeps a drag's data from a page until the drop).
+// A drag's `dragenter`, `dragover` and `dragleave` (documents-glue.js `hearDrags`): the point and no data (the DOM
+// keeps a drag's data from a page until the drop); a `dragover`, heard at a display frame, carries the host's answer
+// for the node there (LLP 1094.000 D18).
 OnHooks.drag = (e, kind, f) => {
-  warm(() => x().documents.hearDrags(e, kind, allowed(e), ev => f([...record(e, ev).slice(0, 2), [], '', '', 'none', ev.shiftKey, ev.ctrlKey, ev.altKey, ev.metaKey])));
+  // Each with the offsets documents-glue.js took for it before any handler of its step ran (`exactLine`)
+  const offsets = ev => record(e, ev).slice(0, 2);
+  warm(() => x().documents.hearDrags(e, kind, allowed(e), ev => f([...(ev.exactLine ?? offsets(ev)), [], '', '', kind === 'dragover' ? ev.exactAnswer : 'none', ev.shiftKey, ev.ctrlKey, ev.altKey, ev.metaKey, ev.clientX, ev.clientY]), offsets));
 };
 // A paste's files (`clipboardData.files`), minted in the paste's own event; none before the glue has loaded.
 OnHooks.pasteWarm = () => warm();

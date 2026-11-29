@@ -703,13 +703,11 @@ fn main() -> ExitCode {
                     return ExitCode::from(1);
                 }
             }
-            // What a Rust data module binds with (rust-data.js): the plan
-            // without the bake's answers, which the page already has in
-            // `app.js` and which can be most of a baked plan's bytes.
-            if let Err(e) = std::fs::write(
-                dir.join("app.bind.plan"),
-                plan.without_compiled_values().encode(),
-            ) {
+            // What a Rust data module binds with (rust-data.js): only the
+            // app identity, source signatures, types, fields, and their names
+            // so UI tables and strings never push op 1 past the 16 MiB seam.
+            if let Err(e) = std::fs::write(dir.join("app.bind.plan"), plan.for_data_bind().encode())
+            {
                 eprintln!("app.bind.plan: {e}");
                 return ExitCode::from(1);
             }
@@ -782,10 +780,12 @@ fn main() -> ExitCode {
                 let flag = serde_json::json!({ "extensions": plan.package_extensions(), "sources": sources });
                 let _ = std::fs::write(dir.join("modules.flag"), flag.to_string());
             }
-            // A node with `draggable` (drag.js, LLP 1094.000 D2, D3).
+            // A node with `draggable` (drag.js, LLP 1094.000 D2, D3), and the kernel's colour roles as the page
+            // writes each, which a drag's formatted text names and the drag resolves (D19)
             let _ = std::fs::remove_file(dir.join("drag.flag"));
             if exact_runner::uses(&plan).has(exact_runner::uses::Capability::DragOut) {
-                let _ = std::fs::write(dir.join("drag.flag"), "");
+                let flag = serde_json::json!({ "roles": drag_roles(&plan) });
+                let _ = std::fs::write(dir.join("drag.flag"), flag.to_string());
             }
             // `wakelock` (wakelock.js, LLP 1125 D11).
             let _ = std::fs::remove_file(dir.join("wakelock.flag"));
@@ -993,4 +993,55 @@ fn dump_plan(plan: &exact_plan::Plan) {
             n.handlers.len
         );
     }
+}
+
+#[test]
+fn data_bind_plan_keeps_signatures_within_logic_message_limit() {
+    let huge_ui_enum = "x".repeat(exact_runner::MAX_HOST_WORK_BYTES);
+    let source = format!(
+        r#"shape Greeting
+  text: string
+
+component App
+  state label: enum<"Ready", "{huge_ui_enum}"> = "Ready"
+  resource greeting = greeting("A") as shape Greeting
+  view
+    column
+      text label
+      text greeting.text
+"#
+    );
+    let mut plan = contract::compile(&source).unwrap();
+    plan.app_id = "example.bind".into();
+    let bytes = plan.for_data_bind().encode();
+    assert!(bytes.len() + 9 <= exact_runner::MAX_HOST_WORK_BYTES);
+    let bound = exact_plan::Plan::decode(&bytes).unwrap();
+    assert_eq!(bound.app_id, "example.bind");
+    assert_eq!(bound.sources.len(), 1);
+    assert_eq!(bound.str(bound.sources[0].name), "greeting");
+    let param_ty = bound.type_(bound.source_params[bound.sources[0].params.start as usize].ty);
+    assert_eq!(param_ty.kind, exact_plan::TypeKind::String);
+    let ty = bound.type_(bound.sources[0].ty);
+    assert_eq!(bound.str(ty.name), "Greeting");
+    let field = &bound.fields[ty.fields.start as usize];
+    assert_eq!(bound.str(field.name), "text");
+    assert!(bound.strings.iter().all(|s| s.len() < 1024));
+}
+
+/// Each of the kernel's colour roles but CSS's system colours, by its name as
+/// `-exact-<name>` writes it, as the page's CSS writes the role under the
+/// app's theme (LLP 1094.000 D19, LLP 1095).
+fn drag_roles(plan: &exact_plan::Plan) -> serde_json::Map<String, serde_json::Value> {
+    let _theme = exact_kernel::style::theme::bind(&exact_runner::bridge::theme_table(plan));
+    let mut roles = serde_json::Map::new();
+    for (id, role) in exact_kernel::COLOR_ROLES.iter().enumerate() {
+        let Ok(id) = u8::try_from(id) else { break };
+        if exact_kernel::style::roles::is_css_system(role) {
+            continue;
+        }
+        let mut css = String::new();
+        exact_kernel::gradient::color_css(&mut css, exact_kernel::ColorValue::Role(id));
+        roles.insert(role.name.to_ascii_lowercase(), css.into());
+    }
+    roles
 }

@@ -878,6 +878,7 @@ fn read(request: &Request, work: bool) -> bool {
         && request.surface.is_none()
         && !request.is_native()
         && !request.is_auth()
+        && !request.is_share_ack()
 }
 
 fn has_ready(state: &State) -> bool {
@@ -1464,6 +1465,7 @@ mod body_to;
 
 mod admission;
 mod cache;
+pub use cache::{freshness_of, Freshness};
 mod shared_cache;
 pub use shared_cache::SharedHttpCache;
 pub mod preload;

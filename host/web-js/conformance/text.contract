@@ -1,7 +1,7 @@
 // Synthetic conformance plan (LLP 1088 D1, D2): strings compare in UTF-16
 // code-unit order, and `slice`, `replaceAll` and `toLowerCase` are the web's,
 // each result made well formed — beside the roster's other string and list
-// entries (`at`, `join`, `includes`, `formatDate`). A `replaceAll` whose
+// entries (`at`, `join`, `includes`, `formatDate`, `escapeHtml`, `cssValue`). A `replaceAll` whose
 // `$\`` grows the text quadratically traps at `MAX_STRING` on both runners:
 // the action is refused and its state kept. Case fixtures use only mappings
 // every Unicode version agrees on: `İ`, a final sigma, ASCII.
@@ -51,6 +51,8 @@ component Text
       // A literal Markdown source is built into pieces as a bound one is (it painted nothing).
       text "Go to [the other page](/other), **now**." markup="markdown" testId="markdown"
       text "abc".replaceAll("b", "[$&|$`|$'|$$|$1]") testId="subst"
+      text escapeHtml(`${typed} & <b>"it's"</b>`) testId="escaped"
+      text cssValue(`${typed}; color: <b>"red"</b> \\ 😀`) testId="css"
       text `${grown.length}` testId="grown"
       text close.map(s => s.name.toLowerCase()).join(" < ") testId="join"
       text match close.at(-1) { case some(s) => s.name.slice(-4), case none => "" } testId="at"

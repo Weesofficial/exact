@@ -122,6 +122,11 @@ pub struct Launch {
     /// A cold share's tokens and what each has so far (LLP 1133.024 D3), set
     /// with the boot's other facts so the first frame is the share's route.
     pub shared: Vec<(String, crate::share_in::SharedFiles)>,
+    /// Launch tokens minted for acknowledged cold shares (LLP 1133.024 D3),
+    /// allowing `_exact_share` on the launch location to pass router sanitization.
+    pub share_id_tokens: Vec<String>,
+    /// Bound acknowledged share identifiers `(token, canonical_uuid)` ready at launch.
+    pub share_ids: Vec<(String, String)>,
     /// The claims that cold share drew from, so a later share this launch
     /// draws its tokens and file names past them.
     pub claims: Option<crate::share_in::Claims>,
@@ -182,6 +187,8 @@ impl Launch {
         place: None,
         clock: None,
         shared: Vec::new(),
+        share_id_tokens: Vec::new(),
+        share_ids: Vec::new(),
         claims: None,
         window_name: None,
         rooted: false,
@@ -227,6 +234,8 @@ pub fn launching_with<T>(launch: Launch, boot: impl FnOnce() -> T) -> T {
             .clock
             .filter(|t| (0.0..=crate::MAX_CLOCK_MS).contains(t)),
         shared: launch.shared,
+        share_id_tokens: launch.share_id_tokens,
+        share_ids: launch.share_ids,
         claims: launch.claims,
         window_name: launch.window_name,
         rooted: launch.rooted,
@@ -282,6 +291,16 @@ pub(crate) fn launch_preferences() -> Option<crate::Preferences> {
 /// A cold share's tokens, when a boot under [`launching_with`] was told.
 pub(crate) fn launch_shared() -> Vec<(String, crate::share_in::SharedFiles)> {
     LAUNCH.with(|l| l.borrow().shared.clone())
+}
+
+/// Launch tokens minted for cold acknowledged shares, when told under [`launching_with`].
+pub(crate) fn launch_share_id_tokens() -> Vec<String> {
+    LAUNCH.with(|l| l.borrow().share_id_tokens.clone())
+}
+
+/// Bound acknowledged share ids ready at launch, when told under [`launching_with`].
+pub(crate) fn launch_share_ids() -> Vec<(String, String)> {
+    LAUNCH.with(|l| l.borrow().share_ids.clone())
 }
 
 /// The claims a cold share drew from, when a boot under [`launching_with`] was told.

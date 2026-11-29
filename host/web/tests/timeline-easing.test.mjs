@@ -474,7 +474,7 @@ check('in Chrome, followers match timeline progress and stop when a consumer res
     // names.js is a build's output (the plan's names), which rt.js reaches through perf.js since db825de7b; as presence.test.mjs serves it.
     if (path === '/js/names.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end('export const sourceTypes = {};'); return; }
     // As the JS target's build lays it out: host/web-js's modules, beside the host/web glue it copies in (build.mjs).
-    const name = path.startsWith('/js/') ? path.slice(4) : path === '/motion-glue.js' ? 'motion-glue.js' : null;
+    const name = path.startsWith('/js/') ? path.slice(4) : ['/motion-glue.js', '/touch-action.js'].includes(path) ? path.slice(1) : null;
     const file = name == null ? null : existsSync(resolve(WEB_JS, name)) ? resolve(WEB_JS, name) : resolve(WEB, name);
     if (!file) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(readFileSync(file));

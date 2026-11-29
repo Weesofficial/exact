@@ -163,8 +163,10 @@ export const answer: Answer = ((source: string, args: unknown[], _secrets: unkno
     return pairs;
   }
   if (source === 'nativeFeatures') {
+    // A browser plays the videos itself; it has no native reference to compare with
+    if (web) return { reference: false, video: true };
     const unavailable = { reference: false, video: false };
-    if (web || !native?.available) return unavailable;
+    if (!native?.available) return unavailable;
     // Web modules have no synchronous call, even when a module is available.
     try { return { reference: (native.call({ op: 'colorReference' }) as { available: boolean }).available, video: true }; }
     catch { return unavailable; }
@@ -179,7 +181,12 @@ export const answer: Answer = ((source: string, args: unknown[], _secrets: unkno
     native.watch('gallery-sidebar-bar');
     // A module that failed to load refuses the call, and the range bar keeps its own height
     try {
-      const height = (native.call({ op: 'sidebarBarHeight' }) as { height: number }).height;
+      const height = (native.call({ op: 'sidebarBarHeight' }) as { height?: number }).height;
+      // Before the first check that settles the height, wait for that check, so the range bar keeps the height kept
+      // from the last launch until then
+      if (height === undefined) {
+        return native.later({ op: 'sidebarBarHeight' }).then((answer): number => answer.height as number, (): number => 0);
+      }
       return Number.isFinite(height) ? height : 0;
     } catch {
       return 0;

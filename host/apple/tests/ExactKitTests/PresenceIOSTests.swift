@@ -753,7 +753,7 @@ final class PresenceIOSTests: XCTestCase {
         style["overflow_y"] = "auto"
         p.apply(wireBatch([["op": "style", "id": 2, "style": style]]))
         let scroll = try XCTUnwrap(card.scroll), child = try XCTUnwrap(p.views[3])
-        XCTAssertTrue(child.superview === scroll, "the child must scroll during the transition")
+        XCTAssertTrue(child.superview === scroll.content, "the child must scroll during the transition")
         XCTAssertNil(card.clipBox)
         XCTAssertNil(oldClip.layer.mask, "the former clip releases its surface mask")
         XCTAssertTrue(oldClip.clipsToBounds, "the former clip restores its bounds clipping")
@@ -773,7 +773,7 @@ final class PresenceIOSTests: XCTestCase {
         XCTAssertEqual((0..<4).map { Int(bytes[(147 * 400 + 200) * 4 + $0]) }, [255, 0, 0, 255],
                        "the bottom border draws beyond the node's 50-point bounds")
         p.apply(wireBatch([["op": "present", "id": 2, "property": "layout", "h": 0.0]]))
-        XCTAssertTrue(child.superview === scroll, "the child must still scroll after the transition")
+        XCTAssertTrue(child.superview === scroll.content, "the child must still scroll after the transition")
         XCTAssertTrue(scroll.clipsToBounds)
         XCTAssertNil(scroll.layer.mask)
         XCTAssertTrue(card.clipsToBounds, "the laid-out clip returns when the surface ends")

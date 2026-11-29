@@ -6,7 +6,7 @@
 
 mod android;
 mod mixed;
-pub use mixed::{build_beside, build_mixed, build_mixed_with, hands_out_work};
+pub use mixed::{build_beside, build_mixed, build_mixed_with, hands_out_work, named};
 mod beside;
 pub mod cli;
 mod launch;

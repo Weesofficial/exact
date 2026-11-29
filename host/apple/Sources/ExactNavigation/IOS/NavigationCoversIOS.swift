@@ -263,7 +263,7 @@ extension NavigationHost {
         let barNav = split.flatMap { $0.nested && nav === $0.detail ? $0.list : nil } ?? nav
         // A departing route holds its settled cover through the stack transition: sliding it
         // away clears its side safe area (e.g. an open iPhone Duo's vertical bar) mid-swipe (#1942).
-        let settled = c.surface.window != nil && !departing && (search || (barNav?.isNavigationBarHidden ?? true) != barAbove)
+        let settled = !c.safeAreaNeedsLayout && c.surface.window != nil && !departing && (search || (barNav?.isNavigationBarHidden ?? true) != barAbove)
         return (search, barAbove, settled)
     }
 
@@ -376,9 +376,13 @@ extension NavigationHost {
                 let end = c.node.convert(c.node.bounds, to: c.contentMount).maxY + (c.contentViewport?.frame.minY ?? 0)
                 let reached = end - (c.surface.bounds.maxY - safe.bottom)
                 // A transparent bar covers nothing of the route's top, scroller or not: the content starts under it.
-                edges = Self.routeEdges(safe: safe, whole: whole, covered: covered,
-                                        collapses: c.collapseScroll != nil || !topPeers.isEmpty || !c.ridingBars.isEmpty || RouteGeometry.insetsNoTop(c.node),
-                                        reached: reached)
+                let measured = Self.routeEdges(safe: safe, whole: whole, covered: covered,
+                                               collapses: c.collapseScroll != nil || !topPeers.isEmpty || !c.ridingBars.isEmpty || RouteGeometry.insetsNoTop(c.node),
+                                               reached: reached)
+                // Measurements can feed the frame that produced them. Snap before comparing covers.
+                let scale = c.surface.traitCollection.displayScale
+                edges = .init(top: PixelGrid.round(measured.top, scale: scale), right: PixelGrid.round(measured.right, scale: scale),
+                              bottom: PixelGrid.round(measured.bottom, scale: scale), left: PixelGrid.round(measured.left, scale: scale))
                 // Keep the potential cover for discovery: restoring clearance can pad
                 // the route before its bottom scroller is selected again.
                 c.bottomClearance = edges?.bottom ?? 0
@@ -610,6 +614,8 @@ extension NavigationHost {
         let answered = { [weak self] in
             guard let self, let report else { return }
             coversAnswered = max(coversAnswered, report)
+            // The boxes now come from the covers held: a side kept while they did not is read again
+            if !coversAnswerOwed { presenter.releaseHeldSides() }
         }
         let write = { [weak self] in
             answered()
@@ -688,7 +694,7 @@ extension NavigationHost {
             let moving = stack != nil || c.navigationController?.transitionCoordinator != nil
             let presenting = c.inPresentation && stack == nil
             let view = c.surface
-            guard view.window != nil, c.node.window != nil, last == nil || !moving || c.appearing || presenting else {
+            guard view.window != nil, c.node.window != nil, !c.safeAreaNeedsLayout, last == nil || !moving || c.appearing || presenting else {
                 wanted[c.node.id] = last
                 continue
             }
@@ -716,6 +722,11 @@ extension NavigationHost {
         }
         defer { localInsets.wanted = wanted }
         return localInsets.wanted != wanted
+    }
+
+    func padsTop(_ route: RouteController) -> Bool {
+        guard case .edges(let edges)? = covers[route.node.id] else { return false }
+        return edges.top > 0.5 && route.collapseScroll == nil
     }
 
     // MARK: The development check (LLP 1075.003 §3.5)

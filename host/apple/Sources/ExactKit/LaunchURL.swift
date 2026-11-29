@@ -27,6 +27,7 @@ extension ExactSession {
     /// `followed`: a person followed a link to it, so it applies as their input.
     @discardableResult public func navigate(_ location: String, followed: Bool = false) -> Bool {
         guard state != .destroyed, booted else { return false }
+        let location = Self.stripShareIdParam(location)
         let go = { [self] () -> Batch? in
             if let node = navigationRoot { return runtime.navigate(node.id, location, now: now()) }
             if runtime.routeMatches(location) { return runtime.hostGo(location, now: now()) }
@@ -109,17 +110,59 @@ extension ExactSession {
     /// boot. A session already booted is not navigated: a restart (the dev
     /// menu's) boots again at the launch location the bridge keeps.
     func openStartLocation() {
-        if !booted, launchLocation == nil, let start = Self.startLocation { _ = openIncoming(start) }
+        if !booted, launchLocation == nil, let start = Self.startLocation { openedAtStartLocation = openIncoming(start) }
+    }
+
+    /// Strips `_exact_share` from non-claim incoming URLs so external links
+    /// can never forge or reuse a live share's launch token (LLP 1133.024 D3).
+    /// Normalizes leading/trailing control characters and removes `\t`, `\n`, `\r`
+    /// first (matching `route/src/location.rs::clean`) so URL normalization can
+    /// never reassemble `_exact_share`.
+    static func stripShareIdParam(_ location: String) -> String {
+        let scalars = location.unicodeScalars
+            .drop(while: { $0.value <= 0x20 })
+            .reversed()
+            .drop(while: { $0.value <= 0x20 })
+            .reversed()
+            .filter { $0.value != 0x09 && $0.value != 0x0A && $0.value != 0x0D }
+        // Split strictly on ASCII Unicode scalars (never Swift Character grapheme
+        // clusters) so a combining mark after `?`, `#`, `&`, or `=` cannot hide it.
+        let hashIdx = scalars.firstIndex(of: UnicodeScalar("#"))
+        let beforeFrag = hashIdx.map { scalars[..<$0] } ?? scalars[...]
+        let fragment = hashIdx.map { String(String.UnicodeScalarView(scalars[$0...])) } ?? ""
+        guard let qIdx = beforeFrag.firstIndex(of: UnicodeScalar("?")) else { return location }
+        let query = beforeFrag[beforeFrag.index(after: qIdx)...]
+        var changed = false
+        var kept: [String] = []
+        for pair in query.split(separator: UnicodeScalar("&"), omittingEmptySubsequences: true) {
+            let eqIdx = pair.firstIndex(of: UnicodeScalar("="))
+            let keyScalars = eqIdx.map { pair[..<$0] } ?? pair[...]
+            let key = String(String.UnicodeScalarView(keyScalars))
+            let decoded = key.replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? key
+            if decoded == "_exact_share" {
+                changed = true
+            } else {
+                kept.append(String(String.UnicodeScalarView(pair)))
+            }
+        }
+        guard changed else { return location }
+        let base = String(String.UnicodeScalarView(beforeFrag[..<qIdx]))
+        return kept.isEmpty ? base + fragment : base + "?" + kept.joined(separator: "&") + fragment
     }
 
     /// Before boot the first incoming location is the launch location and
     /// later ones navigate in order after it; afterwards each is one event.
     func openIncoming(_ location: String) -> Bool {
+        let location = Self.stripShareIdParam(location)
         if !booted {
             if launchLocation == nil { runtime.launch(location); launchLocation = location }
             else { pendingLaunchLocations.append(location) }
             return true
         }
+        #if os(iOS)
+        let finish = presenter.navigation.beginSearchNavigation()
+        defer { finish?() }
+        #endif
         return navigate(location)
     }
 
@@ -141,6 +184,7 @@ extension ExactSession {
     /// the person's input. The host has asked `beforeUnload` first.
     @discardableResult public func reroot(_ location: String) -> Bool {
         guard state != .destroyed, booted else { return false }
+        let location = Self.stripShareIdParam(location)
         return applyInput { runtime.hostRoot(location, now: now()) }?.error == nil
     }
 

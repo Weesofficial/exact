@@ -13,8 +13,8 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 export function contractVerify(app, json) {
   let output = '', errors = '';
   // Its own process group, so that stopping it stops the tester `cargo run` starts under it too.
-  const child = spawn('cargo', ['run', '-q', '-p', 'contract', '--', 'verify', resolve(app.dir, 'app.contract')], { cwd: ROOT, detached: true, stdio: ['ignore', 'pipe', json ? 'inherit' : 'pipe'] });
-  const pass = signal => { try { process.kill(-child.pid, signal); } catch { /* It has exited. */ } }, signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+  const child = spawn('cargo', ['run', '-q', '-p', 'contract', '--', 'verify', resolve(app.dir, 'app.contract')], { cwd: ROOT, detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', json ? 'inherit' : 'pipe'] });
+  const pass = signal => { try { process.kill(-child.pid, signal); } catch { try { child.kill(); } catch { /* It has exited. */ } } }, signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   // A listener takes the place of a signal's default, ending the process: after stopping the child, verify ends with
   // the signal's code (as `whenEnded` does), unless another listener (`whenEnded` itself) is there to end it.
   const codes = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };

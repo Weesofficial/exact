@@ -415,6 +415,7 @@ fn launch<D: DataSource>(
             true => exact_runner::Update::None,
             false => exact_runner::Update::Fast,
         },
+        marked: interactive,
     };
     let mut host = match Host::boot_with_clock(plan, data(), mode, cols, rows, boot) {
         Ok(h) => h,

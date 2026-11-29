@@ -65,6 +65,7 @@ const ALL: Offers = Offers {
     text: true,
     url: true,
     files: true,
+    html: true,
 };
 
 fn boot() -> (Presenter<()>, Lifts) {

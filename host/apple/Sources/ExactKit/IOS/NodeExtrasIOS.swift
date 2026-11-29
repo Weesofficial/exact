@@ -38,7 +38,9 @@ struct AimedGradient {
 final class TextSpecs {
     var rasterKey: TextRasterKey?
     var rasterSpec: Spec?
-    var cached: Spec? { didSet { headroom = nil } }
+    var cached: Spec? { didSet { headroom = nil; if cached == nil { cachedKey = nil; needsTint = nil } } }
+    var cachedKey: TextSpecKey?
+    var needsTint: Bool?
     var headroom: Float?
     var raster: TextInk?
     var rasterLayer: CALayer?
@@ -161,7 +163,9 @@ final class NodeExtras {
     var field: UITextField?
     var fieldWaits = false
     package weak var headerField: UITextField?
-    package weak var headerSearchBar: UISearchBar?
+    #if os(iOS)
+    weak var headerSearch: (any BarSearch)?
+    #endif
     #if os(iOS)
     /// A number input's stepper (`NumberStepperIOS.swift`).
     var stepper: FieldStepper?
@@ -202,6 +206,9 @@ final class NodeExtras {
     var authoredScrollUntil: CFTimeInterval = 0
     var anchoredScrollTop: CGFloat?
     var retainedScrollTop: CGFloat?
+    /// A content size a scroll to the top holds back (`holdsSize`), and when the one that runs began.
+    var heldSize: CGSize?
+    var toTopBegan: CFTimeInterval?
     var materialKind: String?
     var materialInteractive: Bool = false
     var materialTint: CGColor?
@@ -213,6 +220,8 @@ final class NodeExtras {
     var lentFill: CAShapeLayer?
     /// The box's extension (`setExtension`, LLP 1123 D13), while its picture is mirrored past its border box.
     var boxExtension: BoxExtension?
+    /// An image's mirror blurs (`MirrorBlurStore`), kept across its extension views while it holds its picture.
+    var mirrorBlurs: MirrorBlurStore?
     /// The extension's outsets as last asked (`setExtension`), which it keeps while the box does not allow it.
     var extensionAsked = UIEdgeInsets.zero
     /// `glassGroup`'s view and a grouped glass's slot (`GlassGroup.swift`).
@@ -286,6 +295,8 @@ extension NodeView {
     /// have left behind since (`invalidateText` keeps the old pixels up).
     var textRasterSpec: Spec? { get { specs?.rasterSpec } set { if newValue != nil || specs != nil { textMore.rasterSpec = newValue } } }
     var cachedTextSpec: Spec? { get { specs?.cached } set { if newValue != nil || specs != nil { textMore.cached = newValue } } }
+    var cachedTextSpecKey: TextSpecKey? { get { specs?.cachedKey } set { if newValue != nil || specs != nil { textMore.cachedKey = newValue } } }
+    var cachedNeedsTint: Bool? { get { specs?.needsTint } set { if newValue != nil || specs != nil { textMore.needsTint = newValue } } }
     var cachedTextHeadroom: Float? { get { specs?.headroom } set { if newValue != nil || specs != nil { textMore.headroom = newValue } } }
     var textRaster: TextInk? { get { specs?.raster } set { if newValue != nil || specs != nil { textMore.raster = newValue } } }
     var textRasterLayer: CALayer? { get { specs?.rasterLayer } set { if newValue != nil || specs != nil { textMore.rasterLayer = newValue } } }
@@ -320,6 +331,8 @@ extension NodeView {
         set {
             if newValue != nil || aside != nil { asideMade.raster = newValue }
             if newValue == nil, let l = imageLayer { l.removeFromSuperlayer(); imageLayer = nil }
+            // Its picture let go, its blurs go too: they hold its pixels
+            if newValue == nil { extras?.mirrorBlurs = nil }
             if isNativeButton { presenter?.controls.refreshRaster(self) }
         }
     }
@@ -415,23 +428,22 @@ extension NodeView {
     /// An `input` whose field waits for its closed box (`makeWaitingField`).
     var fieldWaits: Bool { get { extras?.fieldWaits ?? false } set { if newValue || extras != nil { more.fieldWaits = newValue } } }
     /// UIKit's field standing in for this one while it shows: the bar's
-    /// search field (`HeaderSearch`), read from its search bar each time,
-    /// since the search bar takes a new field as its search opens in the
-    /// toolbar (the folded iPhone Duo); else a prompt's (`PromptField`).
+    /// search field (`HeaderSearch`), a prompt's (`PromptField`). The bar's is
+    /// read from its search at each use: UIKit can give the bar another field
+    /// as the split's columns move.
     package var headerField: UITextField? {
         get {
             #if os(iOS)
-            if let field = extras?.headerSearchBar?.searchTextField { return field }
+            if let search = extras?.headerSearch { return search.shownField }
             #endif
             return extras?.headerField
         }
         set { if newValue != nil || extras != nil { more.headerField = newValue } }
     }
-    /// The bar's search bar whose field stands in for this one (`headerField`).
-    package var headerSearchBar: UISearchBar? {
-        get { extras?.headerSearchBar }
-        set { if newValue != nil || extras != nil { more.headerSearchBar = newValue } }
-    }
+    #if os(iOS)
+    /// The bar's search this field is (`HeaderSearch.field`).
+    package var headerSearch: (any BarSearch)? { get { extras?.headerSearch } set { if newValue != nil || extras != nil { more.headerSearch = newValue } } }
+    #endif
     var selectionField: UITextField? { headerField ?? field }
     /// The editor's text as the app was last told it; nil once the app has set the value since (`FieldComposition.swift`).
     var toldText: String? { get { extras?.toldText } set { if newValue != nil || extras != nil { more.toldText = newValue } } }
@@ -519,6 +531,8 @@ extension NodeView {
     }
     var anchoredScrollTop: CGFloat? { get { extras?.anchoredScrollTop } set { if newValue != nil || extras != nil { more.anchoredScrollTop = newValue } } }
     var retainedScrollTop: CGFloat? { get { extras?.retainedScrollTop } set { if newValue != nil || extras != nil { more.retainedScrollTop = newValue } } }
+    var heldSize: CGSize? { get { extras?.heldSize } set { if newValue != nil || extras != nil { more.heldSize = newValue } } }
+    var toTopBegan: CFTimeInterval? { get { extras?.toTopBegan } set { if newValue != nil || extras != nil { more.toTopBegan = newValue } } }
     var materialKind: String? { get { extras?.materialKind } set { if newValue != nil || extras != nil { more.materialKind = newValue } } }
     var glassGroupView: GlassGroupView? { get { extras?.glassGroupView } set { if newValue != nil || extras != nil { more.glassGroupView = newValue } } }
     var glassSlot: GlassSlot? { get { extras?.glassSlot } set { if newValue != nil || extras != nil { more.glassSlot = newValue } } }
@@ -719,6 +733,21 @@ extension NodeView {
         return o["sys"]?.string == "systemBackgroundColor"
         #else
         return false
+        #endif
+    }
+    /// Whether this node's ground is the split column's it shows in, its author having said none: UIKit's sidebar
+    /// material (`groundIsSidebar`), and the inspector column's, for a route UIKit shows there and the grouped lists in
+    /// it, on the ground a sheet would have (LLP 1116.009 D3). The column paints that ground (LLP 1127 D3, D7), so the
+    /// detail under it shows through as through a hand-built split's, and UIKit draws the lists there on its glass.
+    package var groundIsSplitColumns: Bool {
+        #if os(iOS)
+        if groundIsSidebar { return true }
+        // Read the presenter's navigation, which its first read makes, only for a grouped list or an inspector's route:
+        // every box asks as it paints
+        guard groupedOwner || props["navigationInspector"] == "true", !wrote("background_color"), let navigation = presenter?.navigation else { return false }
+        return navigation.showsInInspector(self)
+        #else
+        false
         #endif
     }
     /// Whether this is a full-screen route whose author wrote its background

@@ -1,6 +1,6 @@
 //! @ref LLP 1094.000 D1, D2, D8, D11, D14 — a drag out of the app:
 //! `draggable`, HTML's attribute, and `dataTransfer=DataTransfer(text=, url=,
-//! files=, names=)`, what the drag carries, bound to props the host holds
+//! files=, names=, html=, pictures=)`, what the drag carries, bound to props the host holds
 //! before the gesture.
 //! The type checker reads the arguments; this binds them and refuses what a
 //! node cannot be: a draggable with nothing to carry, data with no drag, a
@@ -79,6 +79,23 @@ impl Lowerer<'_> {
                         a.written,
                     ));
                 }
+                "html" => self.data_transfer_row(
+                    PropId::DataTransferMarkup,
+                    value,
+                    scope,
+                    locals,
+                    a.written,
+                    bindings,
+                )?,
+                // Encoded as D14 encodes the files, so no line break in a bound picture shifts another
+                "pictures" => {
+                    let code = self.drag_entries(value, None, scope, locals)?;
+                    bindings.push(crate::prop_row(
+                        PropId::DataTransferPictures,
+                        code,
+                        a.written,
+                    ));
+                }
                 _ => {}
             }
         }
@@ -151,15 +168,16 @@ impl Lowerer<'_> {
     }
 }
 
-/// A drag's attributes: DOM's `drop` of files (studio diary R19) and the
-/// `dragenter` and `dragleave` of a drag over the node, then a drag of the
-/// node itself (@ref LLP 1094.000 D1, D16): `draggable`, what it carries,
-/// and its start and end.
+/// A drag's attributes: DOM's `drop` of files (studio diary R19), the
+/// `dragenter`, `dragover` and `dragleave` of a drag over the node (@ref LLP
+/// 1094.000 D18), then a drag of the node itself (@ref LLP 1094.000 D1,
+/// D16): `draggable`, what it carries, and its start and end.
 pub(crate) fn attr(name: &str) -> Option<tags::AttrTarget> {
     use tags::AttrTarget::{DataTransfer, Handler, Prop};
     Some(match name {
         "drop" => Handler("drop"),
         "dragenter" => Handler("dragenter"),
+        "dragover" => Handler("dragover"),
         "dragleave" => Handler("dragleave"),
         "draggable" => Prop(tags::p("draggable")),
         "dataTransfer" => DataTransfer,
@@ -287,7 +305,7 @@ pub(crate) fn grouped(a: &Attr) -> LowerError {
 pub(crate) fn handler_later(a: &Attr) -> LowerError {
     LowerError {
         id: "lower-handler-later",
-        message: format!("`{}` is not heard: Exact does not expose a drag's continuous motion at its source. Hear `dragstart` and `dragend` for its start and end", a.name),
+        message: format!("`{}` is not heard: Exact does not expose a drag's continuous motion at its source. Hear `dragstart` and `dragend` for its start and end, and `dragover` on the node it hovers for where it is", a.name),
         span: a.span,
     }
 }

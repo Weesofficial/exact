@@ -79,7 +79,16 @@ do not qualify the window's composition path.
 A direct `EXACT_SMOKE=1` development launch uses the app's painter choice.
 `bun exact.mjs windows --release` packages a production binary and omits the
 headless driver. To measure an optimized build under the driver, set
-`EXACT_UPDATE_TRUST=development` when running the same command.
+`EXACT_UPDATE_TRUST=development` when running the same command. When the
+target's dependency graph does not link Hermes (`exact-js`, `ibex2/bindings`,
+or `hermes-lean-sys` with `link`/`link-lean`), a Windows release builds with
+`-Ctarget-feature=+crt-static` so its binaries link the MSVC runtime statically
+and run without Visual C++ Redistributable DLLs beside them (an app with no
+runtime `assets/`, `deck/`, `shaders/`, or GPU surface `.dll` runs as one
+standalone executable; any of those files the app declares still ship beside
+it). Apps that link Hermes keep the dynamic runtime, refuse conflicting
+`+crt-static` flags, and copy the target architecture's Visual C++
+Redistributable DLLs beside the executable.
 A generated Windows shell links the data module's network transports when its grant
 ceiling includes `net.fetch` or `net.websocket`. Development builds keep both so
 a plan can add source origins on reload. Image downloads are independent of data grants. A production
@@ -1422,7 +1431,9 @@ a square `any` of at least 192 px the legacy fallback, and a 16:9 `any` of at le
 640×360 px the TV banner. tvOS takes the brand assets in the app's catalogs, else a 5:3 `any` of
 at least 1280×768 px (an 8:3 and a 29:9 one give the Top Shelf images); the
 watch app a square one of 1024 px, or `host.ios.icon` when its `icon.json` lists
-watchOS; Windows a square `any` of at least 256 px, linked into the executable.
+watchOS; Windows takes for each frame size (16, 20, 24, 32, 40, 48, 64 and 256 px)
+the smallest square `any`, else `maskable`, PNG of at least that size (requiring a
+qualifying PNG of 256 px or larger), linked into the executable.
 To select an
 [Icon Composer project](https://developer.apple.com/documentation/xcode/creating-your-app-icon-using-icon-composer),
 set `host.ios.icon` or `host.macos.icon` to its app-relative `.icon` directory,
@@ -5232,9 +5243,10 @@ keep playing when the user goes Home or locks the device. Android's foreground
 media service shows the playback notification and supplies a system pause
 control. An audio element with empty bounds can play, including inside
 a closed dialog or a canvas that composites its children. `exactPage().frozen`
-stays false while the playback service is in the foreground. Pausing in the app
-or through the system ends background playback for that element, as does
-removing it or reaching the end of its source. Opted-in audio lets the display
+stays false while the playback service is in the foreground. After audio has started, pausing releases audio focus and keeps the
+system card available for Play for ten minutes of uptime. Deep sleep suspends
+that timer. Replacing a paused source, removing the element, or reaching the
+end of the source releases its claim. Opted-in audio lets the display
 sleep by default. Android pauses a `video` when the activity stops and keeps
 its position.
 
@@ -5361,8 +5373,15 @@ recently started playing, across every session of a process on Apple.
 | --- | --- |
 | web (both targets) | `navigator.mediaSession`: the metadata (the artwork resolved as the page resolves an asset), the handlers, the declared `playbackState` and `setPositionState`; the browser decides where it shows (Chrome's media hub, the system's Now Playing) and routes the media keys; under the driver too, in the driver's own browser |
 | macOS, iOS, tvOS | `MPNowPlayingInfoCenter` and `MPRemoteCommandCenter`, from the video arm (AVKit's own publication is off while a claimant owns the session); under the driver nothing is assigned and `state.mediaSession.published` is `"agent"` |
-| Android | the system playback session follows audible `audio` with `audio_session: "playback"`; Contract metadata and custom actions stay in `state.mediaSession` |
+| Android | the system playback session follows audible `audio` with `audio_session: "playback"` and publishes its title, artist, album and artwork; custom actions stay in `state.mediaSession` |
 | Linux, Windows | none: the record only (`published: "none"`, no `play` or `pause`) |
+
+In `app.json`, `"media_session": { "default_artwork": "assets/cover.png" }` supplies a bundled
+cover for iOS and Android when an item has no artwork or its image cannot be loaded.
+The path after `assets/` must fit in 128 printable ASCII bytes and match the file’s case.
+Choose a location Android packages. For example, a directory named `_covers` is excluded.
+Android playback notifications use the app's `icons` entry with `purpose: "monochrome"` for their small icon.
+Signed updates may replace this file at the same path. Updates for an installed binary must include the path it declares.
 
 On iOS the lock screen and Control Center show only a non-mixable playback
 session, and audio stops at the lock without the `audio` background mode, so
@@ -5745,9 +5764,12 @@ const thumb = await storage.fs.compressImage(files[0].path, `app:/tmp/upload/${s
   { maxDimension: 400, quality: 0.7 });
 ```
 
-Both paths are `app:/` files (`fs.read` on `from`, `fs.write` on `to`); create
-`to`'s parent directory first with `storage.fs.mkdir`. `to` is replaced atomically,
-and left as it was on any failure. It always re-encodes, so
+`from` is an `app:/` file, or a `doc:` one such as a dropped file, which is read where
+the person chose it (`fs.read` on `from`). `to` is an `app:/` file (`fs.write` on `to`),
+so a document is never written: a document or a disk path as `to` is refused
+(`failed`, LLP 1069.002 A1.13). Create `to`'s parent directory first with
+`storage.fs.mkdir`. `to` is replaced atomically, and left as it was on any failure;
+it may be `from`. It always re-encodes, so
 compare the pick's `size`, `width` and `height` first to skip it. It is one
 storage operation in the module's queue; natively it runs off the JS thread. A bad option
 (a `type` other than `'image/jpeg'`, the default, or `'image/png'`; a
@@ -6537,7 +6559,9 @@ not as path text in the field; a drag of plain text over a field is the
 field's unless the field declares `drop`, and on Windows, where a field takes
 no drag, it lands on the `drop` above. An app can show an overlay at
 `dragenter`; the `drop` action clears it when the drop lands, and
-`dragleave` otherwise ([grammar](contract-grammar.md#pointer)). A dropped
+`dragleave` otherwise ([grammar](contract-grammar.md#pointer)). `dragover`
+tells a node where the drag is, at most once a frame, for a line where a drop
+would land; it decides nothing. A dropped
 file is lent, not given: an app copies an attachment it keeps into
 `app:/data` ([taking a drop](recipes/drag-in.md)):
 
@@ -6554,7 +6578,7 @@ column dragenter=entered dragleave=left drop=took
   textarea paste=pasted
 ```
 
-| Host | `drop`, `dragenter`, `dragleave` | `ClipboardEvent.files` |
+| Host | `drop`, `dragenter`, `dragover`, `dragleave` | `ClipboardEvent.files` |
 | --- | --- | --- |
 | Web (JS and wasm targets) | yes: Chromium's handles, else read-only copies; a folder's entry as a read-only folder; `text/plain` and `text/uri-list` | `clipboardData.files`, read-only copies |
 | macOS | yes: file URLs, promised files (Photos', an Exact app's), strings and links, a field forwarding a file drag to its `drop` node | file URLs, else PNG or TIFF data written as `image.png` |
@@ -6566,8 +6590,8 @@ column dragenter=entered dragleave=left drop=took
 | terminal | none | empty (text only) |
 
 The driver: `tap <target> drop [<path…>] [--text "…"] [--url "…"]` (files,
-folders except on iOS and Android, text and a link), `tap <target> dragenter …` and `tap <target>
-dragleave`, `type <target> paste --file <path…>` and `type <target> paste
+folders except on iOS and Android, text and a link), `tap <target> dragenter …` (each with `at <x> <y>`, a
+point from the target's top left) and `tap <target> dragleave`, `type <target> paste --file <path…>` and `type <target> paste
 --image <png>`. A test drops with `tap "zone" drop file "a.pdf" text "…" url
 "…"`, with at least one of those parts.
 
@@ -6597,12 +6621,25 @@ attached, without any userinfo: `https://name:password@x.test/trip` arrives as
 from the member and an Android build its intent filters; the web's member takes the
 text members only. `apps/fieldnotes` receives text and files this way.
 
-On iOS and macOS the extension saves the share in an inbox. The app claims each share
-once and removes its inbox record when it delivers the action route. If the action needs
-sign-in or a network connection, save the pending text or URL in persistent app state
-when the route receives it. Restore it after a relaunch and clear it when the action
-succeeds or the person discards it. The extension’s checkmark means the share reached
-the inbox. The app’s submission may still be pending.
+On iOS and macOS the extension saves the share in an inbox. By default (`"claim": "delivered"`),
+the app claims each share once and removes its inbox record when it delivers the action route and
+any attachments. Set `"claim": "acknowledged"` to keep the share on disk across kills and relaunches
+until app data code explicitly acknowledges it (LLP 1133.024 D1, D3, D4):
+- Read the share identifier with `shareId(entry)`, which returns the canonical lowercase UUID once
+  attachments have finished landing (`pending == 0`) and `""` otherwise (including while files copy,
+  on forged or restored URLs, on the web, or after acknowledgement).
+- Call `acknowledgeShare(id)` from TypeScript data code (or `exact_data::share::acknowledge(id)` in
+  Rust) once the share has been durably saved, submitted, or dismissed. The host moves the inbox
+  directory into same-volume staging, syncs both directories, revokes its launch and file tokens,
+  and delivers the next queued share in strict FIFO order. Retries of an identifier retired earlier
+  in the same session answer `200`; transient I/O errors leave the inbox entry intact and reject
+  with `OperationError` (`status: 502`) for retry.
+- The build refuses `"claim": "acknowledged"` beside `share_target.handle`, refuses the reserved
+  parameter name `_exact_share` in `share_target.params`, strips `claim` on the web (where
+  `acknowledgeShare` rejects with `NotSupportedError`, `status: 501`), and refuses
+  `"claim": "acknowledged"` on Android.
+The extension’s checkmark means the share reached the inbox; the app’s submission may still be
+pending.
 
 `share_target.apple` holds Apple's words:
 
@@ -7285,8 +7322,11 @@ An app outside this checkout names its data crate in app.json (LLP 1153.003 D2):
 "rust": { "data": { "crate": "field-log-data", "type": "field_log_data::FieldLog" } }
 ```
 
-`source`, optional, is what every host and the web's module run: the type itself, its `::default()` (the
-default) or its `::new(…)` with literal arguments (`"field_log_data::FieldLog::new(true)"`). A source
+`type` may name a `pub use` re-export or a type alias (an authored build script passing one to
+`exact_bake::host::app`, `exact_js_bake::build_mixed_with` or `build_beside` wraps it in `exact_bake::named!` or
+`exact_js_bake::named!`). `source`, optional, is what every host and the web's module run: the type itself (for a
+unit struct, including one re-exported with `pub use`), its `::default()` (the default) or its `::new(…)` with
+literal arguments (`"field_log_data::FieldLog::new(true)"`); a plain type alias uses `::default()` or `::new(…)`. A source
 built from anything else (a local, a path read at build time) is exported by a crate of the app's own,
 named in app.json's `rust.module.package` (Update Lab's `logic/`), which supplies the module instead. Beside
 `app.ts`, that crate also carries the data crate's `RUST_SOURCES`, which the web reads from the module:

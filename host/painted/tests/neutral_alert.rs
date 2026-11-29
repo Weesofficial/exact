@@ -1265,6 +1265,7 @@ fn a_part_or_role_change_lays_out_as_a_rebuild_does() {
     let mut k = Kernel::with_monospace();
     k.apply(0, 1, &ops).unwrap();
     k.set_alert_prefix(1, true).unwrap();
+    k.measure_dialog(1, true);
     let offer = Offer::definite(320., 400.);
     let frames = |k: &Kernel| {
         (
@@ -1280,6 +1281,10 @@ fn a_part_or_role_change_lays_out_as_a_rebuild_does() {
         frames(k)
     };
     let grouped = same(&mut k, "grouped");
+    assert!(
+        grouped.1[0].width > 0.,
+        "the grouped alert is measured open"
+    );
     k.apply(
         0,
         2,
@@ -1333,6 +1338,7 @@ fn a_part_or_role_change_lays_out_as_a_rebuild_does() {
     same(&mut k, "no longer a dialog");
     k.apply(0, 7, &[set(1, PropId::SemanticTag, "dialog")])
         .unwrap();
+    k.measure_dialog(1, true);
     assert_eq!(same(&mut k, "the tag given back"), grouped);
     // An actions box its `if` leaves empty takes no room, as an empty message
     // box takes none: the alert ends at its message and padding
@@ -1346,6 +1352,7 @@ fn a_part_or_role_change_lays_out_as_a_rebuild_does() {
     );
     k.apply(0, 9, &[actions(vec![5])]).unwrap();
     assert_eq!(same(&mut k, "the button back"), grouped);
+    k.measure_dialog(1, false);
 }
 
 #[path = "neutral_alert/keyboard.rs"]

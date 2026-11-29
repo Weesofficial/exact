@@ -3,13 +3,13 @@
 // group or base (or a group that always ships with it). documents-glue.js (base) importing storage-environment.js (then storage only) left an app with no
 // storage capability without its drops and pastes on the wasm page (the module 404'd; conform's synthetic-file-drag).
 import { expect, test } from 'bun:test';
-import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { webHostFiles } from './app.mjs';
 import { suiteBrowser } from './agent-launch.mjs';
 import { engineTests } from './coverage.mjs';
-import { buildHostGlue, MODULE_PRELUDE } from '../host/web-js/glue.mjs';
+import { buildHostGlue, MODULE_PRELUDE, stageHostGlue } from '../host/web-js/glue.mjs';
 import { glueDeclarations } from '../host/web/tests/glue-fixture.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -18,6 +18,17 @@ const engineTest = await engineTests(['chromium']);
 const GROUPS = ['base', 'module', 'storage', 'rust', 'gpu', 'gpuModules', 'native', 'development'];
 // Groups that always ship with another: storage ships whenever module does (an app with app.ts; scripts/app.mjs).
 const WITH = { module: ['storage'] };
+
+test('staged JS motion glue links its contact policy without the source tree', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-web-motion-'));
+  try {
+    stageHostGlue(ROOT, dir);
+    const { reorderPress } = await import(join(dir, 'motion-glue.js'));
+    expect(reorderPress({ pointerType: 'mouse' }).move()).toBe(true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 engineTest.chromium('built wasm storage saves across reloads without declared documents', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'exact-web-storage-'));
@@ -66,6 +77,7 @@ engineTest.chromium('built wasm storage saves across reloads without declared do
 });
 
 test.each([false, true])('built wasm host admits agent parameters only in development (production: %s)', async production => {
+  mkdirSync(join(ROOT, 'target'), { recursive: true });
   const root = mkdtempSync(join(ROOT, 'target/web-host-agent-'));
   try {
     await buildHostGlue(ROOT, { production, out: root });
@@ -138,14 +150,23 @@ test("each group's files import statically only from their own group or base", a
   expect(strays).toEqual([]);
 });
 
+/** A repository at `root` with these host/web modules and the module realm's prelude scripts. */
+function hostFixture(root, modules) {
+  mkdirSync(join(root, 'host/web'), { recursive: true });
+  for (const [name, text] of Object.entries(modules)) writeFileSync(join(root, 'host/web', name), text);
+  // The module realm's prelude, joined from its scripts.
+  for (const file of MODULE_PRELUDE) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), `// ${file}\n`);
+  }
+}
+
 test('concurrent host builds preserve modules already opened by a reader', async () => {
   mkdirSync(join(ROOT, 'target'), { recursive: true });
   const root = mkdtempSync(join(ROOT, 'target/web-host-reader-'));
   const held = [];
   try {
-    const source = join(root, 'host/web');
     const out = join(root, 'target/web-host');
-    mkdirSync(source, { recursive: true });
     mkdirSync(out, { recursive: true });
     const modules = {
       'glue.js': "export { value } from './navigation.js';\n",
@@ -155,15 +176,10 @@ test('concurrent host builds preserve modules already opened by a reader', async
       'gpu-glue.js': 'export const gpu = true;\n',
       'gpu-modules.js': 'export const router = true;\n',
     };
-    for (const [name, text] of Object.entries(modules)) {
-      writeFileSync(join(source, name), text);
+    hostFixture(root, modules);
+    for (const name of Object.keys(modules)) {
       writeFileSync(join(out, name), 'export const previous = true;\n');
       held.push(openSync(join(out, name), 'r'));
-    }
-    // The module realm's prelude, joined from its scripts.
-    for (const file of MODULE_PRELUDE) {
-      mkdirSync(dirname(join(root, file)), { recursive: true });
-      writeFileSync(join(root, file), `// ${file}\n`);
     }
     // A copy can open a published file before another build replaces it.
     await Promise.all([buildHostGlue(root), buildHostGlue(root)]);
@@ -176,6 +192,28 @@ test('concurrent host builds preserve modules already opened by a reader', async
     expect(readFileSync(join(out, 'module-prelude.js'), 'utf8')).toBe(MODULE_PRELUDE.map(file => `// ${file}\n`).join('\n'));
   } finally {
     for (const fd of held) closeSync(fd);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The shipped grant-admission.js asks navigation.js for each of its names; one navigation.js lacks left every module
+// that imports it unlinked, and the page's storage and documents undefined at run time (204f72106's isLoopback).
+test('a host build fails when navigation.js lacks a grant-admission name', async () => {
+  mkdirSync(join(ROOT, 'target'), { recursive: true });
+  const root = mkdtempSync(join(ROOT, 'target/web-host-facade-'));
+  try {
+    hostFixture(root, {
+      'glue.js': "export { grant } from './navigation.js';\n",
+      'navigation.js': "export { grant } from './grant-admission.js';\n",
+      'grant-admission.js': 'export const grant = true, loopback = true, cloud = false;\n',
+      'drag-out.js': 'export const drag = true;\n',
+      'gpu-glue.js': 'export const gpu = true;\n',
+      'gpu-modules.js': 'export const router = true;\n',
+    });
+    await expect(buildHostGlue(root)).rejects.toThrow(
+      'host/web/grant-admission.js exports cloud, loopback, which navigation.js does not re-export');
+    expect(readdirSync(join(root, 'target/web-host'))).toEqual([]);
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });

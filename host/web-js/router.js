@@ -55,8 +55,10 @@ function chain(location) {
       own[Names.indexOf(n)] = v;
       values.push(v);
     }
-    return { name: r.name, url: i === index ? url : canonical(path(r, values)), tab: Routes[root].name, params: own };
-  });
+    const at = i === index ? url : canonical(path(r, values));
+    // An ancestor whose location an earlier, partly overlapping route names is left out (exact-route `chain`).
+    return i === index || matchPattern(Routes, at) === i ? { name: r.name, url: at, tab: Routes[root].name, params: own } : null;
+  }).filter(d => d);
 }
 const entry = (id, d, fragment = "") => [id, d.name, d.url, d.tab, d.params, fragment];
 function refuse(r, why) { say(`router: ${why}`); return r; }
@@ -76,8 +78,34 @@ export function launch(location, before = launchVisits()) {
   return visits.slice(1).reduce(go_, open_(["", [], 0], visits[0]));
 }
 /** A reload's router carry: keep only a stack the new table still describes; otherwise launch its old top. */
-export function carryRouter(old, location) { const tabs = roots().map(i => Routes[i].name), stacks = old?.[1], valid = Array.isArray(stacks) && stacks.length === tabs.length && stacks.every((t, i) => t?.[0] === tabs[i] && Array.isArray(t[1]) && t[1].every(e => { const m = e?.length === 6 && matchRoute(e[2] ?? ""); return m && Routes[m[0]].name === e[1]; })); if (!valid) return launch(stacks?.find(t => t?.[0] === old?.[0])?.[1]?.at(-1)?.[2] ?? location); const out = copy(old); for (const t of out[1]) for (const e of t[1]) e[4] = matchRoute(e[2])[1]; return out; }
+export function carryRouter(old, location) { const tabs = roots().map(i => Routes[i].name), stacks = old?.[1], valid = Array.isArray(stacks) && stacks.length === tabs.length && stacks.every((t, i) => t?.[0] === tabs[i] && Array.isArray(t[1]) && t[1].every(e => { const m = e?.length === 6 && matchRoute(e[2] ?? ""); return m && Routes[m[0]].name === e[1]; })); if (!valid) return launch(stacks?.find(t => t?.[0] === old?.[0])?.[1]?.at(-1)?.[2] ?? location); const out = copy(old); for (const t of out[1]) for (const e of t[1]) { const clean = canonical(stripShareIdParam(e[2])); if (clean !== e[2]) e[2] = clean; e[4] = matchRoute(e[2])[1]; } return out; }
+const SHARE_ID_PARAM = "_exact_share";
+/** Strip the reserved `_exact_share` launch token on non-claim navigations (LLP 1133.024 D3).
+ * Normalizes leading/trailing control characters and removes literal `\t`/`\n`/`\r` first
+ * (matching `route-pattern.js::clean`) so normalization can never reassemble `_exact_share`. */
+function stripShareIdParam(location) {
+  const cleaned = location.replace(/^[\0- ]+|[\0- ]+$/g, "").replace(/[\t\n\r]/g, "");
+  const hashAt = cleaned.indexOf("#");
+  const beforeFrag = hashAt < 0 ? cleaned : cleaned.slice(0, hashAt);
+  const qAt = beforeFrag.indexOf("?");
+  if (qAt < 0) return location;
+  const query = beforeFrag.slice(qAt + 1);
+  const pairs = query.split("&").filter(Boolean);
+  let changed = false;
+  const kept = [];
+  for (const pair of pairs) {
+    const eq = pair.indexOf("=");
+    const key = eq < 0 ? pair : pair.slice(0, eq);
+    if (dec(key, true) === SHARE_ID_PARAM) changed = true;
+    else kept.push(pair);
+  }
+  if (!changed) return location;
+  const base = beforeFrag.slice(0, qAt);
+  const fragment = hashAt < 0 ? "" : cleaned.slice(hashAt);
+  return kept.length ? `${base}?${kept.join("&")}${fragment}` : `${base}${fragment}`;
+}
 function open_(r, location) {
+  location = stripShareIdParam(location);
   const c = chain(location);
   if (!c.length) return refuse(r, `no route matches ${canonical(location)}`);
   const out = copy(r);
@@ -92,6 +120,7 @@ function open_(r, location) {
 }
 function dest(r, location) { const url = canonical(location), m = matchRoute(url); return m && { name: Routes[m[0]].name, params: m[1], url, tab: r[0] }; }
 function push_(r, location) {
+  location = stripShareIdParam(location);
   if (!r[1].length) return open_(r, location);
   const d = dest(r, location), i = sel(r);
   if (!d) return refuse(r, `no route matches ${canonical(location)}`);
@@ -104,6 +133,7 @@ function push_(r, location) {
   const out = copy(r); out[1][i][1].push(mint(out, d, fragment)); return out;
 }
 function replace_(r, location) {
+  location = stripShareIdParam(location);
   if (!r[1].length) return open_(r, location);
   const d = dest(r, location), i = sel(r);
   if (!d) return refuse(r, `no route matches ${canonical(location)}`);
@@ -117,6 +147,7 @@ function select_(r, name) {
   const out = copy(r); if (r[0] === name) out[1][i][1].length = 1; out[0] = name; return out;
 }
 function go_(r, location) {
+  location = stripShareIdParam(location);
   const url = canonical(location), fragment = fragmentOf(location);
   if (!matchRoute(url)) return refuse(r, `no route matches ${url}`);
   const s = stack_(r), at = s.map(e => e[2]).lastIndexOf(url);
@@ -147,6 +178,8 @@ export function x_sharedFiles(e, name) {
   if (!files && token) say(`router sharedFiles refused: no share under \`${name}\` this launch`);
   return files ?? [[], 0, 0];
 }
+/** The web has no durable share inbox, so `shareId(entry)` always answers `""` (LLP 1133.024 D3). */
+export const x_shareId = () => "";
 /** What the host copied of a share so far: `files` Picked records, then the counts. */
 export function setShared(token, files, dropped, pending) {
   say(`share: ${files.length} files set, ${pending} pending, ${dropped} dropped`);

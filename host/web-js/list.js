@@ -11,7 +11,7 @@
 import { scrollPadding } from "./navigation.js";
 import { inactive } from "./document.js";
 import { rt as runtime } from './rt-link.js';
-import { sig, effect, scope, end, untracked, write, writeItem, owner, onEnd, viewId, reserveViewId, Views, inflight, Before, After, rev, ticket, journal, Resources, Mutations, unadopted, adopting, adoptRow, settled, Refusal, Hosts, exitView, clock, eq, presentRows } from "./rt.js";
+import { sig, effect, scope, end, untracked, write, writeItem, catchUp, owner, onEnd, viewId, reserveViewId, Views, inflight, Before, After, rev, ticket, journal, Resources, Mutations, unadopted, adopting, adoptRow, settled, Refusal, Hosts, exitView, clock, eq, presentRows } from "./rt.js";
 import { loadOnce } from '../web/load-once.js';
 
 const loads = {};
@@ -1173,6 +1173,17 @@ export function vl(el, subject, key, row, o) {
   let outer = null;
   for (let s = own; s && !outer; s = s.up) outer = s.$row;
   const c = new Collection(el, { ...o, key, row, inRow: !!outer }, own);
+  c.sharedSpec = () => (runtime.sharedRegions ? (o.sh ?? 0) : 1);
+  runtime.listsShared ??= scrollIds => {
+    const out = [];
+    const nested = scrollIds?.includes('*');
+    for (const list of Lists.values()) {
+      if (!list.o.opaque && !(scrollIds?.length && (nested || scrollIds.includes(list.el.id)))) continue;
+      const sh = list.sharedSpec();
+      if (sh) out.push(sh);
+    }
+    return out;
+  };
   if (outer) { outer.inner.push(c); c.up = outer.list; c.site = o.site + "/" + outer.inner.length; }
   Lists.set(c.view, c);
   el.$list = c;
@@ -1201,7 +1212,7 @@ export function vl(el, subject, key, row, o) {
   let first = true, previousInputs;
   if (o.follow) effect(() => { c.followEnd = !!o.follow(); });
   // A computed estimate or gap is read again as it changes.
-  effect(() => { const e = read(o.est), g = read(o.gap); if (!first) untracked(() => c.resize(e, g)); });
+  effect(() => { const e = read(o.est), g = read(o.gap); if (!first) untracked(() => c.resize(e, g)); }).$listPlan = () => ({ arrives: c.sharedSpec() });
   // A changed set mounts its rows and lets the others go after the commit,
   // in the update's pass when the data changed too (mod.rs `update_data`).
   if (o.keep) effect(() => {
@@ -1209,9 +1220,9 @@ export function vl(el, subject, key, row, o) {
     if (keys.join("\0") === c.keepKeys.join("\0")) return;
     c.keepKeys = keys;
     if (!first) Remount.add(c);
-  });
+  }).$listPlan = () => ({ arrives: c.sharedSpec() });
   // The keys are read here, so a key's other inputs rerun the update too.
-  effect(() => {
+  const rowsFx = effect(() => {
     const items = subject(), inputs = o.inputs?.() ?? [], idents = [], dups = new Map(), unique = new Set();
     items.forEach((item, i) => {
       const [id, d] = collectionKey(key(() => item, () => i), unique);
@@ -1222,7 +1233,41 @@ export function vl(el, subject, key, row, o) {
     const bodyChanged = first || !eq(inputs, previousInputs);
     previousInputs = inputs;
     untracked(() => { c.update(items, [idents, dups], bodyChanged); first = false; c.served = null; });
-  }).$listRows = true;
+  });
+  rowsFx.$listRows = true;
+  rowsFx.$listPlan = () => {
+    const sh = c.sharedSpec();
+    if (!sh) return {};
+    try {
+      return untracked(() => {
+        const items = subject(), next = new Map(), unique = new Set();
+        items.forEach((item, i) => {
+          const [id] = collectionKey(key(() => item, () => i), unique);
+          unique.add(id);
+          next.set(id, [item, i]);
+        });
+        const ranges = [], scopes = [], mountedKeys = new Set();
+        for (const m of c.mounted) {
+          mountedKeys.add(m.key);
+          const entry = next.get(m.key);
+          if (!entry) {
+            if (m.wrapper?.parentNode) ranges.push([m.wrapper, m.wrapper, true, false]);
+            if (m.s) scopes.push(m.s);
+          } else {
+            catchUp(() => {
+              if (!Object.is(m.item.n.v, entry[0])) writeItem(m.item.n, entry[0]);
+              if (m.index.n.v !== entry[1]) write(m.index.n, entry[1]);
+            });
+          }
+        }
+        let adds = false;
+        for (const id of next.keys()) if (!mountedKeys.has(id)) { adds = true; break; }
+        return { ranges, scopes, arrives: adds ? sh : 0 };
+      });
+    } catch {
+      return { trapped: true };
+    }
+  };
   load();
 }
 let jumps = null;

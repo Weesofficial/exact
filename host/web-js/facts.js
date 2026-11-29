@@ -155,10 +155,15 @@ const geometryAbsent = { available: false, generation: 0, size: null, frame: nul
  * `none` there where that node or an ancestor of it is transformed, since a bounding rectangle does not recover its
  * own coordinates; unavailable where the element is gone or has no box. The quantities only a native host has, and the observations and
  * margins until the web's owners report them (D17), are `none`. An answer the layout moves is answered again in a
- * commit of its own, its `generation` the number of the layout it reads; at D6's bound of eight such commits in a row
- * the answers hold until a commit or a resize with another cause. */
+ * commit of its own, its `generation` the number of the layout it reads, and so is one a scroll moves, compared once a
+ * frame after it. At D6's bound of eight such commits in a row the answers hold until a layout with another cause: a
+ * commit, a resize of the window, a scroll or the person's input. What continues a correction's chain instead is
+ * what the correction itself caused: a resize report of an element its commit resized, and, while the chain is held,
+ * any scroll or resize report, so a box whose resize handler answers its own growth stops at the bound while a
+ * scroll, an animation or an outside resize after a settled correction is followed. */
 export function geometry(readers) {
-  let generation = 0, chain = 0, ours = false;
+  // `held`: the chain reached the bound, which the development alert says once
+  let generation = 0, chain = 0, ours = false, held = false;
   // What each reader was told, by its name and arguments, so instances of one declaration reading other elements keep
   // their own; compared with the generation left out, which a refresh moves for every reader
   const told = new Map();
@@ -178,24 +183,49 @@ export function geometry(readers) {
     told.set(key(name, args), { name, args, json: JSON.stringify(shapedAnswer(name, args, 0)) });
     return shapedAnswer(name, args);
   };
-  // An answer the layout moved since it was read, answered again; at the bound, held
+  // An answer the layout moved since it was read, answered again; at the bound, held. A correction's own commit
+  // counts toward the bound, a report of its layout (`"continue"`) neither counts nor restarts it, and anything else
+  // restarts it
   const check = (cause) => {
-    chain = cause === "geometry" ? chain + 1 : 0;
+    chain = cause === "geometry" ? chain + 1 : cause === "continue" ? chain : 0;
+    const was = held;
+    held = false;
+    if (cause !== "geometry" && cause !== "continue") rt.Reporting?.own?.clear();
     // Only what a live instance reads now is kept: arguments a reader has left, and a reader gone, leave nothing
     const live = new Set(Resources.filter((r) => r.source === "exactGeometry" && !r.gone).map((r) => key(r.name, r.asked)));
     for (const k of told.keys()) if (!live.has(k)) told.delete(k);
     const moved = [...new Set([...told.values()].filter((t) => JSON.stringify(shapedAnswer(t.name, t.args, 0)) !== t.json).map((t) => t.name))];
     if (!moved.length) return;
-    if (chain >= 8) return say("geometry-feedback: a geometry fact moved its own layout eight times in a row; its answers hold until another cause lays the page out (LLP 1123 D6)");
+    if (chain >= 8) {
+      if (!was) say("geometry-feedback: a geometry fact moved its own layout eight times in a row; its answers hold until another cause lays the page out (LLP 1123 D6)");
+      held = true;
+      return;
+    }
     generation++;
     ours = true;
     // A refreshed name's snapshots go, and those its readers still read come back with the reads: an instance that
     // has gone reads nothing and leaves none
     for (const [k, t] of told) if (moved.includes(t.name)) told.delete(k);
+    // An observed element this correction resizes will report it: that report is the correction's own
+    const size = (e) => { const r = e.getBoundingClientRect(); return r.width + "," + r.height; };
+    const before = [...rt.Reporting?.watched ?? []].map((e) => [e, size(e)]);
     commit(() => { for (const r of Resources) if (r.source === "exactGeometry" && moved.includes(r.name)) R(r); }, "geometry");
+    for (const [e, s] of before) if (e.isConnected && size(e) !== s) rt.Reporting.own.add(e);
   };
-  rt.After?.push(() => { const cause = ours ? "geometry" : "commit"; ours = false; check(cause); });
-  if (typeof addEventListener === "function") addEventListener("resize", () => check("resize"));
+  rt.After?.push(() => {
+    const cause = ours ? "geometry" : rt.Reporting?.now && (held || rt.Reporting.own?.delete(rt.Reporting.now)) ? "continue" : "commit";
+    ours = false;
+    check(cause);
+  });
+  if (typeof addEventListener !== "function") return;
+  addEventListener("resize", () => check("resize"));
+  // A scroll moves the boxes it holds without a commit: compare them once a frame after one, while anything is read
+  let scrolled = 0;
+  addEventListener("scroll", () => {
+    if (!scrolled && told.size) scrolled = requestAnimationFrame(() => { scrolled = 0; check(held ? "continue" : "scroll"); });
+  }, { capture: true, passive: true });
+  // The person's input lays the page out anew, so what follows it is no correction's
+  for (const type of ["pointerdown", "wheel", "keydown", "touchstart"]) addEventListener(type, () => { held = false; }, { capture: true, passive: true });
 }
 /** The web has no native chain, and no settle loop that leaves a box unsettled until D17: each answered unavailable. */
 export function nativeChain(readers) {

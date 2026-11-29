@@ -324,6 +324,45 @@ fn a_hosted_field_is_measured_by_the_shell_during_layout() {
 }
 
 #[test]
+fn inputmode_keyboard_hint_applies_to_text_inputs_only() {
+    let (_shell, _hosting) = shell();
+    let mut p = boot(
+        r#"component App
+  view
+    column
+      input type="text" inputmode="decimal" testId="amount"
+      input type="text" inputmode="numeric" testId="otp"
+      input type="text" inputmode="tel" testId="phoneText"
+      input type="number" testId="number"
+      input type="tel" testId="phone"
+      input type="password" inputmode="decimal" testId="passwordDecimal"
+      input type="password" inputmode="numeric" testId="passwordNumeric"
+      input type="text" testId="plain"
+      textarea inputmode="decimal" testId="notes"
+"#,
+    );
+    let fields = read(&p.reader_fields(1.0).unwrap());
+    for (name, marked, expected_keyboard) in [
+        ("amount", true, 5),
+        ("otp", true, 4),
+        ("phoneText", true, 3),
+        ("number", false, 5),
+        ("phone", false, 3),
+        ("passwordDecimal", false, 5),
+        ("passwordNumeric", false, 4),
+        ("plain", false, 0),
+        ("notes", true, 5),
+    ] {
+        let field = fields
+            .iter()
+            .find(|field| field.id == id(&p, name))
+            .unwrap();
+        assert_eq!(field.look[0] & KEYBOARD_HINT != 0, marked, "{name}");
+        assert_eq!(field.look[1], expected_keyboard, "{name} keyboard");
+    }
+}
+
+#[test]
 fn the_reader_is_told_each_field_its_box_and_its_keyboard() {
     let (_shell, _hosting) = shell();
     let mut p = boot(FORM);

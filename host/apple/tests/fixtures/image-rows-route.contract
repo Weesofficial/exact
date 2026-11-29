@@ -1,0 +1,19 @@
+// Duo Lab's Images screen in small: one stack whose route has a header over the virtualized list it names as its
+// scroller, of rows padded around a picture and a caption.
+routes nav
+  home "/"
+
+component App
+  state items = range(200)
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` navigationScroll="image-rows" position="absolute" inset=0 display="flex" flex-direction="column"
+          header display="flex" align-items="center" padding="8px 16px"
+            text "Images" role="heading" aria-level=1
+            text "200 rows"
+          list id="image-rows" testId="image-rows" virtualized=true appearance="none" estimated-item-height=236 flex=1 min-height=0 width="100%"
+            for n in items key=n
+              column padding-top=12 padding-left=16 padding-right=16
+                image "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPImFYAAALYAW/T3f73AAAAAElFTkSuQmCC" width="100%" height=190 border-radius=12 object-fit="cover" background-color="-exact-secondary-background" alt=""
+                text `Row ${n}` font-size=13 padding-top=6

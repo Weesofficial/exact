@@ -1392,7 +1392,7 @@ package final class MenuHost {
             let action = actions[index]
             let style: UIAlertAction.Style = action.props["destructive"] == "true" ? .destructive : .default
             let alertAction = UIAlertAction(title: entry.title, style: style) { [weak self, weak owner] _ in
-                if let owner { self?.select(owner, index) }
+                if let owner, let self { personAct(in: self.presenter) { self.select(owner, index) } } // the person's choice (LLP 1123 D6)
             }
             alertAction.isEnabled = entry.enabled
             owner.alert.addAction(alertAction)
@@ -1400,7 +1400,7 @@ package final class MenuHost {
         }
         if let cancel = owner.cancel {
             let button = UIAlertAction(title: cancel.title, style: .cancel) { [weak self, weak owner] _ in
-                if let owner { self?.select(owner, nil) }
+                if let owner, let self { personAct(in: self.presenter) { self.select(owner, nil) } }
             }
             button.isEnabled = cancel.enabled
             owner.alert.addAction(button)

@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process';
 import vm from 'node:vm';
 import { webCompiler } from './module.mjs';
 import { localImports } from './glue.mjs';
-import { runtimeSource } from '../web/tests/stand-ins.mjs';
+import { runtimeSource, stageHostHelpers } from '../web/tests/stand-ins.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 // A folder of the runtime's modules side by side, as a build lays them out, with the app's grants in
@@ -19,6 +19,7 @@ const root = resolve(import.meta.dir, '../..');
 function runtime(prefix) {
   const dir = mkdtempSync(resolve(tmpdir(), prefix));
   for (const name of ['ts-stream.js', 'ts-fetch.js', 'ts-body-from.js', 'shape.js', 'uploads.js']) writeFileSync(resolve(dir, name), runtimeSource(name));
+  stageHostHelpers(dir);
   for (const name of ['http-body.js', 'grant-admission.js', 'faults.js', 'address-space.js', 'navigation.js', 'storage-environment.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(root, 'host/web', name)));
   writeFileSync(resolve(dir, 'admission.js'), localImports(readFileSync(resolve(root, 'host/web-js/admission.js'), 'utf8')));
   writeFileSync(resolve(dir, 'admission-data.js'), "import { createGrantSet } from './admission.js'; export const tsGrantSet = createGrantSet(null);\n");
@@ -84,7 +85,7 @@ test("a stream that has ended no longer hears its caller's signal", async () => 
 
 test("the runtime composes with the page's AbortSignal.any when the app's first import replaces it", async () => {
   const app = runtime('exact-ts-stream-order-');
-  writeFileSync(resolve(app, 'ts-data.js'), readFileSync(resolve(root, 'host/web-js/ts-data.js'), 'utf8')
+  writeFileSync(resolve(app, 'ts-data.js'), runtimeSource('ts-data.js')
     .replace("'__APP_TS__'", "'./app.js'").replace('__AUTH_IMPORT__', '').replace('__AUTH_INSTALL__', '').replace("'__FETCH_MODULE__'", "'./ts-fetch.js'"));
   // The app's first import reaches the page's AbortSignal through a signal, which no binding of the runtime's stands
   // in for, and replaces `any` with one whose signals stop their own abort event
@@ -198,7 +199,7 @@ test('frozen proxies cannot bypass serialization or revocation checks', async ()
 
 async function withRows(check) {
   const directory = runtime('exact-ts-rows-');
-  writeFileSync(resolve(directory, 'ts-data.js'), readFileSync(resolve(root, 'host/web-js/ts-data.js'), 'utf8')
+  writeFileSync(resolve(directory, 'ts-data.js'), runtimeSource('ts-data.js')
     .replace("'__APP_TS__'", "'./app.js'").replace('__AUTH_IMPORT__', '').replace('__AUTH_INSTALL__', '').replace("'__FETCH_MODULE__'", "'./ts-fetch.js'"));
   writeFileSync(resolve(directory, 'names.js'), "const row = {id:'s', parts:['[', {text:'s'}]}; export const sourceTypes = {rows:[[], ['[', row]], optionalRows:[[], ['[', ['?', row]]]}\n");
   writeFileSync(resolve(directory, 'app.js'), "export const appId='test.rows'; let rows=[]; export const setRows=value=>{rows=value;}; export const answer=()=>rows;\n");
@@ -280,7 +281,7 @@ test("every cache mode reaches the browser from a JS fetch, a stream and a wasm 
       expect(sent.at(-1).cache).toBe(cache ?? 'no-store');
     }
     globalThis.fetch = async (input, init) => { init = new Request(input, init); sent.push(init); if (init.cache === 'only-if-cached' && new URL(init.url).origin !== location.origin) throw new TypeError('cross-origin cache-only request'); return responseAt(input, 'reply'); };
-    writeFileSync(resolve(fixture, 'ts-data.js'), readFileSync(resolve(root, 'host/web-js/ts-data.js'), 'utf8')
+    writeFileSync(resolve(fixture, 'ts-data.js'), runtimeSource('ts-data.js')
       .replace("'__APP_TS__'", "'./app.js'").replace('__AUTH_IMPORT__', '').replace('__AUTH_INSTALL__', '').replace("'__FETCH_MODULE__'", "'./ts-fetch.js'"));
     writeFileSync(resolve(fixture, 'names.js'), "export const sourceTypes = {cached:[['s'],'s']};\n");
     writeFileSync(resolve(fixture, 'app.js'), "import {fetch} from './ts-fetch.js'; export const appId='test.forced'; export const answer=(_name,[cache])=>fetch('/assets/cache.txt',{cache}).then(r=>r.text());\n");

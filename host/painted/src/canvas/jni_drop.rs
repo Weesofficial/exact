@@ -12,8 +12,18 @@ macro_rules! canvas_jni_drop {
             _class: $crate::canvas::jni_sys::jclass,
             x: $crate::canvas::jni_sys::jfloat,
             y: $crate::canvas::jni_sys::jfloat,
+            files: $crate::canvas::jni_sys::jboolean,
         ) {
-            with(|h| h.drag_over(x, y));
+            with(|h| h.drag_over(x, y, files != 0));
+        }
+
+        /// The drag's exit was reported (`CanvasHost::drag_paused`).
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_dragPaused(
+            _env: *mut $crate::canvas::jni_sys::JNIEnv,
+            _class: $crate::canvas::jni_sys::jclass,
+        ) {
+            with(|h| h.drag_paused());
         }
 
         /// The drag left the window or was cancelled.

@@ -21,6 +21,14 @@ impl<D: DataSource> Host<D> {
         format!("{{\"ended\":{}}}", self.runner.take_ended_actions())
     }
 
+    pub(crate) fn agent_batch(&mut self, request: &str) -> Option<Result<String, String>> {
+        if exact_runner::json::field_str(request, "op").as_deref() == Some("pictureHold") {
+            let held = exact_runner::json::field_bool(request, "held");
+            return Some(Ok(self.set_picture_hold(held)));
+        }
+        self.drop_stream(request)
+    }
+
     pub(crate) fn drop_stream(&mut self, request: &str) -> Option<Result<String, String>> {
         exact_runner::agent::drop_stream(&mut self.runner, request).map(|result| {
             result.map(|drop| self.commit(&drop.receipts, drop.error.map(|e| format!("{e:?}"))))

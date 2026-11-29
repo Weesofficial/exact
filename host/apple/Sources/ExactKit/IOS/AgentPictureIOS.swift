@@ -2,17 +2,41 @@
 // them hidden until the carrier has composed the simulator display.
 #if os(iOS) || os(tvOS)
 import UIKit
+import CExact
 
 struct AgentPicturePreparation {
+    let generation: Int
     let loading: Int
     let moving: Bool
     let guests: [UInt32: UIImage]
 }
 
 extension Agent {
+    /// Hold every running motion transition at its settled target without
+    /// moving the clock, for a check or still picture at rest (LLP 1116.003 D8).
+    func setPictureHold(_ held: Bool) {
+        let gen = session.generation
+        let currentlyHeld = pictureHoldGeneration == gen
+        guard currentlyHeld != held else { return }
+        let runtime = session.runtime
+        let request = "{\"op\":\"pictureHold\",\"held\":\(held ? "true" : "false")}"
+        let batch = runtime.on(layout: true) { runtime.read(exact_agent(runtime.rt, runtime.write(request))) }
+        if batch.held {
+            if !held { pictureHoldGeneration = nil }
+            return
+        }
+        guard !batch.busy, batch.error != "not booted" else { return }
+        // Rust mutated `engine.picture_hold` before `finish()` ran geometry/resize
+        // settlement, so track the hold state even if finalization reported an error.
+        pictureHoldGeneration = held ? gen : nil
+        session.apply(batch)
+    }
+
     func finishCheckPicture() {
+        checkEpoch &+= 1
         checkPicture = nil
         presenter.menus.endCheck()
+        setPictureHold(false)
     }
 
     private func settlePicture(_ req: [String: Any], in window: UIWindow? = nil) -> (loading: Int, moving: Bool) {
@@ -28,9 +52,10 @@ extension Agent {
     }
 
     func preparePicture(_ req: [String: Any]) -> AgentPicturePreparation {
+        let startGeneration = session.generation
         let (loading, moving) = settlePicture(req)
         let guests = session.webviews.snapshots().merging(session.natives.snapshots()) { web, _ in web }
-        return AgentPicturePreparation(loading: loading, moving: moving, guests: guests)
+        return AgentPicturePreparation(generation: startGeneration, loading: loading, moving: moving, guests: guests)
     }
 
     private func displayPicture(_ req: [String: Any]) -> [String: Any] {
@@ -41,7 +66,14 @@ extension Agent {
             return scenes.first { $0.activationState == .foregroundActive }
                 ?? scenes.first { $0.activationState == .foregroundInactive }
         }
-        let (loading, moving) = req["probe"] as? Bool == true ? (0, false)
+        let isProbe = req["probe"] as? Bool == true
+        let isCheckCapture = req["checkCapture"] as? Bool == true
+        if isCheckCapture {
+            guard let prepared = checkPicture, prepared.generation == session.generation else {
+                return ["front": false, "stale": true, "error": "check: capture preparation was invalidated"]
+            }
+        }
+        let (loading, moving) = isProbe ? (0, false)
             : checkPicture.map { ($0.loading, $0.moving) } ?? settlePicture(req, in: scene?.keyWindow ?? appWindow)
         let window = scene?.keyWindow ?? appWindow
         var r: [String: Any] = ["front": Agent.frontRefusal(window) ?? true]
@@ -63,10 +95,28 @@ extension Agent {
     func screenshot(_ req: [String: Any]) -> [String: Any] {
         if req["window"] as? String == "display" { return displayPicture(req) }
         // The simulator driver's check, after it read the display, that the display was still this app's.
-        if req["probe"] as? Bool == true { return ["front": displayFront()] }
+        if req["probe"] as? Bool == true {
+            if req["checkCapture"] as? Bool == true,
+               (checkPicture == nil || checkPicture?.generation != session.generation) {
+                return ["front": false, "stale": true]
+            }
+            return ["front": displayFront()]
+        }
         guard let path = req["path"] as? String else { return ["malformed": true, "error": "screenshot needs a path"] }
-        let preparation = checkPicture ?? preparePicture(req)
+        let preparation: AgentPicturePreparation
+        if req["checkCapture"] as? Bool == true {
+            guard let prepared = checkPicture, prepared.generation == session.generation else {
+                return ["stale": true, "error": "check: capture preparation was invalidated"]
+            }
+            preparation = prepared
+        } else {
+            preparation = checkPicture ?? preparePicture(req)
+        }
         let loading = preparation.loading, moving = preparation.moving
+        // Determine presented sheets after preparation has waited for pending native
+        // presentations, so a sheet arriving during settling is included in the capture.
+        let presented = req["film"] as? Bool == true ? nil : presentedOverApp()
+        let wholeWindow = req["window"] as? Bool == true || presented != nil
         let vp = presenter.viewport
         let scale = vp.window?.screen.scale ?? vp.traitCollection.displayScale
         let format = UIGraphicsImageRendererFormat()
@@ -79,8 +129,6 @@ extension Agent {
         // the window beside the viewport, never in the viewport's picture: with one up, the capture is the window's, as
         // `window` draws it, and says so (LLP 1116.012 D3; grocery-list's first two captures missed its clear alert).
         // A film's frames keep one size.
-        let presented = req["film"] as? Bool == true ? nil : presentedOverApp()
-        let wholeWindow = req["window"] as? Bool == true || presented != nil
         let page = presenter.documentHost
         let captureView: UIView = wholeWindow ? (vp.window ?? page) : page
         // The page's picture is its area, whose top-left is a box's (0, 0), not the bands it is drawn past (LLP 1130).

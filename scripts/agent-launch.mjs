@@ -87,7 +87,7 @@ export async function removeBrowserProfile(profile) {
  * a clean exit. Its exit, not its reply, is waited for: Chrome often closes the pipe before it answers.
  * Branded Chrome can take over four seconds after closing its pipe to exit. Give it ten seconds;
  * forced termination has two more. A caller must retain the profile if termination fails. */
-export async function quitBrowser(child, cdp, exited, { ms = 10000, kill = () => process.kill(-child.pid, 'SIGKILL') } = {}) {
+export async function quitBrowser(child, cdp, exited, { ms = 10000, kill = () => (process.platform === 'win32' ? child.kill('SIGKILL') : process.kill(-child.pid, 'SIGKILL')) } = {}) {
   if (!child.pid) return;
   let timer, finished;
   try { cdp?.send('Browser.close', {}, undefined, ms).catch(() => {}); } catch {}

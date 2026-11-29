@@ -270,10 +270,11 @@ final class DragSources: NSObject, DragOutSources, UIDragInteractionDelegate {
     }
 
     /// A `DragEvent`'s point line at `point` in `node`: from its content box,
-    /// with no modifier keys, which a drag session does not report.
+    /// then from the viewport (LLP 1094.000 D18), with no modifier keys,
+    /// which a drag session does not report.
     private static func line(_ node: NodeView, at point: CGPoint) -> String {
-        let box = node.contentBox()
-        return "\(Double(point.x - box.minX)),\(Double(point.y - box.minY))"
+        let box = node.contentBox(), client = node.presenter?.client(node.convert(point, to: nil)) ?? point
+        return "\(Double(point.x - box.minX)),\(Double(point.y - box.minY)),\(Double(client.x)),\(Double(client.y))"
     }
 
     /// The node from whose view UIKit shows a context menu (D4). A request for
@@ -343,7 +344,7 @@ final class DragSources: NSObject, DragOutSources, UIDragInteractionDelegate {
             parameters.visiblePath = LiftTarget.rounded(view)
             parameters.backgroundColor = view.ownFill.flatMap { $0.alpha > 0 ? UIColor(cgColor: $0) : nil } ?? .clear
         }
-        guard let target = LiftTarget.target(view, around: parameters.visiblePath?.bounds) else { return nil }
+        guard let target = LiftTarget.target(view, around: parameters.visiblePath?.bounds, detached: true) else { return nil }
         return UITargetedDragPreview(view: view, parameters: parameters, target: target)
     }
 

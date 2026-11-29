@@ -382,9 +382,9 @@ extension NodeView {
         // which may be a scroller's `ScrollView` or one of Exact's containers.
         var responder = next
         if let presenter, let parent = presenter.pressParent(of: self), parent !== superview { responder = parent }
-        // Exact's own containers (a clip box, a material or glass effect
+        // Exact's own containers (a clip box, a scroller's content, a material or glass effect
         // and its content view) are no step: a container swap keeps the route.
-        while let view = responder as? UIView, view is PlainView || view is UIVisualEffectView
+        while let view = responder as? UIView, view is PlainView || view is ScrollContent || view is UIVisualEffectView
                 || (view.superview as? UIVisualEffectView)?.contentView === view {
             responder = view.next
         }
@@ -733,11 +733,14 @@ extension NodeView {
         }
         return at === self && takesHit
     }
+    /// VoiceOver's activation, the person's act (LLP 1123 D6).
     package override func accessibilityActivate() -> Bool {
-        #if os(iOS)
-        if isButton, presenter?.invocation(of: self) != nil || presenter?.menus.invoker(from: self) === self { return activateKey("Enter", handoff: true) }
-        #endif
-        return activate(at: convert(CGPoint(x: bounds.midX, y: bounds.midY), to: nil)) != nil
+        ExactSession.personAct(at: self) {
+            #if os(iOS)
+            if isButton, presenter?.invocation(of: self) != nil || presenter?.menus.invoker(from: self) === self { return activateKey("Enter", handoff: true) }
+            #endif
+            return activate(at: convert(CGPoint(x: bounds.midX, y: bounds.midY), to: nil)) != nil
+        }
     }
 }
 extension NodeView {

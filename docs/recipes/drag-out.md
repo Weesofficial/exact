@@ -1,11 +1,10 @@
 # Recipe: dragging something out of the app
 
-A node a person will lift and drop into another app (Messages, Notes, Photos,
-Files, the other pane of a split screen) says so with HTML's `draggable`
-attribute and declares what the drag carries (LLP 1094.000). A held press
-lifts it on iOS and Android, a mouse on the Mac and in Linux's Wayland
-window; on the web the browser drags it, with the file URL. `tree` and
-`expect drag` work on all hosts.
+A node a person will lift and drop into another app (Notes, Photos, Files)
+says so with HTML's `draggable` attribute and declares what the drag
+carries (LLP 1094.000). A held press lifts it on iOS and Android, a mouse
+on the Mac, Windows and Linux's Wayland; on the web the browser drags it.
+`tree` and `expect drag` work on all hosts.
 
 ```text
 fn thumb(l: Landmark): string = `assets/apple/${l.id}-thumb.jpg`
@@ -25,6 +24,8 @@ link href=path("landmark", l.id) press=open(path("landmark", l.id)) aria-label=l
   - a shipped file is written as an `image` names one, `assets/photos/7.jpg`;
   - an `app:/` path needs its `fs.read` grant, and the web cannot carry one;
   - not an element's `"#id"`: name the file the element shows.
+- **`html`**, with `text`, is formatted text, which on Android a plain
+  destination takes in place of `text` ([recipe](drag-formatted-text.md)).
 - **`names`**, with `files`, names each file at its place, so Finder or
   Files saves `Mount Fuji.jpg`, not `1016-thumb.jpg`. A name without the
   file's suffix gets it; an empty one keeps the file's own. The rule a name

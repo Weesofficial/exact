@@ -31,8 +31,10 @@ mod lifecycle;
 mod presents;
 mod service;
 mod session_end;
+mod theme;
 mod tray;
 use frames::{next_frame_deadline, presentation_resumes, FrameSchedule};
+use theme::system_theme;
 
 struct App<D: DataSource> {
     service_causes: u8,
@@ -135,35 +137,6 @@ fn apply_title<D: DataSource>(
     }
     window.set_title(title.caption(name));
     true
-}
-
-fn system_theme<D: DataSource>(p: &mut Presenter<D>, theme: Theme, agent: bool) {
-    let dark = theme == Theme::Dark;
-    p.set_system_scheme(dark);
-    let contrast = crate::appearance::contrast();
-    p.set_contrast_palette(contrast);
-    let mut preferences = p.host().runner().viewport().preferences;
-    let screen_reader = if agent {
-        preferences.screen_reader
-    } else {
-        crate::appearance::screen_reader()
-    };
-    let custom = if contrast.is_some() {
-        exact_runner::Contrast::Custom
-    } else {
-        exact_runner::Contrast::NoPreference
-    };
-    if preferences.dark != dark
-        || preferences.contrast != custom
-        || preferences.screen_reader != screen_reader
-    {
-        preferences.screen_reader = screen_reader;
-        preferences.contrast = custom;
-        preferences.dark = dark;
-        if let Some(error) = p.set_preferences(preferences) {
-            eprintln!("exact-windows: appearance: {error}");
-        }
-    }
 }
 
 pub(crate) fn boot_phase(name: &str) {
@@ -274,6 +247,10 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
         crate::displays::install_headless();
         return crate::clipboard::run_headless::<D>(&mut config, started);
     }
+    // A live window marks the person's acts; a measured run's window is a test's
+    if frame_limit.is_none() && std::env::var_os("EXACT_AGENT_WINDOW_READY").is_none() {
+        config.mark_the_persons_acts();
+    }
     let args = crate::instance::arguments();
     let instance = match lifecycle::claim(frame_limit.is_some(), compat, name, &args) {
         Ok(instance) => instance,
@@ -299,6 +276,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
         }
         ime_message(message);
         desktop_message.message(message);
+        crate::keyboard::note_message(message);
         false
     });
     let event_loop = match builder.build() {
@@ -454,11 +432,11 @@ impl<D: DataSource + Default + 'static> App<D> {
         );
         self.scale = window.scale_factor();
         if !self.minimized {
-            if let Some(error) = p.resize_scaled(
-                size.width as f32 / self.scale as f32,
-                size.height as f32 / self.scale as f32,
-                self.scale as f32,
-            ) {
+            // A resize of the window is a native change, which renews the budget (LLP 1123 D6)
+            let scale = self.scale as f32;
+            let viewport = (size.width as f32 / scale, size.height as f32 / scale);
+            let now = self.started.elapsed().as_secs_f64() * 1000.;
+            if let Some(error) = p.person_resized(now, viewport, scale) {
                 eprintln!("exact-windows: resize: {error}");
             }
             window.request_redraw();
@@ -562,7 +540,9 @@ impl<D: DataSource + Default + 'static> App<D> {
         if self.scale != scale || p.viewport() != viewport {
             self.caret.clear();
             self.scale = scale;
-            if let Some(error) = p.resize_scaled(viewport.0, viewport.1, scale as f32) {
+            p.set_drag_slop(file_drop::drag_slop(scale));
+            let now = self.started.elapsed().as_secs_f64() * 1000.;
+            if let Some(error) = p.person_resized(now, viewport, scale as f32) {
                 return Err(error);
             }
         }
@@ -1252,7 +1232,7 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
                     | WindowEvent::Touch(_)
             )
         {
-            let up = self.buttons & !buttons_down();
+            let up = self.buttons & !file_drop::buttons_down();
             if up != 0 {
                 self.buttons &= !up;
                 p.buttons_released(up);
@@ -1308,7 +1288,9 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
                     position.y as f32 / self.scale as f32,
                 );
                 p.set_pointer_kind(PointerKind::Mouse);
-                let _ = p.pointer_move(self.pointer.0, self.pointer.1, now);
+                // A move with a button held is the person's drag; a hover is no act (LLP 1123 D6)
+                let (px, py) = self.pointer;
+                let _ = p.person_if(now, self.buttons != 0, |p| p.pointer_move(px, py, now));
                 if let Some(window) = &self.window {
                     self.tooltip.update(
                         p,
@@ -1361,43 +1343,61 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
                 } else {
                     self.buttons &= !bit;
                 }
-                match button {
+                let clicks = (button == MouseButton::Left && down).then(|| {
+                    let at = (f64::from(x) * self.scale, f64::from(y) * self.scale);
+                    self.clicks.down(at, Instant::now())
+                });
+                let buttons = self.buttons;
+                // A button is the person's act
+                let menu = p.person(now, |p| match button {
                     MouseButton::Left => {
-                        let _ = if down {
-                            let clicks = self.clicks.down(
-                                (f64::from(x) * self.scale, f64::from(y) * self.scale),
-                                Instant::now(),
-                            );
-                            p.pointer_down_with_clicks(x, y, now, clicks)
-                        } else {
-                            p.pointer_up(x, y, now)
+                        let _ = match clicks {
+                            Some(clicks) => p.pointer_down_with_clicks(x, y, now, clicks),
+                            None => p.pointer_up(x, y, now),
                         };
+                        None
                     }
                     MouseButton::Right => {
                         p.pointer_aux(2, down, x, y, now);
-                        if released && self.buttons == 0 {
-                            self.edit_menu = p.edit_menu_at((x, y));
-                        }
+                        (released && buttons == 0)
+                            .then(|| p.edit_menu_at((x, y)))
+                            .flatten()
                     }
-                    MouseButton::Middle => p.pointer_aux(4, down, x, y, now),
+                    MouseButton::Middle => {
+                        p.pointer_aux(4, down, x, y, now);
+                        None
+                    }
                     // XBUTTON1 and XBUTTON2: Back and Forward at the release,
                     // as Chrome's (LLP 1115.000 D5.5).
-                    MouseButton::Back => p.pointer_aux(8, down, x, y, now),
-                    MouseButton::Forward => p.pointer_aux(16, down, x, y, now),
-                    _ => {}
+                    MouseButton::Back => {
+                        p.pointer_aux(8, down, x, y, now);
+                        None
+                    }
+                    MouseButton::Forward => {
+                        p.pointer_aux(16, down, x, y, now);
+                        None
+                    }
+                    _ => None,
+                });
+                if button == MouseButton::Right && released && buttons == 0 {
+                    self.edit_menu = menu;
                 }
             }
             WindowEvent::Touch(touch) => {
                 self.tooltip.clear();
                 self.clicks.clear();
-                if self.touches.event(p, touch, self.scale, now) {
+                // A touch is the person's act
+                let scale = self.scale;
+                if p.person(now, |p| self.touches.event(p, touch, scale, now)) {
                     self.caret.activity(Instant::now());
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 self.tooltip.clear();
                 self.clicks.clear();
-                crate::wheel::dispatch(p, (x, y), delta, self.scale);
+                // A wheel is the person's act
+                let scale = self.scale;
+                p.person(now, |p| crate::wheel::dispatch(p, (x, y), delta, scale));
             }
             WindowEvent::KeyboardInput {
                 event,
@@ -1427,17 +1427,24 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
                     p.hold_modifier(&code, event.state == ElementState::Pressed);
                     return;
                 }
-                let (handled, menu) = if event.state == ElementState::Pressed {
-                    p.edit_menu_key(&code, &key, event.repeat)
-                } else {
-                    (false, None)
-                };
+                // A physical key is the person's act. A release winit makes up as the window loses
+                // focus, a Unicode packet, which has no physical key, and text an input method
+                // commits are not identified on this host (LLP 1123 D6)
+                let down = event.state == ElementState::Pressed;
+                let text = event.text.as_deref();
+                let persons = !is_synthetic && !crate::keyboard::from_packet(&event.logical_key);
+                let (handled, menu) = p.person_if(now, persons, |p| {
+                    let (handled, menu) = match down {
+                        true => p.edit_menu_key(&code, &key, event.repeat),
+                        false => (false, None),
+                    };
+                    if !handled {
+                        crate::keyboard::press(p, (&code, &key), text, down, event.repeat);
+                    }
+                    (handled, menu)
+                });
                 if handled {
                     self.edit_menu = menu;
-                } else {
-                    let down = event.state == ElementState::Pressed;
-                    let text = event.text.as_deref();
-                    crate::keyboard::press(p, (&code, &key), text, down, event.repeat);
                 }
             }
             WindowEvent::Ime(event) => {
@@ -1464,30 +1471,3 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
 
 #[cfg(test)]
 pub(crate) mod tests;
-
-/// The mouse buttons down now, as `pointer_aux` numbers them (1 the primary).
-/// [GetAsyncKeyState](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getasynckeystate)
-/// reads the physical buttons, so a swapped primary is read as the right one.
-#[allow(unsafe_code)]
-fn buttons_down() -> u32 {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_XBUTTON1, VK_XBUTTON2,
-    };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
-    let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
-    let (primary, secondary) = if swapped {
-        (VK_RBUTTON, VK_LBUTTON)
-    } else {
-        (VK_LBUTTON, VK_RBUTTON)
-    };
-    [
-        (primary, 1),
-        (secondary, 2),
-        (VK_MBUTTON, 4),
-        (VK_XBUTTON1, 8),
-        (VK_XBUTTON2, 16),
-    ]
-    .into_iter()
-    .filter(|(key, _)| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0)
-    .fold(0, |bits, (_, bit)| bits | bit)
-}

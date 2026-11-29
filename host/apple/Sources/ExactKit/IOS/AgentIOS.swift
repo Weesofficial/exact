@@ -133,7 +133,8 @@ extension Agent {
     /// available for a confirmation to show (`resumeAfterRouteDismissal`).
     var hostsInTransition: Bool {
         let navigation = presenter.navigation
-        return navigation.inTransition || navigation.syncScheduled || presenter.modals.inTransition || presenter.menus.inTransition
+        // UIKit's move of a paired split's search ends by itself, unlike a swipe a finger holds
+        return navigation.inTransition || navigation.syncScheduled || (navigation.holdsAgentTargets && !navigation.hasInteractiveTransition) || presenter.modals.inTransition || presenter.menus.inTransition
     }
 
     /// Under platform timing UIKit animates an alert's dismissal, and a
@@ -149,73 +150,6 @@ extension Agent {
         return true
     }
 
-    /// Native transitions, keyboard work and an agent-issued caret reveal
-    /// must finish before `clock settle` returns (LLP 1035.003 D5).
-    func nativeInFlight() -> Bool {
-        if hostsInTransition || nativeGeometryInFlight() { return true }
-        // A smooth correction (a list following its end, a smooth
-        // `scrollIntoView`) and an element reveal are UIKit's scroll
-        // animation under platform timing (LLP 1070.000 §11, §14): the fixed
-        // point is where it lands, within settle's bound (LLP 1035.003 D5).
-        if !presenter.collections.animating.isEmpty || presenter.elementScrolls.revealsInFlight || session.activationInFlight || presenter.launchAutofocusPending { return true }
-        guard let editor = pendingTextReveal else { return false }
-        guard let node = editor.owner, presenter.views[node.id] === node,
-              node.textArea === editor, !presenter.navigation.isInactiveRoute(containing: node),
-              editor.window != nil, editor.isFirstResponder,
-              !editor.isTracking, !editor.isDragging, !editor.isDecelerating,
-              let selection = editor.selectedTextRange else {
-            pendingTextReveal = nil
-            return false
-        }
-        // TextKit's caret can exceed the authored line box. Clamp both
-        // alignments to UIKit's scrollable range; require only reachable
-        // visibility, with one physical pixel for native quantization.
-        let caret = editor.caretRect(for: selection.end)
-        let inset = editor.adjustedContentInset
-        let minimum = -inset.top
-        let maximum = max(minimum, editor.contentSize.height + inset.bottom - editor.bounds.height)
-        let top = min(max(caret.minY - inset.top, minimum), maximum)
-        let bottom = min(max(caret.maxY + inset.bottom - editor.bounds.height, minimum), maximum)
-        let tolerance = 1 / max(editor.traitCollection.displayScale, 1)
-        let offset = editor.contentOffset.y
-        if editor.bounds.height <= 0 || (offset >= min(top, bottom) - tolerance && offset <= max(top, bottom) + tolerance) {
-            pendingTextReveal = nil
-            return false
-        }
-        return true
-    }
-
-    /// UIKit can animate keyboard-driven geometry even when the agent applies
-    /// its own resize synchronously. Observe only this session's mounted views;
-    /// inspecting geometry animations avoids waiting for a caret's opacity blink.
-    func nativeGeometryInFlight() -> Bool {
-        guard presenter.viewport.window != nil else { return false }
-        func movesGeometry(_ animation: CAAnimation) -> Bool {
-            if let group = animation as? CAAnimationGroup {
-                return group.animations?.contains(where: movesGeometry) == true
-            }
-            guard let path = (animation as? CAPropertyAnimation)?.keyPath,
-                  let property = path.split(separator: ".").first else { return false }
-            return ["bounds", "position", "transform", "sublayerTransform", "anchorPoint", "zPosition"].contains(String(property))
-        }
-        var pending = [presenter.viewport] + presenter.presentations(includingRetiring: true)
-        let now = CACurrentMediaTime()
-        var moving = false
-        Agent.pruneUnbegun(now: now)
-        while let view = pending.popLast() {
-            guard !view.isHidden, view.alpha > 0, (view as? NodeView)?.drawnBySurface != true else { continue }
-            // Only one still running (`inFlight`): not one held at speed 0
-            // for the agent's clock (a lowered `@keyframes`), repeating for
-            // ever, or kept on the layer past its end. Every one is looked
-            // at, so ones with no begin time are first seen together.
-            for key in view.layer.animationKeys() ?? [] {
-                if let a = view.layer.animation(forKey: key), movesGeometry(a), Agent.inFlight(a, on: view.layer, key: key, now: now) { moving = true }
-            }
-            pending.append(contentsOf: view.subviews)
-        }
-        return moving
-    }
-
     /// What UIKit knows for `state` (LLP 1035.002 D2): which node holds the
     /// focus and through which responder, a focus still waiting on a
     /// presentation; the keyboard's visibility, overlap, top edge and guide
@@ -226,17 +160,29 @@ extension Agent {
         let vp = presenter.viewport
         var focus: [String: Any] = ["logical": NSNull(), "editor": NSNull(), "responder": NSNull(), "pending": NSNull(),
                                     "native": NSNull(), "events": ResignTrace.events]
+        // A header search edits in UIKit's search field, which stands for the search's node
+        func editor(of node: NodeView) -> UIView? {
+            #if os(iOS)
+            if let search = node.headerSearch { return search.shownField }
+            #endif
+            return node.textArea ?? node.field
+        }
         let responding = presenter.views.values
-            .filter { $0.isFirstResponder || $0.field?.isFirstResponder == true || $0.textArea?.isFirstResponder == true }
+            .filter { $0.isFirstResponder || editor(of: $0)?.isFirstResponder == true }
             .min { $0.id < $1.id }
-        if let node = responding ?? presenter.editing {
+        #if os(iOS)
+        let editing = presenter.editing.flatMap { $0.headerSearch == nil ? $0 : nil }
+        #else
+        let editing = presenter.editing
+        #endif
+        if let node = responding ?? editing {
             focus["logical"] = Int(node.id)
-            if node.field != nil || node.textArea != nil { focus["editor"] = Int(node.id) }
-            let responder: UIResponder = node.textArea ?? node.field ?? node
-            focus["responder"] = String(describing: Swift.type(of: responder))
+            let native = editor(of: node)
+            if native != nil { focus["editor"] = Int(node.id) }
+            focus["responder"] = String(describing: Swift.type(of: native ?? node))
         }
         // The native editor UIKit holds as first responder, by its token (`ResignTrace`)
-        if let node = responding, let editor: UIView = node.textArea ?? node.field, editor.isFirstResponder {
+        if let node = responding, let editor = editor(of: node), editor.isFirstResponder {
             focus["native"] = ResignTrace.token(editor)
         }
         if let pending = presenter.pendingFocusObservation {
@@ -251,6 +197,10 @@ extension Agent {
         }
         #if !os(tvOS)
         if let view = presenter.session?.view, view.hasKeyboardGuide { keyboard["guide"] = Agent.r2(view.keyboardLayoutGuide.layoutFrame.minY) }
+        if let window = vp.window, let sample = KeyboardSampleIOS.existing(in: window)?.sample {
+            keyboard["frame"] = AgreementReport.rect(sample.frame)
+            keyboard["visible"] = true
+        }
         #endif
         var navigation = presenter.navigation.observation()
         navigation["presentation"] = presenter.modals.presentation ?? NSNull()
@@ -443,6 +393,7 @@ extension Agent {
             if let shown { observation["frame"] = rect(box(shown)) }
             native["tabBar"] = observation
         }
+        if let bar = navigationBarObservation(of: host) { native["navigationBar"] = bar }
         if let segment = presenter.segments.observation(host) { native["segmentedControl"] = segment }
         if let grouped = presenter.groupedLists?.observation(host) { native["groupedList"] = grouped }
         if let control = presenter.controls.observation(host) { native["control"] = control }
@@ -495,6 +446,7 @@ extension Agent {
     /// a tap outside), else a pushed route's Back button, else the top
     /// sheet's swipe down. The system's button is no node, so no tap reaches it.
     func back() -> [String: Any] {
+        if presenter.navigation.holdsAgentTargets { return ["error": "Back is held by a UIKit transition. Run clock settle first."] }
         #if os(iOS)
         if session.shareHost.agentBack(session) || session.picker.agentBackDocument() { return backReply(("sheet", "")) }
         #endif
@@ -524,6 +476,16 @@ extension Agent {
     }
 
     func tap(_ req: [String: Any]) -> [String: Any] {
+        if let phase = req["phase"] as? String, phase == "up" || phase == "cancel" {
+            // A release belongs to the contact that went down. Its original
+            // target may already have moved out of the authored tree.
+            if panContact != nil, let reply = recognizedPan(phase, req) { return reply }
+            if contact != nil, presenter.navigation.holdsAgentTargets {
+                defer { contact = nil; canvasContact = nil; canvasPoint = nil; canvasTime = nil }
+                return canvasTap(["phase": "cancel"]) ?? ["phase": "cancel", "delivery": "recognized"]
+            }
+        }
+        if req["log"] == nil, presenter.navigation.holdsAgentTargets { return ["error": "Tap is held by a UIKit transition. Run clock settle first."] }
         if req["holdState"] != nil { return holdTap(req) } // a held state (LLP 1122 D8, HeldState.swift)
         // A drag from another app, through the drop target the drag-in module keeps (LLP 1094.001 D6); tvOS has no drag
         if req["drop"] != nil || req["dragenter"] != nil || req["dragleave"] != nil {
@@ -543,12 +505,13 @@ extension Agent {
         if let reply = touchForm(req) { return reply }
         // One finger at a time: a press while the held contact is down would
         // nest a second gesture on its pointer, as a second `down` would.
-        if req["phase"] == nil, req["wheel"] == nil, req["hover"] == nil, panContact != nil {
+        if req["phase"] == nil, req["wheel"] == nil, req["hover"] == nil, panContact != nil || contact != nil {
             return ["error": "a contact is already down; use `tap up` or `tap cancel` first"]
         }
         settleForPress()
         let plainPress = ["wheel", "hover", "contextmenu", "dblclick", "pinch", "x", "y", "phase", "scrollDrag"].allSatisfy { req[$0] == nil }
         if plainPress, req["at"] == nil, let refusal = inertDialogTap(req) { return refusal }
+        if req["log"] == nil, presenter.navigation.holdsAgentTargets { return ["error": "Tap is held by a UIKit transition. Run clock settle first."] }
         // Each synthetic contact ends a live press's handoff before it is
         // delivered, as a real one's touch-down does (PressHandoffIOS).
         presenter.supersedePress()
@@ -1128,10 +1091,16 @@ extension Agent {
     /// Set an input's text as typing does: the field focused, all selected,
     /// the text inserted — the field sends one change with the new value.
     func type(_ req: [String: Any]) -> [String: Any] {
+        if presenter.navigation.holdsAgentTargets { return ["error": "Typing is held by a UIKit transition. Run clock settle first."] }
         guard let v = view(req), v.window != nil else { return miss(req) }
         guard !v.disabled else { return ["error": "view \(v.id) is disabled"] }
         // An inert view takes no input, as a person cannot reach it (HTML inert; a modal presentation's background)
         guard !v.inert else { return ["error": "view \(v.id) is inert"] }
+        #if os(iOS)
+        if v.headerSearch != nil, presenter.navigation.drawnSearch(v) == nil {
+            return ["error": "UIKit's search editor is unavailable. Tap the visible Search button and run clock settle."]
+        }
+        #endif
         if let edit = req["clipboard"] as? String { return withAgentPasteboard(req) { clipboardType(v, edit, req["text"] as? String, board: $0) } }
         if session.canvases.wantsInput(v.id) {
             if let routed = canvasRouted(v, req) { return routed }
@@ -1426,20 +1395,33 @@ extension Agent {
     /// Settings switch sits beneath an app's choice.
     /// An app whose Info.plist fixes `UIUserInterfaceStyle` (the manifest's
     /// `userInterfaceStyle`) ignores it, as it ignores the device's switch.
-    func systemScheme(dark: Bool) {
-        guard !["Light", "Dark"].contains(Bundle.main.object(forInfoDictionaryKey: "UIUserInterfaceStyle") as? String ?? "") else { return }
-        guard let window = session.presenter.viewport.window else { return }
-        window.windowScene?.traitOverrides.userInterfaceStyle = dark ? .dark : .light
-        window.updateTraitsIfNeeded()
+    private func updateSceneTraits(in window: UIWindow) {
+        let windows = window.windowScene?.windows ?? [window]
+        for w in windows {
+            w.updateTraitsIfNeeded()
+            var vc = w.rootViewController
+            while let current = vc {
+                current.updateTraitsIfNeeded()
+                current.viewIfLoaded?.updateTraitsIfNeeded()
+                vc = current.presentedViewController
+            }
+        }
         session.view?.updateTraitsIfNeeded()
     }
-    var systemDark: Bool { session.presenter.viewport.window?.windowScene?.traitCollection.userInterfaceStyle == .dark }
+
+    func systemScheme(dark: Bool) {
+        guard !["Light", "Dark"].contains(Bundle.main.object(forInfoDictionaryKey: "UIUserInterfaceStyle") as? String ?? "") else { return }
+        guard let window = session.presenter.viewport.window ?? session.view?.window else { return }
+        window.windowScene?.traitOverrides.userInterfaceStyle = dark ? .dark : .light
+        updateSceneTraits(in: window)
+    }
+    var systemDark: Bool { (session.presenter.viewport.window ?? session.view?.window)?.windowScene?.traitCollection.userInterfaceStyle == .dark }
     /// `prefer contrast more` (LLP 1095 D7): the scene's contrast trait, so
     /// platform colours resolve as Increased Contrast shows them.
     func systemContrast(more: Bool) {
-        guard let window = session.presenter.viewport.window else { return }
+        guard let window = session.presenter.viewport.window ?? session.view?.window else { return }
         window.windowScene?.traitOverrides.accessibilityContrast = more ? .high : .normal
-        window.updateTraitsIfNeeded()
+        updateSceneTraits(in: window)
     }
     #if os(iOS)
     /// `prefer ask-siri` (LLP 1094.000 D10): whether UIKit adds its Ask Siri

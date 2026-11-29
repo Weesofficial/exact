@@ -298,7 +298,7 @@ component DuoLab
                         header
                           text "Text and password"
                         row
-                          input id="keyboard-username" hatch="keyboard-field" value=checkUsername input=checkWriteUsername autocomplete="username" placeholder="Sample username" aria-label="Sample username" testId="keyboard-username" flex=1
+                          input id="keyboard-username" hatch="keyboard-field" value=checkUsername input=checkWriteUsername autocomplete="username" enterkeyhint="next" placeholder="Sample username" aria-label="Sample username" testId="keyboard-username" flex=1
                         row
                           input id="keyboard-password" hatch="keyboard-field" type="password" value=checkPassword input=checkWritePassword autocomplete="current-password" placeholder="Sample password" aria-label="Sample password" testId="keyboard-password" flex=1
                         row
@@ -378,6 +378,8 @@ component DuoLab
                 ArrangementView(routeKey=`${entry.id}`, depth=(match parseNumber(entry.params.depth) { case some(n) => n, case none => i + 1 }), native=paneSupport.available, seed=arrangementSeed, openNext=openArrangement)
               if entry.name != "images" and entry.name != "reflow" and t.name != "keyboard" and t.name != "panes" and t.name != "arrangement"
                 column navigationKey=`${entry.id}` navigationBar="none" -exact-safe-area="none" class=Screen testId=`screen-${entry.name}`
+                  // Back's history names each screen by its tab's label, or the note's
+                  head title=(entry.name == "fold" ? "Fold" : entry.name == "note" ? "Note" : "Combos")
                   if entry.name == "fold"
                     // Two segments across: the list on the first, the detail on the
                     // second, each inset on its own side by the safe area kept clear
@@ -408,13 +410,14 @@ component DuoLab
                         column testId="pane-detail" flex=1 min-height=0 width="100%" box-sizing="border-box" padding-right=safeRight padding-bottom=safeBottom padding-left=safeLeft background-color="-exact-secondary-background"
                           Detail(items=items, selected=selected)
                   if entry.name == "combos"
-                    column flex=1 min-height=0 margin-left=paneLeft margin-right=paneRight class=Safe padding-left=panePadLeft padding-right=panePadRight
-                      text "Combinations" class=Title testId="combos-title"
-                      text "Push a screen, open its sheet, raise the keyboard, then fold. The note screen hides the tab bar on purpose; going back shows it again." class=Note
-                      column padding=16 gap=12
-                        button press=openNote testId="open-note" padding=14 border-radius=10 background-color="AccentColor"
-                          text "Push the note screen" font-size=16 font-weight=600 color="AccentColorText"
-                        text `Draft so far: ${title == "" and draft == "" ? "(nothing)" : title + " / " + draft}` testId="draft-echo" font-size=14 color="-exact-secondary-label"
+                    scroll flex=1 min-height=0 testId="combos-scroll"
+                      column margin-left=paneLeft margin-right=paneRight class=Safe padding-left=panePadLeft padding-right=panePadRight
+                        text "Combinations" class=Title testId="combos-title"
+                        text "Push a screen, open its sheet, raise the keyboard, then fold. The note screen hides the tab bar on purpose; going back shows it again." class=Note
+                        column padding=16 gap=12
+                          button press=openNote testId="open-note" padding=14 border-radius=10 background-color="AccentColor"
+                            text "Push the note screen" font-size=16 font-weight=600 color="AccentColorText"
+                          text `Draft so far: ${title == "" and draft == "" ? "(nothing)" : title + " / " + draft}` testId="draft-echo" font-size=14 color="-exact-secondary-label"
                   if entry.name == "note"
                     column flex=1 min-height=0 margin-left=paneLeft margin-right=paneRight class=Safe padding-left=panePadLeft padding-right=panePadRight
                       row align-items="center" gap=12 padding-left=16 padding-right=16 padding-top=12

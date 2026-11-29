@@ -409,7 +409,9 @@ impl SvgState {
             );
             let played = transition_specs(engine, key, size, &mut self.played_specs);
             if played.is_empty() {
-                self.played.remove(&id);
+                if !engine.picture_held() {
+                    self.played.remove(&id);
+                }
             } else {
                 specs.pop();
                 if specs.len() > 1 {

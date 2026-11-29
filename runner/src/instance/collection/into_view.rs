@@ -267,7 +267,7 @@ impl Collection {
         if let Some(g) = self.geometry.as_ref().filter(|_| !self.port_unknown) {
             if self.already_satisfied(u, position, align, within, g.offset) {
                 self.end_into_view(IntoViewStatus::Done);
-                advance(&mut self.revision)?;
+                self.bump_revision()?;
                 return Ok(());
             }
         }
@@ -278,14 +278,14 @@ impl Collection {
             if self.correction.is_some_and(|c| c.from.is_none()) {
                 self.correction = None;
             }
-            advance(&mut self.revision)?;
+            self.bump_revision()?;
             return Ok(());
         }
         self.admit(u, frames, position, align, smooth, within)?;
         if let Some(t) = &mut self.target {
             t.moved = true;
         }
-        advance(&mut self.revision)?;
+        self.bump_revision()?;
         Ok(())
     }
     /// Align row `position` by `align` from where the port now is, build
@@ -810,7 +810,7 @@ impl Tree {
         let cancelled = list.end_into_view(IntoViewStatus::Cancelled);
         if cancelled || list.correction.is_some() {
             list.correction = None;
-            advance(&mut list.revision)?;
+            list.bump_revision()?;
         }
         if list.mounted.iter().any(|row| row.position == index) {
             return Ok(true);
@@ -821,7 +821,7 @@ impl Tree {
         list.at_end = false;
         list.admit(u, &frames, index, Align::Nearest, false, None)?;
         list.correction = None;
-        advance(&mut list.revision)?;
+        list.bump_revision()?;
         Ok(true)
     }
 

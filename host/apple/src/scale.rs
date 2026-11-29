@@ -70,6 +70,9 @@ pub(crate) struct LaunchLayout {
     pub flat_nodes: bool,
     /// Stage 5's owner layout (LLP 1123, "stage 5, the switch"), on from the first layout.
     pub owner_layout: bool,
+    /// The host marks the person's acts, so the session keeps D6's budget of geometry corrections
+    /// from its boot (LLP 1123 D6, `Runner::mark_inputs`).
+    pub mark_inputs: bool,
     pub root_font_size: Option<f32>,
     pub display_scale: Option<f32>,
     /// The scale Canvas 2D backs its bitmaps at (`exact_canvas_display`):
@@ -84,6 +87,7 @@ impl LaunchLayout {
     pub const NONE: Self = Self {
         flat_nodes: false,
         owner_layout: false,
+        mark_inputs: false,
         root_font_size: None,
         display_scale: None,
         canvas_scale: None,

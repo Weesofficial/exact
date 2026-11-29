@@ -12,7 +12,7 @@ const dir=process.env.EXACT_MOTION_TEST,dist=resolve(dir,'dist');
 assert(process.env.EXACT_MOTION_DIST,'set EXACT_MOTION_DIST to a current pure Rust web dist built with EXACT_WEB_LINK=all');
 cpSync(process.env.EXACT_MOTION_DIST,dist,{recursive:true});
 await buildHostGlue(process.cwd());
-for (const name of ['glue.js', 'navigation.js', 'motion-glue.js', 'collection-glue.js']) {
+for (const name of ['glue.js', 'navigation.js', 'motion-glue.js', 'touch-action.js', 'collection-glue.js']) {
   cpSync(webHostFiles()[name], resolve(dist, name));
 }
 function fixture(plan) {

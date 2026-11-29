@@ -61,6 +61,7 @@ fn a_share_whose_delivery_fails_still_lands_its_files() {
         text: None,
         url: None,
         files: vec![("files".into(), vec!["text/plain".into()])],
+        claim_acknowledged: false,
     };
     let share = Pending {
         files: vec![PendingFile {

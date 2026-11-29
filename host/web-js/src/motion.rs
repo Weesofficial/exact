@@ -3,10 +3,256 @@
 
 use super::{value_js, Em};
 use crate::code::Scope;
+use crate::emit::{Site, Sites};
 use crate::style;
 use exact_kernel::{PropId, StyleId};
-use exact_plan::{BindingKind, EventKind, NodesId, Value};
+use exact_plan::{BindingKind, EventKind, NodesId, Plan, Value};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
+
+const MAX_STATIC_SHARED_NAMES: usize = 16;
+
+/// Name set for static `sharedElement` arrival analysis (`shared.js`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum NameSet {
+    #[default]
+    None,
+    Static(BTreeSet<String>),
+    Dynamic,
+}
+
+impl NameSet {
+    fn insert(&mut self, name: &str) {
+        if name.is_empty() {
+            return;
+        }
+        match self {
+            Self::Dynamic => {}
+            Self::None => {
+                let mut names = BTreeSet::new();
+                names.insert(name.to_owned());
+                *self = Self::Static(names);
+            }
+            Self::Static(names) => {
+                names.insert(name.to_owned());
+                if names.len() > MAX_STATIC_SHARED_NAMES {
+                    *self = Self::Dynamic;
+                }
+            }
+        }
+    }
+
+    fn merge(&mut self, other: &Self) {
+        match (&mut *self, other) {
+            (_, Self::None) | (Self::Dynamic, _) => {}
+            (_, Self::Dynamic) => *self = Self::Dynamic,
+            (Self::None, Self::Static(names)) => *self = Self::Static(names.clone()),
+            (Self::Static(a), Self::Static(b)) => {
+                a.extend(b.iter().cloned());
+                if a.len() > MAX_STATIC_SHARED_NAMES {
+                    *self = Self::Dynamic;
+                }
+            }
+        }
+    }
+}
+
+/// Static summary of the `sharedElement` names (and which carry a layout curve) a subtree can mount.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct SharedNames {
+    all: NameSet,
+    curved: NameSet,
+}
+
+impl SharedNames {
+    fn is_empty(&self) -> bool {
+        self.all == NameSet::None
+    }
+
+    fn insert(&mut self, name: &str, has_curve: bool) {
+        self.all.insert(name);
+        if has_curve {
+            self.curved.insert(name);
+        }
+    }
+
+    fn set_dynamic(&mut self, has_curve: bool) {
+        self.all = NameSet::Dynamic;
+        if has_curve {
+            self.curved = NameSet::Dynamic;
+        }
+    }
+
+    fn merge(&mut self, other: &Self) {
+        self.all.merge(&other.all);
+        self.curved.merge(&other.curved);
+    }
+
+    pub(super) fn js(&self) -> Option<String> {
+        match (&self.all, &self.curved) {
+            (NameSet::None, _) => None,
+            (NameSet::Dynamic, NameSet::None) => Some("2".into()),
+            (NameSet::Dynamic, _) => Some("1".into()),
+            (NameSet::Static(all), NameSet::None) => {
+                let mut s = serde_json::to_string(all).unwrap();
+                s.pop();
+                s.push_str(",0]");
+                Some(s)
+            }
+            (NameSet::Static(all), NameSet::Static(curved)) if all == curved => {
+                Some(serde_json::to_string(all).unwrap())
+            }
+            (NameSet::Static(all), NameSet::Static(curved)) => {
+                let mut s = serde_json::to_string(all).unwrap();
+                s.pop();
+                s.push(',');
+                s.push_str(&serde_json::to_string(curved).unwrap());
+                s.push(']');
+                Some(s)
+            }
+            (NameSet::Static(all), NameSet::Dynamic) => Some(serde_json::to_string(all).unwrap()),
+        }
+    }
+}
+
+/// Per-node and per-arm `sharedElement` arrival summaries for a plan.
+pub(super) struct SharedPlan {
+    pub(super) has_any: bool,
+    pub(super) nodes: Vec<SharedNames>,
+    pub(super) arms: Vec<SharedNames>,
+}
+
+impl SharedPlan {
+    pub(super) fn new(
+        plan: &Plan,
+        sites: &Sites,
+        parts: &[Option<exact_web::host::template::Parts>],
+    ) -> Self {
+        let any_binding = plan.nodes.iter().any(|row| {
+            row.bindings
+                .iter()
+                .map(|b| plan.binding(b))
+                .any(|b| b.kind == BindingKind::Prop && b.id == PropId::SharedElement as u16)
+        });
+        if !any_binding {
+            return Self {
+                has_any: false,
+                nodes: Vec::new(),
+                arms: Vec::new(),
+            };
+        }
+        let mut nodes: Vec<Option<SharedNames>> = vec![None; plan.nodes.len()];
+        let mut arms: Vec<Option<SharedNames>> = vec![None; plan.arms.len()];
+        fn node_has_curve(
+            plan: &Plan,
+            parts: &[Option<exact_web::host::template::Parts>],
+            n: u32,
+        ) -> bool {
+            parts
+                .get(n as usize)
+                .and_then(Option::as_ref)
+                .is_some_and(|p| {
+                    p.css.contains("--exact-layout-transition:")
+                        || p.looks
+                            .iter()
+                            .any(|(_, css)| css.contains("--exact-layout-transition:"))
+                })
+                || plan
+                    .node(NodesId(n))
+                    .bindings
+                    .iter()
+                    .map(|b| plan.binding(b))
+                    .any(|b| {
+                        b.kind == BindingKind::Style && b.id == StyleId::LayoutTransition as u16
+                    })
+        }
+        fn eval_node(
+            plan: &Plan,
+            sites: &Sites,
+            parts: &[Option<exact_web::host::template::Parts>],
+            n: u32,
+            nodes: &mut [Option<SharedNames>],
+            arms: &mut [Option<SharedNames>],
+        ) -> SharedNames {
+            if let Some(cached) = &nodes[n as usize] {
+                return cached.clone();
+            }
+            let mut out = SharedNames::default();
+            let curved = node_has_curve(plan, parts, n);
+            for b in plan
+                .node(NodesId(n))
+                .bindings
+                .iter()
+                .map(|b| plan.binding(b))
+            {
+                if b.kind == BindingKind::Prop && b.id == PropId::SharedElement as u16 {
+                    match style::literal(plan, plan.code(b.expr))
+                        .as_ref()
+                        .and_then(Value::as_str)
+                    {
+                        Some(s) => out.insert(s, curved),
+                        None => out.set_dynamic(curved),
+                    }
+                }
+            }
+            for site in sites.of_node(n) {
+                match *site {
+                    Site::Node(child) => {
+                        out.merge(&eval_node(plan, sites, parts, child, nodes, arms))
+                    }
+                    Site::Region(r) => {
+                        for arm in plan.regions[r as usize].arms.iter() {
+                            out.merge(&eval_arm(plan, sites, parts, arm.0, nodes, arms));
+                        }
+                    }
+                }
+            }
+            nodes[n as usize] = Some(out.clone());
+            out
+        }
+        fn eval_arm(
+            plan: &Plan,
+            sites: &Sites,
+            parts: &[Option<exact_web::host::template::Parts>],
+            a: u32,
+            nodes: &mut [Option<SharedNames>],
+            arms: &mut [Option<SharedNames>],
+        ) -> SharedNames {
+            if let Some(cached) = &arms[a as usize] {
+                return cached.clone();
+            }
+            let mut out = SharedNames::default();
+            for site in sites.of_arm(a) {
+                match *site {
+                    Site::Node(child) => {
+                        out.merge(&eval_node(plan, sites, parts, child, nodes, arms))
+                    }
+                    Site::Region(r) => {
+                        for arm in plan.regions[r as usize].arms.iter() {
+                            out.merge(&eval_arm(plan, sites, parts, arm.0, nodes, arms));
+                        }
+                    }
+                }
+            }
+            arms[a as usize] = Some(out.clone());
+            out
+        }
+        for n in 0..plan.nodes.len() as u32 {
+            eval_node(plan, sites, parts, n, &mut nodes, &mut arms);
+        }
+        for a in 0..plan.arms.len() as u32 {
+            eval_arm(plan, sites, parts, a, &mut nodes, &mut arms);
+        }
+        let nodes: Vec<SharedNames> = nodes.into_iter().map(Option::unwrap_or_default).collect();
+        let arms: Vec<SharedNames> = arms.into_iter().map(Option::unwrap_or_default).collect();
+        let has_any = nodes.iter().any(|s| !s.is_empty()) || arms.iter().any(|s| !s.is_empty());
+        Self {
+            has_any,
+            nodes,
+            arms,
+        }
+    }
+}
 
 /// The rows presence plays (presence-glue.js, and shared.js for a route's
 /// entrance and exit, LLP 1013.001): a node whose inline declarations hold
@@ -174,7 +420,7 @@ impl Em<'_> {
         }
     }
 
-    /// Install probes before mounting a plan with exits or a bound layout transition.
+    /// Install probes before mounting a plan with exits, bound layout transitions, or `sharedElement`.
     pub(super) fn presence_bindings(&mut self, body: &mut String) {
         if ["px", "fixedExit", "lt"]
             .iter()
@@ -184,6 +430,53 @@ impl Em<'_> {
             let probes = self.uses.rt("presenceUse");
             let _ = write!(body, "{install}({probes}());");
         }
+        if self.shared.has_any {
+            let install = self.uses.rt("sharedRegions");
+            let _ = write!(body, "{install}();");
+        }
+    }
+
+    pub(super) fn shared_when_arg(&self, arms: exact_plan::ArmsRange, scope: &Scope) -> String {
+        if !self.shared.has_any {
+            return String::new();
+        }
+        let mut iter = arms.iter();
+        let s0 = iter
+            .next()
+            .and_then(|a| self.shared.arms[a.0 as usize].js());
+        let s1 = iter
+            .next()
+            .and_then(|a| self.shared.arms[a.0 as usize].js());
+        match (s0, s1) {
+            (None, None) => String::new(),
+            (Some(a0), None) => format!(",{}", scope.operand(format!("[{a0}]"))),
+            (a0, Some(a1)) => format!(
+                ",{}",
+                scope.operand(format!("[{},{}]", a0.unwrap_or_else(|| "0".into()), a1))
+            ),
+        }
+    }
+
+    pub(super) fn shared_arm_js(&self, arm: u32, scope: &Scope) -> Option<String> {
+        self.shared
+            .has_any
+            .then(|| {
+                self.shared.arms[arm as usize]
+                    .js()
+                    .map(|js| scope.operand(js))
+            })
+            .flatten()
+    }
+
+    pub(super) fn shared_node_js(&self, node: u32, scope: &Scope) -> Option<String> {
+        self.shared
+            .has_any
+            .then(|| {
+                self.shared.nodes[node as usize]
+                    .js()
+                    .map(|js| scope.operand(js))
+            })
+            .flatten()
     }
 
     /// Whether the motion engine follows node `i`: one a swipe holds, a

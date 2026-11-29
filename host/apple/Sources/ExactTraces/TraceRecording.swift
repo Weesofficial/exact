@@ -40,7 +40,9 @@ extension ExactSession {
             log("startTrace_EXPERIMENTAL refused: a recording is running, or the window has no display link")
             return
         }
-        runtime.measureWork()
+        // Count the sites' work from here on, and the host's with it except in a production bake or under
+        // EXACT_SAMPLE_FRAMES=0, where only the recording's own sampler counts the host's, while it runs
+        measureWork()
         sampler?.recording?.work["before"] = traceWork()
         log("trace recording started")
     }
@@ -49,6 +51,8 @@ extension ExactSession {
     /// tvOS, which has none, only save it), cut to `maxBytes` when given;
     /// what was copied, or nil when no recording was running.
     @discardableResult public func stopTrace(maxBytes: Int? = nil) -> String? {
+        // A stop that saves nothing names no earlier recording's trace
+        lastRecordedTrace = nil
         guard let sampler, let recording = sampler.endRecording() else {
             log("stopTrace_EXPERIMENTAL refused: no recording is running")
             return nil
@@ -76,6 +80,7 @@ extension ExactSession {
         }
         let copied = maxBytes.map { FrameSampler.compact(report, file: url?.lastPathComponent, bytes: data.count, maxBytes: $0) } ?? data
         let text = String(decoding: copied, as: UTF8.self)
+        lastRecordedTrace = url
         let saved = url.map { ", saved to \($0.path)" } ?? ", not saved"
         #if os(tvOS)
         // tvOS has no clipboard: the file is the only copy
@@ -282,6 +287,7 @@ extension FrameSampler {
         var out: [String: Any] = [
             "exactTrace": "recording",
             "fields": "docs/contract-grammar.md#frame-trace-fields", "presentation": "diagnostic",
+            "source": recording.source,
             "identity": identity,
             "work": recording.work,
             "periodMs": records.map(\.period).sorted().dropFirst(records.count / 2).first.map(r2) ?? NSNull(),
@@ -349,6 +355,7 @@ extension FrameSampler {
             var out: [String: Any] = [
                 "exactTrace": "recording, compact",
                 "fields": "docs/contract-grammar.md#frame-trace-fields", "presentation": "diagnostic",
+                "source": report["source"] ?? NSNull(),
                 "identity": identity,
                 "periodMs": report["periodMs"] ?? NSNull(),
                 "droppedFrames": (report["recording"] as? [String: Any])?["droppedFrames"] ?? 0,
@@ -363,8 +370,9 @@ extension FrameSampler {
                 "full": file.map { "\($0) in the app's temporary directory, \(bytes) bytes" } ?? "not saved",
             ]
             if let render {
-                out["render"] = ["layers": render["layers"] ?? 0, "columns": renderColumns, "rows": Array(renderRows.prefix(k)),
-                                 "shown": "\(min(k, renderRows.count)) of \(renderRows.count)"] as [String: Any]
+                var kept: [String: Any] = ["columns": renderColumns, "rows": Array(renderRows.prefix(k)), "shown": "\(min(k, renderRows.count)) of \(renderRows.count)"]
+                for key in ["mounted", "layers", "bounds", "features", "private"] { kept[key] = render[key] }
+                out["render"] = kept
             }
             return traceJSON(out) ?? Data()
         }

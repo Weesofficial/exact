@@ -472,6 +472,28 @@ impl NavPlace {
                 attrs.iter().find(|a| a.name == "navigationBack").unwrap().span,
             );
         }
+        // @ref LLP 1127 §7 — an inspector is a sheet a wide split shows beside its
+        // detail, so it is said on a sheet route.
+        if let Some(a) = attrs.iter().rev().find(|a| a.name == "navigationInspector") {
+            // A bound presentation may be a sheet; a literal one must be.
+            let sheet = match attrs
+                .iter()
+                .rev()
+                .find(|a| a.name == "navigationPresentation")
+                .map(|a| &a.value)
+            {
+                Some(Expr::Str(word, _)) => word == "modal",
+                Some(_) => true,
+                None => false,
+            };
+            if !self.is_route(attrs) || !sheet {
+                return err(
+                    "lower-attr-value",
+                    "`navigationInspector` belongs on a sheet route (a route with `navigationPresentation=\"modal\"`): an expanded split on iOS shows that sheet as its inspector column",
+                    a.span,
+                );
+            }
+        }
         // @ref LLP 1115.000 D5.2 — the bar is each route's, so `navigationBar`
         // is a route's word: on the root or on a box inside a screen no host
         // reads it, and the screen would keep the bar it meant to drop.
@@ -605,6 +627,22 @@ impl NavPlace {
                     .then(|| format!(" `\"placeholder\"` marks a box, not a route, which it would hide. {PLACEHOLDER}"))
                     .unwrap_or_default();
                 return err("lower-tab-split", format!("a tab is a split or a stack by construction: write the literal \"split\" or \"none\" for `navigationSplit`, or leave it out. To offer both, declare two tabs or two routes.{placeholder}"), a.span);
+            }
+        }
+        // @ref LLP 1127 D12 — what a split shows again after a compact Back is one of two words, in a computed
+        // value's arms too
+        if let Some(a) = attrs.iter().find(|a| a.name == "navigationSplitRestore") {
+            for leaf in contract_checking::value_leaves(&a.value) {
+                if let Expr::Str(word, at) = leaf {
+                    if word != "auto" && word != "none" {
+                        let at = if matches!(untyped(&a.value), Expr::Str(..)) {
+                            a.span
+                        } else {
+                            *at
+                        };
+                        return err("lower-attr-value", format!("`navigationSplitRestore=\"{word}\"` is not a value: it takes \"auto\", the platform's (on iOS the detail a Back to the list at a compact width left shows again when the split widens), or \"none\", the empty detail (`contract vocab navigationSplitRestore`)"), at);
+                    }
+                }
             }
         }
         // @ref LLP 1116.006 D2 — the split's placeholder is a plain box, the root route's own child; a

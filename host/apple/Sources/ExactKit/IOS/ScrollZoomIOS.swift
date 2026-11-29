@@ -52,7 +52,7 @@ extension NodeView {
     private var zoomChild: NodeView? {
         guard let sv = scroll else { return nil }
         var found: NodeView?
-        for case let node as NodeView in sv.subviews {
+        for case let node as NodeView in sv.content?.subviews ?? [] {
             if found != nil { return nil }
             found = node
         }

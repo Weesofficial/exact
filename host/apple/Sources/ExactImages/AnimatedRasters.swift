@@ -159,17 +159,23 @@ final class AnimatedRasters: AnimatedImages {
 
     private func present(_ p: Player) {
         guard let view = p.view else { return }
-        if view.style["image_rendering"]?.string == "pixelated" { view.applyImageLayer(); return }
         #if os(iOS) || os(tvOS)
+        if view.style["image_rendering"]?.string == "pixelated" {
+            view.applyImageLayer()
+            view.mirrorFrameChanged()
+            return
+        }
         if let layer = view.imageLayer {
             CATransaction.begin(); CATransaction.setDisableActions(true)
             let bitmap = layer.sublayers?.first ?? layer
             bitmap.contents = p.frame ?? p.image.image
             CATransaction.commit()
+            view.mirrorFrameChanged()
         } else {
             view.setNeedsDisplay()
         }
         #else
+        if view.style["image_rendering"]?.string == "pixelated" { view.applyImageLayer(); return }
         view.needsDisplay = true
         #endif
     }

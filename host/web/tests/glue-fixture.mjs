@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { HOST_WEB_GLUE, bundleHostModule } from '../../web-js/glue.mjs';
+import { ALWAYS_REAL, hostHelperSource } from './stand-ins.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
 // As a page with popovers has it (glue.js, or a JS target page with a dialog, a menu or a popover: navigation.js
@@ -27,6 +28,35 @@ export function hostFixtureModule(name) {
 }
 
 import { parseSync } from 'rolldown/utils';
+
+const pureDeclarations = new Map(ALWAYS_REAL.flatMap(file => {
+  const source = hostHelperSource(file);
+  return parseSync(file, source).program.body.flatMap(entry => {
+    const declaration = entry.type === 'ExportNamedDeclaration' && entry.declaration;
+    return declaration?.type === 'FunctionDeclaration'
+      ? [[declaration.id.name, source.slice(declaration.start, declaration.end)]] : [];
+  });
+}));
+const pureNames = new Set(pureDeclarations.keys());
+
+function pureDependencies(source, declared = []) {
+  const used = new Set();
+  (function visit(node) {
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'Identifier' && pureNames.has(node.name) && !declared.includes(node.name)) used.add(node.name);
+    for (const value of Object.values(node)) if (value && typeof value === 'object') visit(value);
+  })(parseSync('fixture.js', source).program);
+  return used.size ? [...used].map(name =>
+    `var ${name} = typeof ${name} === 'function' ? ${name} : (${pureDeclarations.get(name)});`).join('\n') + '\n' : '';
+}
+
+/** Script-mode VMs have no import loader; their pure host imports keep the real implementation. */
+export function glueScript(source) {
+  const imports = parseSync('fixture.js', source).program.body.filter(entry => entry.type === 'ImportDeclaration'
+    && ALWAYS_REAL.includes(entry.source.value.split('/').at(-1)));
+  for (const entry of imports.reverse()) source = source.slice(0, entry.start) + source.slice(entry.end);
+  return pureDependencies(source) + source;
+}
 
 // Bundle the module graph so the VM evaluates the same input handlers the page loads after paint.
 export async function inputFixtureSource() {
@@ -57,10 +87,11 @@ export function glueDeclarations(source, names) {
   }
   const geometry = names.includes('refresh') || names.includes('refreshSymbols')
     ? readFileSync(resolve(root, 'host/web/symbol-geometry.js'), 'utf8').replaceAll('export function ', 'function ') : '';
-  return geometry + names.map(name => {
+  const selected = names.map(name => {
     if (!declarations.has(name)) throw new Error(`glue.js fixture: missing declaration ${name}`);
     return declarations.get(name);
   }).join('\n');
+  return geometry + pureDependencies(selected, names) + selected;
 }
 
 // Inert stand-ins for the module bindings of glue.js that `names`' declarations read, for a page that runs them: the
@@ -78,7 +109,7 @@ export function glueStandIns(source, names, imported = []) {
   const read = new Set();
   (function visit(node) {
     if (!node || typeof node !== 'object') return;
-    if (node.type === 'Identifier' && top.has(node.name) && !names.includes(node.name) && !imported.includes(node.name)) read.add(node.name);
+    if (node.type === 'Identifier' && top.has(node.name) && !pureNames.has(node.name) && !names.includes(node.name) && !imported.includes(node.name)) read.add(node.name);
     for (const value of Object.values(node)) if (value && typeof value === 'object') visit(value);
   })(parseSync('glue.js', glueDeclarations(source, names)).program);
   return "const standIn = new Proxy(function () {}, { get: (_, k) => k === Symbol.iterator ? function* () {} : k === 'then' || typeof k === 'symbol' ? undefined : standIn, apply: () => standIn });\n"
@@ -102,6 +133,9 @@ export function glueCase(source, name) {
     if (!node || typeof node !== 'object') return;
     if (node.type === 'SwitchCase' && node.test?.value === name) {
       found = source.slice(node.start, node.end);
+      const start = node.consequent[0]?.start ?? node.end;
+      const statements = source.slice(start, node.end), dependencies = pureDependencies(statements);
+      if (dependencies.trim()) found = source.slice(node.start, start) + `{\n${dependencies}${statements}\n}`;
       return;
     }
     for (const value of Object.values(node)) {

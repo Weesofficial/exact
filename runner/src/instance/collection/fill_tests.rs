@@ -1000,3 +1000,210 @@ fn quiet_travel_acknowledges_a_correction_before_the_next_prepend() {
         "an old snapshot acknowledges nothing"
     );
 }
+
+#[test]
+fn follow_end_emits_built_window_until_an_end_correction_is_outstanding() {
+    let mut h = Harness::new(1_000, false, true);
+    let measure = |h: &Harness, offset: f64| {
+        let mut f = h.feedback(offset);
+        f.measurements = h
+            .snapshot()
+            .rows
+            .iter()
+            .map(|r| RowMeasurement {
+                view: r.view,
+                epoch: r.epoch,
+                size: r.size,
+            })
+            .collect();
+        f
+    };
+    // Settled off-end: follow_end keeps a built_window for quiet travel.
+    h.send(h.feedback(3200.0));
+    h.send(measure(&h, 3200.0));
+    let off_end = h
+        .snapshot()
+        .window
+        .expect("settled off-end follow_end list emits window");
+    assert_eq!(off_end.built, [2880.0, 3840.0]);
+    // Settled at the end: window is still emitted when no correction is pending.
+    let end = 1_000.0 * 32.0 - 320.0;
+    h.send(h.feedback(end));
+    h.send(measure(&h, end));
+    assert!(h.snapshot().correction.is_none());
+    assert!(
+        h.snapshot().window.is_some(),
+        "settled at-end follow_end list without correction emits window"
+    );
+    // Quiet travel off-end via the mailbox prevents end-follow on append.
+    let away = h.feedback(end - 120.0);
+    h.tree
+        .collection_travel(away.view, away.revision, away.scroll_sequence, away.offset);
+    h.slots[0] = values(1_001);
+    h.update().unwrap();
+    assert!(
+        h.snapshot().correction.is_none(),
+        "mailbox offset off-end disables end-follow on append"
+    );
+    // Quiet travel back to the end restores end-follow on the next append,
+    // which emits a correction and suppresses built_window until acknowledged.
+    let new_end = 1_001.0 * 32.0 - 320.0;
+    h.send(measure(&h, new_end - 120.0));
+    assert!(h.snapshot().window.is_some());
+    let back = h.feedback(new_end);
+    h.tree
+        .collection_travel(back.view, back.revision, back.scroll_sequence, back.offset);
+    h.slots[0] = values(1_002);
+    h.update().unwrap();
+    let appended = h.snapshot();
+    assert_eq!(
+        appended.correction.map(|c| c.offset),
+        Some(1_002.0 * 32.0 - 320.0),
+        "mailbox travel back to end anchors follow_end on append"
+    );
+    assert!(
+        appended.window.is_none(),
+        "an outstanding follow_end correction suppresses built_window"
+    );
+}
+
+#[test]
+fn mailbox_travel_survives_unpublished_create_only_fill_race_on_follow_end() {
+    let mut h = Harness::new(1_000, false, true);
+    let measure = |h: &Harness, offset: f64| {
+        let mut f = h.feedback(offset);
+        f.measurements = h
+            .snapshot()
+            .rows
+            .iter()
+            .map(|r| RowMeasurement {
+                view: r.view,
+                epoch: r.epoch,
+                size: r.size,
+            })
+            .collect();
+        f
+    };
+    let end = 1_000.0 * 32.0 - 320.0;
+    h.send(h.feedback(end));
+    h.send(measure(&h, end));
+    let view = h.snapshot().view;
+    let before_fill = h.snapshot().revision;
+    // An off-main create-only fill AT `end` (leading upward with negative velocity,
+    // no measurements) advances revision while keeping `g.offset == end` and
+    // leaving the scroll coordinate space unchanged.
+    let mut fill_req = h.feedback(end);
+    fill_req.measurements.clear();
+    h.send_filled(
+        fill_req,
+        CollectionFill {
+            velocity: -2_000.0,
+            limit: Some(2),
+            create_only: true,
+            ..CollectionFill::default()
+        },
+    );
+    let after_fill = h.snapshot().revision;
+    assert_eq!(after_fill, before_fill + 1);
+    assert_eq!(
+        h.collection().geometry.as_ref().unwrap().offset,
+        end,
+        "fill itself kept g.offset at the end"
+    );
+    // Before main applies `after_fill`, main records quiet travel off-end against
+    // `before_fill`, then an append arrives on the owner.
+    let seq = h.snapshot().scroll_sequence + 1;
+    h.tree
+        .collection_travel(view, before_fill, seq, end - 120.0);
+    h.slots[0] = values(1_001);
+    h.update().unwrap();
+    assert!(
+        h.snapshot().correction.is_none(),
+        "quiet travel off-end against the pre-fill revision prevents a stale end-follow snap"
+    );
+    // Reverse direction: settled off-end, an unpublished create-only fill runs,
+    // and main returns within END_SLACK (fractional end) before an append.
+    let new_end = 1_001.0 * 32.0 - 320.0;
+    h.send(measure(&h, new_end - 120.0));
+    let rev_off = h.snapshot().revision;
+    let mut lead_fill = h.feedback(new_end - 120.0);
+    lead_fill.measurements.clear();
+    h.send_filled(
+        lead_fill,
+        CollectionFill {
+            velocity: -2_000.0,
+            limit: Some(2),
+            create_only: true,
+            ..CollectionFill::default()
+        },
+    );
+    assert_eq!(h.snapshot().revision, rev_off + 1);
+    let seq2 = h.snapshot().scroll_sequence + 1;
+    h.tree.collection_travel(view, rev_off, seq2, new_end - 0.5);
+    h.slots[0] = values(1_002);
+    h.update().unwrap();
+    let appended = h.snapshot();
+    assert_eq!(
+        appended.correction.map(|c| c.offset),
+        Some(1_002.0 * 32.0 - 320.0),
+        "quiet travel back to fractional end against the pre-fill revision still follows end"
+    );
+    assert!(appended.window.is_none());
+    // A revision bumped by an append/correction rejects older-revision travel
+    // without touching correction, offset, or scroll_sequence.
+    let stale_rev = appended.revision - 1;
+    let expected_offset = h.collection().geometry.as_ref().unwrap().offset;
+    let expected_seq = appended.scroll_sequence;
+    h.tree
+        .collection_travel(view, stale_rev, expected_seq + 1, 0.0);
+    assert_eq!(h.snapshot().correction, appended.correction);
+    assert_eq!(
+        h.collection().geometry.as_ref().unwrap().offset,
+        expected_offset,
+        "stale travel across a coordinate-changing revision leaves offset unchanged"
+    );
+    assert_eq!(
+        h.snapshot().scroll_sequence,
+        expected_seq,
+        "stale travel across a coordinate-changing revision leaves sequence unchanged"
+    );
+    // A create-only fill with cancelling row height changes (+8 and -8, same
+    // total_extent) still bumps offset_revision and rejects pre-fill travel.
+    let settled = 1_002.0 * 32.0 - 320.0;
+    h.send(measure(&h, settled - 200.0));
+    let before_measured_fill = h.snapshot().revision;
+    let rows = h.snapshot().rows;
+    let mut measured_fill = h.feedback(settled - 200.0);
+    measured_fill.measurements = vec![
+        RowMeasurement {
+            view: rows[0].view,
+            epoch: rows[0].epoch,
+            size: rows[0].size + 8.0,
+        },
+        RowMeasurement {
+            view: rows[1].view,
+            epoch: rows[1].epoch,
+            size: rows[1].size - 8.0,
+        },
+    ];
+    h.send_filled(
+        measured_fill,
+        CollectionFill {
+            velocity: 2_000.0,
+            limit: Some(2),
+            create_only: true,
+            ..CollectionFill::default()
+        },
+    );
+    assert_eq!(h.snapshot().revision, before_measured_fill + 1);
+    let after_offset = h.collection().geometry.as_ref().unwrap().offset;
+    let after_seq = h.snapshot().scroll_sequence;
+    h.tree
+        .collection_travel(view, before_measured_fill, after_seq + 1, 0.0);
+    assert_eq!(
+        h.collection().geometry.as_ref().unwrap().offset,
+        after_offset,
+        "measurements inside a create-only fill fence pre-fill travel even when total_extent is unchanged"
+    );
+    assert_eq!(h.snapshot().scroll_sequence, after_seq);
+}

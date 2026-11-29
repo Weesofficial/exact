@@ -41,6 +41,9 @@ impl<D: DataSource> Bridge<D> {
         s: &mut String,
     ) {
         let mut presenter = crate::batch::Batch::new();
+        for ticket in exact_runner::share_ack::forgotten(h.runner_mut()) {
+            presenter.share_ack_cancel(ticket);
+        }
         for r in h.take_requests() {
             // A deadline or long poll no host can keep is refused with its
             // own reason, as the executor's path refuses it.
@@ -50,6 +53,12 @@ impl<D: DataSource> Bridge<D> {
                 .or(r.request.long_poll_refusal());
             if let Some(why) = unkept {
                 h.refuse_request(r.ticket, why, r.request.is_ordered());
+            } else if r.request.is_share_ack() {
+                if let exact_runner::share_ack::Arm::Dispatch(req) =
+                    exact_runner::share_ack::arm(h.runner_mut(), &r, true)
+                {
+                    presenter.share_ack(r.ticket, &req.id);
+                }
             } else if !Self::presenter_work(h, &mut presenter, &r) {
                 h.refuse_request(r.ticket, UNLINKED_IO, r.request.is_ordered());
             }

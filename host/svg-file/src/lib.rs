@@ -192,8 +192,17 @@ fn sniff_text(text: &str) -> bool {
             || rest.starts_with("<!DOCTYPE")
             || rest.starts_with("<!doctype")
         {
-            match rest.find('>') {
-                Some(i) => rest = rest[i + 1..].trim_start(),
+            let Some(close) = rest.find('>') else {
+                return false;
+            };
+            // A DOCTYPE's internal subset ends at `]>`, as the tokenizer reads it.
+            let end = if !rest.starts_with("<?") && rest[..close].contains('[') {
+                rest.find("]>").map(|i| i + 2)
+            } else {
+                Some(close + 1)
+            };
+            match end {
+                Some(i) => rest = rest[i..].trim_start(),
                 None => return false,
             }
         } else {
@@ -372,6 +381,16 @@ mod tests {
             sniff("<svg width=\"1\">\u{e9}".as_bytes()[..16].as_ref()),
             "a prefix cut inside a character"
         );
+        // A DOCTYPE's internal subset holds `>` of its own; the tokenizer
+        // reads such a file when the subset declares no entity.
+        let subset =
+            "<!DOCTYPE svg [\n<!ATTLIST svg id ID #IMPLIED>\n]>\n<svg width=\"2\" height=\"1\"/>";
+        assert!(xml::tokenize(subset).is_ok());
+        assert!(sniff(subset.as_bytes()), "{subset}");
+        assert_eq!(
+            natural(subset.as_bytes()).map(|n| n.size()),
+            Some((2.0, 1.0))
+        );
     }
 
     #[test]
@@ -451,6 +470,23 @@ mod tests {
                 assert!(warning.contains("external reference"), "{warning}");
             }
             assert_eq!(loaded.scene(10.0, 10.0).items.len(), 2);
+        }
+    }
+
+    /// SVG 2 (the `href` attribute): with `href` and `xlink:href` both, the plain
+    /// `href` is used and the XLink one ignored, in either order.
+    #[test]
+    fn href_takes_precedence_over_xlink_href() {
+        for attrs in [
+            r##"href="#wide" xlink:href="#narrow""##,
+            r##"xlink:href="#narrow" href="#wide""##,
+        ] {
+            let text = format!(
+                r##"<svg xmlns:xlink="http://www.w3.org/1999/xlink"><defs>
+                <rect id="wide" width="10" height="10"/><rect id="narrow" width="5" height="10"/>
+                </defs><use {attrs}/></svg>"##
+            );
+            assert_eq!(shape_widths(&text), [10.0], "{text}");
         }
     }
 

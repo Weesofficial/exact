@@ -29,6 +29,8 @@ struct Identity {
 }
 struct Witness {
     epoch: u64,
+    /// The presenter's `boxes_serial` this picture was rendered at.
+    serial: u64,
     origin: Rc<()>,
     /// Each painted node's key, parent and (a box's) scroll bounds: one
     /// table, sized once per paint.
@@ -265,6 +267,23 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
+    /// Whether the picture a hit test reads was rendered after `serial` (a
+    /// `boxes_serial`): with no display attached, the hit test paints a fresh
+    /// picture when one is stale, so any is.
+    pub(super) fn hit_after(&self, serial: u64) -> bool {
+        !self.display.attached() || self.display.witness().is_some_and(|w| w.serial > serial)
+    }
+
+    /// The `boxes_serial` of the picture a hit test reads: the acknowledged
+    /// one with a display attached, else the latest painted.
+    pub(super) fn hit_serial(&self) -> u64 {
+        if self.display.attached() {
+            self.display.witness().map_or(0, |w| w.serial)
+        } else {
+            self.boxes_serial
+        }
+    }
+
     /// Whether a newer picture is on its way to the hit test: the presenter
     /// is dirty, or a frame is out to the display.
     pub(super) fn picture_coming(&self) -> bool {
@@ -435,6 +454,7 @@ impl<D: DataSource> Presenter<D> {
         let kernel = self.host.kernel();
         let mut witness = Witness {
             epoch: kernel.epoch(),
+            serial: self.boxes_serial,
             origin: self.display.origin.clone(),
             nodes: IdMap::default(),
             document: self.live_document(),

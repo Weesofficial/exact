@@ -15,12 +15,13 @@ const afterPaint = glueDeclarations(navigation, ['afterPaint']);
 const gpuHelpers = glueDeclarations(glue, ['loadGpuIfNeeded', 'dropSurface']);
 
 test('after-paint loads reuse published exports and retry a failed load', async () => {
-  const scripts = [], exact = {};
-  const document = { createElement: () => ({}), head: { append: script => scripts.push(script) } };
+  const scripts = [], attached = new Set(), exact = {};
+  const document = { createElement: () => ({ remove() { attached.delete(this); } }), head: { append: script => { scripts.push(script); attached.add(script); } } };
   const source = glueDeclarations(glue, ['loadAfterPaint']).replace('import.meta.url', JSON.stringify('http://localhost/glue.js'));
   const load = new Function('document', 'globalThis', `${source}\nreturn loadAfterPaint;`)(document, { exact });
   const failed = load('./storage-environment.js', 'retrySecretWrite');
   scripts[0].onerror();
+  expect(attached.size).toBe(0);
   await expect(failed).rejects.toThrow('host module loader failed: ./storage-environment.js');
   const retried = load('./storage-environment.js', 'retrySecretWrite');
   expect(scripts).toHaveLength(2);

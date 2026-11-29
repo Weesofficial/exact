@@ -175,7 +175,7 @@ extension ExactSession {
             #endif
             apply(batch)
         } }
-        presenter.onInput = { [unowned self] id, value in admit(id) {
+        presenter.onInput = { [unowned self] id, value in admit(id) { resumeAct(presenter.fieldSelections.takeEditAct(id)) {
             if let edit = presenter.fieldSelections.input(id), let selection = presenter.fieldSelections.reported(id, value) {
                 #if os(macOS)
                 let unlessEmpty = clock == nil && !ExactEnv.agentFreezes && stage == nil
@@ -185,7 +185,7 @@ extension ExactSession {
                 #endif
                 applyInput(runtime.fieldEvent(id, 54, edit.payload(value, selection), now: now()), unlessEmpty: unlessEmpty)
             } else { applyInput(runtime.input(id, value, selection: presenter.fieldSelections.reported(id, value), now: now())) }
-        } }
+        } } }
         presenter.fieldSelections.onBeforeInput = { [unowned self] id, value, selection, edit in
             applyInput(runtime.fieldEvent(id, 53, edit.payload(value, selection), now: now()), at: id, unlessEmpty: true)
         }
@@ -216,7 +216,15 @@ extension ExactSession {
     /// nothing; the batch applied, if any.
     @discardableResult
     package func applyInput(at id: UInt32? = nil, unlessEmpty: Bool = false, _ input: () -> Batch?) -> Batch? {
-        guard admits(id) else { return nil }
+        // The window's dispatch of the person's key, wheel or pointer event makes it their act (`WindowActs`)
+        #if os(iOS)
+        if currentAct == nil, !NavigationMarks.shared.actingForProgram, let window = WindowActs.current {
+            var applied: Batch?
+            within(window.act(for: self)) { applied = applyInput(at: id, unlessEmpty: unlessEmpty, input) }
+            return applied
+        }
+        #endif
+        guard admits(id) else { refuseAct(); return nil }
         showBudgetWarning(nil)
         #if os(iOS)
         presenter.navigation.finishBootOwner()
@@ -252,12 +260,13 @@ import UIKit
 /// depending on `ExactNativeViews` (which release apps without native modules
 /// do not link).
 final class DeferredPresses {
-    private var queue: [() -> Void] = []
+    /// Each press and what a reset that drops it releases (`ExactSession.releaseAct`).
+    private var queue: [(work: () -> Void, dropped: () -> Void)] = []
     private var scheduled = false
     var inFlight: Int { queue.count }
 
-    func enqueue(_ work: @escaping () -> Void) {
-        queue.append(work)
+    func enqueue(_ work: @escaping () -> Void, dropped: @escaping () -> Void = {}) {
+        queue.append((work, dropped))
         guard !scheduled else { return }
         scheduled = true
         DispatchQueue.main.async { [weak self] in
@@ -270,17 +279,29 @@ final class DeferredPresses {
         guard !queue.isEmpty else { return }
         let batch = queue
         queue.removeAll(keepingCapacity: true)
-        for work in batch { work() }
+        for press in batch { press.work() }
     }
 
-    func reset() { queue.removeAll() }
+    func reset() {
+        let dropped = queue
+        queue.removeAll()
+        for press in dropped { press.dropped() }
+    }
 }
 
 extension Presenter {
     /// Enqueue `work` on the next main-queue turn as a native bar control's tap,
-    /// preserving the person's input origin across the turn (LLP 1132 D1).
+    /// preserving the person's input origin across the turn (LLP 1132 D1). It is
+    /// part of the person's act it is enqueued in, or else, when the person made
+    /// it, an act of its own: a bar button's action (LLP 1123 D6).
     package func enqueueBarWork(origin: NavigationMarks.Origin = NavigationMarks.shared.personNow(), _ work: @escaping () -> Void) {
-        deferredPresses.enqueue { NavigationMarks.shared.acting(origin) { work() } }
+        let act = session?.carryAct()
+        deferredPresses.enqueue({ [weak self] in
+            NavigationMarks.shared.acting(origin) {
+                guard let session = self?.session else { return work() }
+                if act == nil, case .person = origin { session.personAct(work) } else { session.resumeAct(act, work) }
+            }
+        }, dropped: { [weak self] in self?.session?.releaseAct(act) })
     }
 
     /// Press `id` on the next main-queue turn as a native bar control's tap:

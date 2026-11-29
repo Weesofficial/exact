@@ -814,7 +814,16 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
   // a Back or Forward is mirrored to the history first, and one the browser animated cuts (router.js `traversal`)
   const deferred = Sh && ok && !Traversal?.();
   if (deferred) Output?.hold(cmds);
-  return deferred ? Sh.commit(tail, Queue, inflight, After, cmds.some(c => c[0] === 'startViewTransition')) : tail();
+  return deferred
+    ? Sh.commit(
+        tail,
+        Queue,
+        inflight,
+        After,
+        cmds.some(c => c[0] === 'startViewTransition'),
+        cmds.filter(c => c[0] === 'scrollIntoView').map(c => (c[1]?.[5] != null ? '*' : c[1]?.[0])),
+      )
+    : tail();
 }
 /** A commit made again after a write ended or the source became ready (the runner's `commit_again`). Refused while
  * reads are owed (a reconciling ask), they fail, keeping what they show, before a commit publishes it; a refusal of
@@ -832,6 +841,9 @@ export function recommit(f, what, reader) {
 }
 /** What runs after each commit's tree update (a loaded piece's publication), before it (the text flow piece puts
  * flowed paragraphs back), and as the clock moves: before each timer or `then` fires, and where an advance lands. */
+/** Whether an element's resize report is being delivered (`observers.js`), which a geometry fact's chain reads
+ * (`facts.js`). */
+export const Reporting = { now: null, watched: new Set(), own: new Set() };
 export const After = [],
   Before = [],
   Clocked = [];
@@ -997,6 +1009,11 @@ Object.assign(Link, {
   fireTimer: t => fire(t.action),
   busy: () => !!Writes,
   poisoned: () => Poisoned,
+  untracked,
+  catchUp,
+  write,
+  writeItem,
+  waitingShared: (next, leaving) => Tabs.waitingShared?.(next, leaving) ?? null,
   pauseTimers,
   Invocation,
 });

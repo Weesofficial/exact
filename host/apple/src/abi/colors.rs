@@ -5,8 +5,10 @@ use super::Bridge;
 use exact_kernel::style::{roles, Color, ColorValue};
 use exact_runner::DataSource;
 
-/// `[[kind, id, "name"], …]`: every reference the presenter may resolve
-/// (kind 0 a role, 1 a `-exact-platform-color()`), with its name on this platform.
+/// `[[kind, id, "name", "role"], …]`: every reference the presenter may
+/// resolve (kind 0 a role, 1 a `-exact-platform-color()`), with its name on
+/// this platform and, for a role, the kernel's name for it (`label`,
+/// `CanvasText`), which a drag's formatted text names (LLP 1094.000 D19).
 fn references_json() -> String {
     let mut out = String::from("[");
     for (i, (c, name)) in roles::references(cfg!(target_os = "macos"))
@@ -21,7 +23,11 @@ fn references_json() -> String {
         if i > 0 {
             out.push(',');
         }
-        out.push_str(&format!("[{kind},{id},{:?}]", &*name));
+        let role = match c {
+            ColorValue::Role(id) => roles::role_of(id).map_or("", |r| r.name),
+            _ => "",
+        };
+        out.push_str(&format!("[{kind},{id},{:?},{role:?}]", &*name));
     }
     out.push(']');
     out
@@ -89,6 +95,22 @@ mod tests {
     fn record(kind: u8, id: u16) -> [u8; 8] {
         let [lo, hi] = id.to_le_bytes();
         [kind, 0, lo, hi, 255, 0, 0, 255]
+    }
+
+    #[test]
+    fn each_role_is_named_by_the_kernels_name_beside_its_platform_colour() {
+        let refs: Vec<(u8, u16, String, String)> =
+            serde_json::from_str(&references_json()).expect("the references read");
+        let label = refs
+            .iter()
+            .find(|r| r.3 == "label")
+            .expect("the label role");
+        assert_eq!((label.0, label.2.as_str()), (0, "labelColor"), "{label:?}");
+        assert!(
+            refs.iter().any(|r| r.3 == "CanvasText"),
+            "CSS's system colours are roles too"
+        );
+        assert!(refs.iter().filter(|r| r.0 == 1).all(|r| r.3.is_empty()));
     }
 
     #[test]

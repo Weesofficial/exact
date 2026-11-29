@@ -372,7 +372,7 @@ final class ScrollSnapIOSTests: XCTestCase {
         XCTAssertTrue(paged.pagesByViewport(pagedScroll))
         paged.pageIfPager(pagedScroll)
         XCTAssertTrue(pagedScroll.isPagingEnabled)
-        for case let area as NodeView in pagedScroll.subviews { area.style["scroll_snap_stop"] = .string("normal") }
+        for case let area as NodeView in (pagedScroll as? ScrollView)?.content?.subviews ?? [] { area.style["scroll_snap_stop"] = .string("normal") }
         paged.pageIfPager(pagedScroll)
         XCTAssertFalse(pagedScroll.isPagingEnabled, "off again once its pages may be passed over")
         let (free, freeScroll) = try strip(pages)
@@ -385,7 +385,7 @@ final class ScrollSnapIOSTests: XCTestCase {
         padded.style["scroll_padding_left"] = 20
         XCTAssertFalse(padded.pagesByViewport(paddedScroll), "a padded snapport is not the scrollport UIKit pages by")
         let (margined, marginedScroll) = try strip(pages, stop: "always")
-        for case let area as NodeView in marginedScroll.subviews { area.style["scroll_margin_left"] = -10 }
+        for case let area as NodeView in (marginedScroll as? ScrollView)?.content?.subviews ?? [] { area.style["scroll_margin_left"] = -10 }
         XCTAssertEqual(margined.snappedOffset(CGPoint(x: 290, y: 0), in: marginedScroll).x, 310, "its snap positions are 10 past the pages")
         XCTAssertFalse(margined.pagesByViewport(marginedScroll), "UIKit would rest at 300, where no snap position is")
         let (centred, centredScroll) = try strip(pages.map { ("center", $0.1, $0.2) }, stop: "always")

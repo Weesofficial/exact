@@ -189,7 +189,7 @@ final class NodePool {
 
     /// The list `root` is a row of, when a collection owns it.
     private func list(holding root: UIView) -> NodeView? {
-        guard let scroll = root.superview as? ScrollView, let list = scroll.superview as? NodeView,
+        guard let scroll = (root.superview as? ScrollContent)?.scroll, let list = scroll.superview as? NodeView,
               list.scroll === scroll, presenter.collections.owns(list.id) else { return nil }
         return list
     }
@@ -291,7 +291,7 @@ final class NodePool {
         var cards: [(NodeView, NodeView)] = []
         for inner in lists {
             // A spacer (a box with no node children) is not a card.
-            for case let card as NodeView in inner.scroll?.subviews ?? []
+            for case let card as NodeView in inner.scroll?.content?.subviews ?? []
                 where destroyed.contains(card.id) && card.container.subviews.contains(where: { $0 is NodeView }) {
                 cards.append((card, inner))
             }
@@ -500,7 +500,7 @@ final class NodePool {
         guard let key = shape(root), var trees = parked[key], !trees.isEmpty else { return nil }
         let images = ids.lazy.compactMap { c.image[$0] }.joined(separator: "|")
         // A card prefers one parked under its own (reused) list view.
-        let here = list.scroll.map(ObjectIdentifier.init)
+        let here = list.scroll?.content.map(ObjectIdentifier.init)
         let mine = trees.indices.filter { trees[$0].list != nil && trees[$0].views[0]!.superview.map(ObjectIdentifier.init) == here }
         // In the order they parked: a list's cards come back where they were.
         let pick = mine.first { trees[$0].images == images } ?? mine.first
@@ -608,6 +608,8 @@ extension NodeView {
         let delegate = sv.delegate
         sv.delegate = nil
         sv.setContentOffset(.zero, animated: false)
+        (sv as? ScrollView)?.clampedLeft = nil // the reset is the new list's place, whatever UIKit clamped before
+        (sv as? ScrollView)?.forgetEnd() // and its end is none, until the new list's is judged
         presenter?.elementScrolls.forget(sv)
         sv.contentSize = .zero
         sv.delegate = delegate

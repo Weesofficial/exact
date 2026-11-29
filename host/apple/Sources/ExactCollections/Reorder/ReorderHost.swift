@@ -71,7 +71,7 @@ final class ReorderHost: ReorderHosting {
     func actions(_ view: NodeView) -> [UIAccessibilityCustomAction]? {
         guard let owner = view.reorderGroupList else { return nil }
         return ReorderGroupStep.actions.filter { !owner.group.isEmpty || $0.1 == .earlier || $0.1 == .later }.map { name, step in
-            UIAccessibilityCustomAction(name: name) { [weak view] _ in view?.reorderAction(step) ?? false }
+            UIAccessibilityCustomAction(name: name) { [weak view] _ in ExactSession.personAct(at: view) { view?.reorderAction(step) ?? false } }
         }
     }
     func updateGesture(_ view: NodeView) { view.updateReorderGesture() }

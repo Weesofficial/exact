@@ -170,7 +170,7 @@ test('Swift lock discovery follows reachable interfaces and inherited dependenci
   const dependency = { url: 'https://github.com/apple/swift-collections.git', exactVersion: '1.1.4', products: ['DequeModule'] };
   const implementation = { kind: 'implementation', implements: '@fixture/queue@1.0.0', platform: 'apple',
     targets: ['macos', 'ios'], sources: { swift: ['Queue.swift'] }, class: 'Queue', swiftPackages: [dependency] };
-  const app = { dir, target: resolve(root, 'target'), manifest: { name: 'Queue', app: { id: 'dev.exact.queue', name: 'Queue' } } };
+  const app = { dir, target: resolve(root, 'target'), manifest: { name: 'Queue', app: { id: 'dev.exact.queue', name: 'Queue' }, host: { ios: {}, macos: {} } } };
   try {
     put('package.json', { dependencies: { '@fixture/queue': '1.0.0', '@fixture/parent': '1.0.0' } });
     put('apps/fixture/app.json', app.manifest);

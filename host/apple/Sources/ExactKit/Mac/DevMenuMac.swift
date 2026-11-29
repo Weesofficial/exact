@@ -24,15 +24,22 @@ import CExact
 import AppKit
 import ExactCore
 
-final class DevMenuTarget: NSObject {
+final class DevMenuTarget: NSObject, NSMenuItemValidation {
     #if EXACT_WIDGET_GALLERY
     @objc func widgets(_ sender: Any?) { WidgetGallery.show() }
     #endif
     @objc func reload(_ sender: Any?) { DevMenu.reload() }
     @objc func info(_ sender: Any?) { DevMenu.showInfo() }
     @objc func saveTrace(_ sender: Any?) { DevMenu.saveTrace() }
+    @objc func recordFrames(_ sender: Any?) { if let session = DevMenu.session { DevMenu.toggleRecording(session) } }
     @objc func openProject(_ sender: Any?) { DevMenu.openProject() }
     @objc func openDocument(_ sender: Any?) { DevMenu.openDocument() }
+    /// Record Frames is checked while the key window's session records, and enabled where the build links recordings.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard item.action == #selector(recordFrames(_:)) else { return true }
+        item.state = DevMenu.session?.recordsFrames == true ? .on : .off
+        return DevMenu.session != nil && ExactSession.canRecordFrames
+    }
 }
 
 /// Select All on a focused field. A secure field editor can ignore
@@ -310,6 +317,8 @@ public enum DevMenu {
             if WidgetGallery.available { dev.addItem(withTitle: "Widgets…", action: #selector(DevMenuTarget.widgets(_:)), keyEquivalent: "").target = target }
             #endif
             dev.addItem(withTitle: "Frame Health", action: #selector(ExactView.toggleFrameHealth(_:)), keyEquivalent: "")
+            // The recording an app starts and stops (LLP 1079 D3): stopping saves its trace
+            dev.addItem(withTitle: "Record Frames", action: #selector(DevMenuTarget.recordFrames(_:)), keyEquivalent: "").target = target
             // LLP 1079 D5: the session's journal, frames and work, for the agent (`agent.mjs trace <file>`).
             let trace = dev.addItem(withTitle: "Save Trace", action: #selector(DevMenuTarget.saveTrace(_:)), keyEquivalent: "t")
             trace.keyEquivalentModifierMask = [.command, .option]
@@ -523,19 +532,31 @@ public enum DevMenu {
     /// Save Trace (LLP 1079 D5), ⌥⌘T: where it went, or why not.
     static func saveTrace() {
         guard let session else { return }
-        let alert = NSAlert()
-        alert.messageText = "Trace"
         switch session.saveTrace() {
-        case .success(let url):
-            alert.informativeText = url.path
-            alert.addButton(withTitle: "OK")
-            alert.addButton(withTitle: "Show in Finder")
-            if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-        case .failure(let error):
-            alert.informativeText = "Not saved: \(error)"
-            alert.runModal()
+        case .success(let url): showTrace(url, failure: "")
+        case .failure(let error): showTrace(nil, failure: "Not saved: \(error)")
         }
     }
+
+    /// Where a trace went, or `failure`: Save Trace's, or a recording's when Record Frames stops it.
+    static func showTrace(_ saved: URL?, failure: String) {
+        // Hand the outcome to a test that reads it instead of a modal alert nobody dismisses
+        if let traceShown { return traceShown(saved, failure) }
+        let alert = NSAlert()
+        alert.messageText = "Trace"
+        guard let url = saved else {
+            alert.informativeText = failure
+            alert.runModal()
+            return
+        }
+        alert.informativeText = url.path
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Show in Finder")
+        if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+    }
+
+    /// What `showTrace` would show, for a test
+    nonisolated(unsafe) static var traceShown: ((URL?, String) -> Void)?
 
     static let time: DateFormatter = {
         let f = DateFormatter()

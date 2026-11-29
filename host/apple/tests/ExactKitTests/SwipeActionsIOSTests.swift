@@ -168,7 +168,7 @@ final class SwipeActionsIOSTests: XCTestCase {
         var rename = BatchOp(op: .props, nodeID: 4); rename.clear = ["id"]
         apply(p, [rename])
         let scroll = try XCTUnwrap(owner.scroll, "the web's swipe: the scroll itself")
-        XCTAssertTrue(row.superview === scroll)
+        XCTAssertTrue(row.superview === scroll.content)
         XCTAssertEqual(scroll.contentSize.width, 390)
         XCTAssertFalse(p.swipeHost.ownsAction(4))
         // The refusal names the rule the row broke (splitter rough 10).

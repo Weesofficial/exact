@@ -17,7 +17,7 @@ import UIKit
 
 /// One keyboard contribution to a scroll view's shared bottom insets.
 package final class KeyboardInset {
-    private var amount: CGFloat = 0
+    package private(set) var amount: CGFloat = 0
     package init() {}
     package func apply(_ desired: CGFloat, to scroll: UIScrollView) {
         let change = desired - amount
@@ -31,6 +31,8 @@ package final class KeyboardInset {
         indicators.bottom += change
         scroll.verticalScrollIndicatorInsets = indicators
     }
+    /// Forgets the contribution: its scroll view is gone or another's.
+    package func reset() { amount = 0 }
 }
 
 extension Presenter {
@@ -46,7 +48,8 @@ extension Presenter {
         if surface(containing: node)?.kind == .popover { menus.rehostPopovers() }
         var v: UIView? = node.superview, nearest = true
         while let cur = v {
-            var target: UIScrollView? = cur is ScrollView || cur is GroupedScroller ? cur as? UIScrollView : nil
+            // A scroller only: the first check of a class against a protocol searches every conformance loaded
+            var target = (cur as? UIScrollView).flatMap { $0 is ScrollView || $0 is GroupedScroller ? $0 : nil }
             if let waiting = cur as? NodeView, waiting.scrollDormant { waiting.needScroll(); target = waiting.scrollView }
             if let sv = target {
                 // A grouped list's collection view puts back the offset it
@@ -185,6 +188,19 @@ extension Presenter {
         if covered > 0, keyboardTop != nil {
             let high = sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height
             if o.y > high + 0.5 { pinnedRoom.grow(sv, by: o.y - high) }
+        }
+        // Undocked search keyboards obstruct a rectangle. Reveal a covered caret
+        // without adding bottom clearance to any scrollport.
+        if let floating = navigation.floatingSearchKeyboard(in: sv), floating.intersects(field), visible.intersects(floating) {
+            let above = field.maxY - floating.minY + 8, below = floating.maxY - field.minY + 8
+            let left = field.maxX - floating.minX + 8, right = floating.maxX - field.minX + 8
+            let candidates = [
+                CGPoint(x: o.x, y: o.y + above), CGPoint(x: o.x, y: o.y - below),
+                CGPoint(x: o.x + left, y: o.y), CGPoint(x: o.x - right, y: o.y),
+            ].map { PixelGrid.offset($0, in: sv) }.filter {
+                !floating.intersects(field.offsetBy(dx: sv.contentOffset.x - $0.x, dy: sv.contentOffset.y - $0.y))
+            }
+            o = candidates.min { hypot($0.x - o.x, $0.y - o.y) < hypot($1.x - o.x, $1.y - o.y) } ?? o
         }
         let insets = sv.adjustedContentInset
         guard abs(o.y - sv.contentOffset.y) > 0.5 || abs(o.x - sv.contentOffset.x) > 0.5 else { return false }
@@ -376,4 +392,47 @@ extension Presenter {
     }
 }
 
+extension Presenter {
+    /// Sends HTML's `cancel` to the search field `id` as the person closes its search, and says whether its action
+    /// called `preventDefault()`, which keeps the field's text (`HeaderSearch.cancelKeepsText`).
+    package func searchCancelPreventsReset(_ id: UInt32) -> Bool {
+        guard let session else { return false }
+        let previous = defaultPrevented
+        defaultPrevented = false
+        defer { defaultPrevented = previous }
+        session.applyInput(session.runtime.cancel(id, now: session.now()))
+        return defaultPrevented
+    }
+}
+
+extension Presenter {
+    /// The editor the keyboard types into: the first responder, where it is one of the session's mounts, its native
+    /// prompt or a route's bar search field.
+    package var keyboardEditor: UIView? {
+        guard let responder = FirstResponder.current as? UIView, responder is UIKeyInput,
+              mounts(responder) || responder === keyboardPrompt
+                || navigation.primaryRouteSurfaces.contains(where: { $0.headerSearchEditor === responder }) else { return nil }
+        return responder
+    }
+    var hasKeyboardEditor: Bool { keyboardEditor != nil }
+
+    package func ownsKeyboard(in container: UIView) -> Bool { edits(in: container) || editsInBar(of: container) }
+    package func edits(in container: UIView) -> Bool { keyboardEditor?.isDescendant(of: container) == true }
+    /// Whether this route owns the editing search field.
+    package func editsInBar(of container: UIView) -> Bool {
+        guard let editor = keyboardEditor else { return false }
+        return (ViewPresentation.controller(for: container) as? any RouteSurface)?.headerSearchEditor === editor
+    }
+    /// The docked keyboard's occupied geometry in its owning container.
+    package func keyboardGuideTop(in container: UIView) -> CGFloat? {
+        #if os(tvOS)
+        return nil
+        #else
+        guard container.window != nil, hasKeyboardEditor else { return nil }
+        if let view = container as? ExactView, !view.hasKeyboardGuide { return nil }
+        let guide = container.keyboardLayoutGuide.layoutFrame
+        return guide.height > 0 ? guide.minY : nil
+        #endif
+    }
+}
 #endif

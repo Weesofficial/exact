@@ -6,6 +6,9 @@
 //!
 //! LLP 1115.002 D4/stage 6d: chevrons are paint. The host reads the shared
 //! list/press rule; the compiler must not invent an author opt-out.
+//!
+//! LLP 1127 D14: `navigationInspector` is said on a sheet route, which an
+//! expanded split shows as its inspector column; anywhere else it is refused.
 
 use crate::source::{boxed, NoData};
 use exact_kernel::{Display, Kernel, PropId};
@@ -83,6 +86,50 @@ fn on_a_route_the_placeholder_is_refused() {
             .contains("and a plain box that is its own child \"placeholder\""),
         "{error}"
     );
+}
+
+#[test]
+fn an_inspector_is_a_sheet_route() {
+    // A literal sheet, and a bound presentation that may be one.
+    for route in [
+        "navigationPresentation=\"modal\" navigationInspector=true",
+        "navigationPresentation=(e.name == \"item\" ? \"modal\" : \"\") navigationInspector=(e.name == \"item\")",
+    ] {
+        let plan = contract::bake(
+            contract::compile(&stack(route, "")).unwrap_or_else(|e| panic!("{route}: {e}")),
+            boxed(NoData),
+        )
+        .unwrap();
+        let r = Runner::boot(
+            plan,
+            boxed(NoData),
+            Kernel::with_monospace(),
+            Default::default(),
+            "/item",
+        )
+        .unwrap();
+        let k = r.kernel();
+        let item = k.node_by_key(k.find_by_test_id("route-item")[0]).unwrap();
+        assert_eq!(item.props.bool(PropId::NavigationInspector), Some(true), "{route}");
+    }
+    // A route that is no sheet, one whose literal presentation is another, and a box in a route.
+    for (route, inner) in [
+        ("navigationInspector=true", ""),
+        ("navigationPresentation=\"\" navigationInspector=true", ""),
+        (
+            "navigationPresentation=\"modal\"",
+            "navigationInspector=true",
+        ),
+    ] {
+        let error = contract::compile(&stack(route, inner)).unwrap_err();
+        assert_eq!(error.id, "lower-attr-value", "{route} {inner}: {error}");
+        assert!(
+            error
+                .message
+                .contains("`navigationInspector` belongs on a sheet route"),
+            "{route} {inner}: {error}"
+        );
+    }
 }
 
 #[test]
@@ -440,4 +487,28 @@ fn a_tab_split_is_literal_and_an_untabbed_stack_can_still_bind_it() {
     assert_eq!(error.id, "lower-tab-split", "{error}");
     let bound = r#"navigationSplit=(e.name == "home" ? "300" : "none")"#;
     assert_eq!(split_of(&stack(bound, "")).as_deref(), Some("300"));
+}
+
+#[test]
+fn navigation_split_restore_takes_the_platforms_answer_or_none() {
+    // LLP 1127 D12: what a split shows again after a Back to the list at a compact width, said or computed
+    for value in [
+        r#""auto""#,
+        r#""none""#,
+        r#"(e.name == "home" ? "none" : "auto")"#,
+    ] {
+        let route = format!("navigationSplit=\"split\" navigationSplitRestore={value}");
+        assert!(contract::compile(&stack(&route, "")).is_ok(), "{value}");
+    }
+    for value in [r#""keep""#, r#"(e.name == "home" ? "none" : "keep")"#] {
+        let route = format!("navigationSplit=\"split\" navigationSplitRestore={value}");
+        let error = contract::compile(&stack(&route, "")).unwrap_err();
+        assert_eq!(error.id, "lower-attr-value", "{error}");
+        assert!(
+            error
+                .message
+                .contains("\"keep\"` is not a value: it takes \"auto\""),
+            "{error}"
+        );
+    }
 }

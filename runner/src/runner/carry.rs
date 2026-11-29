@@ -24,6 +24,12 @@ pub struct Carried {
     pub picked_count: u64,
     /// Shared-target tokens survive reloads so pending claims remain readable.
     pub shared_tokens: Vec<(String, Value)>,
+    /// Visit identities `(token, visit_id)` bound to live acknowledged share claims across reloads.
+    pub shared_visits: Vec<(String, u64)>,
+    /// Bound acknowledged share identifiers `(token, canonical_uuid)` survive reloads.
+    pub shared_ids: Vec<(String, String)>,
+    /// File member tokens associated with each acknowledged share UUID survive reloads for revocation.
+    pub shared_file_tokens: Vec<(String, Vec<String>)>,
     /// Shared-target claim counters survive reloads so token/file names never collide.
     pub shared_claims: Option<crate::share_in::Claims>,
     /// Router slot name and its value decoded through the old plan's shapes.
@@ -186,6 +192,18 @@ impl<D: super::DataSource> super::Runner<D> {
                 .router
                 .as_deref()
                 .map_or_else(Vec::new, |r| r.share_state().0),
+            shared_visits: self
+                .router
+                .as_deref()
+                .map_or_else(Vec::new, |r| r.share_id_state().0),
+            shared_ids: self
+                .router
+                .as_deref()
+                .map_or_else(Vec::new, |r| r.share_id_state().1),
+            shared_file_tokens: self
+                .router
+                .as_deref()
+                .map_or_else(Vec::new, |r| r.share_id_state().2),
             shared_claims: self.router.as_deref().and_then(|r| r.share_state().1),
             router: self.carry_router(),
             data_revision: self.data.revision().map(str::to_owned),
@@ -216,15 +234,14 @@ impl<D: super::DataSource> super::Runner<D> {
                     s.as_ref()
                         .is_none_or(|s| !s.placeholder && !self.holds_kept(*i, s))
                 })
-                .filter_map(|(_, (r, s))| {
-                    s.as_ref().map(|s| {
-                        (
-                            self.plan.str(r.name).to_string(),
-                            self.plan.str(r.source).to_string(),
-                            s.args.clone(),
-                            s.value.get(&self.plan).clone(),
-                        )
-                    })
+                .filter_map(|(i, (r, s))| {
+                    let (args, value) = self.saved_answer(i, s.as_ref()?)?;
+                    Some((
+                        self.plan.str(r.name).to_string(),
+                        self.plan.str(r.source).to_string(),
+                        args,
+                        value,
+                    ))
                 })
                 .collect(),
             waiting: self.carry_waiting(),
@@ -283,6 +300,11 @@ impl<D: super::DataSource> super::Runner<D> {
         if let Some(c) = carried {
             if let Some(router) = self.router.as_deref() {
                 router.restore_share_state(c.shared_tokens.clone(), c.shared_claims.clone());
+                router.restore_share_id_state(
+                    c.shared_visits.clone(),
+                    c.shared_ids.clone(),
+                    c.shared_file_tokens.clone(),
+                );
             }
         }
     }

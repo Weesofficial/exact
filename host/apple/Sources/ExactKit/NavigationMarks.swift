@@ -63,6 +63,9 @@ package final class NavigationMarks: NSObject {
     package enum Origin { case person(at: Double), program }
     private var acting: Origin?
 
+    /// A script's act is running (`acting(.program)`), which is no person's.
+    package var actingForProgram: Bool { if case .program? = acting { true } else { false } }
+
     /// Run a queued act as `origin` made it.
     package func acting(_ origin: Origin, _ work: () -> Void) {
         let outer = acting

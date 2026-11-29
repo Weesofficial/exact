@@ -183,7 +183,7 @@ extension ControlHost {
         }
         button.menu = UIMenu(children: menu.options.enumerated().map { i, option in
             UIAction(title: option.label, attributes: option.disabled ? .disabled : [], state: i == showing ? .on : .off) { [weak self] _ in
-                self?.chose(id, option.value)
+                self?.presenter.personAct { self?.chose(id, option.value) } // the person's choice (LLP 1123 D6)
             }
         })
     }

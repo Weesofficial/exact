@@ -8,6 +8,7 @@ use contract_syntax::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+mod drag_html;
 mod midi;
 mod observe;
 mod open_url;

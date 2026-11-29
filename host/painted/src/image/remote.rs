@@ -18,6 +18,24 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
+#[path = "disk.rs"]
+mod disk;
+
+/// The process's disk cache, the first app's to boot; none until
+/// [`keep_on_disk`].
+static KEPT: OnceLock<disk::Disk> = OnceLock::new();
+
+/// Keep this process's remote images on disk beside the app's `app:/cache`
+/// (`app_cache`), as each app keeps its own (XDG, `%LOCALAPPDATA%\\<app>`).
+pub(crate) fn keep_on_disk(app_cache: &Path) {
+    // A test's presenters are not to fill the developer's cache.
+    if cfg!(test) {
+        return;
+    }
+    let dir = app_cache.with_file_name("image-cache");
+    let _ = KEPT.set(disk::Disk::new(dir, disk::DISK_BYTES));
+}
+
 /// `link` cut at its query or fragment, whatever its form.
 pub(crate) fn without_query(link: &str) -> &str {
     &link[..link.find(['?', '#']).unwrap_or(link.len())]
@@ -242,7 +260,21 @@ struct Job {
     /// A picture that fills the screen: taken first, though not more than
     /// [`URGENT_STREAK`] in a row while others wait.
     urgent: bool,
+    /// A stored picture shown stale, asked for again behind it ([`Downloads::refreshes`]).
+    refresh: bool,
 }
+
+/// What a download leaves the disk cache to do once its load has settled.
+enum Then {
+    /// Keep its body under this (clean) URL with this head.
+    Store(String, disk::Head),
+    /// It was shown from the disk within its `stale-while-revalidate` window.
+    Refresh,
+}
+
+/// How many downloads may run for a refresh to start: refreshes never hold
+/// more than two of the threads, as Apple runs two (`RasterDownload.refreshes`).
+const REFRESHING: usize = 2;
 
 /// How many urgent downloads a thread takes in a row while an ordinary one
 /// waits: then the oldest ordinary one, so a run of screen-filling pictures
@@ -260,6 +292,10 @@ pub(super) struct Downloads {
     streak: AtomicUsize,
     started: std::sync::Once,
     cache: Mutex<Cache>,
+    /// A test's own disk cache; else the process's ([`Downloads::disk`]).
+    disk: Option<disk::Disk>,
+    /// Source URLs to refresh once no download waits, one entry each.
+    refreshes: Mutex<Vec<String>>,
     /// URLs whose server said when to ask again (`Retry-After`), until then,
     /// with its answer: a source asked for meanwhile, however new, has that
     /// answer at once and asks nothing.
@@ -274,6 +310,9 @@ impl Downloads {
         DOWNLOADS.get_or_init(|| Downloads::new(Policy::default()))
     }
     pub fn new(policy: Policy) -> Arc<Self> {
+        Self::with(policy, None)
+    }
+    fn with(policy: Policy, disk: Option<disk::Disk>) -> Arc<Self> {
         Arc::new(Self {
             policy,
             transport: Box::new(RustlsHttpTransport::new()),
@@ -283,6 +322,8 @@ impl Downloads {
             streak: AtomicUsize::new(0),
             started: std::sync::Once::new(),
             cache: Mutex::new(Cache::new(policy.cache)),
+            disk,
+            refreshes: Mutex::new(Vec::new()),
             cooling: Mutex::new(HashMap::new()),
             clock: Clock::default(),
             fetches: AtomicU64::new(0),
@@ -342,6 +383,7 @@ impl Downloads {
             load: Arc::downgrade(&load),
             url: url.to_owned(),
             urgent,
+            refresh: false,
         };
         if urgent {
             queue_urgent(&mut queue, job);
@@ -407,9 +449,17 @@ impl Downloads {
     pub fn holds(&self, url: &str) -> bool {
         self.cache.lock().unwrap().entries.contains_key(url)
     }
-    /// Forget `url`'s cached body if it is `body`, which no decode can use.
+    /// Forget `url`'s cached body if it is `body`, which no decode can use,
+    /// and whatever the disk holds for it.
     pub fn forget(&self, url: &str, body: &Arc<Body>) {
         self.cache.lock().unwrap().forget(url, body);
+        if let (Some(disk), Some(url)) = (self.disk(), clean(url)) {
+            disk.remove(url.as_str());
+        }
+    }
+    /// A test's own disk cache, else the process's.
+    fn disk(&self) -> Option<&disk::Disk> {
+        self.disk.as_ref().or_else(|| KEPT.get())
     }
     fn start(self: &Arc<Self>) {
         self.started.call_once(|| {
@@ -440,10 +490,19 @@ impl Downloads {
                     let ordinary = (self.streak.load(Ordering::SeqCst) >= URGENT_STREAK)
                         .then(|| queue.iter().position(|job| !job.urgent))
                         .flatten();
-                    let taken = match ordinary {
+                    let mut taken = match ordinary {
                         Some(at) => queue.remove(at),
                         None => queue.pop_front(),
                     };
+                    // Nothing waits: a picture shown stale is refreshed.
+                    if taken.is_none() && self.running.load(Ordering::SeqCst) < REFRESHING {
+                        taken = self.refreshes.lock().unwrap().pop().map(|url| Job {
+                            load: Weak::new(),
+                            url,
+                            urgent: false,
+                            refresh: true,
+                        });
+                    }
                     if let Some(job) = taken {
                         if job.urgent {
                             self.streak.fetch_add(1, Ordering::SeqCst);
@@ -458,6 +517,23 @@ impl Downloads {
                 }
             };
             let _running = Running(&self.running);
+            if job.refresh {
+                // Not before its server said (LLP 1011 §4). Its own
+                // `Retry-After` is not kept: a load would then fail while the
+                // disk still holds a picture it may show.
+                if self.cooling(&job.url).is_some() {
+                    continue;
+                }
+                let (controller, mut then) = (AbortController::new(), None);
+                let whole = Instant::now() + self.policy.whole;
+                let result = self.fetch(&job, &controller.signal(), whole, &mut then);
+                let body = result.ok().filter(|body| body.status.is_none());
+                if let Some(body) = &body {
+                    self.cache.lock().unwrap().put(&job.url, body.clone());
+                }
+                self.then(&job.url, body, then);
+                continue;
+            }
             // Gone, or timed out while it waited.
             let Some(load) = job.load.upgrade().filter(|load| !load.settled()) else {
                 continue;
@@ -470,7 +546,8 @@ impl Downloads {
             // Only the source holds the load while it downloads: dropping it
             // aborts the download.
             drop(load);
-            let result = self.fetch(&job, &signal, whole);
+            let mut then = None;
+            let result = self.fetch(&job, &signal, whole, &mut then);
             if let Err(Failure {
                 after: Some(at),
                 message,
@@ -490,49 +567,157 @@ impl Downloads {
                 None => true,
             };
             // Only a 2xx is kept, as before a status that is not was read.
-            if let Some(body) = body.filter(|body| stood && body.status.is_none()) {
-                cache.put(&job.url, body);
+            let body = body.filter(|body| stood && body.status.is_none());
+            if let Some(body) = &body {
+                cache.put(&job.url, body.clone());
             }
+            drop(cache);
+            self.then(&job.url, body, then);
         }
     }
-    fn fetch(&self, job: &Job, signal: &AbortSignal, whole: Instant) -> Outcome {
+    /// After a load: its body to the disk, or `url` to refresh.
+    fn then(&self, url: &str, body: Option<Arc<Body>>, then: Option<Then>) {
+        match (then, self.disk()) {
+            // A 200 that came to no body still replaces the stored one.
+            (Some(Then::Store(key, head)), Some(disk)) => match body {
+                Some(body) => disk.put(&key, &head, &body.path, body.len),
+                None => disk.remove(&key),
+            },
+            (Some(Then::Refresh), Some(_)) => {
+                let mut refreshes = self.refreshes.lock().unwrap();
+                if !refreshes.iter().any(|u| u == url) {
+                    refreshes.push(url.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    /// `job`'s body: from the disk when it is fresh there, or within its
+    /// `stale-while-revalidate` window unless this is that refresh; else from
+    /// the network, asked with the stored validators, whose 304 is the stored
+    /// body. `then`: what the disk is to do once the load has settled.
+    fn fetch(
+        &self,
+        job: &Job,
+        signal: &AbortSignal,
+        whole: Instant,
+        then: &mut Option<Then>,
+    ) -> Outcome {
         let progress = || {
             if let Some(load) = job.load.upgrade() {
                 load.progress(self.policy.request);
             }
         };
-        let mut url = clean(&job.url).ok_or_else(|| refused("not an http or https URL"))?;
-        let mut redirects = 0;
-        let mut response = loop {
-            self.fetches.fetch_add(1, Ordering::Relaxed);
-            let mut request = Request::get(url.as_str());
-            request.headers.set("accept", ACCEPT);
-            // The cap applies to the answer, after its status (below).
-            request.max_body = Some(usize::MAX);
-            // The transport's own phases outlast the clock's whole-load bound.
-            request.timeout =
-                Some(whole.saturating_duration_since(Instant::now()) + Duration::from_secs(1));
-            let response = self
-                .transport
-                .open(&request, signal)
-                .map_err(|e| failed(e.to_string()))?;
-            progress();
-            let location = matches!(response.status, 301 | 302 | 303 | 307 | 308)
-                .then(|| response.headers.get("location"))
-                .flatten();
-            let Some(location) = location else {
-                break response;
-            };
-            redirects += 1;
-            if redirects > MAX_REDIRECTS {
-                return Err(refused("too many redirects"));
+        let asked_for = clean(&job.url).ok_or_else(|| refused("not an http or https URL"))?;
+        let key = asked_for.to_string();
+        let sent = [("accept", ACCEPT)];
+        let mut stored =
+            (self.disk().and_then(|disk| disk.get(&key))).filter(|entry| entry.head.selects(&sent));
+        if let Some(entry) = &mut stored {
+            let usable = entry.head.usable(SystemTime::now());
+            let shown = !job.refresh
+                && matches!(usable, disk::Use::Fresh | disk::Use::StaleWhileRevalidate);
+            let copied = shown.then(|| spooled(entry));
+            if let Some(Ok(body)) = copied {
+                if usable == disk::Use::StaleWhileRevalidate {
+                    *then = Some(Then::Refresh);
+                }
+                return Ok(body);
             }
-            url = url
-                .join(location)
-                .ok()
-                .and_then(|next| clean(next.as_str()))
-                .ok_or_else(|| refused(format!("a redirect to {}", without_query(location))))?;
+            // One that cannot be copied is fetched whole instead.
+            if copied.is_some() || entry.head.validators().is_empty() {
+                stored = None;
+            }
+        }
+        let (mut response, received, delay, direct) = loop {
+            let mut url = asked_for.clone();
+            let started = Instant::now();
+            let mut redirects = 0;
+            let response = loop {
+                self.fetches.fetch_add(1, Ordering::Relaxed);
+                let mut request = Request::get(url.as_str());
+                for (name, value) in sent {
+                    request.headers.set(name, value);
+                }
+                // The validators are the URL's own: no redirect's target gets them.
+                let validated = stored.iter().filter(|_| redirects == 0);
+                for (name, value) in validated.flat_map(|entry| entry.head.validators()) {
+                    request.headers.set(name, value);
+                }
+                // The cap applies to the answer, after its status (below).
+                request.max_body = Some(usize::MAX);
+                // The transport's own phases outlast the clock's whole-load bound.
+                request.timeout =
+                    Some(whole.saturating_duration_since(Instant::now()) + Duration::from_secs(1));
+                // HttpEngine obeys Android's cleartext policy, which refuses `http:`
+                // at the reader's target SDK; the rustls sockets are not under it.
+                #[cfg(target_os = "android")]
+                let transport: &dyn Transport = match (url.scheme() == "https")
+                    .then(crate::canvas::http_engine::transport)
+                    .flatten()
+                {
+                    Some(engine) => engine,
+                    None => &*self.transport,
+                };
+                #[cfg(not(target_os = "android"))]
+                let transport = &self.transport;
+                let response = transport
+                    .open(&request, signal)
+                    .map_err(|e| failed(e.to_string()))?;
+                progress();
+                let location = matches!(response.status, 301 | 302 | 303 | 307 | 308)
+                    .then(|| response.headers.get("location"))
+                    .flatten();
+                let Some(location) = location else {
+                    break response;
+                };
+                redirects += 1;
+                if redirects > MAX_REDIRECTS {
+                    return Err(refused("too many redirects"));
+                }
+                url = url
+                    .join(location)
+                    .ok()
+                    .and_then(|next| clean(next.as_str()))
+                    .ok_or_else(|| refused(format!("a redirect to {}", without_query(location))))?;
+            };
+            let (received, delay) = (SystemTime::now(), started.elapsed());
+            let Some(mut entry) = stored
+                .take()
+                .filter(|_| response.status == 304 && redirects == 0)
+            else {
+                // Where a redirect leads may change, and its own headers are not
+                // read: an answer that came through one is not kept.
+                break (response, received, delay, redirects == 0);
+            };
+            let refreshed =
+                (entry.head).refreshed(response.headers.entries(), &sent, received, delay);
+            if let Some(head) = refreshed {
+                if let Ok(body) = spooled(&mut entry) {
+                    drop(entry);
+                    if head.selects(&sent) {
+                        *then = Some(Then::Store(key, head));
+                    } else if let Some(disk) = self.disk() {
+                        disk.remove(&key);
+                    }
+                    return Ok(body);
+                }
+            }
+            // A 304 for another representation, or a stored body that cannot be
+            // read: asked for whole, and the entry goes.
+            drop(entry);
+            if let Some(disk) = self.disk() {
+                disk.remove(&key);
+            }
         };
+        // A final answer that is not kept, a 403 or a 200 that may not be
+        // stored, takes the stored one with it, as a browser's cache does.
+        let head = disk::Head::of(response.headers.entries(), &sent, received, delay);
+        if response.status == 200 && direct && head.selects(&sent) {
+            *then = Some(Then::Store(key, head));
+        } else if let Some(disk) = self.disk() {
+            disk.remove(&key);
+        }
         // A status that is not 2xx is the failure of a body that is not an
         // image; its body is read all the same, as a browser reads it.
         let status = (!(200..300).contains(&response.status)).then(|| {
@@ -575,16 +760,7 @@ impl Downloads {
         if declared.is_some_and(|n| n > self.policy.limit) {
             return Err(over());
         }
-        let path = spool_dir()
-            .map_err(|e| failed(format!("no spool directory: {e}")))?
-            .join(spool_name().map_err(|e| failed(format!("no spool name: {e}")))?);
-        let mut file = spool_file(&path).map_err(|e| failed(format!("no spool file: {e}")))?;
-        // Removes the file on every early return.
-        let mut body = Body {
-            path,
-            len: 0,
-            status: None,
-        };
+        let (mut body, mut file) = spool()?;
         let mut chunk = vec![0; 64 * 1024];
         loop {
             let n = response
@@ -608,6 +784,31 @@ impl Downloads {
         body.status = status;
         Ok(Arc::new(body))
     }
+}
+
+/// An empty spool file, removed with the body unless it is kept.
+fn spool() -> Result<(Body, std::fs::File), Failure> {
+    let path = spool_dir()
+        .map_err(|e| failed(format!("no spool directory: {e}")))?
+        .join(spool_name().map_err(|e| failed(format!("no spool name: {e}")))?);
+    let file = spool_file(&path).map_err(|e| failed(format!("no spool file: {e}")))?;
+    // Removes the file on every early return.
+    let body = Body {
+        path,
+        len: 0,
+        status: None,
+    };
+    Ok((body, file))
+}
+
+/// A stored entry's body in a spool file of its own.
+fn spooled(entry: &mut disk::Entry) -> Result<Arc<Body>, Failure> {
+    let (mut body, mut file) = spool()?;
+    entry
+        .copy_to(&mut file)
+        .map_err(|e| failed(format!("reading the disk cache: {e}")))?;
+    body.len = entry.len;
+    Ok(Arc::new(body))
 }
 
 /// `job` goes after the urgent jobs already waiting and ahead of the

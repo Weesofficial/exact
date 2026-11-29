@@ -352,3 +352,56 @@ test('a Rust app\'s source type never takes a name its starter or Rust already u
   const listing = rustListing('Created /a\n  bun exact.mjs pattern      start\n  bun exact.mjs web          the web dev loop\n  bun exact.mjs linux        build\n  bun exact.mjs windows --run  on');
   assert.equal(listing, 'Created /a (its data is Rust: data/src/lib.rs)\n  bun exact.mjs web          the web dev loop\n  bun exact.mjs linux        build\n  bun exact.mjs windows --run  on');
 });
+
+test('rust.data.type accepts re-exported and aliased paths and refuses mismatched types (#2191)', () => {
+  const scratch = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-rust-reexport-'))), dir = resolve(scratch, 'koma');
+  try {
+    createApp(dir, { rust: true, title: 'Koma', with: ['linux'] });
+    const dataSrc = resolve(dir, 'data/src/lib.rs');
+    const generated = readFileSync(dataSrc, 'utf8');
+    // Move the DataSource into a private module and re-export it at the crate root.
+    const inner = generated.replace(/^\/\/!.*\n/gm, '');
+    const reexportSrc = `mod source {\n${inner}\n}\npub use source::Koma;\n\n#[derive(Default)]\npub struct Other;\nimpl exact_runner::DataSource for Other {\n    fn query(&mut self, source: &str, _args: &[exact_runner::Value]) -> Result<exact_runner::Value, exact_runner::DataError> {\n        Err(exact_runner::DataError::UnknownSource(source.into()))\n    }\n}\n`;
+    writeFileSync(dataSrc, reexportSrc);
+    const { workspace } = ensureShells(dir);
+    const env = { ...process.env, CARGO_TARGET_DIR: resolve(import.meta.dir, '../target'), HERMES_LEAN_SYS_OFFLINE: '1' };
+    const check = () => spawnSync('cargo', ['check', '--offline', '--locked', '-p', 'koma-linux'], { cwd: workspace, env, encoding: 'utf8' });
+
+    const reexported = check();
+    assert.equal(reexported.status, 0, reexported.stderr);
+
+    // A renamed re-export and a type alias to a private inner type also compile cleanly.
+    const innerSrc = reexportSrc
+      .replace('pub struct Koma;', 'pub struct Inner;')
+      .replace('impl DataSource for Koma', 'impl DataSource for Inner');
+    writeFileSync(dataSrc, innerSrc.replace('pub use source::Koma;', 'pub use source::Inner as Koma;'));
+    const renamed = check();
+    assert.equal(renamed.status, 0, renamed.stderr);
+
+    writeFileSync(dataSrc, innerSrc.replace('pub use source::Koma;', 'pub type Koma = source::Inner;'));
+    const aliased = check();
+    assert.equal(aliased.status, 0, aliased.stderr);
+
+    // Passing a value whose type does not match the path in named! is refused at compile time.
+    const buildRs = resolve(workspace, 'linux/build.rs');
+    const originalBuildRs = readFileSync(buildRs, 'utf8');
+    writeFileSync(buildRs, originalBuildRs.replace('koma_data::Koma::default()', 'koma_data::Other::default()'));
+    const wrongValue = check();
+    assert.notEqual(wrongValue.status, 0, 'mismatched value type should fail compilation');
+    assert.match(wrongValue.stderr, /mismatched types/);
+
+    // Passing a different named! type than app.json declares is refused by exact_bake::host::app.
+    writeFileSync(buildRs, originalBuildRs.replaceAll('koma_data::Koma', 'koma_data::Other'));
+    const mismatched = check();
+    assert.notEqual(mismatched.status, 0, 'mismatched declared type should fail build script');
+    assert.match(mismatched.stderr, /the source is the one app\.json's rust\.data names/);
+
+    // A mixed host (exact-js-bake as the sole bake dependency) also accepts a re-exported path.
+    writeFileSync(dataSrc, `${reexportSrc}\npub const RUST_SOURCES: &[&str] = &["greeting"];\n`);
+    writeFileSync(resolve(dir, 'app.ts'), 'export const grants = "";\nexport const answer = () => { throw new Error("unused"); };\n');
+    ensureShells(dir);
+    assert.doesNotMatch(readFileSync(resolve(workspace, 'web/Cargo.toml'), 'utf8'), /exact-bake/);
+    const mixed = spawnSync('cargo', ['check', '--offline', '--locked', '-p', 'koma-web'], { cwd: workspace, env, encoding: 'utf8' });
+    assert.equal(mixed.status, 0, mixed.stderr);
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
+}, 300_000);

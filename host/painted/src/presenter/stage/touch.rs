@@ -697,9 +697,12 @@ impl<D: DataSource> Presenter<D> {
         });
         let beneath = visit.and_then(|v| self.host.runner().location_beneath(v));
         if let (true, Some(root), Some(location)) = (routes > 1 && hears, root, beneath) {
-            let error = (self.host)
-                .dispatch_at(root, Event::Navigate(location), now)
-                .or(self.after_commit());
+            // A Back by the root's `navigate` starts no work of the person's (LLP 1123 D6)
+            let error = self.not_the_persons(|p| {
+                (p.host)
+                    .dispatch_at(root, Event::Navigate(location), now)
+                    .or(p.after_commit())
+            });
             if let Some(error) = error {
                 self.host.log(error);
             }

@@ -826,7 +826,9 @@ enum AttachRead {
             let agent = Agent(session: session)
             return AttachRequest.raw(id, node.map { agent.layout(["op": "layout", "id": $0, "plan": plan]) } ?? agent.layout())
         case let .frames(late):
-            var frames = session.sampler?.reply(late: late, all: false) ?? ["unavailable": true]
+            // A passive read: it starts no sampler (LLP 1079 D3)
+            var frames: [String: Any] = session.framesUnavailable.map { ["unavailable": true, "reason": $0] }
+                ?? session.sampler?.reply(late: late, all: false) ?? [:]
             frames["health"] = session.frameHealth.reply(virtual: false)
             return AttachRequest.raw(id, frames)
         case .screenshot: return AttachRequest.raw(id, surface.picture())

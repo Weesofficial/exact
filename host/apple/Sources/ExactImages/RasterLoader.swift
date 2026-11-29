@@ -303,10 +303,11 @@ final class RasterLoader: ImageLoader {
     }
     /// When each image arrived, and which arrived late (LLP 1145 D2).
     let timings = RasterTimings()
-    /// A presented frame (the frame sampler's): each loading image whose box
-    /// shows starts its blank time.
+    /// A presented frame (the frame sampler's, or a passive recording's update):
+    /// each loading image whose box shows starts its blank time.
     func sampleBlank() {
         guard HatchDiagnosticsLink.available else { return }
+        timings.sampled()
         let loading = interests.filter { !$0.value.delivered && ($0.value.failure == nil || $0.value.held) }
         guard !loading.isEmpty || !deferred.isEmpty else { return }
         // A decode that finished waits here for the main thread to deliver it:

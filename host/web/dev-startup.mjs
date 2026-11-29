@@ -56,11 +56,20 @@ async function stopWindowsTree(child, exit, spawnTool) {
   await boundedExit(exit);
 }
 
+/** Spawn options for a build child: its own process group on POSIX (so stopBuildTree signals the whole group),
+ * and attached to a hidden console on Windows (where DETACHED_PROCESS opens a console window for every cargo,
+ * rustc, git, or tsc grandchild; stopWindowsTree ends the tree with taskkill /T /F). */
+export const childTreeOptions = (options = {}, platform = process.platform) => ({
+  ...options,
+  detached: platform !== 'win32',
+  windowsHide: true,
+});
+
 /** Start a build only while its owner accepts work, and report its child until exit. */
 export function runBuildTree(command, args, options, own, cancelled) {
   return new Promise((ok, fail) => {
     if (cancelled()) return fail(new Error('build cancelled'));
-    const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    const child = spawn(command, args, childTreeOptions({ ...options, stdio: ['ignore', 'pipe', 'pipe'] }));
     own(child);
     let output = '';
     child.stdout.on('data', data => { output += data; });
@@ -87,7 +96,7 @@ export function startupBuilds() {
   return {
     async run(command, args, options) {
       if (cancelled) await stopping;
-      child = spawn(command, args, {...options, detached:true});
+      child = spawn(command, args, childTreeOptions(options));
       exit = new Promise((ok, reject) => { child.once('error', reject); child.once('exit', code => ok(code ?? 1)); });
       const code = await exit;
       if (cancelled) await stopping;

@@ -16,7 +16,7 @@ test("a Rust draw's arguments are encoded by their declared types", async () => 
     const writer = () => ({ u8() {}, u32() {}, f64() {}, str() {}, done: () => new Uint8Array(1) });
     const reply = [7, 5, 0, 0, 0];
     const reader = () => ({ u32: () => reply.shift(), u8: () => reply.shift(), bytes() {}, str() {} });
-    const exports = { memory, exact_logic_draw: () => 0, exact_logic_alloc: () => 0, exact_logic_dealloc() {}, exact_logic_output: () => 0, exact_logic_output_len: () => 0 };
+    const exports = { memory, exact_logic_draw: () => 0, exact_logic_alloc: () => 16, exact_logic_dealloc() {}, exact_logic_output: () => 0, exact_logic_output_len: () => 0 };
     const logic = { writer, reader, ABI: 7, exports, session: 1, encode: (w, v, t) => encoded.push([v, t]) };
     const { engine } = await import("./canvas2d.js");
     const canvases = engine({ data: { logic, ready() {} }, clock: { now: 0 }, inflight: { n: 0 }, journal: [], After: [], views: new Map(), viewId: () => 4 });

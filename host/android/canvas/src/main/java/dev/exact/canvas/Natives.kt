@@ -683,18 +683,18 @@ class Natives internal constructor(
     var lazy = false
     /** What a parked element holds for a view: never attached, never drawn. */
     private val standIn = View(context)
-    /** Parked elements, and those that can be: whether [near] has anything to do. */
+    private var keepRows: Set<Int> = emptySet()
     private var waiting = 0
     private var held = 0
     val nearing: Boolean get() = waiting > 0 || held > 0
 
     /**
      * Where the rows are: [show] within the margin that gives a row's element its view, [keep] within the wider one
-     * that lets it keep one, [known] every row the reader placed. An element none of whose rows it ever placed (a
-     * nested list's) has its view; one whose rows it placed and no longer does has left. A view let go is lent on,
-     * first to an element arriving in this call. [seen]: the rows in the view itself.
+     * that lets it keep one, [known] every row the reader placed, and [seen] the visible rows.
+     * A nested list keeps its view until one of its rows has been placed. Freed views go to arriving elements first.
      */
     fun near(show: Set<Int>, keep: Set<Int>, known: Set<Int>, seen: Set<Int> = show) {
+        keepRows = keep
         for (e in elements.values) if (!e.placed && e.rows.any { known.contains(it) }) e.placed = true
         if (held > 0) for (e in elements.values) {
             if (far(e, keep)) park(e)
@@ -1272,6 +1272,7 @@ class Natives internal constructor(
                 if (!e.started) {
                     val loan = previous ?: AudioLoan(record, p).also { audioLoans[view] = it; p.bind(it) }
                     loan.redraw = { mediaFrame(e) }
+                    loan.recheckRetention = { if (lazy && far(e, keepRows)) park(e) }
                 }
                 // A lent view holds the last source's frame until this one's first.
                 if (sources.containsKey(view) && sources[view] != src) e.stale = true

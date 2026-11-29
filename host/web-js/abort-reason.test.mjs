@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { webCompiler } from './module.mjs';
-import { runtimeSource } from '../web/tests/stand-ins.mjs';
+import { runtimeSource, stageHostHelpers } from '../web/tests/stand-ins.mjs';
 
 // An aborted fetch on the JS target rejects with its signal's reason, as Fetch and the native prelude do (js/tests/it/
 // abort.rs): an `AbortError` for a bare `abort()`, the very value for `abort(reason)`, and a `TimeoutError` for an
@@ -31,6 +31,7 @@ test('an aborted fetch rejects with its signal\'s reason; an exactTimeout is sti
     const run = spawnSync(cmd, [...pre, 'normalize-grants', scratch], { env: toolEnv, cwd: ROOT, encoding: 'utf8' });
     expect(run.status).toBe(0);
     writeFileSync(resolve(dir, 'admission.js'), readFileSync(resolve(ROOT, 'host/web-js/admission.js'), 'utf8').replace(/'\.\.\/web\/([a-z-]+\.js)'/g, "'./$1'"));
+    stageHostHelpers(dir);
     for (const name of ['grant-admission.js', 'faults.js', 'address-space.js', 'navigation.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
     // Data code's fetch over it, with the same grants
     writeFileSync(resolve(dir, 'rt-link.js'), runtimeSource('rt-link.js'));
@@ -127,6 +128,7 @@ test('preload and prefetch validate options and leave web requests as written', 
   globalThis.fetch = async (url, init) => { const request = new Request(url, init); sent.push([request.url, request]); return Object.defineProperty(new Response('reply'), 'url', { value: request.url }); };
   try {
     writeFileSync(resolve(dir, 'admission.js'), readFileSync(resolve(ROOT, 'host/web-js/admission.js'), 'utf8').replace(/'\.\.\/web\/([a-z-]+\.js)'/g, "'./$1'"));
+    stageHostHelpers(dir);
     for (const name of ['grant-admission.js', 'faults.js', 'navigation.js', 'address-space.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
     writeFileSync(resolve(dir, 'rt-link.js'), runtimeSource('rt-link.js'));
     writeFileSync(resolve(dir, 'ts-fetch.js'), runtimeSource('ts-fetch.js'));

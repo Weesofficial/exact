@@ -1,7 +1,9 @@
 // Starter: a list that pushes a detail, a sheet to add, an alert to delete, kept in SQLite.
 // The items are app.ts's (app:/data/items.db). A narrow window pushes the detail; a wide
 // one shows the list beside it (on iOS as UIKit's split view decides), because the list's
-// route asks (`navigationSplit="split"`, `contract vocab navigationSplit`). A row deletes by
+// route asks (`navigationSplit="split"`, `contract vocab navigationSplit`). After a Back while
+// narrow, iOS shows that detail again when the split widens; `navigationSplitRestore="none"`
+// shows none (`contract vocab navigationSplitRestore`). A row deletes by
 // swipe and opens a menu on a long press (`contract vocab swipe`, `menu`): a swipe or the
 // menu's Delete deletes at once, as Mail and Notes do, and the detail's Delete asks first. A
 // smaller app deletes what it doesn't need: the

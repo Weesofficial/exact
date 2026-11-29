@@ -56,7 +56,8 @@ fn compress_image_writes_an_upright_jpeg_or_refuses_by_name() {
         );
         assert!(lines[4].contains("compressImage: unfit: "), "{text}");
         assert!(
-            lines[5].contains("compressImage: requires bounded app:/ paths"),
+            lines[5]
+                .contains("compressImage: needs an app:/ destination and an app:/ or doc: source"),
             "{text}"
         );
     } else {
@@ -540,4 +541,37 @@ fn a_let_go_chain_keeps_its_other_storage_after_a_discarded_waiter_gave_up() {
         std::fs::read(root.0.join("data/slow.jpg")).unwrap(),
         b"next"
     );
+}
+
+/// `storage.fs.compressImage` from a chosen document (LLP 1069.002 A1.13):
+/// the photo is read through the session's lease into an app file; a write no
+/// `fs.write` covers and a document as the destination are refused, and the
+/// document is left as it was.
+#[test]
+fn a_chosen_photo_is_compressed_from_typescript() {
+    let root = Root::new();
+    let folder = root.0.join("chosen");
+    std::fs::create_dir_all(&folder).unwrap();
+    let photo = include_bytes!("../../../scripts/fixtures/picker/oriented-gps.jpg");
+    std::fs::write(folder.join("photo.jpg"), photo).unwrap();
+    let doc = exact_data::documents::mint(&folder.join("photo.jpg"), 9141).unwrap();
+    let mut module = root.module();
+    module.set_document_owner(9141);
+    module.activate().unwrap();
+    let mut store = Store::new(GRANTS, Vec::<(String, Vec<u8>)>::new());
+    let text = call(&mut module, &mut store, "doc-compress", &doc);
+    let lines: Vec<&str> = text.lines().collect();
+    if cfg!(target_vendor = "apple") {
+        assert_eq!(
+            lines[0], "app:/data/from-doc.jpg image/jpeg 24 32",
+            "{text}"
+        );
+        assert_eq!(lines[1..], ["Error denied", "Error failed"], "{text}");
+        assert!(root.0.join("data/from-doc.jpg").exists());
+    } else {
+        assert!(lines[0].starts_with("Error unsupported"), "{text}");
+    }
+    assert!(!folder.join("copy.jpg").exists());
+    assert_eq!(std::fs::read(folder.join("photo.jpg")).unwrap(), photo);
+    exact_data::documents::forget(9141);
 }

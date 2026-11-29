@@ -563,14 +563,22 @@ export async function fileDrag({ kind, opts, id, x, y, dragged, call, evaluate }
   // DataTransfer is the browser's own, folders included, with the text as `text/plain` and the link as
   // `text/uri-list`): it comes over the point, then drops there, or is cancelled. A drop no element takes is
   // refused before Chrome would open the files or follow the link itself.
-  // Out of the page first, then cancelled: Chrome sends the page no dragleave for a bare cancel
-  const away = async (held) => {
-    await call('Input.dispatchDragEvent', { type: 'dragOver', x: -1, y: -1, data: held.data });
-    await call('Input.dispatchDragEvent', { type: 'dragCancel', x: -1, y: -1, data: held.data });
+  // The drag goes out of the page, then is cancelled, as Chrome sends the page no dragleave for a bare cancel. Each step
+  // runs whatever came of the one before, and the page's hover ends whatever Chrome kept, so nothing hovers once the
+  // drag is let go; the caller holds none after a failure too (`error.dragged`), which reports the first error.
+  const away = async (data) => {
+    let failure = null;
+    for (const step of [
+      () => evaluate('globalThis.exact?.documents?.holds?.(false)'),
+      () => call('Input.dispatchDragEvent', { type: 'dragOver', x: -1, y: -1, data }),
+      () => call('Input.dispatchDragEvent', { type: 'dragCancel', x: -1, y: -1, data }),
+      () => evaluate('globalThis.exact?.documents?.endHover?.()'),
+    ]) await step().catch((e) => { failure ??= e; });
+    if (failure) throw Object.assign(failure, { dragged: null });
   };
   if (kind === 'dragleave') {
     if (!dragged) throw new Error('no drag is held over the page');
-    await away(dragged);
+    await away(dragged.data);
     dragged = null;
   } else {
     const { text, url } = opts, files = opts[kind];
@@ -578,14 +586,44 @@ export async function fileDrag({ kind, opts, id, x, y, dragged, call, evaluate }
     const data = { items, files, dragOperationsMask: 1 };
     // The probe's drag carries the same types; an editable field under the point inserts plain text itself
     const probe = `const dt = new DataTransfer(); ${files.length ? "dt.items.add(new File([], 'probe'));" : ''} ${items.map((i) => `dt.setData(${JSON.stringify(i.mimeType)}, ${JSON.stringify(i.data)});`).join(' ')}`;
-    if (kind === 'drop' && !await evaluate(`(() => { ${probe} const over = new DragEvent('dragover', { clientX: ${x}, clientY: ${y}, bubbles: true, cancelable: true, dataTransfer: dt }); const at = document.elementFromPoint(${x}, ${y}) ?? exact.views.get(${id}); at.dispatchEvent(over); const field = at.closest(${JSON.stringify(FIELDS)}); return over.defaultPrevented || (!!field && dt.types.includes('text/plain') && !dt.types.includes('Files')); })()`)) {
+    if (kind === 'drop' && !await evaluate(`(() => { ${probe} const over = new DragEvent('dragover', { clientX: ${x}, clientY: ${y}, bubbles: true, cancelable: true, dataTransfer: dt }); over.exactProbe = true; const at = document.elementFromPoint(${x}, ${y}) ?? exact.views.get(${id}); at.dispatchEvent(over); const field = at.closest(${JSON.stringify(FIELDS)}); return over.defaultPrevented || (!!field && dt.types.includes('text/plain') && !dt.types.includes('Files')); })()`)) {
       // A drag held over the page leaves it as `dragleave` takes it away, and the caller holds none (`error.dragged`)
-      if (dragged) await away(dragged);
+      if (dragged) await away(dragged.data).catch(() => {});
       throw Object.assign(new Error(`view ${id} took no drop: nothing at its middle takes this drag`), { dragged: null });
     }
-    if (!dragged || JSON.stringify([dragged.data.items, dragged.data.files]) !== JSON.stringify([items, files])) await call('Input.dispatchDragEvent', { type: 'dragEnter', x, y, data });
-    await call('Input.dispatchDragEvent', { type: 'dragOver', x, y, data });
-    if (kind === 'drop') { await call('Input.dispatchDragEvent', { type: 'drop', x, y, data }); dragged = null; } else dragged = { x, y, data };
+    // The same paths, text and link move the held drag; another payload ends it first, its nodes hearing `dragleave`
+    // (LLP 1094.000 D18)
+    if (dragged && JSON.stringify([dragged.data.items, dragged.data.files]) !== JSON.stringify([items, files])) {
+      await away(dragged.data);
+      dragged = null;
+    }
+    // A drop's move to its point and its release run no hover frame between them, as the release sends no waiting
+    // `dragover`; the hold ends once the release is through, whatever came of it
+    if (kind === 'drop') {
+      await evaluate('globalThis.exact?.documents?.releasing?.(true)');
+      let refused = null;
+      try {
+        if (!dragged) await call('Input.dispatchDragEvent', { type: 'dragEnter', x, y, data });
+        await call('Input.dispatchDragEvent', { type: 'dragOver', x, y, data });
+        await call('Input.dispatchDragEvent', { type: 'drop', x, y, data });
+      } catch (e) {
+        // A release Chrome refused takes the drag out of the page undropped, and the caller holds none
+        refused = Object.assign(e, { dragged: null });
+        await away(data).catch(() => {});
+      }
+      // End the hold whatever came of the release, and let a failed cleanup go: a drop that landed may have taken the
+      // page, and the glue's state with it, by its action, and a refused release reports its own error.
+      await evaluate('globalThis.exact?.documents?.holds?.(false); globalThis.exact?.documents?.releasing?.(false)').catch(() => {});
+      if (refused) throw refused;
+      dragged = null;
+    } else {
+      if (!dragged) await call('Input.dispatchDragEvent', { type: 'dragEnter', x, y, data });
+      await call('Input.dispatchDragEvent', { type: 'dragOver', x, y, data });
+      dragged = { x, y, data };
+      // The drag is held, repeating no native event as a person's does; the step runs one hover frame of its own, so
+      // the next step reads what its `dragover`s did (LLP 1094.000 D18)
+      await evaluate('globalThis.exact?.documents?.holds?.(true); globalThis.exact?.documents?.hoverNow?.()');
+    }
   }
   return dragged;
 }

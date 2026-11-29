@@ -15,6 +15,13 @@ pub fn wall_since(started: std::time::Instant) -> Wall {
 impl<D: DataSource> Presenter<D> {
     /// A motion frame.
     pub fn tick(&mut self, now_ms: f64) {
+        self.tick_turn(now_ms, true);
+    }
+
+    /// A motion step on a turn that is a display frame or not (the Canvas
+    /// reader ticks on input turns too): a drag's `dragover` goes out at a
+    /// display frame only (LLP 1094.000 D18).
+    fn tick_turn(&mut self, now_ms: f64, display: bool) {
         let animating = self.arrange.is_some()
             || self.group.is_some()
             || self.focus.is_some()
@@ -34,7 +41,12 @@ impl<D: DataSource> Presenter<D> {
             }
         }
         self.tick_arrange(self.host.now());
-        self.tick_drag_edge(self.host.now());
+        self.tick_drag_edge(self.host.now(), display);
+        // Motion moved what a drag may be over, its layout or its transforms: it is found again once the picture
+        // shows it
+        if layout || paint || animating {
+            self.drag_moved();
+        }
         self.tick_field_drag(self.host.now());
         self.settle_wheel_snaps();
         self.step_glides(now_ms);
@@ -94,7 +106,7 @@ impl<D: DataSource> Presenter<D> {
             None
         };
         if !self.timers_hidden && self.needs_animation_frame() {
-            self.tick(now);
+            self.tick_turn(now, vsync);
         }
         self.release_overdue();
         // Asked on every turn: a replaced reader ends flights with no tick after.
@@ -116,7 +128,35 @@ impl<D: DataSource> Presenter<D> {
 
     /// The runner's clock (timers), from the presenter's loop.
     pub fn advance(&mut self, now_ms: f64) -> Option<String> {
-        let (e, paint) = self.host.advance_effects(now_ms);
+        self.advance_yielding(now_ms).0
+    }
+
+    /// [`Self::advance`], and whether the runner yielded with work still due by `now_ms`: a
+    /// receipt it returned before a change action, which a later turn runs.
+    pub(super) fn advance_yielding(&mut self, now_ms: f64) -> (Option<String>, bool) {
+        let advanced = self.host.runner_mut().advance_timed(now_ms);
+        let yielded = advanced.needs_apply;
+        (self.apply_advance(now_ms, advanced), yielded)
+    }
+
+    /// Land what is due at the runner's clock, change actions and held inputs, firing no timer
+    /// that elapsed since ([`exact_runner::Runner::land_then`]), and whether it yielded with more.
+    /// Its batch applies as at `at_ms`, the input's time, so applying it admits no timer's wait
+    /// that came due later either (`admit_timer_waits`, which fires what is due).
+    pub(super) fn land_yielding(&mut self, at_ms: f64) -> (Option<String>, bool) {
+        let advanced = self.host.runner_mut().land_then();
+        let yielded = advanced.needs_apply;
+        (self.apply_advance(at_ms, advanced), yielded)
+    }
+
+    /// Apply what an advance of the runner's clock to `now_ms` returned, through the
+    /// presenter's receipt path.
+    pub(super) fn apply_advance(
+        &mut self,
+        now_ms: f64,
+        advanced: exact_runner::Advanced,
+    ) -> Option<String> {
+        let (e, paint) = self.host.advanced(advanced);
         self.dirty |= paint;
         self.release_overdue();
         let after = self.finish_commit();

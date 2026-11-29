@@ -1579,6 +1579,8 @@ says. Every roster function has a row and an example, and each example written
 | `xs.join(separator)` | String; `xs` a list of strings, numbers or bools, each printed | `["a", "b"].join(", ")` is `"a, b"` |
 | `sortBy(xs, x => key)`, `sortBy(xs, x => key, "desc")` | `T[]`; the items in a stable order of one key, a number or a string, computed once an item (the callback is `map`'s, item and index). Numbers ascend by `<` with `NaN` counted as `0` (so `NaN`, `-0` and `0` tie); strings by UTF-16 code units as `<` compares them, no locale. `"desc"` (a literal, as is `"asc"`, the default) reverses the order of the keys, not of ties: equal keys keep their input order in both directions, so a second key is an earlier sort (`sortBy(sortBy(xs, x => x.created), x => x.bpm)` is by bpm, ties oldest first). Exact's own function, not TypeScript's `toSorted`, whose comparator is refused; a locale's collation, a stored order and rows the view has not loaded are the data module's (LLP 1116.016 §5) | `sortBy([3, 1, 2], x => x)` is `[1, 2, 3]` |
 | `encodeURIComponent(text)` | String | `encodeURIComponent("a b&c")` is `"a%20b%26c"` |
+| `escapeHtml(text)` | String; `&`, `<`, `>`, `"` and `'` as `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&#39;`, the way data enters a drag's `html=` in text and attributes | `escapeHtml("Fuji & <Rainier>")` is `"Fuji &amp; &lt;Rainier&gt;"` |
+| `cssValue(text)` | String; only ASCII letters and digits, spaces, `# . , % - / ( )` and characters from U+00A0 up kept, the way data enters a `style` declaration's value in a drag's `html=` | `cssValue("red; display: none")` is `"red display none"` |
 | `encodeRouteSegment(text)` | String; routing's checked segment encoding | `encodeRouteSegment("a b")` is `"a%20b"` |
 | `open(router, location)` | Router | `top(open(nav, "/item/7")).name` is `"item"` |
 | `push(router, location)` | Router; same top URL does not add a visit | `depth(push(nav, "/item/7"))` is `2` |
@@ -1593,6 +1595,7 @@ says. Every roster function has a row and an example, and each example written
 | `searchParam(entry, name)` | String | `searchParam(top(push(nav, "/item/7?tab=notes")), "tab")` is `"notes"` |
 | `fragment(entry)` | String: what the entry's location had after `#`, fragment-encoded as the browser's `hash` is, `""` when none. It is no part of the screen: `/item/7#moves` is the visit to `/item/7`, and a `push`, `replace` or `go` that changes only the fragment changes it on that visit. Written as `path("item", id) + "#moves"`, or `href="#moves"` on a `link` to the screen shown. Once the route's content has arrived, each host scrolls to the element with that `id` in the entry's route, as a browser scrolls to a fragment (`top`, or no such element: the route's top) (LLP 1153 D5). A visit given another path with none, a page swapped in by `replace`, starts each of its scrollers over instead: at its `scrollTop=`, at the end of a list with `scroll-start="end"`, else at its start; `scroll-restoration="manual"` keeps one where it was (D5.1) | `fragment(top(push(nav, "/item/7#moves")))` is `"moves"` |
 | `sharedFiles(entry, name)` | `SharedFiles`: `{files: Picked[], dropped, pending}`, the files a received share carried, by the token in the entry's `name` parameter; `pending` counts those still being copied, and a token the host did not set this launch answers no files (LLP 1133.024 D3; [`share_target`](reference.md#shares-from-other-apps-share_target)) | `sharedFiles(top(nav), "files").files.length` is the count of shared files that have landed |
+| `shareId(entry)` | String: the canonical lowercase UUID of the live acknowledged inbox share bound to `entry`'s `_exact_share` launch token once attachments have landed (`pending == 0`), or `""` otherwise (while copying, under `"delivered"`, on forged or restored entries, on the web, or after `acknowledgeShare(id)`) (LLP 1133.024 D3; [`share_target`](reference.md#shares-from-other-apps-share_target)) | `shareId(top(nav))` passed to a save mutation so data code calls `acknowledgeShare(id)` |
 | `t("key", name=value, …)` | Localized string; validates tables/placeholders | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
 | `frame(id)` | `Geometry`, actions only; last layout where the viewer sees it, as `getBoundingClientRect`: in the viewport, every scroll offset and transform applied | `frame("card").height`, in an action, is the card's height as drawn |
 | `scrollMetrics(id)` | `option<ScrollMetrics>`, actions only. A mounted textarea reports `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` in CSS pixels. A missing or hidden field answers `none`. | In a textarea’s `resize` action, compare `scrollWidth` with `clientWidth` to detect horizontal overflow before the first scroll. |
@@ -1629,7 +1632,7 @@ For `querySelectorAll`, a closed popover or dialog is hidden by its presenter;
 an open one is included when it matches. A wide split list is included only
 where the host presents it (on the web); native hosts hide the unselected route.
 
-The router functions (`open` through `sharedFiles`) and `encodeRouteSegment`
+The router functions (`open` through `shareId`) and `encodeRouteSegment`
 exist only in an app with a `routes` declaration.
 
 `<`, `<=`, `>` and `>=` take two numbers or two strings. Two strings compare as
@@ -2330,7 +2333,7 @@ host.
 | Zero or one `WheelEvent` (the action takes it or leaves it) | `wheel` |
 | Zero or one `HistorySwipeEvent` (the action takes it or leaves it) | `historyswipe`, on the navigation root |
 | Zero or one `ScrollDragEvent` (the action takes it or leaves it) | `scrolldragend`: the release velocity and where the scroll will stop (below) |
-| Zero or one `DragEvent` (the action takes it or leaves it) | `drop`, `dragenter`, `dragleave`, `dragstart`, `dragend` |
+| Zero or one `DragEvent` (the action takes it or leaves it) | `drop`, `dragenter`, `dragover`, `dragleave`, `dragstart`, `dragend` |
 | Zero or one `ClipboardEvent` (the action takes it or leaves it) | `copy`, `cut`, `paste` ([clipboard](#clipboard)) |
 | Zero or one `FocusEvent` (the action takes it or leaves it) | `focusin`, `focusout`: `target` is the focused element's `id` (or `""`); `relatedTarget` is `some(id)` for the other element or `none` |
 | Zero or one `Selection` (the action takes it or leaves it) | `selectionchange`, on a `text` ([text selection](#text-selection)) |
@@ -2660,7 +2663,7 @@ the drag carries files, plain text or a link and its source allows a copy
 (LLP 1094.001): its `DragEvent` is `offsetX`, `offsetY`, `files` (a
 `string[]` of `doc:` handles minted as a picker's are, LLP 1069.010 D1,
 readable under `fs.read doc:/`), `text`, `url`, `dropEffect` (`"copy"`, the
-operation Exact takes) and the modifiers. `text` is
+operation Exact takes), the modifiers, and `clientX` and `clientY` (the point from the viewport, `frame()`'s space). `text` is
 the drag's plain text, its items' joined by line breaks; `url` is its first
 link that is not a file (a `file:` URL is a file), of any scheme, so check
 it before following it. Each is `""` when the drag has none, so a link
@@ -2736,18 +2739,83 @@ column dragenter=entered dragleave=left drop=took position="relative"
       text "Drop files to attach" role="status"
 ```
 
-Web, macOS, iOS and Windows support these events. The driver's
-`tap <target> dragenter [<path…>] [--text "…"] [--url "…"]` brings that drag over the target and leaves it there (for a
-screenshot); `tap <target> drop …` drops it, and `tap <target>
-dragleave` takes it away undropped.
+The web, macOS, iOS, Android, Linux and Windows support these events; tvOS and the terminal take no drag. The driver's
+`tap <target> dragenter [<path…>] [--text "…"] [--url "…"] [at <x> <y>]` brings that drag over the target, at that
+point from its top left or its middle, and leaves it there (for a screenshot); another `dragenter` with the same
+paths, text and link moves it; `tap <target> drop … [at <x> <y>]` drops it, and `tap <target> dragleave` takes it
+away undropped.
+
+`dragover` is DOM's `dragover` heard as a notification (LLP 1094.000 D18): a node that declares it hears where a drag
+is while it is over its box, to draw where a drop would land, such as the line between two rows. It decides
+nothing: what a drop there does is still what `drop` declares. Each node under the drag that declares it hears it,
+innermost first, at its own offsets, at most once a display frame and only when its record changed: the offsets,
+`clientX` and `clientY`, the modifiers, or its `dropEffect`, which is `"copy"` when a release there would deliver
+the drop to this node and `"none"` otherwise (over a nested `drop`, over a field that keeps the drag, or where nothing
+takes it). A still drag over content that scrolls or moves hears the new point; one held still over still content
+hears nothing more. It comes after the node's `dragenter`, none comes after its `dragleave` or the drop, and the drop
+carries its own point, which an action places by:
+
+```text
+state rows = ["Fuji", "Rainier", "Hood"]
+state line = -1
+action moved(e: DragEvent)
+  line = e.dropEffect == "copy" ? min(rows.length, max(0, round(e.offsetY / 44))) : -1
+action left
+  line = -1
+action took(e: DragEvent)
+  line = -1
+  rows = rows.slice(0, round(e.offsetY / 44)).concat([e.text]).concat(rows.slice(round(e.offsetY / 44)))
+column dragover=moved dragleave=left drop=took position="relative"
+  for row in rows key=row
+    text row height=44
+```
+
+Rows of differing heights count the rows above the point with `frame(id)`: `rows.filter(r => frame(r).y +
+frame(r).height / 2 <= e.clientY).length`. Every host that takes a drag supports it.
 
 `draggable` is HTML's attribute: a node a person can lift and drop into
 another app, a boolean that may be bound, on a box, a `link`, a `button` or
-an `image` (LLP 1094.000). `dataTransfer=DataTransfer(text=, url=, files=[…], names=[…])`
+an `image` (LLP 1094.000). `dataTransfer=DataTransfer(text=, url=, files=[…], names=[…], html=, pictures=[…])`
 declares what the drag carries, by `DataTransfer`'s names: `text` as
 `text/plain`, `url` (absolute `http:` or `https:`) as `text/uri-list`, and
 each file as itself, a shipped `assets/` file or an `app:/` path behind
-`fs.read`. `names`, which needs `files`, gives the name a destination is
+`fs.read`. `html`, which needs `text` beside it, is the drag's formatted
+text, which Notes, Mail and a document take where a plain field takes
+`text` ([recipe](recipes/drag-formatted-text.md)). It is HTML with CSS, the
+elements and properties at least one platform's rich text keeps: blocks
+`p`, `div`, `h1` to `h6`, `blockquote`, `pre`, `ul`, `ol`, `li`, `dl`,
+`dt`, `dd`, `hr`, `table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`
+and `td`; runs `b`, `strong`, `i`, `em`, `u`, `s`, `del`, `ins`, `mark`,
+`small`, `sup`, `sub`, `code`, `kbd`, `span`, `br`, `a` and `img`;
+attributes `href` on `a` (`http:`, `https:`, `mailto:` or `tel:`), `src`,
+`alt`, `width` and `height` on `img`, `colspan` and `rowspan` on cells,
+`start` on `ol`, and `dir` and `style` on any; in `style`, `font-family`,
+`font-size`, `font-weight`, `font-style`, `font-variant-caps`,
+`font-stretch`, `font-variant-ligatures`, `color`, `background-color`,
+`text-decoration` and its longhands, `vertical-align`, `letter-spacing`,
+`text-shadow`, `-webkit-text-stroke`, `text-align`, `direction`,
+`text-indent`, `margin`, `line-height`, `tab-size`, `hyphens`,
+`white-space`, `list-style-type`, and on cells `border`, `padding` and
+`width`. A colour is hex, named, `rgb()`, `hsl()`, `color(display-p3 …)`,
+one of CSS's system colours or an `-exact-` role, the colour the app shows
+as the drag begins. Any other element, attribute or property is refused by
+name when compiled, and a value outside its grammar or bounds is left out,
+journaled. Its markup is the author's: a literal or a template whose
+interpolations are markup, `escapeHtml(…)` in text or a quoted attribute,
+`cssValue(…)` in a `style` declaration's value, a number or a boolean; a
+choice of markup; `xs.map(x => …).join("")`; a derived name or a `fn` whose
+body is markup. Each piece closes what it opens, and a block stands at the
+top or in `div`, `blockquote`, `li`, `dd`, `th` or `td`. What the author
+leaves unsaid, a run's font or colour, is the destination's own. A
+picture's `src` is one of `files`, each once and in their order, and each
+file's item carries its file and then the text through the block that
+holds its picture, so a collection of places is one item a place, which
+Notes takes as its pictures alone; with no `files`, `pictures` lists the
+pictures, and the drag is one item of the text with its pictures inside,
+which Notes takes whole (LLP 1094.000 D19). **On
+Android a destination that takes plain text gets the words of `html`, not
+`text`**: Android reads a drag item's plain text from its formatted text,
+so write `html` whose words read well alone. `names`, which needs `files`, gives the name a destination is
 offered for the file at the same place; a missing or empty name keeps the
 file's own. A name whose suffix is the file's, or another spelling of its
 type (`.jpeg` for a `.jpg` file), is offered as written; any other gets the
@@ -2797,7 +2865,16 @@ reads. The copies are temporaries the receiver may keep: in the system's
 folder for large temporary files (as `systemd-path temporary-large` names
 it), aged as the system's configuration ages that folder, or in a Flatpak
 app's own cache, which the app empties of copies unused for 30 days as it
-starts and as each drag makes its folder.
+starts and as each drag makes its folder. Linux gives formatted text as
+`text/html`. In a Windows window a mouse drags the node through OLE, as a
+Win32 app drags: its `text` as `CF_UNICODETEXT` and `CF_TEXT`, its `url` as
+the shell's `UniformResourceLocator`, its formatted text as `CF_HTML` and
+Rich Text Format, and its files as `FileGroupDescriptorW` and
+`FileContents`, then as `CF_HDROP` once their copies are made; an `app:/`
+file goes as a copy, never as the app's own file. The drag carries the
+node's picture through `IDragSourceHelper`, and the window displays
+incoming drag pictures through `IDropTargetHelper`; a touch or a pen does
+not lift there yet (LLP 1094.000 D20).
 
 `beforeunload` is DOM's: the window is about to close or the app to quit
 (macOS: its close button, File ▸ Close Window, ⌘Q; the web: leaving the page).
@@ -3669,6 +3746,7 @@ Presentation probe readings remain diagnostic until qualified on a physical devi
 
 | Field | Meaning |
 |---|---|
+| `source` | what the recording read: `ui-updates`, UI updates through a passive `UIUpdateLink`; `display-link`, the sampler's display-link callbacks (a Mac, a system before iOS or tvOS 18, or a view not yet in a window scene) |
 | `t`, `from`, `to` | ms since the process started (the media clock): a UI update's expected presentation (`UIUpdateInfo.estimatedPresentationTime`), or a display-link callback's time |
 | `interval` | ms between a frame's expected presentation and the one before's, or between a display-link callback and the one before |
 | `period`, `periodMs` | the display's frame period in ms: for UI updates the fastest it runs (`maximumFramesPerSecond`), so a lower rate counts as missed frames; for a display link as the callback before announced it (`targetTimestamp − timestamp`). `periodMs` is the median |
@@ -3693,7 +3771,7 @@ Presentation probe readings remain diagnostic until qualified on a physical devi
 | `screenLate` | ms a frame reached the screen after UIKit expected it (`UIUpdateInfo.estimatedPresentationTime`), when over half a period, as the presentation probe saw it: with UI updates, a recording keeps two transparent one-point Metal layers and, as each update for which a drawable of either is ready (cleared off the main thread) begins its commit, presents that drawable on its own; its `presentedTime` is when the composite holding it reached the screen. The simulator's Metal has no `presentedTime`: there the probe presents and hears nothing |
 | `unshown` | a frame whose probe drawable was never shown (a `presentedTime` of 0, as for a frame the render server skipped for a later one), so the frame before stayed on screen in its place; in a total, how many |
 | `probed` | in a total, the frames the probe reported, late or not |
-| `render` | on iOS and tvOS, what in the window costs the render server work of its own each frame it composites it, read once as the recording stops (`ms`, how long that took): `layers`, the visible layers; `rows` under `columns`, one per `kind`, `place` and `node` (the Exact node's test id, else `#` and its id, else `node` and its number), with the `top` and `height` its layers span and their `count`; a kind more than four nodes have in one place is one row, its `node` how many. A `kind` is `backdrop` (a `CABackdropLayer`, which UIKit's blur and glass use: it renders what lies behind it first), `portal` (another part of the tree rendered again), `filter`, `blend`, `mask`, `shadow` (without a `shadowPath`), `group` (group opacity) or `rasterize`, each an offscreen pass, or `metal` (a Metal layer, as MapKit's map, which the GPU draws itself). `backdrop` and `portal` are Core Animation's private classes, told by name only in a development build: a production build names none (LLP 1035.003), so there a backdrop's blur is a `filter` and a portal is not reported. A `content` row is in the followed scroller's content coordinates, so a late frame's `offset` to `offset` plus the viewport's height is what was on screen; a `fixed` row (bars, overlays) is in the window's. The `fixed` rows come first. A list that builds its rows as they scroll in has only those near the viewport then. The compact copy keeps the rows that fit after its 12 worst late frames, and `shown` counts them |
+| `render` | on iOS and tvOS, what in the window costs the render server work of its own each frame it composites it, read once as the recording stops (`ms`, how long that took), counted as the scroll-feel recorder's render inventory counts it (`host/apple/feel/README.md`, "Render inventories"): `mounted`, the layers neither hidden nor transparent with their ancestors nor masked by an empty mask; `layers`, those whose bounds, clipped by their `masksToBounds` ancestors and the window, are not empty, and `bounds`, those clipped bounds summed in device pixels; `features`, the `[count, pixels]` of those layers with each feature that can need an offscreen pass: `mask`, `group` (group opacity over sublayers), `shadow` (without a `shadowPath`), `corner` (a rounded corner that clips sublayers), `filter` (a filter, or a compositing filter that blends), `rasterize` and `material` (a `UIVisualEffectView`, counted once, its own layers as nothing else); and `private`, the `[count, pixels]` of `backdrop` layers (a `CABackdropLayer`, which UIKit's blur and glass use: it renders what lies behind it first) and `portal` layers (another part of the tree rendered again), Core Animation's private classes, told by name only in a development build and `unavailable` in a production one (LLP 1035.003). `rows` under `columns` place those kinds, and `metal` (a Metal layer, as MapKit's map, which the GPU draws itself), one per `kind`, `place` and `node` (the Exact node's test id, else `#` and its id, else `node` and its number), with the `top` and `height` its layers span and their `count`; a kind more than four nodes have in one place is one row, its `node` how many. A `content` row is in the followed scroller's content coordinates, wherever it lies in the content, so a late frame's `offset` to `offset` plus the viewport's height is what was on screen; a `fixed` row (bars, overlays) is in the window's, inside it. The `fixed` rows come first. A list that builds its rows as they scroll in has only those near the viewport then. The compact copy keeps the counts and the rows that fit after its 12 worst late frames, and `shown` counts them |
 | `scrolledPt` | a segment's distance, from where its first interval began; none for the first segment of a scroller taken as it moved |
 | `droppedFrames` | frames after the first 36,000 (five minutes at 120 Hz), which a recording does not keep |
 | `lateShown`, `shown` | how many late frames (and in the compact copy, scroll segments) the trace reports of all there were. The full report keeps up to 200 late frames in time order, those late the longest by `hitchMs` when there are more; the compact copy lists the ones that fit, those late the longest first, and leaves out the segments at rest |

@@ -112,14 +112,15 @@ export function helperClassifications(group) {
     ["runner:runner/src/request.rs", "Request::wake"],
   ]),
   group("UI input", ["one-shot"], "current mounted view, action binding or interaction", "UI-owned",
-    "The named public runner-crate source is the UI input API or its value/admission helper. runner/src/runner/event.rs dispatches through a mounted view and its action binding; no independent operation identity is supplied.", [
+    "The named public runner-crate source is the UI input API or its value/admission helper. runner/src/runner/event.rs dispatches through a mounted view, and event/binding.rs through its retained action binding; no independent operation identity is supplied.", [
     ["runner:runner/src/runner/host_kinds.rs", "Event::scroll_payload"],
     ["runner:runner/src/runner/event.rs",
-      "ActionBinding::retained_utf8_bytes Event::checked_payload Event::focus_payload Event::height_release_payload Event::key Event::pan_payload " +
+      "Event::acted Event::bare Event::checked_payload Event::focus_payload Event::height_release_payload Event::key Event::pan_payload " +
       "Event::pan_release_payload Event::press Event::pressed Event::record Event::transform_geometry_payload Event::transform_release_payload " +
-      "KeyModifiers::held KeyModifiers::split"],
+      "Event::unacted Event::unmark_kind"],
+    ["runner:runner/src/runner/event/binding.rs", "ActionBinding::retained_utf8_bytes"],
     ["runner:runner/src/runner/event/frame_navigation.rs", "FrameNavigation::parse FrameNavigation::value other"],
-    ["runner:runner/src/runner/event/keyboard.rs", "KeyboardEvent::chord KeyboardEvent::parse KeyboardEvent::value"],
+    ["runner:runner/src/runner/event/keyboard.rs", "KeyModifiers::held KeyModifiers::split KeyboardEvent::chord KeyboardEvent::parse KeyboardEvent::value"],
     ["runner:runner/src/runner/field.rs", "Event::edit_payload Event::field_payload FieldSelection::at_end FieldSelection::caret FieldSelection::clamped FieldSelection::parse FieldSelection::through_rewrite SelectionDirection::name SelectionDirection::of utf16_len"],
     ["runner:runner/src/runner/host_kinds.rs", "Event::clipboard_payload Event::media_payload Event::of_host_kind Event::paste_files_payload Event::selection_change_payload Event::selection_payload"],
     ["runner:runner/src/runner/modules/declared/desktop.rs", "chord_refusal"],
@@ -163,7 +164,8 @@ export function helperClassifications(group) {
   ]),
   group("navigation", ["one-shot"], "current router, visit, tab or navigation operation", "UI-owned",
     "The named public runner-crate source is the navigation API or its value/admission helper. runner/src/runner/router.rs validates visits against the live router; replacement/retirement changes that owner.", [
-    ["runner:runner/src/runner/router.rs", "launch_matches RouterChange::location routing"],
+    ["runner:runner/src/runner/router.rs", "launch_matches routing"],
+    ["runner:runner/src/runner/router_change.rs", "RouterChange::location"],
     ["runner:runner/src/runner/split.rs", "press_writes_router"],
   ]),
   group("timer fires", ["one-shot"], "session timer generation/deadline or one frame task", "UI-owned",
@@ -287,6 +289,23 @@ export function helperClassifications(group) {
     "host/painted/src/surfaces/wake.rs and canvas/surface.rs expose the non-blocking socketpair fd signaled by SurfaceWaker::wake (LLP 1009 D12) so Linux and Android event loops poll resting surfaces without creating any runner request.", [
     ["painted:host/painted/src/canvas/surface.rs", "CanvasHost::surface_wake_fd"],
     ["painted:host/painted/src/surfaces/wake.rs", "Presenter::surface_wake_fd"],
+  ]),
+  group("picture results", ["one-shot"], "pending picture request, module/source identity and current presentation consumers", "UI-owned",
+    "host/painted/src/presenter/pictures.rs matches picture answers to pending picture requests; presenter/images.rs delivers image loads to current consumers. These outcomes are not durable app operations.", [
+    ["apple:host/apple/src/abi/exports.rs", "exact_picture"],
+    ["painted:host/painted/src/canvas/jni.rs",
+      "Java_dev_exact_canvas_Native_copyImage Java_dev_exact_canvas_Native_copyImageToBuffer Java_dev_exact_canvas_Native_hardwarePictures " +
+      "Java_dev_exact_canvas_Native_imageBuffer Java_dev_exact_canvas_Native_pendingPictures"],
+    ["painted:host/painted/src/canvas/jni_extensions.rs", "Java_dev_exact_canvas_Native_picture Java_dev_exact_canvas_Native_pictureChanged"],
+    ["painted:host/painted/src/canvas/requests.rs", "CanvasHost::picture_answer CanvasHost::picture_changed"],
+    ["painted:host/painted/src/presenter/images.rs", "Presenter::deliver_image_loads Presenter::finish_boot_images Presenter::pictures_need_paint Presenter::poll_images Presenter::settle_pictures Presenter::wait_images"],
+    ["painted:host/painted/src/presenter/pictures.rs", "Presenter::bind_pictures Presenter::picture_answered Presenter::picture_changed"],
+  ]),
+  group("share acknowledgements", ["durable operation"], "active acknowledged inbox share until durable host retirement and token revocation", "durable",
+    "runner/src/share_ack.rs tracks exact-share-ack: tickets, validates canonical UUIDs, and binds/revokes launch share tokens (LLP 1133.024 D3, D4). The Apple host retires the App Group inbox directory atomically via same-volume staging and F_FULLFSYNC before revoking tokens and completing the ticket.", [
+    ["runner:runner/src/request.rs", "Request::is_share_ack Request::share_ack"],
+    ["runner:runner/src/runner/picker/shared.rs", "Claims::claim_inner#tokens:2"],
+    ["runner:runner/src/share_ack.rs", "AckRequest::from_json AckRequest::to_json arm begin_claim bind_id canonical_uuid clear_token complete conflicts_with_live finish_claim forgotten has_live_uuid has_visit is_live_ticket requeue_settled revoke stage_id take_any_settled"],
   ]),
   ];
 }

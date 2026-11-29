@@ -292,7 +292,7 @@ globalThis.exact.wasmViewHost = (session, options) => packageHost(${JSON.stringi
 `);
     const { rolldown } = await import('rolldown');
     const { bundleOptions } = await import('../../js/bake/src/typescript.mjs');
-    const bundle = await rolldown({ ...bundleOptions, input: entry, plugins: [{
+    const bundle = await rolldown({ ...bundleOptions, input: entry, tsconfig: false, plugins: [{
       name: 'wasm-package-host',
       load: production ? productionManifestImports(appDir) : undefined,
       async resolveId(source, importer, options) {

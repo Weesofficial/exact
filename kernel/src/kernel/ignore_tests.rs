@@ -7,6 +7,9 @@ use super::*;
 #[path = "ignore_due_tests.rs"]
 mod due;
 
+#[path = "scroll_content_tests.rs"]
+mod scroll_content;
+
 /// The owner 2 under a 34-point bottom band, its root clear of the band
 /// and filling its 810-point content root as a column with `root`'s rows:
 /// 3 grows, then 4 with `rows`, 100 tall, holding 5 at its full height.

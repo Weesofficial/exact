@@ -138,8 +138,18 @@ enum DragFiles {
         /// gets.
         func failed(_ entry: String, _ reason: String) -> Error {
             let line = "drag: \(entry) could not be read: \(reason)"
-            if Thread.isMainThread { live?.log(line) } else { DispatchQueue.main.async { [self] in live?.log(line) } }
+            log(line)
             return failure(line)
+        }
+
+        /// `drag: <entry> is left out of the formatted text: <why>` (LLP
+        /// 1094.000 D19), journaled as `failed` journals.
+        func leftOut(_ entry: String, _ why: String) {
+            log("drag: \(entry) is left out of the formatted text: \(why)")
+        }
+
+        private func log(_ line: String) {
+            if Thread.isMainThread { live?.log(line) } else { DispatchQueue.main.async { [self] in live?.log(line) } }
         }
     }
 

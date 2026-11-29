@@ -104,7 +104,59 @@ extension NavigationHost {
         guard let top = primaryOwner else { return }
         fitOwner()
         placeOwner()
-        top.view.layoutIfNeeded()
+        // A split UIKit is moving lays its columns out itself, in its animation
+        if split?.laysOutItself != true { top.view.layoutIfNeeded() }
+    }
+}
+extension NavigationHost {
+    /// The native container fills its authored scroller's box, or the session.
+    func fitOwner() {
+        presenter.hostDocument(fixed: wantsWholeView)
+        guard let owner = primaryOwner ?? bootOwner, let view = owner.viewIfLoaded, let root = container else { return }
+        presenter.turnChrome(owner)
+        let mount = ownerMount(root)
+        if view.superview !== mount {
+            mount.addSubview(view)
+            placeOwner()
+        }
+        let frame = ownerFrame(owner, in: mount)
+        if view.frame != frame { view.frame = frame }
+    }
+
+    /// The container standing in for the routes paints where they are in
+    /// the root's children, as CSS paints siblings in tree order (LLP
+    /// 1083.000): above the children before them, under those after them —
+    /// an authored tablist, a toast. On top of every child it hid a sibling
+    /// tablist and a root overlay, and took their taps (shop F21, recipes F23).
+    func placeOwner() {
+        guard let root = container, let owner = (primaryOwner ?? bootOwner)?.view else { return }
+        let mount = ownerMount(root)
+        guard owner.superview === mount else { return }
+        let ids = logicalChildren[root.id] ?? []
+        let panels = tabPanels.compactMap { presenter.views[$0] }
+        let region = ids.firstIndex { id in
+            routeIDs.contains(id) || presenter.views[id].map { child in panels.contains { $0 === child || $0.isDescendant(of: child) } } == true
+        }
+        let after = Set(region.map { ids[($0 + 1)...] } ?? [])
+        guard let next = mount.subviews.first(where: { ($0 as? NodeView).map { after.contains($0.id) } == true }) else {
+            // Among what the mount holds, its extension view left out (`heldSubviews`)
+            let held = mount.heldSubviews
+            let placed = held.last === owner || (held.last === siblings.layer && held.dropLast().last === owner)
+            if !placed {
+                mount.bringSubviewToFront(owner)
+                PaintOrder.changed(mount)
+            }
+            if siblings.layer != nil { siblings.mountLayer(in: mount, after: owner) }
+            return
+        }
+        let at = mount.subviews.firstIndex { $0 === next }!
+        let layer = siblings.layer.flatMap { $0.superview === mount ? $0 : nil }
+        let behind = at > 0 && mount.subviews[at - 1] === layer ? at - 2 : at - 1
+        if behind < 0 || mount.subviews[behind] !== owner {
+            mount.insertSubview(owner, belowSubview: next)
+            PaintOrder.changed(mount)
+        }
+        if siblings.layer != nil { siblings.mountLayer(in: mount, after: owner) }
     }
 }
 #endif

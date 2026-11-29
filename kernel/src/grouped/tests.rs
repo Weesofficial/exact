@@ -1090,3 +1090,52 @@ fn authored_text_style_carries_its_weight_in_grouped_list_text_look() {
         assert_eq!(font.weight, headline, "{label}: headline weight");
     }
 }
+
+#[test]
+fn a_header_its_author_made_sticky_is_said_so() {
+    let mut k = Kernel::with_monospace();
+    let mut ops = vec![];
+    for (id, node_type) in [
+        (1, NodeType::View),
+        (2, NodeType::View),
+        (3, NodeType::View),
+        (4, NodeType::View),
+        (5, NodeType::Text),
+        (6, NodeType::View),
+        (7, NodeType::Text),
+    ] {
+        ops.push(Op::CreateView { id, node_type });
+    }
+    let prop = |id, prop, value: &str| Op::SetProp {
+        id,
+        prop,
+        value: value.into(),
+    };
+    let children = |id, children: &[ViewId]| Op::SetChildren {
+        id,
+        children: children.to_vec(),
+    };
+    ops.extend([
+        prop(1, PropId::ListStyle, "inset-grouped"),
+        prop(3, PropId::SemanticTag, "header"),
+        prop(5, PropId::Text, "Landmarks"),
+        prop(7, PropId::Text, "Mount Fuji"),
+        children(1, &[2]),
+        children(2, &[3, 4]),
+        children(3, &[5]),
+        children(4, &[6]),
+        children(6, &[7]),
+        Op::AttachRoot { id: 1 },
+    ]);
+    k.apply(0, 1, &ops).unwrap();
+    let section = k.grouped_list(1).unwrap().sections.remove(0);
+    assert_eq!(section.header.as_deref(), Some("Landmarks"));
+    assert!(!section.header_sticky, "unsaid: the host's own choice");
+    k.apply(
+        1,
+        2,
+        &[style(3, &[(StyleId::PositionType, "sticky")], true)],
+    )
+    .unwrap();
+    assert!(k.grouped_list(1).unwrap().sections[0].header_sticky);
+}

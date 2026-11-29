@@ -28,7 +28,7 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29, 33], manifest = Config.NONE, shadows = [DragInTest.Journal::class])
 class DragInTest {
-    @Before fun begin() { Journal.lines.clear(); Journal.drags.clear(); Journal.release = 0; Journal.owner = 2; Journal.asked = 0; Journal.lastFieldDrop = null }
+    @Before fun begin() { Journal.lines.clear(); Journal.drags.clear(); Journal.described.clear(); Journal.release = 0; Journal.owner = 2; Journal.asked = 0; Journal.lastFieldDrop = null }
 
     /** exact2's journal, as the reader writes to it with no owner. */
     @Implements(Native::class, isInAndroidSdk = false)
@@ -37,9 +37,12 @@ class DragInTest {
             val lines = ArrayList<String>()
             /** What the reader told exact2 of drags, in order. */
             val drags = ArrayList<String>()
+            /** Whether each `dragOver` said the drag's description names a file type (LLP 1094.000 D18). */
+            val described = ArrayList<Boolean>()
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun journal(line: String) { lines += line }
-            @JvmStatic @Implementation fun dragOver(x: Float, y: Float) { drags += "over ${x.toInt()} ${y.toInt()}" }
+            @JvmStatic @Implementation fun dragOver(x: Float, y: Float, files: Boolean) { drags += "over ${x.toInt()} ${y.toInt()}"; described += files }
+            @JvmStatic @Implementation fun dragPaused() { drags += "paused" }
             @JvmStatic @Implementation fun dragLeft() { drags += "left" }
             @JvmStatic @Implementation fun dragDropped(x: Float, y: Float) { drags += "dropped ${x.toInt()} ${y.toInt()}" }
             /** The drop number exact2 answers a release with (0: nothing takes it). */
@@ -95,6 +98,17 @@ class DragInTest {
         assertFalse("an app's own type", carries("chrome/tab"))
         assertTrue("an email is a file", carries("message/rfc822"))
         assertFalse(DragIn.carries(null))
+    }
+
+    /** LLP 1094.000 D18: whether a drag's description names a file type, which tells exact2 whether a field keeps it
+     * for `dragover`'s answer. */
+    @Test fun aDragsDescriptionSaysWhetherItNamesAFile() {
+        fun names(vararg types: String) = DragIn.describesFile(ClipDescription("drag", types))
+        assertFalse(names(ClipDescription.MIMETYPE_TEXT_PLAIN))
+        assertFalse(names(ClipDescription.MIMETYPE_TEXT_URILIST))
+        assertTrue(names(ClipDescription.MIMETYPE_TEXT_PLAIN, "image/png"))
+        assertTrue("an email is a file", names("message/rfc822"))
+        assertFalse(DragIn.describesFile(null))
     }
 
     @Test fun eachFileIsCopiedUnderItsOwnNameAndAFolderOrAnUnreadableItemIsLeftOut() {
@@ -218,8 +232,9 @@ class DragInTest {
         assertTrue(two.second.text.toString(), two.second.text.toString().contains("Fuji"))
         drag(two.root, 170f, 70f)
         assertTrue(two.first.text.toString(), two.first.text.toString().contains("Fuji"))
-        assertEquals("each field told where the drag was, then where it took the drop",
-            listOf("over 170 230", "dropped 170 230", "over 170 70", "dropped 170 70"), Journal.drags)
+        assertEquals("each field told where the drag was, then where it took the drop; the root's exit onto a field pauses the look",
+            listOf("over 170 230", "dropped 170 230", "paused", "over 170 70", "dropped 170 70"), Journal.drags)
+        assertEquals("a text drag names no file", listOf(false, false), Journal.described)
     }
 
     @Test fun aFieldWhoseNodeTakesDropsGivesTheDragToTheRoot() {
@@ -365,7 +380,7 @@ class DragInTest {
         Journal.owner = 2
         drag(root, insetX + 170f, insetY + 230f)
         assertEquals(170 to 230, Journal.lastFieldDrop)
-        assertEquals(listOf("over 170 230", "dropped 170 230"), Journal.drags)
+        assertEquals(listOf("paused", "over 170 230", "dropped 170 230"), Journal.drags)
         assertTrue(second.text.toString(), second.text.toString().contains("Fuji"))
 
         // A drag onto a hosted field taken by an Exact drop node reports page-local coordinates to fieldDrop and dropReleased.
@@ -373,7 +388,7 @@ class DragInTest {
         Journal.owner = 1
         drag(root, insetX + 170f, insetY + 70f)
         assertEquals(170 to 70, Journal.lastFieldDrop)
-        assertEquals(listOf("over 170 70", "released 170 70"), Journal.drags)
+        assertEquals(listOf("paused", "over 170 70", "released 170 70"), Journal.drags)
     }
 
     class Folders : android.content.ContentProvider() {

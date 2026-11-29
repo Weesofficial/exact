@@ -42,7 +42,9 @@ enum DropItems {
         let types = provider.registeredTypeIdentifiers
         let url = types.contains(UTType.url.identifier) && !types.contains(UTType.fileURL.identifier)
         let text = types.contains { UTType($0)?.conforms(to: .plainText) == true }
-        if types.contains(NodeItem.type), let first = types.first, let lead = UTType(first), !lead.conforms(to: .text), !lead.conforms(to: .url) {
+        // An Exact node's file item puts its formatted text first (LLP 1094.000 D19): its file is the first type past those forms
+        let formatted = [UTType.flatRTFD.identifier, UTType.rtf.identifier, UTType.html.identifier]
+        if types.contains(NodeItem.type), let first = types.first(where: { !formatted.contains($0) }), let lead = UTType(first), !lead.conforms(to: .text), !lead.conforms(to: .url) {
             return url || text ? .fileAndWords(first, url: url, text: text) : .file(first)
         }
         if url || text { return .words(url: url, text: text) }

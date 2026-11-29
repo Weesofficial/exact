@@ -146,7 +146,7 @@ export async function authPopupWeb({ webDist, check: record }) {
   const profile = mkdtempSync(resolve(tmpdir(), 'exact-auth-popup-'));
   const chrome = chromium().executable;
   const child = spawn(chrome, ['--headless=new', DESKTOP_INPUT, '--remote-debugging-pipe', '--window-size=500,700', `--user-data-dir=${profile}`,
-    '--no-sandbox', '--no-first-run', '--disable-background-networking', 'about:blank'], { detached: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+    '--no-sandbox', '--no-first-run', '--disable-background-networking', 'about:blank'], { detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
   const cdp = new Cdp(child.stdio[3], child.stdio[4]);
   const exited = new Promise(resolve => {
     child.once('exit', () => { cdp.fail('auth popup Chrome exited'); resolve(); });

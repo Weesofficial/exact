@@ -316,18 +316,24 @@ fn modal_close_requests_fire_cancel_and_honor_prevent_default() {
     }
 }
 
+const COMPUTED_ALERT: &str = r#"component App
+  state dialogRole = "alertdialog"
+  state name = ""
+  action apply
+    name = "applied"
+  view
+    column width="100%" height="100%"
+      button "Open" testId="command" commandfor="dialog" command="show-modal" width=120 height=32
+      dialog id="dialog" role=dialogRole aria-label="Account"
+        text "Enter a name"
+        input testId="search" autofocus=true width=200 height=30
+        button "Apply" press=apply commandfor="dialog" command="close"
+        button "Cancel" commandfor="dialog" command="close"
+"#;
+
 #[test]
-fn non_confirmation_alertdialog_keeps_its_label_title() {
-    let mut p = boot(
-        &APP.replace(
-            "  state query",
-            "  state dialogRole = \"alertdialog\"\n  state query",
-        )
-        .replace(
-            "role=\"dialog\" aria-label=\"Switcher\"",
-            "role=dialogRole aria-label=\"Account\"",
-        ),
-    );
+fn a_computed_alertdialog_role_keeps_its_label_title() {
+    let mut p = boot(COMPUTED_ALERT);
     tap(&mut p, "command");
     let open = surface(&mut p);
     assert_eq!(open["kind"], "alert");

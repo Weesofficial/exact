@@ -9,7 +9,7 @@ extension NodeView {
     /// The end the reader was following moved during their interaction:
     /// settle there when it ends, as a browser's scroll anchoring does.
     package func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate { presenter?.session?.frameHealth.endScroll(scrollView) }
+        if !decelerate { presenter?.session?.frameHealth.endScroll(scrollView); presenter?.scrollPump.scrollEnded() }
         pagedDragEnded(scrollView)
         guard scrollView === self.scrollView else { return }
         // A follow of the end that animates ends with its animation.
@@ -17,6 +17,7 @@ extension NodeView {
     }
     package func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         presenter?.session?.frameHealth.endScroll(scrollView)
+        presenter?.scrollPump.scrollEnded()
         if scrollView === self.scrollView, !followEndIfOwed() { scrollMayHaveEnded(scrollView) }
     }
     package func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
@@ -37,6 +38,7 @@ extension NodeView {
                 return
             }
         }
+        endScrollToTop()
         presenter?.elementScrolls.revealEnded(scrollView)
         // A smooth correction's driver ends its own motion (`OffsetDriver`);
         // a UIKit animation's end is not its end.

@@ -33,13 +33,11 @@ impl<D: DataSource> Runner<D> {
         // A family is current when every member it lists is.
         for i in 0..self.resources.len() {
             if self.is_family(i) {
-                let members = (0..self.resources.len())
-                    .filter(|&m| self.member(m).is_some_and(|x| x.family == i && !x.gone));
-                let all = members
-                    .collect::<Vec<_>>()
-                    .iter()
-                    .all(|&m| self.resources[m].current);
-                self.resources[i].current = all;
+                let members: Vec<usize> = (0..self.resources.len())
+                    .filter(|&m| self.member(m).is_some_and(|x| x.family == i && !x.gone))
+                    .collect();
+                let all = members.iter().all(|&m| self.resources[m].current);
+                self.resources[i].current = self.list_current(i, &members, all);
             }
         }
     }
@@ -54,6 +52,9 @@ impl<D: DataSource> Runner<D> {
         state: Option<&ResourceState>,
         now: &[Value],
     ) -> bool {
+        if let Some(current) = self.geometry_current(i, state, now) {
+            return current;
+        }
         let Some(s) = state else { return false };
         if s.placeholder || s.slept {
             return false;

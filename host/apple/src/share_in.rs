@@ -8,6 +8,25 @@
 use super::*;
 use exact_runner::share_in::{Claimed, Pending, ShareTarget};
 
+impl crate::batch::Batch {
+    /// `{"op":"shareAck","ticket":N,"shareId":"<uuid>"}`: retire an acknowledged share
+    /// on the Apple host coordinator (LLP 1133.024 D3, D4). Uses `shareId` instead of
+    /// `id` because Swift's adapter batch decoder reserves `id` for numeric node IDs.
+    pub fn share_ack(&mut self, ticket: u64, id: &str) {
+        let mut s = format!("{{\"op\":\"shareAck\",\"ticket\":{ticket},\"shareId\":");
+        exact_runner::json::quote(id, &mut s);
+        s.push('}');
+        self.ops.push(s);
+    }
+
+    /// Cancel a `shareAck` whose ticket the runner let go.
+    pub fn share_ack_cancel(&mut self, ticket: u64) {
+        self.ops.push(format!(
+            "{{\"op\":\"shareAck\",\"ticket\":{ticket},\"cancel\":true}}"
+        ));
+    }
+}
+
 impl<D: DataSource> Host<D> {
     /// `{"root": <navigation root>, "target": <share_target>, "share": {…}}`,
     /// with `inbox` the directory a `share.json` share's files wait in (none
@@ -33,7 +52,7 @@ impl<D: DataSource> Host<D> {
                 None,
             );
         };
-        let Some(share) = Pending::from_json(&request["share"], inbox) else {
+        let Some(mut share) = Pending::from_json(&request["share"], inbox) else {
             let msg = if inbox.is_some() {
                 "share: invalid: unsupported or malformed share record"
             } else {
@@ -41,6 +60,21 @@ impl<D: DataSource> Host<D> {
             };
             return (self.commit(&[], Some(msg.into())), None);
         };
+        if target.claim_acknowledged && inbox.is_some() {
+            let Some(uuid) = request["shareId"]
+                .as_str()
+                .and_then(exact_runner::share_ack::canonical_uuid)
+            else {
+                return (
+                    self.commit(
+                        &[],
+                        Some("share: invalid: acknowledged share requires a canonical UUID".into()),
+                    ),
+                    None,
+                );
+            };
+            share.share_uuid = Some(uuid);
+        }
         let Some(root) = request["root"].as_u64() else {
             return (
                 self.commit(
@@ -94,6 +128,10 @@ impl<D: DataSource> Host<D> {
             };
             claimed.inbox = inbox.map(std::path::PathBuf::from);
             claimed.inbox_inode = parse_inode(&request["inboxInode"]);
+            let raw_has_files = request["share"]["files"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty());
+            let needs_land = claimed.has_files() || raw_has_files;
             let mut error = None;
             let mut token_receipts = Vec::new();
             let mut set_tokens: Vec<String> = Vec::new();
@@ -105,7 +143,23 @@ impl<D: DataSource> Host<D> {
                 set_tokens.push(token);
             }
             let mut navigated = false;
+            let mut retained = true;
             if error.is_none() {
+                if let Some(ref id_token) = claimed.share_id_token {
+                    exact_runner::share_ack::begin_claim(&mut self.runner, id_token);
+                    if !needs_land {
+                        if let Some(ref uuid) = claimed.share_uuid {
+                            let file_tokens: Vec<String> =
+                                claimed.tokens.iter().map(|(t, _)| t.clone()).collect();
+                            exact_runner::share_ack::stage_id(
+                                &mut self.runner,
+                                id_token,
+                                uuid,
+                                &file_tokens,
+                            );
+                        }
+                    }
+                }
                 match self
                     .runner
                     .dispatch(root as ViewId, Event::Navigate(claimed.location.clone()))
@@ -120,20 +174,27 @@ impl<D: DataSource> Host<D> {
                     }
                     Err(e) => error = Some(format!("{e:?}")),
                 }
-            }
-            if !navigated {
-                for token in set_tokens {
-                    let _ = self.runner.clear_shared(&token);
+                if let Some(ref id_token) = claimed.share_id_token {
+                    retained = exact_runner::share_ack::finish_claim(&mut self.runner, id_token);
                 }
-                return (self.commit(&receipts, error), None);
+            }
+            if !navigated || !retained {
+                for token in set_tokens {
+                    self.runner.clear_shared(&token);
+                }
+                if let Some(ref id_token) = claimed.share_id_token {
+                    exact_runner::share_ack::clear_token(&mut self.runner, id_token);
+                }
+                let deferred = if navigated && !retained {
+                    Some("share: deferred: navigation handler did not retain share location".into())
+                } else {
+                    error
+                };
+                return (self.commit(&receipts, deferred), None);
             }
             // LLP 1133.024 D3: present the navigated route and text immediately
             // with `pending > 0`; attachment copies run on the follow-up `landShare()`
             // call instead of blocking navigation on file I/O.
-            let raw_has_files = request["share"]["files"]
-                .as_array()
-                .is_some_and(|a| !a.is_empty());
-            let needs_land = claimed.has_files() || raw_has_files;
             let (mut batch, err) = self.commit_tree(&receipts, None, Batch::new());
             let arrange = self.arrange_after_commit(&mut batch);
             self.group_after_commit(&mut batch);
@@ -177,15 +238,125 @@ impl<D: DataSource> Host<D> {
     /// `(batch_json, ok)` where `ok` is computed after layout, Arrange, `persist()`,
     /// and `resize_rounds` so Rust and Swift stay in lockstep.
     pub fn land_share(&mut self, claimed: &mut Claimed, from_inbox: bool) -> (String, bool) {
+        if let Some(id_token) = claimed.share_id_token.as_deref() {
+            if !exact_runner::share_ack::has_visit(&self.runner, id_token) {
+                for (token, _) in &claimed.tokens {
+                    self.runner.clear_shared(token);
+                }
+                exact_runner::share_ack::clear_token(&mut self.runner, id_token);
+                return (
+                    self.commit(
+                        &[],
+                        Some("share: deferred: share visit was not retained".into()),
+                    ),
+                    false,
+                );
+            }
+        }
         if claimed.landed.is_none() {
             self.runner.log(claimed.line.clone());
         }
         let (mut receipts, mut error) = (Vec::new(), None);
         self.land(claimed, from_inbox, &mut receipts, &mut error);
+        if error.is_none() {
+            if let (Some(id_token), Some(uuid)) = (
+                claimed.share_id_token.as_deref(),
+                claimed.share_uuid.as_deref(),
+            ) {
+                let file_tokens: Vec<String> =
+                    claimed.tokens.iter().map(|(t, _)| t.clone()).collect();
+                match exact_runner::share_ack::bind_id(
+                    &mut self.runner,
+                    id_token,
+                    uuid,
+                    &file_tokens,
+                ) {
+                    Ok(Some(receipt)) => receipts.push(Timed {
+                        at_ms: self.now_ms,
+                        receipt,
+                    }),
+                    Ok(None) => {}
+                    Err(e) => error = Some(format!("{e:?}")),
+                }
+            }
+        }
         let (mut batch, err) = self.commit_tree(&receipts, error, Batch::new());
         let arrange = self.arrange_after_commit(&mut batch);
         self.group_after_commit(&mut batch);
         self.commit_finish_checked(batch, err.or(arrange), None)
+    }
+
+    /// Completes a host-side `exact-share-ack:` request, revoking the share's
+    /// launch and file tokens when `revoke` is true (LLP 1133.024 D3, D4).
+    pub fn complete_share_ack(
+        &mut self,
+        ticket: u64,
+        status: u16,
+        message: &str,
+        id: Option<&str>,
+        revoke: bool,
+        now_ms: f64,
+    ) -> String {
+        self.now_ms = now_ms.max(self.now_ms);
+        // Never let a stale or canceled reply from an earlier runner generation
+        // revoke or settle a ticket that is not live for this UUID.
+        if exact_runner::share_ack::conflicts_with_live(&self.runner, ticket, id) {
+            return self.commit(&[], None);
+        }
+        let mut receipts = Vec::new();
+        let mut error = None;
+        if revoke {
+            if let Some(uuid) = id {
+                // Swift admits `(ticket, uuid)` against `PendingAcks` via `ack-admit`
+                // before retiring disk, so reaching `revoke: true` means `uuid` is
+                // already retired on disk and its tokens must be revoked even if the
+                // ticket was dropped during a subsequent `held`/`busy` retry.
+                self.runner.log(format!("share: acknowledged {uuid}"));
+                match exact_runner::share_ack::revoke(&mut self.runner, uuid) {
+                    Ok(Some(receipt)) => receipts.push(Timed {
+                        at_ms: self.now_ms,
+                        receipt,
+                    }),
+                    Ok(None) => {}
+                    Err(e) => error = Some(format!("{e:?}")),
+                }
+            }
+        }
+        let _ = exact_runner::share_ack::complete(self.runner_mut(), ticket, status, message, id);
+        while let Some((settled_ticket, outcome)) =
+            exact_runner::share_ack::take_any_settled(self.runner_mut())
+        {
+            match self.runner_mut().fulfill(settled_ticket, outcome) {
+                Ok(Some(receipt)) => receipts.push(Timed {
+                    at_ms: self.now_ms,
+                    receipt,
+                }),
+                Ok(None) => {}
+                Err(e) => {
+                    if error.is_none() {
+                        error = Some(format!("{e:?}"));
+                    }
+                }
+            }
+        }
+        self.commit(&receipts, error)
+    }
+
+    /// Revokes any bound launch and file tokens for `id` (e.g. when a staged
+    /// landing batch was dropped across a carried reload before reveal).
+    pub fn revoke_share(&mut self, id: &str, now_ms: f64) -> String {
+        self.now_ms = now_ms.max(self.now_ms);
+        let mut receipts = Vec::new();
+        let mut error = None;
+        match exact_runner::share_ack::revoke(&mut self.runner, id) {
+            Ok(Some(receipt)) => receipts.push(Timed {
+                at_ms: self.now_ms,
+                receipt,
+            }),
+            Ok(None) => {}
+            Err(e) => error = Some(format!("{e:?}")),
+        }
+        self.commit(&receipts, error)
     }
 
     fn share_temp_dir(&mut self) -> std::path::PathBuf {

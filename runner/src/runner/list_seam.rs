@@ -53,6 +53,14 @@ pub trait Lists<D: DataSource> {
     }
     /// A host's latest travel of list `view`.
     fn collection_travel(&self, _: &mut Tree, _view: ViewId, _travel: (u64, u64, f64)) {}
+    /// [`Runner::measure_laid_out_rows`]'s pass: whether any list's snapshot changed.
+    fn measure_laid_out(
+        &self,
+        _: &mut Tree,
+        _: &Kernel,
+    ) -> Result<bool, crate::instance::InstanceError> {
+        Ok(false)
+    }
     /// A host's report on list `view`: whether it changed, and the edges it
     /// reached.
     fn update_collection(
@@ -65,12 +73,14 @@ pub trait Lists<D: DataSource> {
         tree.last_work = u.work;
         Ok((false, None))
     }
-    /// The edges a report reached, offered to list `view`'s handlers.
+    /// The edges a report reached, offered to list `view`'s handlers, as a person's act's
+    /// dispatches where `act` says the report is one.
     fn collection_edges(
         &self,
         _: &mut Runner<D>,
         _view: ViewId,
         _: CollectionEdges,
+        _act: bool,
         _: &mut Advanced,
     ) {
     }
@@ -466,6 +476,27 @@ impl<D: DataSource> Runner<D> {
             _ => "[]".to_string(),
         }
     }
+    /// @ref LLP 1010 §6.5 — the rows the host's last layout settled, measured
+    /// by the runner itself: a host whose kernel lays the rows out calls it
+    /// after that layout and before it writes the lists' snapshots, so no
+    /// snapshot counts a mounted row at a size other than the one it shows.
+    /// Builds no row and fires no edge; whether any snapshot changed.
+    pub fn measure_laid_out_rows(&mut self) -> Result<bool, RunnerError> {
+        if self.poisoned {
+            return Err(RunnerError::Poisoned);
+        }
+        let Some(tree) = self.tree.as_mut() else {
+            return Ok(false);
+        };
+        let lists = self.seams.lists;
+        match lists.measure_laid_out(tree, &self.kernel) {
+            Ok(changed) => Ok(changed),
+            Err(error) => {
+                self.poison();
+                Err(error.into())
+            }
+        }
+    }
     /// Decode the common numeric LE protocol before touching state.
     pub fn collection_feedback_bytes(&mut self, bytes: &[u8]) -> Result<Advanced, RunnerError> {
         let (feedback, fill) = CollectionFeedback::decode_with_fill(bytes).map_err(|_| {
@@ -587,7 +618,7 @@ impl<D: DataSource> Runner<D> {
         }
         if let Some(edges) = edge {
             let lists = self.seams.lists;
-            lists.collection_edges(self, view, edges, &mut result);
+            lists.collection_edges(self, view, edges, fill.act, &mut result);
         }
         result.now_ms = self.now_ms;
         Ok(result)

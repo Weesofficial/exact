@@ -101,7 +101,6 @@ ${rules}
 
 const waitingDragFixture = `
   import { downForDrag, dragPathFrom, elementOf, observeDragInput, pressedAt } from './drag-input.js';
-  import { loadOnce } from './load-once.js';
   const host = {}, views = new Map(), retiredViews = new WeakSet();
   // The listener loads only when a test says, from a module graph of its own, as its bundle is
   let loaded;

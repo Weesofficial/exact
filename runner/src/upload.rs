@@ -64,6 +64,7 @@ impl Request {
         }
         let other = self.is_native()
             || self.is_auth()
+            || self.is_share_ack()
             || self.is_process()
             || self.surface.is_some()
             || self.storage.is_some()

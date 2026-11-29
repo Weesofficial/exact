@@ -353,7 +353,7 @@ public final class ExactView: NSView {
             self.scheduleInsets()
         }
         session.natives.scopesChanged()
-        if window == nil { session.presenter.menus.reset(); session.presenter.dialogs.reset() }
+        if window == nil { session.presenter.menus.reset(); session.presenter.dialogs.reset(); FileDrag.left(session.presenter) }
         session.tellPreferences()
         session.tellPage() // `hasFocus` is this window's
         session.rasters?.setPaused(window == nil)

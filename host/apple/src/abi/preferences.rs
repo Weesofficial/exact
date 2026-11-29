@@ -13,10 +13,12 @@ use std::ffi::c_void;
 
 impl<D: DataSource> Bridge<D> {
     /// The modes of subsequent boots (`exact_launch_modes`): bit 0 omits layout-only boxes inside quiet collection
-    /// rows (LLP 1171 D4), bit 1 turns on stage 5's owner layout (`Kernel::set_owner_layout`).
+    /// rows (LLP 1171 D4), bit 1 turns on stage 5's owner layout (`Kernel::set_owner_layout`), bit 2 says the host
+    /// marks the person's acts, so the session keeps the budget of geometry corrections (LLP 1123 D6).
     pub fn set_launch_modes(&mut self, bits: u32) {
         self.launch_layout.flat_nodes = bits & 1 != 0;
         self.launch_layout.owner_layout = bits & 2 != 0;
+        self.launch_layout.mark_inputs = bits & 4 != 0;
     }
 
     /// Frame tasks at their presentation target after timer admission.

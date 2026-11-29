@@ -27,7 +27,7 @@ import { guardFlags } from '../../scripts/help.mjs';
 import { webPortRange } from '../../scripts/agent-launch.mjs';
 import { localInstaller } from './local-install.mjs';
 import { attachDevControls, createLaunchGate, parseDevLaunchFlags } from './dev-keys.mjs';
-import { claimDevLoop, runBuildTree, startupBuilds, stopBuildTree } from './dev-startup.mjs';
+import { childTreeOptions, claimDevLoop, runBuildTree, startupBuilds, stopBuildTree } from './dev-startup.mjs';
 import { loopWebDist } from '../../scripts/web-build.mjs';
 import { designPath, frameOnlyByTool, formaServer } from '../../scripts/forma-server.mjs';
 import { pluginOnLoopback, remoteArgs } from '../../scripts/forma-remote.mjs'; import { openRemoteCanvas } from '../../scripts/forma-canvas.mjs';
@@ -556,7 +556,7 @@ function startCompiler() {
   // web crate without one bakes through the generic compiler.
   const web = JSON.parse(metadata.stdout).packages.find(p=>p.name===app.crate('web'));
   const devBin = web?.targets.find(t=>t.kind.includes('bin')&&(t.name==='dev'||t.name.endsWith('-dev')))?.name;
-  const run = devBinRun(app, devBin, buildEnv); dev = spawn('cargo', [...run.args, '--', source, plan], { cwd: run.cwd, env: run.env, stdio: ['pipe', 'pipe', 'inherit'], detached: true });
+  const run = devBinRun(app, devBin, buildEnv); dev = spawn('cargo', [...run.args, '--', source, plan], childTreeOptions({ cwd: run.cwd, env: run.env, stdio: ['pipe', 'pipe', 'inherit'] }));
   dev.stdin.on('error', () => {});
   const me = dev;
   console.log(`compiler pid ${dev.pid}`);
@@ -669,9 +669,9 @@ async function startModuleCompiler() {
   if (built.status !== 0) throw new Error('the module producer did not build');
   const scratch = resolve(app.target, 'module-dev');
   mkdirSync(scratch, { recursive: true });
-  const child = dev = spawn(resolve(app.target, HOST_DEV, 'exact-js-bake'), [app.dir, '--serve'], {
-    cwd: root, env: toolingEnv, detached: true, stdio: ['pipe', 'pipe', 'pipe'],
-  });
+  const child = dev = spawn(resolve(app.target, HOST_DEV, 'exact-js-bake'), [app.dir, '--serve'], childTreeOptions({
+    cwd: root, env: toolingEnv, stdio: ['pipe', 'pipe', 'pipe'],
+  }));
   console.log(`compiler pid ${child.pid}`);
   let active = null, buffered = '', errors = '';
   const produce = () => {
@@ -843,7 +843,7 @@ function drainBuilds() {
     const files = [...new Set([...lastFailed, ...changed])]; lastFailed = new Set(); changed = new Set();
     if (app.manifest.game) {
       building = true; early?.phase('check', 'build');
-      const check = hostBuildChild = spawn(process.execPath, [resolve(root, 'game/app/shells.mjs'), app.dir, '--check'], {cwd:root, env:buildEnv, stdio:['ignore','pipe','pipe'], detached:true});
+      const check = hostBuildChild = spawn(process.execPath, [resolve(root, 'game/app/shells.mjs'), app.dir, '--check'], childTreeOptions({cwd:root, env:buildEnv, stdio:['ignore','pipe','pipe']}));
       let output = '';
       for (const stream of [check.stdout, check.stderr]) stream.on('data', bytes => { output += bytes; process.stdout.write(bytes); });
       check.on('exit', code => {
@@ -861,13 +861,13 @@ function drainBuilds() {
 }
 function produceRustNow() {
   if (!rustChild) {
-    const child=rustChild=spawn(process.execPath,[resolve(root,'scripts/rust.mjs'),app.name,'--serve'],{cwd:root,env:buildEnv,detached:true,stdio:['pipe','pipe','pipe']});
+    const child=rustChild=spawn(process.execPath,[resolve(root,'scripts/rust.mjs'),app.name,'--serve'],childTreeOptions({cwd:root,env:buildEnv,stdio:['pipe','pipe','pipe']}));
     let buffer='';
     const failed=error=>{
       if(rustChild!==child)return;
       rustChild=null;rustActive=false;clearInterval(rustHeartbeat);rustHeartbeat=null;
       console.error(error.message);push({error:error.message});
-      try{process.kill(-child.pid,'SIGTERM');}catch{}
+      killTree(child, 'SIGTERM');
       drainBuilds();
     };
     child.on('error',failed);
@@ -924,16 +924,16 @@ function startRustCompiler() {
 const rustWatchIgnores = name => skipped.test(name) || /(^|[\\/])\./.test(name)
   || /\.(ts|json|forma)$/.test(name) || gpuOnly([resolve(app.dir, name)])
   || assetTrees.some(([tree]) => resolve(app.dir,name) !== tree && within(tree, resolve(app.dir,name)));
+const killTree = (c, signal = 'SIGKILL') => { if (!c) return; if (process.platform === 'win32') void stopBuildTree(c); else try { process.kill(-c.pid, signal); } catch {} };
 const killCompiler = () => {
-  const gpuChild = gpuBuildChild; gpuBuildChild = null;
-  if (gpuChild) { try { process.kill(-gpuChild.pid, 'SIGKILL'); } catch {} }
+  const gpuChild = gpuBuildChild; gpuBuildChild = null; killTree(gpuChild);
   manualTypescript = null;
   rustSourceWatch?.close(); rustSourceWatch = null; rustOutputWatch?.close(); rustOutputWatch = null;
   clearInterval(rustHeartbeat); rustHeartbeat = null; rustActive = false;
-  const rust = rustChild; rustChild = null; if (rust) { try { process.kill(-rust.pid, 'SIGKILL'); } catch {} }
+  const rust = rustChild; rustChild = null; killTree(rust);
 
   moduleWatch?.close(); moduleWatch = null; clearImmediate(moduleTimer); moduleRun++;
-  const d = dev; dev = null; if (d) { try { process.kill(-d.pid, 'SIGKILL'); } catch {} }
+  const d = dev; dev = null; killTree(d);
   compilerDown?.close(); compilerDown = null;
   unasked();
   if (moduleStage) { rmSync(moduleStage, { recursive: true, force: true }); moduleStage = null; }
@@ -941,7 +941,8 @@ const killCompiler = () => {
 let controls = null;
 const stop = () => shutdown ??= (async () => {
   stopping = true; clearTimeout(timer);
-  const exits = [dev, rustChild, gpuBuildChild, hostBuildChild].map(stopBuildTree);
+  const owned = [dev, rustChild, gpuBuildChild, hostBuildChild]; dev = rustChild = gpuBuildChild = hostBuildChild = null;
+  const exits = owned.map(stopBuildTree);
   tuning?.close(); killCompiler();
   // The design server lets go of its lock before this exits.
   exits.push(forma?.close(), doors?.close(), controls?.stop());
@@ -1224,7 +1225,7 @@ function rebuildNow(files) {
   building = true; early?.phase('host', 'build');
   const t = Date.now();
   console.log(`rust: ${files.length} file${files.length === 1 ? '' : 's'} changed (${files.slice(0, 3).join(', ')}${files.length > 3 ? ', …' : ''}) — rebuilding the ${producersOnly ? "bake" : "wasm"}`);
-  const b = hostBuildChild = spawn(process.execPath, [resolve(root, 'host/web/build.mjs'), app.crate('web'), hostBuild], { cwd: root, env:buildEnv, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  const b = hostBuildChild = spawn(process.execPath, [resolve(root, 'host/web/build.mjs'), app.crate('web'), hostBuild], childTreeOptions({ cwd: root, env:buildEnv, stdio: ['ignore', 'pipe', 'pipe'] }));
   let out = '';
   b.stdout.on('data', (d) => { out += d; });
   b.stderr.on('data', (d) => { out += d; process.stderr.write(d); });

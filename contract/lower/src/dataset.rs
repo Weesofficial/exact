@@ -20,7 +20,7 @@ use exact_plan::BindingsRow;
 /// `host/web-js`'s row tests check the names their Rust writers emit; the
 /// markers the JS glue writes (`agent.js`, `modes.js`, `gpu-refusal.js`)
 /// and the render host's `audio-session` are kept here by hand.
-const HOST_WORDS: [&str; 156] = [
+const HOST_WORDS: [&str; 165] = [
     "accept",
     "accessibilitybusy",
     "accessibilitydisabled",
@@ -55,7 +55,10 @@ const HOST_WORDS: [&str; 156] = [
     "dataset",
     "datatransferentries",
     "datatransferfiles",
+    "datatransferhtml",
+    "datatransfermarkup",
     "datatransfernames",
+    "datatransferpictures",
     "datatransfertext",
     "datatransferurl",
     "decorations",
@@ -93,6 +96,7 @@ const HOST_WORDS: [&str; 156] = [
     "initialitemcount",
     "intersectmargin",
     "keepmounted",
+    "keyboardavoidance",
     "keyboarddismissmode",
     "listitemkey",
     "listrows",
@@ -116,6 +120,7 @@ const HOST_WORDS: [&str; 156] = [
     "navigationgrabber",
     "navigationhistory",
     "navigationinitialdetent",
+    "navigationinspector",
     "navigationpopoveradaptation",
     "navigationpopoveranchor",
     "navigationpopoverarrows",
@@ -129,6 +134,7 @@ const HOST_WORDS: [&str; 156] = [
     "navigationsplititembottomaccessory",
     "navigationsplititemfullheight",
     "navigationsplititemtopaccessory",
+    "navigationsplitrestore",
     "navigationtabaccessory",
     "navigationundimmeddetent",
     "navigationverticalbar",
@@ -144,11 +150,14 @@ const HOST_WORDS: [&str; 156] = [
     "reorderfor",
     "reordergroup",
     "returnpresses",
+    "rowdisclosure",
     "scroll",
     "scrolldocument",
     "scrolllocked",
     "scrollrestoration",
     "scrollstart",
+    "searchresultsplacement",
+    "searchstyle",
     "selectable",
     "seq",
     "shared-element",

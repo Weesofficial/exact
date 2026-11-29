@@ -12,7 +12,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { webCompiler } from './module.mjs';
-import { runtimeSource } from '../web/tests/stand-ins.mjs';
+import { runtimeSource, stageHostHelpers } from '../web/tests/stand-ins.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const PRIVATE = 'http://192.168.1.40/json', PUBLIC = 'https://public.example/json', SOCKET = 'ws://192.168.1.40/socket';
@@ -44,6 +44,7 @@ beforeAll(async () => {
   };
   globalThis.WebSocket = class { constructor(url) { opened.push(String(url)); throw new Error('no socket here'); } };
   const fromWeb = name => readFileSync(resolve(root, 'host/web-js', name), 'utf8').replace(/'\.\.\/web\/([a-z-]+\.js)'/g, "'./$1'");
+  stageHostHelpers(dir);
   for (const name of ['http-body.js', 'grant-admission.js', 'faults.js', 'navigation.js', 'address-space.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(root, 'host/web', name)));
   for (const name of ['admission.js', 'ts-stream.js']) writeFileSync(resolve(dir, name), fromWeb(name));
   writeFileSync(resolve(dir, 'ts-data.js'), fromWeb('ts-data.js').replace('__APP_TS__', './source.js').replace('__AUTH_IMPORT__', '').replace('__AUTH_INSTALL__', '').replace("'__FETCH_MODULE__'", "'./ts-fetch.js'"));

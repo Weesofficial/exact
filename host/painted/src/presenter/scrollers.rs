@@ -532,6 +532,8 @@ impl<D: DataSource> Presenter<D> {
         }
         self.scroll_timelines();
         self.dirty = true;
+        // The scroll moved what a drag may be over (LLP 1094.000 D18)
+        self.drag_moved();
         if let Some(error) = self.refresh_transform_geometry() {
             self.host.log(error);
         }

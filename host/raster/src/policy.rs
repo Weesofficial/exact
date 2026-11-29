@@ -356,7 +356,14 @@ impl Gate {
                         // their bytes cover the shortfall: the rest stay
                         // cached for the rows that show them again.
                         let mut short = cost.peak().unwrap() - available;
-                        for cold in session.cold_keys() {
+                        let cold = session.cold_keys();
+                        // Evict nothing for a decode that would not fit after all.
+                        let reclaimable: u64 =
+                            cold.iter().map(|key| session.entries[key].bytes()).sum();
+                        if short > reclaimable {
+                            short = 0;
+                        }
+                        for cold in cold {
                             if short == 0 {
                                 break;
                             }

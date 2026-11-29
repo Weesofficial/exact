@@ -231,7 +231,8 @@ extension NodeView {
                 visitFlat(id, in: host)
             }
         }
-        visit(scrollView)
+        // A node scroller holds its children in its content view (`ScrollContent`)
+        visit((scrollView as? ScrollView)?.content ?? scrollView)
         return (areas, held)
     }
 }

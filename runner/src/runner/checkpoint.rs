@@ -177,18 +177,12 @@ impl<D: DataSource> Runner<D> {
                 }
                 continue;
             }
-            if let Some(state) =
-                (resource.state.as_ref()).filter(|state| !resource.pending && !state.placeholder)
-            {
+            let state = (resource.state.as_ref()).filter(|s| !resource.pending && !s.placeholder);
+            if let Some((args, value)) = state.and_then(|s| self.saved_answer(i, s)) {
                 if !self.delivery.production {
                     urls.push(resource.render_urls.clone());
                 }
-                answers.push((
-                    name.to_string(),
-                    source.to_string(),
-                    state.args.clone(),
-                    state.value.get(&self.plan).clone(),
-                ));
+                answers.push((name.to_string(), source.to_string(), args, value));
                 if open_rows[i] {
                     open.push(answers.len() - 1);
                 }

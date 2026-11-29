@@ -52,6 +52,11 @@ final class DevMenuController: UITableViewController {
         if WidgetGallery.available { project.append(Command(title: "Widgets…", symbol: "square.grid.2x2", action: WidgetGallery.show)) }
         #endif
         var diagnostics = [Self.frameHealth(DevMenu.session?.frameHealth, container: DevMenu.frameHealthContainer != nil)]
+        if let session = DevMenu.session, ExactSession.canRecordFrames {
+            // The recording an app starts and stops (LLP 1079 D3): stopping saves its trace
+            diagnostics.append(Command(title: "Record Frames", symbol: "record.circle", action: { DevMenu.toggleRecording(session) },
+                checked: session.recordsFrames))
+        }
         if FrameSampler.measured { diagnostics.append(Command(title: "Save Trace", symbol: "square.and.arrow.up", action: DevMenu.saveTrace)) }
         groups = [project, diagnostics]
         titles = ["Project", "Diagnostics"]

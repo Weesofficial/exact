@@ -16,6 +16,7 @@
 // title it is the selected route's header's heading, else the app's name
 // (navigation.js `pageTitle`, both web targets': LLP 1115.000 D4.1).
 import { unselected, unselectedForHead, pageTitle, panelsOf, viewChildren, overPage, fitVisualViewport, onVisualViewport } from "./navigation.js";
+import { rt as Link } from "./rt-link.js";
 import { scope, mounted, owner, onEnd, adopting, end, stood, PrepareTasks } from "./rt.js";
 
 /** The active head's fields by prop name (`headTitle` …): what a renderer
@@ -206,14 +207,26 @@ export function markDocument() {
 const Waiting = new Map();
 let Every = false;
 /** What a commit runs for the panels: set by the first `tp`, so a plan with no tab panel links none of it. */
-export const Tabs = { open: null, prepare: null };
+export const Tabs = { open: null, prepare: null, waitingShared: null };
 /** Panel `e` waits; `build` makes its contents, in the scope in force here, when it is first selected. */
-export function tp(e, build) {
+export function tp(e, build, sh) {
   Tabs.open = openTabs;
   Tabs.prepare = prepareTabs;
+  Tabs.waitingShared = waitingShared;
   if ((Every ||= !!globalThis.__exactRender || adopting())) return scope(() => build(e), owner());
-  Waiting.set(e, { build, up: owner(), prepared: null });
+  Waiting.set(e, { build, up: owner(), prepared: null, sh });
   onEnd(() => Waiting.delete(e));
+}
+function waitingShared(overrides, leaving) {
+  if (!Waiting.size) return null;
+  const out = [];
+  for (const e of toOpen(false, overrides, leaving)) {
+    const w = Waiting.get(e);
+    if (!w || dead(w.up)) continue;
+    const sh = Link.sharedRegions ? (w.sh ?? 0) : 1;
+    if (sh) out.push(sh);
+  }
+  return out;
 }
 /** Whether `e` is a panel whose tab has never been selected: the agent's `unopened`. */
 export const unopened = e => Waiting.has(e);
@@ -254,8 +267,10 @@ function prepareTabs() {
     stood(keep);
   }
 }
-function toOpen(preparing = false) {
+function toOpen(preparing = false, overrides = null, leaving = null) {
   const read = (e, name) => {
+    const map = overrides?.get(e);
+    if (map?.has(name)) return map.get(name);
     const f = preparing && e.$taskProps?.[name];
     if (!f) return e.getAttribute(name);
     const v = f();
@@ -276,7 +291,7 @@ function toOpen(preparing = false) {
     const key = read(root, "navigationKey");
     // A panel holds the key once this runtime built it: an adopted page's
     // waiting panel already shows its rendered routes, which only `build` wires.
-    if (panels.some(p => made(p) && viewChildren(contents(p)).some(r => read(r, "navigationKey") === key))) continue;
+    if (panels.some(p => made(p) && viewChildren(contents(p)).some(r => !leaving?.(r) && read(r, "navigationKey") === key))) continue;
     const named = [...root.getElementsByTagName("*")].filter(t => read(t, "aria-selected") === "true").map(t => read(t, "aria-controls"));
     const waiting = panels.filter(p => !made(p)), chosen = waiting.find(p => named.includes(read(p, "id"))) ?? waiting[0];
     if (chosen) open.push(chosen);

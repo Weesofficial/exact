@@ -1,0 +1,36 @@
+// The scroll render bench (LLP 1144 D6, D7). The screen of known counts holds the scroll-feel recorder's render
+// inventory (host/apple/feel/render.m) and a stopped recording's (RenderInventoryIOS.swift) to one vocabulary: it
+// records itself from 1.5 s to 3 s after it mounts, and `run.mjs known` reads the recorder's inventory after that
+// recording's trace is saved, when neither the recording's own layers nor a touch's are on screen.
+component ScrollRender
+  state recording = false
+  task record mount
+    after(1500, start)
+  task stopping when recording
+    after(1500, stop)
+  action start
+    recording = true
+    startTrace_EXPERIMENTAL()
+  action stop
+    recording = false
+    stopTrace_EXPERIMENTAL()
+  view
+    column testId="known" width="100%" height="100%" overflow-y="scroll" padding=16 gap=16 box-sizing="border-box"
+      text "Known counts" font="-exact-title2" flex-shrink=0
+      // Group opacity over sublayers
+      row testId="group" opacity=0.5 gap=8 height=48 flex-shrink=0
+        view width=48 height=48 background-color="#2f6fdf"
+        view width=48 height=48 background-color="#df6f2f"
+      // A rounded corner that clips a sublayer
+      view testId="corner" border-radius=12 overflow="hidden" height=48 flex-shrink=0 background-color="#e5e5ea"
+        view width=120 height=48 background-color="#34c759"
+      // A mask
+      view testId="mask" height=48 flex-shrink=0 background-color="#5856d6" mask-image="linear-gradient(to right, black, transparent)"
+      // A box shadow, which Exact casts through a path from a container masked to outside the border box: a mask
+      view testId="box-shadow" height=48 flex-shrink=0 border-radius=8 background-color="#ffffff" box-shadow="0 2px 8px rgba(0,0,0,0.3)"
+      // A material over colour
+      view testId="material-under" height=64 flex-shrink=0 background-color="#ff9500"
+        view testId="material" height=48 margin=8 backdrop-filter="blur(12px)"
+      text "Text in the system font" flex-shrink=0
+      // Content below the port, so the screen scrolls
+      view testId="below" height=1200 flex-shrink=0 background-color="#f2f2f7"

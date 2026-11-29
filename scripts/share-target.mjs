@@ -24,9 +24,13 @@ export function acceptUTI(entry) {
   return type ? DOCUMENT_UTIS[type] ?? WILDCARD_UTIS[type] ?? EXTRA_UTIS[type] ?? null : null;
 }
 
+/** Reserved query parameter name carrying a launch-bound share token under `claim: "acknowledged"` (LLP 1133.024 D1, D3). */
+export const RESERVED_SHARE_ID_PARAM = '_exact_share';
+
 /** What the bake refuses in a manifest's `share_target`: an `accept` entry no host maps, files without
- * `POST` and multipart, a parameter name used twice, and `postTitle` beside the confirmation. The compiler checks
- * `action` against the app's routes (`contract/cli/src/picker.rs`). */
+ * `POST` and multipart, a parameter name used twice or reserved, `claim: "acknowledged"` beside `handle`,
+ * and `postTitle` beside the confirmation. The compiler checks `action` against the app's routes
+ * (`contract/cli/src/picker.rs`). */
 export function shareTargetProblems(manifest) {
   const target = manifest.share_target;
   if (!target) return [];
@@ -39,6 +43,10 @@ export function shareTargetProblems(manifest) {
   }));
   const names = [target.params?.title, target.params?.text, target.params?.url, ...files.map(f => f.name)].filter(Boolean);
   for (const name of new Set(names.filter((n, i) => names.indexOf(n) !== i))) problems.push(`share_target.params: the parameter ${name} is named twice`);
+  if (names.includes(RESERVED_SHARE_ID_PARAM))
+    problems.push(`share_target.params: ${RESERVED_SHARE_ID_PARAM} is reserved for exact2's launch-bound share identifier (LLP 1133.024 D1, D3)`);
+  if (target.claim === 'acknowledged' && target.handle)
+    problems.push('share_target.claim: "acknowledged" cannot be combined with share_target.handle; a headless handler runs without opening the app (LLP 1133.024 D1)');
   if (applePresentation(target) === 'confirmation' && target.apple.postTitle !== undefined)
     problems.push('share_target.apple.postTitle: "presentation": "confirmation" shows no compose sheet, so there is no post button to name');
   return problems;
@@ -60,6 +68,7 @@ export function webShareTarget(target, notes = []) {
   const { title, text, url, files } = target.params ?? {};
   if (target.method === 'POST') notes.push('share_target: the web member is published as GET; a POST share needs a service worker (LLP 1133.024 D6)');
   if (files?.length) notes.push('share_target: the web member leaves out params.files; file shares on the web wait for a service worker (LLP 1133.024 §19 question 4)');
+  if (target.claim === 'acknowledged') notes.push('share_target: the web has no durable share inbox; share_target.claim is left out and acknowledgeShare() answers 501 (LLP 1133.024 D1, D3)');
   return { action: target.action, method: 'GET', enctype: 'application/x-www-form-urlencoded', params: Object.fromEntries(Object.entries({ title, text, url }).filter(([, v]) => v)) };
 }
 
@@ -137,6 +146,8 @@ export function androidShareTypes(target) {
  * share (`Shares.kt`). The platform words stay out of it. Null when the app declares no target. */
 export function androidShareActivity(target) {
   if (!target) return null;
+  if (target.claim === 'acknowledged')
+    throw new Error('share_target.claim: "acknowledged" is not yet supported on Android; Android delivers shares directly from the sender\'s intent without a durable inbox (LLP 1133.024 D5)');
   const { text, files } = androidShareTypes(target);
   const send = [...new Set([...(text ? ['text/plain'] : []), ...files])], multiple = files;
   const member = JSON.stringify({ action: target.action, params: target.params ?? {} }).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');

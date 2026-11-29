@@ -320,6 +320,7 @@ final class NativeButtonMac: NSButton {
     func cancelHeldContact() { if heldContact || tracked != nil { cancelsHeldContact = true } }
     override func sendAction(_ action: Selector?, to target: Any?) -> Bool {
         if let tracked { owner?.holdPresenter?.mouseLayoutPan.trackingEnded(tracked) }
+        // This guards cancellation, independent of re-entry. AppKit has no cancelled mouse-up.
         guard !cancelsHeldContact else { return false }
         // A release AppKit tracked to its laid-out frame, where a move no longer shows the face, is no click, as one off
         // the face is: neither its press nor its double click

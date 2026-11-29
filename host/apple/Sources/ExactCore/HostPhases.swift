@@ -61,7 +61,7 @@ package final class HostPhases: @unchecked Sendable {
     package func counted(_ operation: Operation) -> Int { counts[operation, default: 0] }
 
     package func work() -> [String: Any] {
-        ["scope": "process", "site": "unknown", "measured": on,
+        ["scope": "process", "site": "unknown", "measured": on, "interval": interval,
          "since": countSince.map { $0 * 1000 } ?? NSNull(), "timebase": "media-clock-ms",
          "counts": Dictionary(uniqueKeysWithValues: Operation.allCases.map { ($0.rawValue, counts[$0, default: 0]) }),
          "coverage": ["ownerSync": "main-thread calls submitted to the runtime owner",
@@ -90,15 +90,23 @@ package final class HostPhases: @unchecked Sendable {
             noteStart(wasOn: was)
         }
     }
-    private var sampling = false, holds = 0
+    /// Whether a sampler records the phases' segments, apart from a hold's counts and totals
+    package private(set) var sampling = false
+    private var holds = 0
     /// Keep recording until the matching `hold(false)`, whatever the sampler does.
     package func hold(_ keep: Bool) {
         let was = on
         holds = max(0, holds + (keep ? 1 : -1))
         noteStart(wasOn: was)
     }
-    /// The counts cover the time from when recording first started.
-    private func noteStart(wasOn: Bool) { if on, !wasOn, countSince == nil { countSince = clock() } }
+    /// The counts cover the time from when recording first started, in uninterrupted runs that `interval` numbers:
+    /// two reads in one run cover everything between them.
+    private func noteStart(wasOn: Bool) {
+        guard on, !wasOn else { return }
+        if countSince == nil { countSince = clock() }
+        interval += 1
+    }
+    private var interval = 0
     /// Seconds the phases have taken while recording, since launch
     package private(set) var total = 0.0
     private var ring: [Segment] = []

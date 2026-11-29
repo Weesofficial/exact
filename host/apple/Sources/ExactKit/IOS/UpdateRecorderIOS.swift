@@ -156,6 +156,8 @@ final class UpdateRecorder {
     /// one only as the baseline of the next one's interval.
     private func committed(at now: CFTimeInterval, _ info: UIUpdateInfo) {
         guard link.isEnabled else { return }
+        // Look for blank images at each update; the sampler's display link leaves them to a passive recorder
+        session?.rasters?.sampleBlank()
         let expected = info.estimatedPresentationTime
         // The turn now running counts up to here, and its rest goes to the next frame
         let main = busy + (turnBegan.map { now - $0 } ?? 0)

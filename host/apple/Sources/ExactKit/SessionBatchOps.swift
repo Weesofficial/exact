@@ -7,6 +7,7 @@ struct SessionBatchOps {
     var surfaces: [BatchOp] = []
     var audio: [BatchOp] = []
     var authentication: [BatchOp] = []
+    var shareAcks: [BatchOp] = []
     var reorders: [BatchOp] = []
     var roles: BatchOp?
     /// Whether the batch names `startViewTransition()`, and the dialogs its `close(id)` commands name, which
@@ -23,6 +24,7 @@ struct SessionBatchOps {
             case .surfaceWork: surfaces.append(op)
             case .sound, .midi: audio.append(op)
             case .auth, .presence: authentication.append(op)
+            case .shareAck: shareAcks.append(op)
             case .reorder: reorders.append(op)
             case .roles: roles = op
             case .command where op.payload["name"] as? String == "startViewTransition": viewTransition = true

@@ -61,14 +61,33 @@ impl<D: DataSource> Bridge<D> {
 
     pub(super) fn replace_host_plan(
         &mut self,
-        host: crate::host::Host<D>,
+        mut host: crate::host::Host<D>,
         batch: String,
         carried_from: Option<&exact_runner::Carried>,
     ) -> String {
         if self.host.is_some() && carried_from.is_none_or(|c| c.fresh_state) {
             self.cold_share = None;
             self.launch_facts.shared.clear();
+            self.launch_facts.share_id_tokens.clear();
+            self.launch_facts.share_ids.clear();
             self.launch_facts.claims = None;
+        } else if let Some((claimed, _)) = &self.cold_share {
+            // If a carried reload replaced the route table incompatibly and dropped
+            // the visit holding a pending acknowledged share, release `cold_share`
+            // so `reconcile` frees the inbox lock for redelivery.
+            if let Some(id_token) = claimed.share_id_token.as_deref() {
+                if !exact_runner::share_ack::has_visit(host.runner(), id_token) {
+                    for (tok, _) in &claimed.tokens {
+                        host.runner_mut().clear_shared(tok);
+                    }
+                    exact_runner::share_ack::clear_token(host.runner_mut(), id_token);
+                    self.cold_share = None;
+                    self.launch_facts.shared.clear();
+                    self.launch_facts.share_id_tokens.clear();
+                    self.launch_facts.share_ids.clear();
+                    self.launch_facts.claims = None;
+                }
+            }
         }
         self.replace_host(host, batch)
     }
@@ -232,6 +251,8 @@ impl<D: DataSource> Bridge<D> {
             // A fresh reboot of an already-booted host starts without any prior
             // launch's unlanded cold share tokens or claims.
             launch.shared.clear();
+            launch.share_id_tokens.clear();
+            launch.share_ids.clear();
             launch.claims = None;
         }
         let sequence = self
@@ -300,6 +321,8 @@ impl<D: DataSource> Bridge<D> {
                 if self.host.is_some() {
                     self.cold_share = None;
                     self.launch_facts.shared.clear();
+                    self.launch_facts.share_id_tokens.clear();
+                    self.launch_facts.share_ids.clear();
                     self.launch_facts.claims = None;
                 }
                 let batch = self.replace_host(host, batch);

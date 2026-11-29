@@ -59,6 +59,7 @@ extension NodeView {
         presenter?.elementScrolls.userScrolled(scrollView)
         guard scrollView === self.scrollView else { return true }
         dropCarriedScroll(); afterScrollAnimation = nil
+        scrollsToTop()
         guard let collections = presenter?.collections, let snapshot = collections.snapshot(id), !snapshot.horizontal else { return true }
         collections.readerMoves(id)
         let top = -scrollView.adjustedContentInset.top, glide = scrollView.bounds.height * 2
@@ -66,6 +67,11 @@ extension NodeView {
         collections.userIntent(id)
         scrollView.setContentOffset(PixelGrid.offset(CGPoint(x: scrollView.contentOffset.x, y: top + glide), in: scrollView), animated: false)
         return true
+    }
+
+    /// The status bar's scroll to the top is over (`scrollsToTop`).
+    @objc package func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
+        if scrollView === self.scrollView { endScrollToTop() }
     }
 }
 #endif

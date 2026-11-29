@@ -22,8 +22,8 @@ pub struct DragFile {
 
 /// What the reader drags: the node's box and the finger's point in the
 /// view's pixels, whether an assistive service started it, then its text,
-/// url and files, and the lift's number, by which the reader says when the
-/// platform began and ended it (LLP 1094.000 D16).
+/// url, files, formatted text and pictures, and the lift's number, by which
+/// the reader says when the platform began and ended it (LLP 1094.000 D16).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DragOut {
     /// The node.
@@ -41,6 +41,11 @@ pub struct DragOut {
     pub url: String,
     /// Each file as the node names it, with the name it is offered under.
     pub files: Vec<DragFile>,
+    /// The formatted text's canonical form, its colour roles as the app
+    /// shows them now (LLP 1094.000 D19), empty for none.
+    pub html: String,
+    /// The pictures the formatted text shows while `files` are empty.
+    pub pictures: Vec<String>,
     /// The lift's number.
     pub lift: u32,
 }
@@ -48,7 +53,8 @@ pub struct DragOut {
 impl DragOut {
     /// The words the reader reads: the node, the box, the point, 1 for a
     /// service's drag, the text, the url, the files' count and each file's
-    /// entry and name, then the lift's number.
+    /// entry and name, the formatted text, the pictures' count and each
+    /// picture, then the lift's number.
     pub(super) fn encode(&self, out: &mut Vec<i32>) {
         out.push(self.node as i32);
         out.extend(self.rect);
@@ -60,6 +66,11 @@ impl DragOut {
         for file in &self.files {
             requests::string(out, &file.entry);
             requests::string(out, &file.name);
+        }
+        requests::string(out, &self.html);
+        out.push(self.pictures.len() as i32);
+        for picture in &self.pictures {
+            requests::string(out, picture);
         }
         out.push(self.lift as i32);
     }
@@ -218,7 +229,13 @@ impl<D: exact_runner::DataSource> Presenter<D> {
     /// clip (a card a scroller cuts off is dragged as its shown part).
     fn drag_of(&mut self, id: ViewId, x: f32, y: f32, service: bool) -> Option<DragOut> {
         let rect = self.shown_box(id)?;
-        let (text, url, files) = self.carried_values(id);
+        let Carried {
+            text,
+            url,
+            files,
+            html,
+            pictures,
+        } = self.carried_values(id);
         if text.is_empty() && url.is_empty() && files.is_empty() {
             return None;
         }
@@ -232,15 +249,18 @@ impl<D: exact_runner::DataSource> Presenter<D> {
             text,
             url,
             files,
+            html,
+            pictures,
             lift: 0,
         })
     }
 }
 
 impl<D: exact_runner::DataSource> Presenter<D> {
-    /// What `id` carries: its `text`, its `url` and each of its files with
-    /// the name it is offered under.
-    fn carried_values(&self, id: ViewId) -> (String, String, Vec<DragFile>) {
+    /// What `id` carries: its `text`, its `url`, each of its files with the
+    /// name it is offered under, its formatted text with each colour role as
+    /// the node shows it now (LLP 1094.000 D19), and its pictures.
+    fn carried_values(&self, id: ViewId) -> Carried {
         let props = |prop| {
             self.host
                 .kernel()
@@ -263,11 +283,24 @@ impl<D: exact_runner::DataSource> Presenter<D> {
                 }
             })
             .collect();
-        (
-            props(PropId::DataTransferText),
-            props(PropId::DataTransferUrl),
+        let dark = self.dark_at(id);
+        let html = exact_plan::resolve_html_roles(&props(PropId::DataTransferHtml), &mut |token| {
+            let role = exact_kernel::style::roles::role(token)?;
+            let c = exact_kernel::ColorValue::Role(role).resolve(dark);
+            Some(format!("#{:08x}", c.0))
+        });
+        let pictures = props(PropId::DataTransferPictures)
+            .split('\n')
+            .filter(|entry| !entry.is_empty())
+            .map(str::to_string)
+            .collect();
+        Carried {
+            text: props(PropId::DataTransferText),
+            url: props(PropId::DataTransferUrl),
             files,
-        )
+            html,
+            pictures,
+        }
     }
 
     /// `id`'s box as it shows, in points: within its clip, so a card a
@@ -275,6 +308,15 @@ impl<D: exact_runner::DataSource> Presenter<D> {
     fn shown_box(&mut self, id: ViewId) -> Option<(f32, f32, f32, f32)> {
         self.box_of(id).as_ref().map(clipped)
     }
+}
+
+/// What a node carries, as a drag hands it on.
+struct Carried {
+    text: String,
+    url: String,
+    files: Vec<DragFile>,
+    html: String,
+    pictures: Vec<String>,
 }
 
 /// A desktop host that lifts a mouse's drags (LLP 1094.000 D13): which of
@@ -297,6 +339,8 @@ pub struct Offers {
     pub url: bool,
     /// `files`.
     pub files: bool,
+    /// `html`, with `pictures` (LLP 1094.000 D19).
+    pub html: bool,
 }
 
 impl Offers {
@@ -306,6 +350,7 @@ impl Offers {
             (self.text, PropId::DataTransferText),
             (self.url, PropId::DataTransferUrl),
             (self.files, PropId::DataTransferFiles),
+            (self.html, PropId::DataTransferHtml),
         ]
         .into_iter()
         .filter_map(|(offered, prop)| offered.then_some(prop))
@@ -327,12 +372,17 @@ pub struct Lift {
     /// Each file as the node names it, with the name it is offered under,
     /// none when not offered.
     pub files: Vec<DragFile>,
+    /// The formatted text's canonical form, its colour roles as the app
+    /// shows them now, empty for none or when not offered (LLP 1094.000 D19).
+    pub html: String,
+    /// The pictures the formatted text shows while `files` are empty.
+    pub pictures: Vec<String>,
     /// The generation whose shipped files `files` names, pinned at the lift
     /// (LLP 1094.000 D3).
     pub assets: crate::image::Assets,
     /// The session's own files, which `files`' `app:/` entries are read
     /// through, as the lift found them pinned (LLP 1094.000 D3).
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub app: Option<crate::picker::AppFiles>,
     /// The node's box, within its clip, cut from the frame last shown.
     pub picture: Option<LiftPicture>,
@@ -354,10 +404,19 @@ pub struct LiftPicture {
 
 impl<D: exact_runner::DataSource> Presenter<D> {
     /// Hand the drags a mouse lifts to `lifter`, the desktop host's own
-    /// (LLP 1094.000 D13); none lifts nothing by the mouse.
+    /// (LLP 1094.000 D13, D20); none lifts nothing by the mouse.
     pub fn set_lifter(&mut self, lifter: Option<Lifter>) {
         self.lifter = lifter;
         self.shown = None;
+    }
+
+    /// Update the mouse drag threshold in logical points (e.g. from Windows'
+    /// `SM_CXDRAG`/`SM_CYDRAG`, LLP 1094.000 D20).
+    #[cfg(windows)]
+    pub fn set_drag_slop(&mut self, slop: f64) {
+        if slop.is_finite() && slop > 0.0 {
+            self.slop = slop;
+        }
     }
 
     /// The node a mouse press on `hit` arms, and a digest of what it offers
@@ -413,6 +472,11 @@ impl<D: exact_runner::DataSource> Presenter<D> {
         if offers.files {
             node.props.str(PropId::DataTransferNames).hash(&mut digest);
         }
+        if offers.html {
+            node.props
+                .str(PropId::DataTransferPictures)
+                .hash(&mut digest);
+        }
         digest.finish()
     }
 
@@ -462,16 +526,38 @@ impl<D: exact_runner::DataSource> Presenter<D> {
         let id = self.host.kernel().node_by_key(source)?.id;
         // The values are the source's now; the picture is the frame's, when
         // it showed the source
-        let (text, url, files) = self.carried_values(id);
+        let carried = self.carried_values(id);
         let (picture, hotspot) = self.icon_of(id, origin);
         let offers = self.lifter.as_ref()?.offers;
         Some(Lift {
             id: 0,
-            text: if offers.text { text } else { String::new() },
-            url: if offers.url { url } else { String::new() },
-            files: if offers.files { files } else { Vec::new() },
+            text: if offers.text {
+                carried.text
+            } else {
+                String::new()
+            },
+            url: if offers.url {
+                carried.url
+            } else {
+                String::new()
+            },
+            files: if offers.files {
+                carried.files
+            } else {
+                Vec::new()
+            },
+            html: if offers.html {
+                carried.html
+            } else {
+                String::new()
+            },
+            pictures: if offers.html {
+                carried.pictures
+            } else {
+                Vec::new()
+            },
             assets: self.assets.clone(),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             app: self.host.app_files(),
             picture,
             hotspot,
@@ -495,6 +581,20 @@ impl<D: exact_runner::DataSource> Presenter<D> {
         let cut = rect
             .zip(self.shown.as_ref())
             .and_then(|(rect, (pixels, scale))| crop(pixels, *scale, rect));
+        #[cfg(windows)]
+        let cut = cut.or_else(|| {
+            if self.shown.is_some() || rect.is_none() {
+                return None;
+            }
+            let pixels = self.frame_with_canvas_tick(crate::paint::FrameTarget::Pixels, false)?;
+            let rect = self
+                .boxes
+                .iter()
+                .find(|b| b.id == id)
+                .filter(|b| b.visible)
+                .map(clipped)?;
+            crop(&pixels, self.brush.scale, rect)
+        });
         match cut {
             Some((picture, corner)) => (Some(picture), (origin.0 - corner.0, origin.1 - corner.1)),
             None => (None, (0., 0.)),
@@ -503,7 +603,7 @@ impl<D: exact_runner::DataSource> Presenter<D> {
 
     /// Keep the frame `pixels` shown at `scale`, for a lift's picture, while
     /// the plan has a node that drags and a host lifts by the mouse.
-    pub(in crate::presenter) fn keep_shown(&mut self, pixels: Option<&Arc<Pixmap>>, scale: f32) {
+    pub(crate) fn keep_shown(&mut self, pixels: Option<&Arc<Pixmap>>, scale: f32) {
         let drags = self.lifter.is_some()
             && *self.plan_drags.get_or_insert_with(|| {
                 exact_runner::uses(self.host.runner().plan()).has(exact_runner::Capability::DragOut)

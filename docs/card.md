@@ -21,7 +21,7 @@ functions: call -> result
   formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits) -> string  (1,234.5; 26%)
   formatShortcut(chord) -> string  (⇧⌘O or Ctrl+Shift+O; empty on server)
   formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
-  fragment(entry) -> string
+  fragment|shareId(entry) -> string
   frame(id) -> Geometry  (action)
   go|open|push|replace(router, location) -> Router
   s.includes(x) -> bool  (text or list)
@@ -99,7 +99,7 @@ test steps (app.test.contract, docs/contract-grammar.md)
   back
   presence allow (cancel, fail, lockout, invalidated)
   fail fetch, pass fetch, drop stream "<prefix>"
-  answer fetch "<prefix>" with 200 {…}, answer source s with {…}
+  answer fetch, answer stream, pass stream, answer source
   request POST "/items" {…} as grace expect 409
   size 390x844, at "/item/7#moves", epoch, time-zone, locale, seed, before data
 

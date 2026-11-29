@@ -8,11 +8,14 @@ use std::fmt::Write as _;
 
 impl<D: DataSource> Runner<D> {
     /// The edges a report on list `view` reached, offered to its handlers
-    /// once each, start before end ([`Runner::collection_feedback_filled`]).
+    /// once each, start before end ([`Runner::collection_feedback_filled`]):
+    /// a person's act's dispatches where `act` says its report is one (LLP
+    /// 1123 D6), and bare where the edge was held or deferred.
     pub(super) fn collection_edges_linked(
         &mut self,
         view: ViewId,
         edges: CollectionEdges,
+        act: bool,
         result: &mut Advanced,
     ) {
         let edge = match Some(edges) {
@@ -61,7 +64,13 @@ impl<D: DataSource> Runner<D> {
                 let first_ticket = self.next_ticket;
                 let shown = !self.page.hidden;
                 let edge = |r: &mut Self| r.arrived(|r| r.dispatch_edge(view, event));
-                match self.as_shown(shown, edge) {
+                let dispatched = match act && shown {
+                    true => {
+                        self.as_cause(super::provenance::Cause::person_act(), |r| r.in_act(edge))
+                    }
+                    false => self.as_shown(shown, edge),
+                };
+                match dispatched {
                     Ok((receipt, changed)) => {
                         result.receipts.push(Timed {
                             at_ms: self.now_ms,

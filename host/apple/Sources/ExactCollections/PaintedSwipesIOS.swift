@@ -54,7 +54,7 @@ final class PaintedSwipes {
                 // Still one of this row's actions, as when it was offered.
                 guard let self, let control, self.presenter.views[control.id] === control, !control.disabled,
                       self.rows[id].map({ ($0.leading + $0.trailing).contains { $0.node === control } }) == true else { return false }
-                self.presenter.press(control.id)
+                self.presenter.session?.personAct { self.presenter.press(control.id) }
                 return true
             }
         }

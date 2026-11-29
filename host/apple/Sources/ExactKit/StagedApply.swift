@@ -549,6 +549,8 @@ extension ExactSession {
     /// presenter here, whenever the batch applies (`takeEventResults`).
     func order(_ entry: PendingBatch) {
         var entry = entry
+        // A person's act's own dispatch: the act ends once this lands or is dropped (`PersonActs.swift`)
+        (entry.landed, entry.dropped) = actLanding(entry.landed, entry.dropped)
         guard state != .destroyed, !entry.batch.busy, !entry.batch.held else {
             entry.dropped?()
             return

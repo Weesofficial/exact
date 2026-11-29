@@ -1055,7 +1055,9 @@ extension DialogSheetController: PaintsSheetSurface {
 
 // A sheet a person drags between detents changes its ground with no batch.
 extension DialogSheets: UISheetPresentationControllerDelegate {
+    /// UIKit calls it only when the person picks the detent: a native change whose sample the owners tell (LLP 1123 D6).
     func sheetPresentationControllerDidChangeSelectedDetentIdentifier(_ sheetPresentationController: UISheetPresentationController) {
+        if let presenter { presenter.session?.nativeChange { presenter.owners.awaitSample($0) } }
         entries.first { $0.presented.sheetPresentationController === sheetPresentationController }?.controller.paintSurface()
     }
 }

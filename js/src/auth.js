@@ -69,5 +69,40 @@
           });
         });
     };
+    var SHARE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    function shareAckError(status, message) {
+      var e;
+      if (status === 400) {
+        e = new TypeError(message || "acknowledgeShare(id): id must be a canonical UUID string");
+      } else {
+        var name =
+          status === 404
+            ? "NotFoundError"
+            : status === 409
+              ? "InvalidStateError"
+              : status === 501
+                ? "NotSupportedError"
+                : "OperationError";
+        e = new DOMException(message || "share acknowledgement failed", name);
+      }
+      Object.defineProperty(e, "status", { value: status, enumerable: true });
+      return e;
+    }
+    // `acknowledgeShare(id)` (LLP 1133.024 D3): retires a durable inbox share
+    // on the host via the reserved `exact-share-ack:` request.
+    global.acknowledgeShare = function acknowledgeShare(id) {
+      if (typeof id !== "string" || !SHARE_UUID.test(id)) {
+        return Promise.reject(shareAckError(400, "acknowledgeShare(id): id must be a canonical UUID string"));
+      }
+      var body = JSON.stringify({ id: id.toLowerCase() });
+      return global
+        .fetch("exact-share-ack:", { method: "POST", body: body, exactIndependentHttp: { maxResponseBytes: 65536 } })
+        .then(function (r) {
+          return r.text().then(function (t) {
+            if (r.status === 200) return undefined;
+            throw shareAckError(r.status, t);
+          });
+        });
+    };
   };
 })(globalThis);

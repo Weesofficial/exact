@@ -180,7 +180,7 @@ final class GroupedCustomHeadersIOSTests: GroupedListFixture {
         let cell = try XCTUnwrap(c.visibleCells.first as? UICollectionViewListCell)
         let margin = cell.convert(cell.bounds, to: c).minX + cell.directionalLayoutMargins.leading
         XCTAssertEqual(box.size, CGSize(width: 24, height: 24))
-        XCTAssertEqual(told[0] + told[2], margin, accuracy: 0.5)
+        XCTAssertEqual(told.cardLeft + told.cellLeft, margin, accuracy: 0.5)
         XCTAssertEqual(box.minX, margin, accuracy: 0.5, "at UIKit's margin, where a standard row's text starts")
         XCTAssertEqual(text.minX - box.maxX, 8, accuracy: 0.5, "the name 8 points after the avatar")
         XCTAssertEqual(shown.frame.height, header.bounds.height, accuracy: 0.5, "as tall as the kernel's header")
@@ -196,10 +196,11 @@ final class GroupedCustomHeadersIOSTests: GroupedListFixture {
         // not yet given its cells their margins; shown with no batch, the
         // kernel is told the margins that show, and rows and header follow.
         view.removeFromSuperview()
-        host(p).told[owner.id] = [0, 0, 8, 8]
-        session.apply(session.runtime.groupedMargins([(owner.id, [0, 0, 8, 8])]))
+        let stale = GroupedCellMargins(cardLeft: 0, cellLeft: 0, cellRight: 8, width: 8)
+        host(p).told[owner.id] = stale
+        session.apply(session.runtime.groupedMargins([(owner.id, stale)]))
         settle()
-        XCTAssertEqual(host(p).told[owner.id], [0, 0, 8, 8], "nothing is told of a list out of the window")
+        XCTAssertEqual(host(p).told[owner.id], stale, "nothing is told of a list out of the window")
         root.view.addSubview(view)
         settle()
         XCTAssertEqual(host(p).told[owner.id], told, "told UIKit's margins as the list shows")

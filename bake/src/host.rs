@@ -240,19 +240,80 @@ const COMPAT: &str = include_str!(concat!(env!("OUT_DIR"), "/compat.json"));"#
     }
 }
 
+/// A `DataSource` value paired with the Rust type path that resolved to it (constructed by [`crate::named!`]), so
+/// `app.json`'s `rust.data.type` may name a `pub use` re-export or type alias rather than only the defining path.
+pub struct Named<D> {
+    path: &'static str,
+    data: D,
+}
+
+impl<D> Named<D> {
+    /// Pair `data` with its compile-time checked type path. Construct through [`crate::named!`].
+    #[doc(hidden)]
+    pub fn new(path: &'static str, data: D) -> Self {
+        Self { path, data }
+    }
+}
+
+impl<D: exact_runner::host_work::HostWork> exact_runner::host_work::HostWork for Named<D> {
+    const LOCAL: bool = D::LOCAL;
+}
+
+/// A `DataSource` passed to [`app`]: either a bare source (checked against `std::any::type_name`) or a [`Named`]
+/// source from [`crate::named!`] (checked against the compile-time verified authored path).
+pub trait SourceSpec {
+    /// The underlying `DataSource` type.
+    type Data: DataSource;
+    /// Unwrap the source and its type path.
+    fn into_source(self) -> (Self::Data, &'static str);
+}
+
+impl<D: DataSource> SourceSpec for D {
+    type Data = D;
+    fn into_source(self) -> (D, &'static str) {
+        (self, std::any::type_name::<D>())
+    }
+}
+
+impl<D: DataSource> SourceSpec for Named<D> {
+    type Data = D;
+    fn into_source(self) -> (D, &'static str) {
+        (self.data, self.path)
+    }
+}
+
+/// Borrowed form of [`SourceSpec`], for mixed bakes (`exact_js_bake::build_mixed_with`, `build_beside`).
+pub trait SourceRef {
+    /// Borrow the underlying `DataSource` and its type path.
+    fn as_source(&self) -> (&dyn DataSource, &'static str);
+}
+
+impl<D: DataSource> SourceRef for D {
+    fn as_source(&self) -> (&dyn DataSource, &'static str) {
+        (self, std::any::type_name::<D>())
+    }
+}
+
+impl<D: DataSource> SourceRef for Named<D> {
+    fn as_source(&self) -> (&dyn DataSource, &'static str) {
+        (&self.data, self.path)
+    }
+}
+
 /// A generated host crate's bake (LLP 1153.003 D2), its build script's one line: the app one level up from
 /// `.exact/shells/<kind>` at `app_dir`, baked for `platform` through `data`, the source app.json's `rust.data` names,
 /// which the entry holds in host storage, and whether its type hands out host work ([`crate::hands_out_work!`]).
-pub fn app<D: DataSource>(platform: &str, app_dir: &str, data: D, host_work: bool) {
+pub fn app<S: SourceSpec>(platform: &str, app_dir: &str, data: S, host_work: bool) {
     let app = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join(app_dir);
     let declared = contract::Manifest::read(&app)
         .and_then(|manifest| manifest.rust_data())
         .unwrap_or_else(|e| panic!("app.json: {e}"))
         .unwrap_or_else(|| panic!("app.json names no rust.data"));
+    let (data, passed) = data.into_source();
     assert_eq!(
-        std::any::type_name::<D>(),
-        declared.ty,
-        "the source is the one app.json's rust.data names"
+        passed, declared.ty,
+        "the source is the one app.json's rust.data names (wrap a re-exported or aliased type with `exact_bake::named!({}, …)`)",
+        declared.ty
     );
     let data_type = format!("exact_data_host::Storage<{}>", declared.ty);
     let constructor = format!("exact_data_host::Storage::new({})", declared.source);
@@ -407,5 +468,53 @@ mod tests {
                 "{entry}"
             );
         }
+    }
+
+    #[test]
+    fn named_source_carries_the_authored_path_for_both_owned_and_borrowed_traits() {
+        use super::{Named, SourceRef, SourceSpec};
+
+        #[derive(Default)]
+        struct LocalSource;
+        impl contract::DataSource for LocalSource {
+            fn query(
+                &mut self,
+                source: &str,
+                _args: &[exact_runner::Value],
+            ) -> Result<exact_runner::Value, exact_runner::DataError> {
+                Err(exact_runner::DataError::UnknownSource(source.into()))
+            }
+        }
+
+        let bare = LocalSource;
+        let (_, bare_ref_path) = SourceRef::as_source(&bare);
+        let (_, bare_path) = SourceSpec::into_source(bare);
+        assert_eq!(bare_ref_path, std::any::type_name::<LocalSource>());
+        assert_eq!(bare_path, std::any::type_name::<LocalSource>());
+
+        #[derive(Default)]
+        struct WorkSource;
+        impl contract::DataSource for WorkSource {
+            fn query(
+                &mut self,
+                source: &str,
+                _args: &[exact_runner::Value],
+            ) -> Result<exact_runner::Value, exact_runner::DataError> {
+                Err(exact_runner::DataError::UnknownSource(source.into()))
+            }
+        }
+        impl exact_runner::host_work::HostWork for WorkSource {
+            const LOCAL: bool = true;
+        }
+
+        let named = Named::new("koma_data::Koma", LocalSource);
+        assert!(!crate::hands_out_work!(named));
+        assert_eq!(SourceRef::as_source(&named).1, "koma_data::Koma");
+        assert_eq!(SourceSpec::into_source(named).1, "koma_data::Koma");
+
+        let work = Named::new("koma_data::Work", WorkSource);
+        assert!(crate::hands_out_work!(work));
+        assert!(crate::hands_out_work!(&work));
+        assert!(<Named<WorkSource> as exact_runner::host_work::HostWork>::LOCAL);
     }
 }

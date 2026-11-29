@@ -387,3 +387,42 @@ fn a_symbol_effect_is_inline_and_links_its_player() {
     let none = js("-exact-symbol-effect=\"wiggle\"");
     assert!(!none.contains("symbolEffects"), "{none}");
 }
+
+#[test]
+fn shared_element_regions_emit_arrival_metadata_only_when_used() {
+    let emit = |source: &str, dev_reload: bool| {
+        crate::emit::emit(&contract::compile(source).unwrap(), false, dev_reload)
+            .unwrap()
+            .js
+    };
+    let plain = emit(
+        "component App\n  state on = true\n  state rows = [\"a\"]\n  view\n    column\n      if on\n        text \"A\"\n      for r in rows key=r\n        text r\n",
+        false,
+    );
+    assert!(!plain.contains("sharedRegions"), "{plain}");
+
+    let static_src = "component App\n  state on = true\n  state rows = [\"a\"]\n  view\n    column\n      if on\n        text \"Title\" sharedElement=\"title\" -exact-layout-transition=\"200ms linear\"\n      else\n        text \"Plain\"\n      if on\n        text \"Unrelated\"\n      for r in rows key=r\n        text r sharedElement=\"row-title\" -exact-layout-transition=\"200ms linear\"\n";
+    let js = emit(static_src, false);
+    let install = js.find("sharedRegions();");
+    assert!(install.is_some() && install < js.find("mount($R=>"), "{js}");
+    assert!(js.contains(r#"[["title"]]"#), "{js}");
+    assert!(js.contains(r#"void 0,["row-title"]"#), "{js}");
+
+    let dev_js = emit(static_src, true);
+    assert!(!dev_js.contains("void 0,[\"row-title\"]"), "{dev_js}");
+    assert!(dev_js.contains(r#",["row-title"]"#), "{dev_js}");
+
+    let dyn_js = emit(
+        "component App\n  state id = \"1\"\n  state on = true\n  view\n    column\n      if on\n        text \"Card\" sharedElement=`card-${id}` -exact-layout-transition=\"200ms linear\"\n",
+        false,
+    );
+    assert!(dyn_js.contains("sharedRegions();"), "{dyn_js}");
+    assert!(dyn_js.contains(",[1])"), "{dyn_js}");
+
+    let uncurved_js = emit(
+        "component App\n  state on = true\n  view\n    column\n      if on\n        text \"Badge\" sharedElement=\"badge\"\n",
+        false,
+    );
+    assert!(uncurved_js.contains("sharedRegions();"), "{uncurved_js}");
+    assert!(uncurved_js.contains(r#"[["badge",0]]"#), "{uncurved_js}");
+}

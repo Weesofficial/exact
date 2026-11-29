@@ -2,130 +2,19 @@
 
 use super::{DataSource, Runner, RunnerError};
 use exact_kernel::{CommitReceipt, NodeKey, ViewId};
-use exact_plan::{ActionsId, Code, EventKind, HandlersId, NodesId, Opcode, TypeKind, Value};
-use std::rc::Rc;
+use exact_plan::{Code, EventKind, NodesId, Opcode, Value};
 
+mod binding;
 mod focus;
 pub(super) mod frame_navigation;
 mod keyboard;
 mod picture_in_picture;
 pub(super) use picture_in_picture::FloatingVideo;
 mod view_event;
+use binding::{binding_step, BindingScalar, BINDING_STRING};
+pub use binding::{ActionBinding, ActionBindingError, ActionBindingRefusal};
 pub use keyboard::KeyboardEvent;
 pub(in crate::runner) use view_event::absent_is_none;
-
-const BINDING_ARGS: usize = 8;
-const BINDING_STRING: usize = 1024;
-const BINDING_STRING_TOTAL: usize = 4096;
-
-/// A bounded retained Press/Swiperight/Swipeleft binding. Contains no frame, tree, plan,
-/// resource or History owner. A fresh Runner (including reload) invalidates it.
-#[derive(Debug, Clone)]
-pub struct ActionBinding {
-    origin: Rc<()>,
-    key: NodeKey,
-    node: NodesId,
-    handler: HandlersId,
-    event: EventKind,
-    action: ActionsId,
-    args: Vec<BindingScalar>,
-}
-
-impl ActionBinding {
-    /// Retained scalar UTF-8 payload bytes, for aggregate host picture budgets.
-    /// Walks at most eight scalars without allocation or exposing their values;
-    /// excludes scalar metadata, allocator overhead and the transient capture.
-    pub fn retained_utf8_bytes(&self) -> usize {
-        self.args
-            .iter()
-            .map(|arg| match arg {
-                BindingScalar::String(value) => value.len(),
-                _ => 0,
-            })
-            .sum()
-    }
-}
-
-/// Refusal before an action, clock or host effect. Generic dispatch is unaffected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ActionBindingRefusal {
-    /// No matching live node/handler, a different Runner, or changed arguments.
-    Stale,
-    /// The event, expression or action needs context outside this narrow grammar.
-    Unsupported,
-    /// A finite capture or code bound was exceeded.
-    Limit,
-    /// An earlier failed update invalidated this Runner.
-    Poisoned,
-}
-
-/// Retained qualification can refuse without dispatch; a qualified ordinary
-/// action can still fail with the same Runner error as generic dispatch.
-#[derive(Debug)]
-pub enum ActionBindingError {
-    /// No action was dispatched.
-    Refused(ActionBindingRefusal),
-    /// The qualified action used ordinary Runner dispatch and failed there.
-    Dispatch(RunnerError),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum BindingScalar {
-    Unit,
-    Bool(bool),
-    Number(u64),
-    String(String),
-}
-
-impl BindingScalar {
-    fn capture(value: &Value, string_bytes: &mut usize) -> Result<Self, ActionBindingRefusal> {
-        Ok(match value {
-            Value::Unit => Self::Unit,
-            Value::Bool(b) => Self::Bool(*b),
-            Value::Number(n) if n.is_finite() => Self::Number(n.to_bits()),
-            v @ exact_plan::str_value!() => return Self::string(v.text(), string_bytes),
-            _ => return Err(ActionBindingRefusal::Unsupported),
-        })
-    }
-
-    fn string(s: &str, string_bytes: &mut usize) -> Result<Self, ActionBindingRefusal> {
-        // Both limits precede the copy; never retain the parent Record.
-        let total = string_bytes
-            .checked_add(s.len())
-            .ok_or(ActionBindingRefusal::Limit)?;
-        if s.len() > BINDING_STRING || total > BINDING_STRING_TOTAL {
-            return Err(ActionBindingRefusal::Limit);
-        }
-        *string_bytes = total;
-        Ok(Self::String(s.to_string()))
-    }
-
-    fn kind(&self) -> TypeKind {
-        match self {
-            Self::Unit => TypeKind::Unit,
-            Self::Bool(_) => TypeKind::Bool,
-            Self::Number(_) => TypeKind::Number,
-            Self::String(_) => TypeKind::String,
-        }
-    }
-}
-
-/// The next instruction of a retained binding's code, through the one
-/// decoder; running out or malformed code is outside the grammar.
-fn binding_step(
-    code: &mut impl Iterator<Item = Result<crate::vm::Instruction, crate::vm::Trap>>,
-) -> Result<crate::vm::Instruction, ActionBindingRefusal> {
-    code.next()
-        .and_then(Result::ok)
-        .ok_or(ActionBindingRefusal::Unsupported)
-}
-
-fn scalar_kind(kind: TypeKind) -> bool {
-    matches!(
-        kind,
-        TypeKind::Unit | TypeKind::Bool | TypeKind::Number | TypeKind::String
-    )
-}
 
 /// What an `input` or `change` event carries, typed by its control (LLP
 /// 1069.001 D4): a text field's text, or whether a checkbox is checked.
@@ -307,6 +196,11 @@ pub enum Event {
     /// its own descendants hears it); its `files` are empty, as the DOM's are
     /// until the drop.
     Dragenter(super::DropEvent),
+    /// That drag is over the view's box at a new point (DOM's `dragover`,
+    /// LLP 1094.000 D18): at most once a display frame, the latest, its
+    /// `drop_effect` the host's answer for the view there. It decides
+    /// nothing.
+    Dragover(super::DropEvent),
     /// That drag left the view's box or was cancelled (DOM's `dragleave`,
     /// likewise); a drop sends none, as the DOM's does.
     Dragleave(super::DropEvent),
@@ -430,6 +324,15 @@ pub enum Event {
         /// Finite signed scale units per second, measured by the engine (LLP 1057.001 §3).
         vscale: f64,
     },
+    /// A person's act the host marked where only a person can begin it (LLP
+    /// 1123 D6): the event it carries, whose commit and the work that commit
+    /// starts keep that act's lineage. [`Runner::dispatch`] takes it apart.
+    Act(Box<Event>),
+    /// A person's act the host marked has ended, its own work landed: the
+    /// session's budget of geometry corrections renews (LLP 1123 D6). It
+    /// reaches no handler and commits nothing, so only [`Runner::dispatch_at`]
+    /// and its kin take it.
+    ActEnd,
 }
 
 /// A scroll event's position and the scroller's extents, in CSS pixels: the
@@ -506,47 +409,46 @@ pub struct KeyModifiers {
     pub meta: bool,
 }
 
-impl KeyModifiers {
-    /// The modifiers a host writes as a chord prefix with no key —
-    /// `Shift+Meta`, `Control+`, or nothing — as [`KeyModifiers::split`]
-    /// names them; `None` for any other word.
-    pub fn held(prefix: &str) -> Option<Self> {
-        let mut held = Self::default();
-        for name in prefix.split('+').filter(|n| !n.is_empty()) {
-            *match name {
-                "Shift" => &mut held.shift,
-                "Control" => &mut held.ctrl,
-                "Alt" => &mut held.alt,
-                "Meta" => &mut held.meta,
-                _ => return None,
-            } = true;
-        }
-        Some(held)
-    }
-
-    /// A key as a host writes it, split: the modifiers named before it with
-    /// any of `Shift+`, `Control+`, `Alt+` and `Meta+`, and the key's name —
-    /// the chord syntax of `aria-keyshortcuts` and Playwright
-    /// (`"Shift+Enter"`, `"Meta+s"`, `"+"`, `"Shift++"`). A bare name holds
-    /// no modifier.
-    pub fn split(chord: &str) -> (Self, &str) {
-        let mut held = Self::default();
-        let mut rest = chord;
-        while let Some((name, key)) = rest.split_once('+').filter(|(_, key)| !key.is_empty()) {
-            *match name {
-                "Shift" => &mut held.shift,
-                "Control" => &mut held.ctrl,
-                "Alt" => &mut held.alt,
-                "Meta" => &mut held.meta,
-                _ => break,
-            } = true;
-            rest = key;
-        }
-        (held, rest)
-    }
-}
-
 impl Event {
+    /// The bit of a host's event kind that marks a person's act the host
+    /// identified where only a person can begin it (LLP 1123 D6).
+    pub const ACT_KIND: u32 = 0x8000_0000;
+
+    /// The host event kind of [`Event::ActEnd`], whatever the host's other kinds.
+    pub const ACT_END_KIND: u32 = 0x7FFF_FFFF;
+
+    /// A host's event kind without [`Event::ACT_KIND`], and whether it had it.
+    pub fn unmark_kind(kind: u32) -> (u32, bool) {
+        (kind & !Self::ACT_KIND, kind & Self::ACT_KIND != 0)
+    }
+
+    /// The event a host decoded, inside any [`Event::Act`]: what a host's
+    /// checks and records read, so a person's act passes them as the same
+    /// event unmarked does.
+    pub fn bare(&self) -> &Event {
+        match self {
+            Event::Act(event) => event.bare(),
+            event => event,
+        }
+    }
+
+    /// This event without its [`Event::Act`] wrappers, and whether it had one.
+    pub fn unacted(self) -> (Event, bool) {
+        let (mut event, mut act) = (self, false);
+        while let Event::Act(inner) = event {
+            (event, act) = (*inner, true);
+        }
+        (event, act)
+    }
+
+    /// This event, as a person's act when `act` holds ([`Event::Act`]).
+    pub fn acted(self, act: bool) -> Event {
+        match (act, self) {
+            (true, event) if event != Event::ActEnd => Event::Act(Box::new(event)),
+            (_, event) => event,
+        }
+    }
+
     /// Decode a DOM focus event's target id and optional related id. The
     /// byte length keeps arbitrary UTF-8 ids, including newlines, unambiguous.
     pub fn focus_payload(entering: bool, payload: &str) -> Option<Self> {
@@ -600,7 +502,7 @@ impl Event {
     /// `DragEvent` of `drop`, `dragenter`, `dragleave`, `dragstart` and
     /// `dragend`.
     pub fn record(&self) -> Option<Value> {
-        match self {
+        match self.bare() {
             Event::Toggle { old_open, new_open } => Some(Value::record(vec![
                 Value::str(if *old_open { "open" } else { "closed" }),
                 Value::str(if *new_open { "open" } else { "closed" }),
@@ -634,6 +536,7 @@ impl Event {
             Event::MidiMessage(m) => Some(m.value()),
             Event::Drop(d)
             | Event::Dragenter(d)
+            | Event::Dragover(d)
             | Event::Dragleave(d)
             | Event::Dragstart(d)
             | Event::Dragend(d) => Some(d.value()),
@@ -818,205 +721,20 @@ fn valid_height_release(height: f64, velocity: f64) -> bool {
 }
 
 impl<D: DataSource> Runner<D> {
-    /// Capture a retained Press/Swiperight/Swipeleft target at its painted publication.
-    /// Admits only scalar literal/direct field projections and closed root-store
-    /// actions. Tree lookup retains its existing mounted-tree traversal cost;
-    /// accepted captures own at most eight scalars and 4096 UTF-8 string bytes.
-    pub fn capture_action_binding(
-        &self,
-        key: NodeKey,
-        event: EventKind,
-    ) -> Result<ActionBinding, ActionBindingRefusal> {
-        use ActionBindingRefusal::{Limit, Poisoned, Stale, Unsupported};
-        if self.poisoned {
-            return Err(Poisoned);
-        }
-        if !matches!(
-            event,
-            EventKind::Press | EventKind::Swiperight | EventKind::Swipeleft
-        ) {
-            return Err(Unsupported);
-        }
-        let view = self.kernel.node_by_key(key).ok_or(Stale)?.id;
-        let (node, frames) = self.find(view).ok_or(Stale)?;
-        if frames.len() > 32 {
-            return Err(Limit);
-        }
-        let handler = self
-            .plan
-            .node(node)
-            .handlers
-            .iter()
-            .find(|h| self.plan.handler(*h).event == event)
-            .ok_or(Stale)?;
-        let row = self.plan.handler(handler);
-        if row.args.len as usize > BINDING_ARGS {
-            return Err(Limit);
-        }
-        let mut string_bytes = 0;
-        let mut args = Vec::with_capacity(row.args.len as usize);
-        for arg in row.args.iter() {
-            args.push(self.binding_projection(
-                self.plan.arg(arg).expr,
-                &frames,
-                &mut string_bytes,
-            )?);
-        }
-        self.binding_action(row.action, &args)?;
-        Ok(ActionBinding {
-            origin: self.action_binding_origin.clone(),
-            key,
-            node,
-            handler,
-            event,
-            action: row.action,
-            args,
-        })
-    }
-
-    /// Revalidate BEFORE the host advances time or performs an action. This is
-    /// not a host clock/geometry/eligibility certificate. Dispatch checks again,
-    /// so intervening host work cannot turn a stale binding into a current one.
-    pub fn validate_action_binding(
-        &self,
-        binding: &ActionBinding,
-        event: EventKind,
-    ) -> Result<(), ActionBindingRefusal> {
-        if !Rc::ptr_eq(&binding.origin, &self.action_binding_origin) || binding.event != event {
-            return Err(ActionBindingRefusal::Stale);
-        }
-        let current = self.capture_action_binding(binding.key, event)?;
-        if current.node != binding.node
-            || current.handler != binding.handler
-            || current.action != binding.action
-            || current.args != binding.args
-        {
-            return Err(ActionBindingRefusal::Stale);
-        }
-        Ok(())
-    }
-
-    /// Deliver a qualified retained event through ordinary dispatch. Refusals
-    /// do not journal an action or touch state/effects/time. Hosts still own
-    /// presented coordinates, live eligibility, and pre-clock qualification.
-    pub fn dispatch_bound(
-        &mut self,
-        binding: &ActionBinding,
-        event: Event,
-    ) -> Result<CommitReceipt, ActionBindingError> {
-        let kind = match event {
-            Event::Press => EventKind::Press,
-            Event::Swiperight => EventKind::Swiperight,
-            Event::Swipeleft => EventKind::Swipeleft,
-            _ => {
-                return Err(ActionBindingError::Refused(
-                    ActionBindingRefusal::Unsupported,
-                ))
-            }
-        };
-        self.validate_action_binding(binding, kind)
-            .map_err(ActionBindingError::Refused)?;
-        let view = self
-            .kernel
-            .node_by_key(binding.key)
-            .ok_or(ActionBindingError::Refused(ActionBindingRefusal::Stale))?
-            .id;
-        self.dispatch(view, event)
-            .map_err(ActionBindingError::Dispatch)
-    }
-
-    fn binding_action(
-        &self,
-        id: ActionsId,
-        args: &[BindingScalar],
-    ) -> Result<(), ActionBindingRefusal> {
-        use ActionBindingRefusal::{Limit, Unsupported};
-        let action = self.plan.action(id);
-        if action.body.len > 1024
-            || action.params.len as usize > BINDING_ARGS
-            || action.writes.len > 8
-        {
-            return Err(Limit);
-        }
-        if action.params.len as usize != args.len() {
-            return Err(Unsupported);
-        }
-        for (param, arg) in action.params.iter().zip(args) {
-            if self.plan.type_(self.plan.param(param).ty).kind != arg.kind() {
-                return Err(Unsupported);
-            }
-        }
-        let writes: Vec<_> = action
-            .writes
-            .iter()
-            .map(|w| self.plan.write(w).slot)
-            .collect();
-        for id in &writes {
-            let slot = self.plan.slot(*id);
-            if slot.owner.is_some() || !scalar_kind(self.plan.type_(slot.ty).kind) {
-                return Err(Unsupported);
-            }
-        }
-        let mut r = crate::vm::instructions(self.plan.code(action.body)).peekable();
-        let mut stack = Vec::with_capacity(BINDING_ARGS);
-        let (mut instructions, mut stores, mut literal_bytes) = (0, 0, 0usize);
-        while r.peek().is_some() {
-            instructions += 1;
-            if instructions > 128 {
-                return Err(Limit);
-            }
-            let step = binding_step(&mut r)?;
-            let kind = match step.op {
-                Opcode::Number => {
-                    if !step.number.is_finite() {
-                        return Err(Unsupported);
-                    }
-                    Some(TypeKind::Number)
-                }
-                Opcode::Bool => Some(TypeKind::Bool),
-                Opcode::Unit => Some(TypeKind::Unit),
-                Opcode::Str => {
-                    let s = self.plan.str(exact_plan::StrId(step.args[0] as u32));
-                    literal_bytes += s.len();
-                    if s.len() > BINDING_STRING || literal_bytes > BINDING_STRING_TOTAL {
-                        return Err(Limit);
-                    }
-                    Some(TypeKind::String)
-                }
-                Opcode::LoadParam => {
-                    Some(args.get(step.args[0] as usize).ok_or(Unsupported)?.kind())
-                }
-                Opcode::StoreSlot => {
-                    let id = exact_plan::SlotsId(step.args[0] as u32);
-                    stores += 1;
-                    if stores > 8 {
-                        return Err(Limit);
-                    }
-                    if !writes.contains(&id) {
-                        return Err(Unsupported);
-                    }
-                    let kind = self.plan.type_(self.plan.slot(id).ty).kind;
-                    if stack.pop() != Some(kind) {
-                        return Err(Unsupported);
-                    }
-                    None
-                }
-                Opcode::Return if r.peek().is_none() && stack.len() <= 1 => return Ok(()),
-                _ => return Err(Unsupported),
-            };
-            if let Some(kind) = kind {
-                if stack.len() == BINDING_ARGS {
-                    return Err(Limit);
-                }
-                stack.push(kind);
-            }
-        }
-        Err(Unsupported)
-    }
-
     /// Deliver a host event to `view`: find its handler, evaluate the curried
     /// arguments in the instance's scope now, run the action, update.
     pub fn dispatch(&mut self, view: ViewId, event: Event) -> Result<CommitReceipt, RunnerError> {
+        // A person's act the host marked runs with that act's lineage (LLP
+        // 1123 D6), the authority the same as any input's.
+        let (event, act) = event.unacted();
+        // An act's end is ordered behind the act's own input, and commits nothing: only the
+        // timed dispatch carries it ([`Runner::dispatch_at`]).
+        if event == Event::ActEnd {
+            return Err(RunnerError::NoHandler {
+                view,
+                event: "actend",
+            });
+        }
         // A world's message carries the origins posted into it
         // (`world_origin.rs`), which only lower what it runs as. A tool's or
         // a press's work keeps D4a's command rules (LLP 1133.023 D7a); the
@@ -1060,7 +778,12 @@ impl<D: DataSource> Runner<D> {
                 r.dispatch_event(view, event)
             }),
         };
-        self.as_shown(shown, dispatched)
+        match act && shown {
+            true => self.as_cause(super::provenance::Cause::person_act(), |r| {
+                r.in_act(dispatched)
+            }),
+            false => self.as_shown(shown, dispatched),
+        }
     }
 
     fn dispatch_event(&mut self, view: ViewId, event: Event) -> Result<CommitReceipt, RunnerError> {
@@ -1090,12 +813,16 @@ impl<D: DataSource> Runner<D> {
             Event::Submit => "submit",
             Event::Load => "load",
             Event::Message(_) => "message",
+            // (taken apart by `dispatch`, so never here)
+            Event::Act(_) => "act",
+            Event::ActEnd => "actend",
             Event::Contextmenu | Event::ContextmenuAt(_) => "contextmenu",
             Event::Beforeunload => "beforeunload",
             Event::MidiMessage(_) => "midimessage",
             Event::Wheel(_) => "wheel",
             Event::Drop(_) => "drop",
             Event::Dragenter(_) => "dragenter",
+            Event::Dragover(_) => "dragover",
             Event::Dragleave(_) => "dragleave",
             Event::Dragstart(_) => "dragstart",
             Event::Dragend(_) => "dragend",
@@ -1242,6 +969,9 @@ impl<D: DataSource> Runner<D> {
             _ => (None, None),
         };
         let (kind, payload, name) = match &event {
+            Event::Act(_) | Event::ActEnd => {
+                return Err(RunnerError::NoHandler { view, event: "act" })
+            }
             Event::ReorderDrop { .. } => (EventKind::Reorderdrop, None, "reorderdrop"),
             Event::FieldSelect(..) => (EventKind::Select, record.clone(), "select"),
             Event::FieldSelectionChange(..) => {
@@ -1303,6 +1033,7 @@ impl<D: DataSource> Runner<D> {
             Event::Wheel(_) => (EventKind::Wheel, None, "wheel"),
             Event::Drop(_) => (EventKind::Drop, None, "drop"),
             Event::Dragenter(_) => (EventKind::Dragenter, None, "dragenter"),
+            Event::Dragover(_) => (EventKind::Dragover, None, "dragover"),
             Event::Dragleave(_) => (EventKind::Dragleave, None, "dragleave"),
             Event::Dragstart(_) => (EventKind::Dragstart, None, "dragstart"),
             Event::Dragend(_) => (EventKind::Dragend, None, "dragend"),

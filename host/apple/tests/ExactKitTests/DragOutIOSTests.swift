@@ -139,7 +139,8 @@ final class DragOutIOSTests: XCTestCase {
     }
 
     /// LLP 1094.000 D16: each node that joins a drag hears `dragstart` once
-    /// UIKit's callback returns, at the point in its box where it joined,
+    /// UIKit's callback returns, at the point in its box where it joined and
+    /// that point in the viewport (D18), each card its own through its end,
     /// and `dragend` with the drag's outcome; a drag offers no move, and a
     /// node that stops being draggable keeps its interaction until its drag
     /// ends, lifting nothing new.
@@ -168,19 +169,19 @@ final class DragOutIOSTests: XCTestCase {
         XCTAssertFalse(sources.dragInteraction(first, sessionAllowsMoveOperation: session))
         XCTAssertEqual(heard, [], "nothing runs inside UIKit's callback")
         settle()
-        XCTAssertEqual(heard, ["10 69 100.0,60.0"])
+        XCTAssertEqual(heard, ["10 69 100.0,60.0,120.0,80.0"])
         let added = sources.dragInteraction(second, itemsForAddingTo: session, withTouchAt: CGPoint(x: 30, y: 40))
         session.carried += added
         sources.dragInteraction(first, session: session, willAdd: added, for: second)
         settle()
-        XCTAssertEqual(heard, ["10 69 100.0,60.0", "20 69 30.0,40.0"])
+        XCTAssertEqual(heard, ["10 69 100.0,60.0,120.0,80.0", "20 69 30.0,40.0,50.0,240.0"])
         // The card turned undraggable mid-drag keeps its interaction for the drag's end, and lifts nothing new
         p.apply(wireBatch([["op": "props", "id": 10, "set": ["draggable": "false"]]]))
         XCTAssertTrue(drags(card).first === first)
         XCTAssertTrue(sources.dragInteraction(first, itemsForBeginning: PointDragSession(at: CGPoint(x: 120, y: 80), in: window)).isEmpty)
         sources.dragInteraction(first, session: session, didEndWith: .copy)
         settle()
-        XCTAssertEqual(heard.suffix(2), ["10 70 100.0,60.0\ncopy", "20 70 30.0,40.0\ncopy"])
+        XCTAssertEqual(heard.suffix(2), ["10 70 100.0,60.0,120.0,80.0\ncopy", "20 70 30.0,40.0,50.0,240.0\ncopy"])
         XCTAssertTrue(drags(card).isEmpty, "its drag over, the undraggable card's interaction comes off")
         // A cancelled drag ends `none`; a node gone by then hears none
         heard = []
@@ -190,7 +191,7 @@ final class DragOutIOSTests: XCTestCase {
         settle()
         sources.dragInteraction(second, session: again, didEndWith: .cancel)
         settle()
-        XCTAssertEqual(heard, ["20 69 100.0,80.0", "20 70 100.0,80.0\nnone"])
+        XCTAssertEqual(heard, ["20 69 100.0,80.0,120.0,280.0", "20 70 100.0,80.0,120.0,280.0\nnone"])
         heard = []
         let last = PointDragSession(at: CGPoint(x: 120, y: 280), in: window)
         last.carried = sources.dragInteraction(second, itemsForBeginning: last)
@@ -199,7 +200,7 @@ final class DragOutIOSTests: XCTestCase {
         p.apply(wireBatch([["op": "children", "id": 1, "ids": [10]], ["op": "destroy", "id": 21], ["op": "destroy", "id": 20]]))
         sources.dragInteraction(second, session: last, didEndWith: .copy)
         settle()
-        XCTAssertEqual(heard, ["20 69 100.0,80.0"])
+        XCTAssertEqual(heard, ["20 69 100.0,80.0,120.0,280.0"])
     }
 
     /// The lift reads what the touch lands on now, as the window routes it:
@@ -508,16 +509,21 @@ final class DragOutIOSTests: XCTestCase {
 
     /// LLP 1094.000 D17: an `app:/` file's load returns its progress at once,
     /// which counts the copy to the file's size; a cancel before the copy,
-    /// during it and as it ends each answers the user's cancel once and
-    /// removes that load's folder alone, and the lift's other loads go on.
+    /// during it and as it ends each answers the user's cancel once, journals
+    /// it to the session, and removes that load's folder alone, and the
+    /// lift's other loads go on.
     func testAnAppFilesLoadCountsItsCopyAndItsCancelStopsIt() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("drag-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appendingPathComponent("big.bin"), size = 48 << 20
         try Data(count: size).write(to: file)
+        let session = ExactApp.shared.makeSession(label: "drag-out-cancel")
+        defer { session.destroy() }
+        XCTAssertNil(session.boot(size: CGSize(width: 390, height: 844)).error)
+        let cancels = { session.agent(#"{"op":"logs","since":0}"#).components(separatedBy: "drag: app:/data/big.bin could not be read: the destination cancelled its copy").count - 1 }
         let scratch = DragItems.Scratch()
-        let load = DragItems.appFile("app:/data/big.bin", "big.bin", scratch, DragFiles.Journal(), open: { _, _ in .success(Darwin.open(file.path, O_RDONLY)) })
+        let load = DragItems.appFile("app:/data/big.bin", "big.bin", scratch, DragFiles.Journal(session: session), open: { _, _ in .success(Darwin.open(file.path, O_RDONLY)) })
         let loads = { (scratch: DragItems.Scratch) in Set((try? FileManager.default.contentsOfDirectory(atPath: scratch.directory.path)) ?? []) }
         /// One load: the progress it returned, then what it answered, and how often.
         func run(_ before: (Progress) -> Void = { _ in }, cancelAt: Int64? = nil) -> (Progress, URL?, Error?, Int) {
@@ -548,6 +554,7 @@ final class DragOutIOSTests: XCTestCase {
             XCTAssertEqual(answered, 1, name)
             XCTAssertEqual(loads(scratch), kept, "\(name): that load's folder alone goes")
         }
+        waitFor("each cancel is journaled") { cancels() == 2 }
         XCTAssertNil(run().2, "the lift's next load goes on")
         let delivered = loads(scratch)
         // An empty file's copy calls back for no block: a cancel once its total is set is read after the copy is closed

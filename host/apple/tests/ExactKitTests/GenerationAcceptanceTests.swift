@@ -2,6 +2,9 @@ import Foundation
 import CoreText
 import CExact
 import XCTest
+#if os(iOS)
+import MediaPlayer
+#endif
 #if os(macOS)
 import AppKit
 @testable import ExactImages
@@ -9,6 +12,65 @@ import AppKit
 @testable import ExactKit
 
 final class GenerationAcceptanceTests: XCTestCase {
+    #if os(iOS)
+    func testASameNamedCoverChangesThroughTheActiveGeneration() throws {
+        try checkCoverReplacement(retainingView: false)
+    }
+
+    func testARetainedPlayerReloadsTheCoverThroughTheGenerationNotification() throws {
+        try checkCoverReplacement(retainingView: true)
+    }
+
+    private func checkCoverReplacement(retainingView: Bool) throws {
+        let app = ExactApp.shared, plan = try fixturePlan("MEDIA_COVER")
+        let name = "assets/cover.png", oldCover = app.defaultMediaArtwork
+        let original = app.lastPlan.map { ExactGeneration(plan: $0, assets: app.resolver, token: app.selectedToken, module: app.lastModule) }
+        func generation(_ png: String) throws -> ExactGeneration {
+            let assets = try AssetResolver(root: app.assetRoot, verified: [name: XCTUnwrap(Data(base64Encoded: png))])
+            return ExactGeneration(plan: plan, assets: assets)
+        }
+        app.defaultMediaArtwork = name
+        let first = try generation("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAC0lEQVR4nGNgAAMAAAcAAbKGrPQAAAAASUVORK5CYII=")
+        app.installInitial(first)
+        // UIKit currently rebuilds its tree on a full replacement. Also exercise the shared
+        // retained-tree notification with a session whose presentation the test delivers explicitly.
+        let session = retainingView ? ExactSession(app: app, label: "retained-cover") : app.makeSession(label: "generation-cover")
+        defer {
+            session.destroy()
+            app.defaultMediaArtwork = oldCover
+            if let original { app.installInitial(original) } else {
+                app.installInitial(ExactGeneration(plan: plan, assets: first.assets, token: 754))
+                _ = app.fallBackFromInitial(reason: "fixture finished")
+            }
+        }
+        let size = CGSize(width: 200, height: 400)
+        session.presenter.viewport.frame = CGRect(origin: .zero, size: size)
+        XCTAssertNil(session.boot(size: size).error)
+        let view = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "station" })
+        func expectWidth(_ width: CGFloat) {
+            let shown = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                let artwork = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+                return artwork?.bounds.width == width
+            }, object: nil)
+            wait(for: [shown], timeout: 5)
+        }
+        expectWidth(2)
+        let replacement = try generation("iVBORw0KGgoAAAANSUhEUgAAAAQAAAABCAIAAAB2XpiaAAAAC0lEQVR4nGNgQAIAAA0AATBGj/4AAAAASUVORK5CYII=")
+        if retainingView {
+            var batch = wireBatch([])
+            batch.replacesTree = true
+            let changed = session.prepareAssets(batch, resolver: replacement.assets)
+            XCTAssertEqual(changed[view.id], ["mediaDefaultArtwork"])
+            XCTAssertEqual(app.applyGeneration(replacement) { true }, .applied)
+            session.presentCommitted(batch, label: "generation", assetChanges: changed)
+            XCTAssertTrue(session.presenter.views[view.id] === view)
+        } else {
+            XCTAssertEqual(app.applyGeneration(replacement) { true }, .applied)
+        }
+        expectWidth(4)
+    }
+    #endif
+
     #if os(macOS)
     func testAReplacementReadsTheNewPublicationForARetainedImage() throws {
         _ = NSApplication.shared

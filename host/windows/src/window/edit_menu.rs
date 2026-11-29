@@ -22,8 +22,10 @@ impl<D: DataSource + Default + 'static> App<D> {
         let picked = crate::edit_menu::show(handle.hwnd.get(), &menu, self.scale as f32);
         p.advance(self.started.elapsed().as_secs_f64() * 1000.);
         crate::keyboard::sync(p, None);
+        let now = p.host().now();
         match picked {
-            Ok(Some(action)) => p.edit_menu_action(&menu, action),
+            // A choice from the edit menu is the person's act
+            Ok(Some(action)) => p.person(now, |p| p.edit_menu_action(&menu, action)),
             Ok(None) => {}
             Err(error) => eprintln!("exact-windows: {error}"),
         }

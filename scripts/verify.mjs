@@ -394,7 +394,7 @@ async function checkHere(s, { screen, sizes = [null], shot, state, ax = true }) 
       const run = r.check[i] ?? {}, vp = run.viewport ?? { w: size?.[0], h: size?.[1] }, kept = shot?.(vp, run.asked ?? run.scheme);
       // Every finding's line, which the check's text caps (`hidden`).
       const all = run.findings?.length && run.findings.every((f) => f.line) ? run.findings.map((f) => f.line) : null;
-      return { screen, size: [vp.w, vp.h], scheme: run.scheme, asked: run.asked, ...(kept ? { shot: kept } : {}), findings: run.findings ?? [], accepted: run.accepted ?? [], lines: [...failed, ...(all ?? g.lines)], hidden: all ? 0 : g.hidden, advice: g.advice };
+      return { screen, size: [vp.w, vp.h], scheme: run.scheme, asked: run.asked, ...(run.incomplete ? { incomplete: run.incomplete } : {}), ...(kept ? { shot: kept } : {}), findings: run.findings ?? [], accepted: run.accepted ?? [], lines: [...failed, ...(all ?? g.lines)], hidden: all ? 0 : g.hidden, advice: g.advice };
     }));
   }
   return Object.defineProperty(runs, 'ax', { value: read });
@@ -1035,8 +1035,11 @@ export function report({ host, built, compiler = [], server, tested, checks, ax 
     }
   }
   // Every screen, launch and scheme in one group: each finding once, said where unless it was everywhere.
-  for (const e of checks.filter((c) => c.error)) { broken++; out.push(`check ${e.label}: could not drive: ${firstLine(e.error)}`); }
-  const runs = checks.filter((c) => !c.error && !c.unchecked);
+  for (const e of checks.filter((c) => c.error || c.incomplete)) {
+    broken++;
+    out.push(`check ${e.label ?? `${screenOf(e)} · ${schemeOf(e)}`}: ${e.error ? `could not drive: ${firstLine(e.error)}` : `incomplete: ${firstLine(e.incomplete)}`}`);
+  }
+  const runs = checks.filter((c) => !c.error && !c.incomplete && !c.unchecked);
   for (const l of new Set(checks.filter((c) => c.unchecked).flatMap((c) => c.lines))) { out.push(l); findings++; counted('failed resource'); }
   if (runs.length) {
     const shown = distinctFindings(runs), count = shown.length + Math.max(0, ...runs.map((r) => r.hidden));

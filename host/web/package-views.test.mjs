@@ -1,3 +1,4 @@
+import { ALWAYS_REAL } from './tests/stand-ins.mjs';
 import { test, expect } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -52,7 +53,7 @@ test.each([false, true])('two placed views share the configured implementation, 
       const path = new URL(request.url).pathname.slice(1);
       if (!path) return new Response('<main id="exact-root"></main>', { headers: { 'content-type': 'text/html' } });
       if (path.startsWith('packages/')) return new Response(Bun.file(join(stage, path)));
-      if (!['native-glue.js', 'navigation.js', 'storage-fs.js', 'grant-admission.js', 'storage-environment.js', 'wakelock-glue.js'].includes(path)) return new Response(null, { status: 404 });
+      if (![...ALWAYS_REAL, 'native-glue.js', 'navigation.js', 'storage-fs.js', 'grant-admission.js', 'storage-environment.js', 'wakelock-glue.js'].includes(path)) return new Response(null, { status: 404 });
       return new Response(hostFixtureFile(join(import.meta.dir, path)), { headers: { 'content-type': 'text/javascript' } });
     } });
     browser = await suiteBrowser();

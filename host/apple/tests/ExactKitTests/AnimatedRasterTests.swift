@@ -138,6 +138,58 @@ final class AnimatedRasterTests: XCTestCase {
         s.clock = 250; AnimatedRasters.shared.evaluate()
         XCTAssertEqual(try displayed(), [255, 0, 0, 255], "the loop returns to its first frame")
     }
+
+    /// An animated image that mirrors itself past its box (LLP 1123's extension) shows each frame in its mirror: the
+    /// image's own layer is hidden meanwhile, so the player places the mirror again as it presents a frame, a
+    /// `pixelated` one's too, which presents through `applyImageLayer`.
+    func testAnAnimatedImagesMirrorShowsEachFrame() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the extension view draws in a scene's window") }
+        guard #available(iOS 26, *) else { throw XCTSkip("the image's mirror is iOS 26's") }
+        try mirrorShowsEachFrame(rendering: nil, in: scene)
+        try mirrorShowsEachFrame(rendering: "pixelated", in: scene)
+    }
+
+    @available(iOS 26, *)
+    private func mirrorShowsEachFrame(rendering: String?, in scene: UIWindowScene) throws {
+        ExactImages.install()
+        let url = try gif([(1, 0, 0), (0, 0, 1)], delays: [0.1, 0.1], loop: 0, size: 16)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let s = ExactApp.shared.makeSession(label: "animated-mirror")
+        defer { s.destroy() }
+        s.clock = 0
+        let p = Presenter(), loader = RasterLoader()
+        defer { loader.shutdown() }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 32, height: 64)
+        window.addSubview(p.viewport); p.viewport.frame = window.bounds; window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let node = NodeView(id: 1, kind: "image", presenter: p)
+        p.views[1] = node; p.viewport.addSubview(node)
+        node.frame = CGRect(x: 0, y: 32, width: 16, height: 16); node.loadGeneration = 1
+        if let rendering { node.applyStyle(["image_rendering": .string(rendering)]) }
+        // The loader holds its resolver weakly: the test keeps it while the picture decodes
+        let resolver = AssetResolver(root: url.deletingLastPathComponent())
+        defer { withExtendedLifetime(resolver) {} }
+        loader.load(node, source: "data:image/gif;base64," + (try Data(contentsOf: url)).base64EncodedString(), resolver: resolver)
+        waitFor("the image's raster", facts: { "\(loader.diagnostics), generation \(node.loadGeneration)" }) { node.raster != nil }
+        p.session = s
+        node.applyImageLayer()
+        node.setExtension(UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0))
+        let mirror = try XCTUnwrap(node.boxExtension?.view as? ExtensionView, "the image mirrors itself in Exact's own view")
+        AnimatedRasters.shared.attach(node); AnimatedRasters.shared.evaluate()
+        // The middle pixel of the picture the mirror's box draws
+        func mirrored() throws -> [UInt8] {
+            let context = try XCTUnwrap(CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 64,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            mirror.content.layer.render(in: context)
+            return try pixel(XCTUnwrap(context.makeImage()), 8, 8)
+        }
+        let label = rendering ?? "smooth"
+        XCTAssertEqual(try mirrored(), [255, 0, 0, 255], label)
+        s.clock = 150; AnimatedRasters.shared.evaluate()
+        XCTAssertNotNil(AnimatedRasters.shared.frame(for: node), "the second frame decoded (\(label))")
+        XCTAssertEqual(try mirrored(), [0, 0, 255, 255], "the mirror shows the frame the player presents (\(label))")
+    }
     #endif
 
     func testAStillGIFAndAGIFWithoutALoopCount() throws {

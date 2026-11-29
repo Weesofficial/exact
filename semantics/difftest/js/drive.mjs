@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { createDocument } from '../../../host/web-js/dom.js';
 import { bundleHostModule, driverRuntime, localImports } from '../../../host/web-js/glue.mjs';
+import { stageHostHelpers } from '../../../host/web/tests/stand-ins.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../../..');
@@ -167,8 +168,10 @@ async function runtime(dir) {
   mkdirSync(dir, { recursive: true });
   for (const f of driverRuntime(root)) {
     if (f.startsWith('host/web/navigation/') || ['host/web/navigation.js', 'host/web/grant-admission.js'].includes(f)) continue;
-    cpSync(resolve(root, f), resolve(dir, basename(f)));
+    if (f.startsWith('host/web-js/')) writeFileSync(resolve(dir, basename(f)), localImports(readFileSync(resolve(root, f), 'utf8')));
+    else cpSync(resolve(root, f), resolve(dir, basename(f)));
   }
+  stageHostHelpers(dir);
   writeFileSync(resolve(dir, 'navigation.js'), await bundleHostModule(root, 'navigation.js', { grants: true }));
   writeFileSync(resolve(dir, 'grant-admission.js'), await bundleHostModule(root, 'grant-admission.js'));
   // `sin` and `cos` answer the runner's bits (`trig` below), not `Math`'s.
@@ -176,7 +179,6 @@ async function runtime(dir) {
   const text = readFileSync(roster, 'utf8');
   if (!text.includes(engine)) throw new Error(`roster.js no longer has \`${engine}\``);
   writeFileSync(roster, text.replace(engine, 'export const x_sin = x => globalThis.__trig.sin(x), x_cos = x => globalThis.__trig.cos(x);'));
-  for (const f of ['admission.js', 'agent.js', 'modules.js', 'mount.js', 'symbols.js']) writeFileSync(resolve(dir, f), localImports(readFileSync(resolve(webJs, f), 'utf8')));
   writeFileSync(resolve(dir, 'draw.js'), 'export const drawer = null;\n');
   writeFileSync(resolve(dir, 'path2d.js'), 'export const browserPath2D = globalThis.Path2D;\n');
   writeFileSync(resolve(dir, 'admission-data.js'), "import {createGrantSet} from './admission.js';export const tsGrantSet=createGrantSet(''),rustGrantSet=createGrantSet('');\n");

@@ -1,0 +1,25 @@
+{
+  "host": {
+    "ios": {
+      "minimumOS": "18.0",
+      "deviceFamily": [
+        "iphone"
+      ]
+    }
+  },
+  "deploy": {
+    "store": {
+      "ios": "0"
+    }
+  },
+  "$schema": "../../scripts/app.schema.json",
+  "name": "Scroll Render",
+  "short_name": "Scroll Render",
+  "id": "dev.exact.scrollrender",
+  "start_url": "/",
+  "display": "standalone",
+  "app": {
+    "id": "dev.exact.scrollrender",
+    "name": "Scroll Render"
+  }
+}

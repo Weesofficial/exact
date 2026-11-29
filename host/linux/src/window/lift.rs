@@ -7,13 +7,15 @@
 //! blocking in the listener's loop, with the node's picture as its icon.
 //! Its files go as copies made at the first request for a file type
 //! (`staging.rs`), as a URI list and, while the document portal serves,
-//! as the portal's file transfer key.
+//! as the portal's file transfer key. Its formatted text goes as
+//! `text/html` (LLP 1094.000 D19), made when a target asks for it, each
+//! picture the `file:` URI of a copy made then.
 
 use super::received::KEYS;
 use super::staging::Staging;
 use super::{nonblocking, Command, Heard, Listener};
 use exact_painted::file_transfer::{Portal, Transfer};
-use exact_painted::presenter::drag_out::{Lift, LiftPicture, Lifter, Offers};
+use exact_painted::presenter::drag_out::{DragFile, Lift, LiftPicture, Lifter, Offers};
 use smithay_client_toolkit::reexports::client::{
     protocol::{
         wl_buffer::WlBuffer,
@@ -48,11 +50,14 @@ pub(super) const TEXTS: [&str; 2] = ["text/plain;charset=utf-8", "UTF8_STRING"];
 pub(super) const URI_LIST: &str = "text/uri-list";
 /// Mozilla's titled link, the form Firefox and Chromium read a link in.
 pub(super) const MOZ_URL: &str = "text/x-moz-url";
+/// The formatted text's type (LLP 1094.000 D19).
+pub(super) const HTML: &str = "text/html";
 /// What the window's drags offer of D1's values.
 pub(super) const OFFERS: Offers = Offers {
     text: true,
     url: true,
     files: true,
+    html: true,
 };
 /// How long after a target asks for a type its bytes may take to go: a
 /// target that stops reading then gets no more.
@@ -103,12 +108,34 @@ impl Lifts {
     pub(super) fn take(&self) -> Option<Command> {
         let (press, lift) = self.lifted.borrow_mut().take()?;
         let mut offers: Vec<(&'static str, Arc<[u8]>)> = Vec::new();
-        let files = (!lift.files.is_empty()).then(|| Files {
-            staging: Staging::new(lift.files, lift.assets, lift.app),
+        // The formatted text's pictures are the drag's files, or its pictures while it has none
+        let html = (!lift.html.is_empty()).then(|| lift.html.clone());
+        let listed = !lift.files.is_empty();
+        let copied = if listed {
+            lift.files
+        } else if html.is_some() {
+            let own = |entry: &str| entry.rsplit('/').next().unwrap_or(entry).to_string();
+            (lift.pictures.iter())
+                .map(|entry| DragFile {
+                    entry: entry.clone(),
+                    name: own(entry),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if let Some(html) = html.as_ref().filter(|_| copied.is_empty()) {
+            let page = exact_painted::drag_formats::page_lengths(html);
+            offers.push((HTML, ascii(&page).into_bytes().into()));
+        }
+        let files = (!copied.is_empty()).then(|| Files {
+            staging: Staging::new(copied, lift.assets, lift.app),
             link: lift.url.clone(),
+            listed,
+            html,
         });
         // With files, the URI list waits for their copies
-        if !lift.url.is_empty() && files.is_none() {
+        if !lift.url.is_empty() && !files.as_ref().is_some_and(|f| f.listed) {
             offers.push((
                 URI_LIST,
                 uri_list(&[] as &[&Path], &lift.url).into_bytes().into(),
@@ -136,10 +163,15 @@ impl Lifts {
 }
 
 /// A lift's files: their copies, made at the first request for a file type,
-/// and the link the URI list holds after them.
+/// and the link the URI list holds after them; or the formatted text's
+/// pictures alone, which no URI list names (`listed`), copied at the first
+/// request for `text/html`.
 pub(super) struct Files {
     staging: Arc<Staging>,
     link: String,
+    listed: bool,
+    /// The formatted text, written when its pictures' copies are made.
+    html: Option<String>,
 }
 
 /// Which of the lifts whose own types are `owns` an offer of `types` is:
@@ -188,6 +220,32 @@ pub(super) fn uri_list(files: &[impl AsRef<Path>], url: &str) -> String {
         list.push_str("\r\n");
     }
     list
+}
+
+/// The formatted text with each picture's `src` the `file:` URI of its copy,
+/// a picture whose copy was not made left out, and every character outside
+/// ASCII a numeric character reference, so no target's guess of a charset
+/// matters (D19). The canonical form quotes and escapes each `src`.
+pub(super) fn linked_html(html: &str, copies: &super::staging::Copies) -> String {
+    let linked = exact_painted::drag_formats::link_pictures(html, &mut |entry| {
+        copies
+            .path_of(entry)
+            .map(|path| uri_list(&[path], "").trim_end().to_string())
+    });
+    ascii(&exact_painted::drag_formats::page_lengths(&linked))
+}
+
+/// `html` with every character outside ASCII a numeric character reference.
+pub(super) fn ascii(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    for c in html.chars() {
+        if c.is_ascii() {
+            out.push(c);
+        } else {
+            out.push_str(&format!("&#{};", u32::from(c)));
+        }
+    }
+    out
 }
 
 /// A line for the app's journal through `proxy`, from any thread.
@@ -500,11 +558,20 @@ struct Source {
     ended: bool,
 }
 
-/// A URI list a target asked for, waiting for its files' copies.
+/// A URI list or formatted text a target asked for, waiting for its
+/// files' copies.
 struct Waiting {
     pipe: std::fs::File,
     staging: Arc<Staging>,
-    link: String,
+    wanted: Wanted,
+}
+
+/// What a waiting target gets once the copies are made.
+enum Wanted {
+    /// The URI list of the copies, then this link.
+    List(String),
+    /// This formatted text, its pictures the copies.
+    Html(String),
 }
 
 /// A type going to a target through its pipe, due by `deadline`; for the
@@ -606,9 +673,13 @@ impl Out {
                 .copies()
                 .map(|(copies, _)| copies)
                 .unwrap_or_default();
+            let bytes = match &w.wanted {
+                Wanted::List(link) => uri_list(&copies.paths(), link),
+                Wanted::Html(html) => linked_html(html, &copies),
+            };
             self.sends.push(Sending {
                 pipe: w.pipe,
-                bytes: uri_list(&copies.paths(), &w.link).into_bytes().into(),
+                bytes: bytes.into_bytes().into(),
                 at: 0,
                 deadline: now + DEADLINE,
                 key: None,
@@ -705,8 +776,9 @@ impl Listener {
         };
         // A drag's types are fixed as it starts, so the key goes from the first lift after a probe succeeds
         let portal = Portal::session();
-        let keyed = files.is_some() && portal.available();
-        if files.is_some() && !keyed {
+        let listed = files.as_ref().is_some_and(|f| f.listed);
+        let keyed = listed && portal.available();
+        if listed && !keyed {
             portal.reprobe();
         }
         let grabbed = seat
@@ -723,12 +795,10 @@ impl Listener {
         };
         let handle = &self.handle;
         let source = self.manager.create_data_source(handle, ());
-        let deferred = files.iter().flat_map(|_| {
-            keyed
-                .then_some(KEYS)
-                .into_iter()
-                .flatten()
-                .chain([URI_LIST])
+        let deferred = files.iter().flat_map(|f| {
+            (keyed.then_some(KEYS).into_iter().flatten())
+                .chain(f.listed.then_some(URI_LIST))
+                .chain(f.html.as_ref().map(|_| HTML))
         });
         for mime in offers.iter().map(|(mime, _)| *mime).chain(deferred) {
             source.offer(mime.to_owned());
@@ -1214,13 +1284,29 @@ impl Dispatch<WlDataSource, ()> for Listener {
                     return;
                 }
                 let file_type = mime_type == URI_LIST || KEYS.contains(&mime_type.as_str());
-                if let Some(files) = from.files.as_ref().filter(|_| file_type) {
+                let html = from
+                    .files
+                    .as_ref()
+                    .and_then(|f| f.html.clone())
+                    .filter(|_| mime_type == HTML);
+                if let Some(files) = from
+                    .files
+                    .as_ref()
+                    .filter(|f| (file_type && f.listed) || html.is_some())
+                {
                     let staging = files.staging.clone();
                     staging.start(&state.out.made.1, state.journal());
                     if !nonblocking(&pipe) {
                         return;
                     }
-                    if mime_type != URI_LIST {
+                    if let Some(html) = html {
+                        state.out.waiting.push(Waiting {
+                            pipe,
+                            staging,
+                            wanted: Wanted::Html(html),
+                        });
+                        state.out.staged();
+                    } else if mime_type != URI_LIST {
                         let journal = state.journal();
                         state
                             .out
@@ -1231,7 +1317,7 @@ impl Dispatch<WlDataSource, ()> for Listener {
                         state.out.waiting.push(Waiting {
                             pipe,
                             staging,
-                            link,
+                            wanted: Wanted::List(link),
                         });
                         state.out.staged();
                     }

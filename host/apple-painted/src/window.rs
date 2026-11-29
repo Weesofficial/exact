@@ -349,11 +349,9 @@ impl<D: DataSource + Default + 'static> App<D> {
             self.boot_retry.rearm();
         }
         layer.resize([size.width, size.height], self.scale);
-        if let Some(e) = p.resize_scaled(
-            size.width as f32 / self.scale as f32,
-            size.height as f32 / self.scale as f32,
-            self.scale as f32,
-        ) {
+        // A resize of the window is a native change, which renews the budget (LLP 1123 D6)
+        let now = p.host().now();
+        if let Some(e) = p.person_resized(now, viewport, self.scale as f32) {
             eprintln!("resize: {e}");
         }
         self.update_display();
@@ -517,6 +515,7 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<Event> for App<D> {
                 }
             }));
             let presenter_trace = Trace::new(c"boot presenter");
+            self.config.mark_the_persons_acts();
             let (mut p, warning) = if self.config.painter()
                 == exact_painted::presenter::PainterChoice::Ink
                 && std::env::var("EXACT_INK_DEVICE").as_deref() == Ok("metal")
@@ -738,7 +737,9 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<Event> for App<D> {
                     position.x as f32 / self.scale as f32,
                     position.y as f32 / self.scale as f32,
                 );
-                let _ = p.pointer_move(self.pointer.0, self.pointer.1, now);
+                // A move with a button held is the person's drag; a hover is no act (LLP 1123 D6)
+                let (x, y) = self.pointer;
+                let _ = p.person_if(now, self.buttons != 0, |p| p.pointer_move(x, y, now));
             }
             WindowEvent::CursorLeft { .. } if self.buttons == 0 => {
                 let _ = p.pointer_lost(now);
@@ -756,15 +757,18 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<Event> for App<D> {
                 } else {
                     self.buttons &= !bit;
                 }
-                if button == MouseButton::Left {
-                    let _ = if down {
-                        p.pointer_down(x, y, now)
-                    } else {
-                        p.pointer_up(x, y, now)
-                    };
-                } else if bit != 0 {
-                    p.pointer_aux(bit, down, x, y, now);
-                }
+                // A button the presenter takes is the person's act
+                p.person_if(now, bit != 0, |p| {
+                    if button == MouseButton::Left {
+                        let _ = if down {
+                            p.pointer_down(x, y, now)
+                        } else {
+                            p.pointer_up(x, y, now)
+                        };
+                    } else if bit != 0 {
+                        p.pointer_aux(bit, down, x, y, now);
+                    }
+                });
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 let _trace = Trace::new(c"wheel input");
@@ -785,8 +789,12 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<Event> for App<D> {
                     ),
                     MouseScrollDelta::LineDelta(x, y) => (x * 16., y * 16.),
                 };
-                // AppKit already supplies momentum deltas; never synthesize a second fling.
-                p.wheel_at(x, y, -dx, -dy);
+                // AppKit already supplies momentum deltas; never synthesize a second fling. A
+                // direct sample or a wheel's tick that moves is the person's act; a momentum
+                // sample continues with no input (`NSEvent.momentumPhase`) and a phase's own
+                // notification moves nothing, so neither is one
+                let persons = self.wheel_phases[1] == 0 && (dx, dy) != (0., 0.);
+                p.person_if(now, persons, |p| p.wheel_at(x, y, -dx, -dy));
                 trace_mark(c"wheel dirty", || f64::from(p.dirty()));
             }
             WindowEvent::KeyboardInput {
@@ -806,12 +814,8 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<Event> for App<D> {
                 if is_synthetic && event.state == ElementState::Pressed {
                     p.hold_modifier(&code, true);
                 } else {
-                    p.hardware_key(
-                        &code,
-                        &key,
-                        event.state == ElementState::Pressed,
-                        event.repeat,
-                    );
+                    let down = event.state == ElementState::Pressed;
+                    p.person(now, |p| p.hardware_key(&code, &key, down, event.repeat));
                 }
             }
             WindowEvent::Focused(focused) => {

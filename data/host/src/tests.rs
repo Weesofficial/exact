@@ -687,6 +687,81 @@ fn a_chosen_file_is_copied_into_an_app_file_under_both_grants() {
     exact_data::documents::forget(9007);
 }
 
+/// LLP 1069.002 A1.13: `compressImage` takes a chosen photo as its source
+/// into an app file under `fs.read` on the one and `fs.write` on the other,
+/// while a document as the destination and a forgotten handle are refused and
+/// write nothing.
+#[test]
+fn a_chosen_photo_is_compressed_into_an_app_file() {
+    let paths = Paths::new();
+    let folder = paths.0.join("chosen");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("photo.jpg"),
+        include_bytes!("../../../scripts/fixtures/picker/oriented-gps.jpg"),
+    )
+    .unwrap();
+    let doc = exact_data::documents::mint(&folder.join("photo.jpg"), 9008).unwrap();
+    let changed = std::sync::atomic::AtomicBool::new(false);
+    let compress = |grants: &str, from: &str, to: &str| {
+        let args = serde_json::json!({"path": from, "destination": to, "maxDimension": 32, "maxBytes": 2_000_000});
+        let payload = serde_json::to_vec(
+            &serde_json::json!({"version":1,"op":"fs.compressImage","args":args}),
+        )
+        .unwrap();
+        storage::response(super::native::run(
+            Some(&paths.directories()),
+            grants,
+            grants,
+            &payload,
+            9008,
+            &changed,
+        ))
+    };
+    let both = "fs.read doc:/\nfs.write app:/data";
+    let result = compress(both, &doc, "app:/data/photo.jpg");
+    if cfg!(target_vendor = "apple") {
+        assert_eq!(
+            (
+                &result.as_ref().unwrap()["width"],
+                &result.as_ref().unwrap()["height"]
+            ),
+            (&json!(24), &json!(32)),
+            "{result:?}"
+        );
+        assert!(paths.0.join("data/photo.jpg").exists());
+    } else {
+        assert_eq!(
+            result.unwrap_err(),
+            "compressImage: unsupported: no image codec"
+        );
+    }
+    let refused = compress(
+        "fs.read doc:/\nfs.write app:/cache",
+        &doc,
+        "app:/data/denied.jpg",
+    )
+    .unwrap_err();
+    assert!(refused.starts_with("denied: fs.write"), "{refused}");
+    let to_doc = format!("{}/copy.jpg", doc.rsplit_once('/').unwrap().0);
+    assert_eq!(
+        compress(
+            "fs.read doc:/\nfs.write doc:/",
+            "app:/data/photo.jpg",
+            &to_doc
+        )
+        .unwrap_err(),
+        "compressImage: needs an app:/ destination and an app:/ or doc: source"
+    );
+    assert!(!folder.join("copy.jpg").exists());
+    exact_data::documents::forget(9008);
+    if cfg!(target_vendor = "apple") {
+        let forgotten = compress(both, &doc, "app:/data/forgotten.jpg").unwrap_err();
+        assert!(forgotten.contains("ENOENT"), "{forgotten}");
+        assert!(!paths.0.join("data/forgotten.jpg").exists());
+    }
+}
+
 /// LLP 1069.010.000 D2a: a write that expects the stat it read is refused
 /// `ECHANGED`, writing nothing, once another writer changed the file, and
 /// lands while the file is as read.
@@ -1304,6 +1379,7 @@ fn image_cancellation_orders_publication_and_the_consumer_reads_only_success() {
             &work,
             Some(&service),
             Some(directories.clone()),
+            None,
             grants.clone(),
             "app:/data/source",
             "app:/data/out.jpg",

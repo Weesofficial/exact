@@ -112,7 +112,8 @@ export function report({ frames, motion, work, images, flings, distance }) {
   for (const h of work.handlers) lines.push(`  ${h.event} at ${h.at}: ${h.dispatched} dispatched, ${h.committed} changed the tree`);
   if (images) {
     const waits = Object.entries(images.waitingOn ?? {}).sort((a, b) => b[1] - a[1]).map(([stage, n]) => `${stage} ${n}`).join(', ');
-    lines.push(`  images shown blank since launch: ${images.late}${images.late ? ` · blank p50 ${f(images.blankMs?.p50)} p95 ${f(images.blankMs?.p95)} · lead p50 ${f(images.leadMs?.p50)} · waiting on ${waits}` : ''}`);
+    if (images.framesSampled === 0) lines.push('  images shown blank: not measured, since no frame looked for them (no frame sampler or recording ran)');
+    else lines.push(`  images shown blank since launch: ${images.late}${images.late ? ` · blank p50 ${f(images.blankMs?.p50)} p95 ${f(images.blankMs?.p95)} · lead p50 ${f(images.leadMs?.p50)} · waiting on ${waits}` : ''}${images.sampledDuring === 0 ? ' (no frame looked for them during the flings)' : ''}`);
   }
   lines.push('  a simulator\'s frames are the Mac\'s: compare runs and commits here, and judge a frame budget on a device');
   return lines.join('\n');
@@ -151,6 +152,7 @@ export async function main(argv) {
     const before = await s.op({ op: 'perf', frames: true, hold: true, track: box.id, late: 0 });
     if (before.virtual) throw new Error('fling: the clock was taken, so frames are virtual; an op in --to took it');
     const workBefore = await s.perf();
+    const sampledBefore = (await s.op({ op: 'state' }))?.raster?.lateImages?.framesSampled ?? 0;
     const travel = Math.min(args.distance, box.h * 0.7), moved = [];
     // Toward the end first.
     let flip = 0;
@@ -179,7 +181,9 @@ export async function main(argv) {
     const after = await s.op({ op: 'perf', frames: true, hold: false, records: true, late: 100 });
     const workAfter = await s.perf();
     // Images whose box showed before their pixels (LLP 1145 D2), from the app's start: the screen's own loading too.
-    const images = (await s.op({ op: 'state' }))?.raster?.lateImages ?? null;
+    const shown = (await s.op({ op: 'state' }))?.raster?.lateImages ?? null;
+    // How many frames looked for blank images during the flings: none means the count covers none of them
+    const images = shown && { ...shown, sampledDuring: (shown.framesSampled ?? 0) - sampledBefore };
     for (const r of framesBetween.records(before, after)) records.set(r.t, r);
     const all = [...records.values()].sort((a, b) => a.t - b.t);
     const result = { frames: framesBetween(before, { ...after, records: all }), motion: motionOf(all), work: workBetween(workBefore, workAfter), images, flings: args.flings, distance: Math.round(travel) };

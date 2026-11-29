@@ -72,6 +72,16 @@ impl<D: DataSource> Host<D> {
                 });
                 continue;
             }
+            if r.request.is_share_ack() {
+                let _ = exact_runner::share_ack::arm(&mut self.runner, &r, false);
+                while let Some((ticket, outcome)) =
+                    exact_runner::share_ack::take_any_settled(&mut self.runner)
+                {
+                    let reply = self.requests.reply(ticket);
+                    reply(outcome);
+                }
+                continue;
+            }
             let dispatch = match r.request.continuation {
                 Some(token) => self.runner.dispatch_work(token),
                 None => Dispatch::Missing,

@@ -3,6 +3,48 @@ use exact_painted::Presenter;
 use exact_runner::{DataSource, KeyModifiers};
 
 #[cfg(windows)]
+thread_local! {
+    /// Whether the last key message the window received was a Unicode packet (`VK_PACKET`),
+    /// text with no physical key behind it, as an on-screen keyboard or `SendInput` sends
+    /// ([`KEYBDINPUT`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-keybdinput)).
+    /// Its scan code carries the character, so winit's physical key cannot tell it apart.
+    static PACKET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Note a message the event loop's hook sees before winit handles it: whether a key message is
+/// a Unicode packet.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(super) fn note_message(message: *const std::ffi::c_void) {
+    use windows_sys::Win32::UI::{
+        Input::KeyboardAndMouse::VK_PACKET,
+        WindowsAndMessaging::{MSG, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP},
+    };
+    // Winit supplies a live MSG for the duration of the hook
+    let Some(message) = (unsafe { message.cast::<MSG>().as_ref() }) else {
+        return;
+    };
+    if matches!(
+        message.message,
+        WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP
+    ) {
+        PACKET.set(message.wParam == VK_PACKET as usize);
+    }
+}
+
+/// Whether the key event winit delivers now, whose logical key is `logical`, came from a Unicode
+/// packet: winit names a packet's key `VK_PACKET` where its layout does not map the character's
+/// bits to a key, and the hook's note covers the rest while winit delivers the key with the
+/// message that made it. A key winit buffers past a later key message can carry that message's
+/// note.
+#[cfg(windows)]
+pub(super) fn from_packet(logical: &winit::keyboard::Key) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_PACKET;
+    use winit::keyboard::{Key, NativeKey};
+    PACKET.get() || *logical == Key::Unidentified(NativeKey::Windows(VK_PACKET))
+}
+
+#[cfg(windows)]
 pub(super) fn key_names(
     physical: winit::keyboard::PhysicalKey,
     logical: &winit::keyboard::Key,

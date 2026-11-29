@@ -139,9 +139,10 @@ final class StickyHost: StickyHosting {
         // at the bar's bottom, as under a web page's header in flow and as
         // UIKit pins a header.
         if let sv = v.scrollView { return CGPoint(x: sv.contentOffset.x + v.scrollLeftInset(sv), y: sv.contentOffset.y + v.scrollTopInset(sv)) }
-        // A block its host scrolls (a dialog in its sheet's scroller): how far
-        // the scroller's port has moved past the block's top.
-        if let sv = v.superview as? UIScrollView {
+        // A block its host scrolls (a dialog in its sheet's scroller, a block
+        // in a node scroller's content view): how far the scroller's port has
+        // moved past the block's top.
+        if let sv = v.superview?.scrollHolder ?? v.superview as? UIScrollView {
             let i = sv.adjustedContentInset
             return CGPoint(x: max(0, sv.contentOffset.x + i.left - v.frame.minX), y: max(0, sv.contentOffset.y + i.top - v.frame.minY))
         }

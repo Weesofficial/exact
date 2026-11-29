@@ -673,6 +673,16 @@ export function perfDelta(a, b) {
   for (const key of ['work', 'hostWork']) {
     if (!b[key]) continue;
     const before = a[key], after = b[key];
+    // Drop a host-work difference either read did not count, keeping the sites' work, rather than report its zeros
+    if (before?.measured === false || after.measured === false) {
+      counted[key] = { ...after, counts: undefined, unmeasured: `not counted at the ${before?.measured === false ? 'first' : 'second'} read, so no difference is given; a build launched with EXACT_SAMPLE_FRAMES=0 counts no host work, so relaunch without it to see it` };
+      continue;
+    }
+    // Drop one whose counting stopped and started again between the reads, keeping the sites' work, as above
+    if (before && before.since === after.since && before.interval !== after.interval) {
+      counted[key] = { ...after, counts: undefined, unmeasured: 'its counting stopped and started again between the reads, so no difference is given' };
+      continue;
+    }
     if (!before || before.since !== after.since || before.scope !== after.scope || before.timebase !== after.timebase)
       throw Error(`perf: ${key} measurement coverage changed between reads; no difference is defined`);
     const counts = {};
@@ -805,7 +815,7 @@ export function renderPerf(r) {
         ? `\n    each ${h.event} event changed the tree, and each was a runner turn the main thread waited on`
         : ''));
   return [`${r.target ?? 'every root'} — seq ${span(r.from?.seq, r.seq)} · clock ${span(r.from?.clock, r.clock)} ms · incarnation ${r.incarnation}${r.truncated ? ` · partial: ${r.walked} walked` : ''}${unmapped ? ` · source unavailable: ${unmapped.source?.reason ?? 'no development source map'}` : ''}`,
-    pad(head), ...rows.map(pad), ...(handlers.length ? ['handlers', ...handlers] : []), ...(r.resources?.length ? ['resources asked', ...r.resources.map(x => `  ${x.name}: ${x.asked}`)] : []), ...['work', 'hostWork'].filter(k => r[k]).map(k => `${k} (${r[k].scope}, since ${r[k].since ?? 'unmeasured'} ${r[k].timebase}): ${Object.entries(r[k].counts ?? {}).map(([n,v]) => `${n}=${v}`).join(' ')}`)].join('\n');
+    pad(head), ...rows.map(pad), ...(handlers.length ? ['handlers', ...handlers] : []), ...(r.resources?.length ? ['resources asked', ...r.resources.map(x => `  ${x.name}: ${x.asked}`)] : []), ...['work', 'hostWork'].filter(k => r[k]).map(k => r[k].unmeasured ? `${k}: ${r[k].unmeasured}` : r[k].measured === false && r[k].since == null ? `${k}: no host work measured` : `${k}${r[k].measured === false ? ' (counting stopped; totals until then)' : ''} (${r[k].scope}, since ${r[k].since ?? 'unmeasured'} ${r[k].timebase}): ${Object.entries(r[k].counts ?? {}).map(([n,v]) => `${n}=${v}`).join(' ')}`)].join('\n');
 }
 
 /** `bun scripts/agent.mjs trace <file>` (LLP 1079 D5): a person's session

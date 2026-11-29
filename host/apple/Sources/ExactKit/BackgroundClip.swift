@@ -50,9 +50,9 @@ extension NodeView {
     /// clip's outline.
     func paintBackground(_ ctx: CGContext, border: CGPath, color: Bool) {
         guard let clip = backgroundOutline(border) else { return }
-        // A sidebar's ground leaves the compiler's fill out, as the layer does (`applyBoxLayer`)
+        // A split column's ground leaves the compiler's fill out, as the layer does (`applyBoxLayer`)
         #if os(iOS)
-        let authored = groundIsSidebar ? nil : cgColor("background_color")
+        let authored = groundIsSplitColumns ? nil : cgColor("background_color")
         #else
         let authored = cgColor("background_color")
         #endif

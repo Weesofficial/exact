@@ -54,11 +54,13 @@ internal object MediaRecords {
 internal class AudioLoan(val record: MediaRecord, val player: VideoPlayer) : MediaSink {
     private val epoch = ++record.audioEpoch
     var redraw: (() -> Unit)? = null
+    var recheckRetention: (() -> Unit)? = null
     private var closed = false
 
     override fun event(name: String, payload: String) = send { record.allocation.tell(name, payload, "") }
     override fun state(json: String) = send { record.allocation.tell("", "", json) }
     override fun firstFrame() = send { redraw?.invoke() }
+    override fun retentionExpired() { recheckRetention?.invoke() }
 
     private fun send(report: () -> Unit) {
         if (closed) return
@@ -71,6 +73,7 @@ internal class AudioLoan(val record: MediaRecord, val player: VideoPlayer) : Med
     fun close() {
         closed = true
         redraw = null
+        recheckRetention = null
     }
 }
 
@@ -88,6 +91,7 @@ internal object BackgroundAudio {
 
     fun detach(loan: AudioLoan, application: Context) {
         loan.redraw = null
+        loan.recheckRetention = null
         val entry = Detached(loan, application)
         detached = detached + (entry.allocation to entry)
         if (Exact.owner != null) Exact.wake()
@@ -196,6 +200,8 @@ interface MediaSink {
     fun state(json: String)
     /** The current source's first frame is in the view. */
     fun firstFrame()
+    /** A paused claim expired. A reader can now park its row. */
+    fun retentionExpired() {}
 }
 
 /**

@@ -82,7 +82,7 @@ final class ScrollAnchoringTests: XCTestCase {
         #endif
         XCTAssertEqual(p.focusedNode?.id, 3)
         #if os(iOS) || os(tvOS)
-        let space = try XCTUnwrap(scroller.scrollView)
+        let space = try XCTUnwrap(scroller.scroll?.content)
         #else
         let space = try XCTUnwrap(scroller.scroll?.documentView)
         #endif

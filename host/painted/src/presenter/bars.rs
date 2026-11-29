@@ -147,9 +147,8 @@ fn scrolls_down(node: &exact_kernel::NodeRef<'_>) -> bool {
     }
 }
 
-/// Whether an element above `node` is `disabled`: a header, or a box in
-/// it, that holds the item disables it as it disables the item's press in
-/// the page.
+/// A disabled header, tablist or other ancestor disables a projected item
+/// as it disables the item's press in the page.
 fn disabled_above(kernel: &exact_kernel::Kernel, node: &exact_kernel::NodeRef<'_>) -> bool {
     std::iter::successors(node.parent.and_then(|id| kernel.node(id)), |n| {
         n.parent.and_then(|id| kernel.node(id))
@@ -613,7 +612,9 @@ impl<D: DataSource> Presenter<D> {
                         symbol: row.symbol,
                         symbol_direction: row.symbol_direction,
                         selected: node.props.bool(PropId::AccessibilitySelected) == Some(true),
-                        enabled: row.enabled && !self.host.authored_visibility(*id).1,
+                        enabled: row.enabled
+                            && !self.host.authored_visibility(*id).1
+                            && !disabled_above(kernel, &node),
                         badge: kernel.press_face(*id).and_then(|face| face.badge),
                     })
                 })

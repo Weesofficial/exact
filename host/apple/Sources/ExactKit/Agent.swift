@@ -62,6 +62,9 @@ public final class Agent {
     /// The held contact on a `pan` node, recognized (LLP 1057 §10.6).
     var panContact: AgentPan?
     var checkPicture: AgentPicturePreparation?
+    var checkEpoch: UInt64 = 0
+    var pictureHoldGeneration: Int?
+    var pictureHeld: Bool { pictureHoldGeneration == session.generation }
     #endif
     #if EXACT_WIDGET_GALLERY && (os(iOS) || os(macOS))
     var widgetPreview: WidgetPreview?
@@ -252,6 +255,11 @@ public final class Agent {
             emit(["error": "session \(session.label): destroyed (runtime \(session.runtime.rt): no such runtime)"])
             return
         }
+        #if os(iOS) || os(tvOS)
+        let isCheckCapture = op == "screenshot" && req["checkCapture"] as? Bool == true
+        if let prepared = checkPicture, prepared.generation != session.generation { finishCheckPicture() }
+        if !isCheckCapture, op != "check", (checkPicture != nil || pictureHeld) { finishCheckPicture() }
+        #endif
         // The bounded recorder must not enable legacy samplers or wait for rendering work.
         if op == "perf", req["frames"] as? Bool == true {
             let selected = req["source"] as? String == "scroll" ? session.frameHealth.nativeHealth : session.frameHealth
@@ -318,8 +326,11 @@ public final class Agent {
             emit(["error": "canvas creation is still in flight"])
             return
         }
-        // A release build measures for `perf` from the agent's first request.
-        if !session.frameHealth.liveCapture, ExactEnv.agentFreezes || !ExactEnv.agentMode || op == "perf" { session.measurePerf(frameSampler: ExactEnv.agentFreezes || !ExactEnv.agentMode) }
+        // A release build counts work for `perf` from the agent's first request. No request starts a frame
+        // sampler, so a `--live` or attached session's reads stay passive (LLP 1079 D3).
+        if !session.frameHealth.liveCapture, ExactEnv.agentFreezes || !ExactEnv.agentMode || op == "perf" {
+            session.measurePerf()
+        }
         if Agent.worldRequest(req) { emit(tagged(world(req))); return }
         // `tap @t` / `type @t` answer a held device request in the library,
         // before any view is looked up (LLP 1069.007 D4).
@@ -348,6 +359,10 @@ public final class Agent {
             return
         }
         switch op {
+        #if os(iOS)
+        case "tree" where presenter.navigation.holdsAgentTargets:
+            emit(["error": "The UIKit targets are moving. Run clock settle first."])
+        #endif
         case "tree" where req["ax"] as? Bool == true: emit(accessibilityElementsTree(req)) // LLP 1080.002
         case "tree":
             var tree = decorateTree(presenter.elements.decorateRegions(session.natives.decorate(session.webviews.tree(line))))
@@ -356,6 +371,12 @@ public final class Agent {
             #endif
             emit(session.canvases.decorate(req, tree))
         case "layout": emit(tagged(inspectLayout(req) ?? layout(req))) // LLP 1080.001: `native`, `agree`
+        #if os(iOS) || os(tvOS)
+        case "boxes": emit(tagged(boxes()))
+        #else
+        case "boxes": emit(["error": "boxes: only UIKit hosts list their boxes for a fresh-build comparison"])
+        #endif
+        case "rebuild": emit(tagged(session.app.rebuild() ? ["rebuilt": true] : ["error": "rebuild: the running plan did not boot again with the app's state"]))
         // A call that moved something settles the canvases before it
         // replies (LLP 1012's fixed point; LLP 1014 D5 reads placements
         // after a frame, so the frame is rendered here, not left to the
@@ -541,6 +562,8 @@ public final class Agent {
                 frames["health"] = session.frameHealth.reply(virtual: session.clock != nil)
                 emit(frames)
             }
+        case "pictureHold":
+            emit(["error": "pictureHold is internal to the agent"])
         default:
             // The library's operations take the request without the
             // carrier's routing field.

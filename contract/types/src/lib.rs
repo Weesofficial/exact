@@ -293,6 +293,12 @@ pub struct Shapes {
     pub declared: std::collections::BTreeSet<String>,
     /// `fn` name → (parameter types, result type) (LLP 1017 P5).
     pub fns: BTreeMap<String, (Vec<Ty>, Ty)>,
+    /// `fn` name → its parameters' names and its body, which a drag's
+    /// `html=` reads for markup (LLP 1094.000 D19).
+    pub(crate) fn_bodies: BTreeMap<String, (Vec<String>, contract_syntax::Expr)>,
+    /// Each component's `derive` expressions, in order, which a drag's
+    /// `html=` reads for markup where their names stand (LLP 1094.000 D19).
+    pub(crate) derive_bodies: BTreeMap<String, Vec<contract_syntax::Expr>>,
     /// Which attribute names set style rows (lowering's table): their
     /// branches may mix a number and a string, one CSS value space.
     pub style_attr: Option<fn(&str) -> bool>,
@@ -1127,6 +1133,8 @@ pub fn check_declarations(
         ..Shapes::default()
     };
     for c in &file.components {
+        let derives = c.derives.iter().map(|d| d.expr.clone()).collect();
+        shapes.derive_bodies.insert(c.name.clone(), derives);
         for a in &c.actions {
             shapes
                 .actions
@@ -1219,6 +1227,10 @@ pub fn check_declarations(
         }
         let ret = shapes.resolve_value(&f.ret, &format!("the result of `fn {}`", f.name))?;
         shapes.fns.insert(f.name.clone(), (params, ret));
+        let names = f.params.iter().map(|p| p.name.clone()).collect();
+        shapes
+            .fn_bodies
+            .insert(f.name.clone(), (names, f.body.clone()));
     }
     for f in &file.fns {
         let (params, ret) = &shapes.fns[&f.name];

@@ -9,6 +9,6 @@ import java.io.File
  * APK's own, copied into the app's files ([ExactActivity.installAssets]). Asked at each open, so an update that
  * activates is read from then on.
  */
-internal object AssetRoot {
+object AssetRoot {
     fun of(context: Context): File = Native.assetRoot()?.let(::File) ?: File(context.filesDir, "app")
 }

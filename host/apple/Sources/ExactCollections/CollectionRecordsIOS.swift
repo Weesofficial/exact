@@ -142,7 +142,7 @@ final class CollectionRecords {
             if record.spanDirty {
                 record.span = nil
                 if let node = presenter.views[row.view] {
-                    let frame = node.superview === scroll ? node.frame : node.convert(node.bounds, to: scroll)
+                    let frame = node.superview === (scroll as? ScrollView)?.content ? node.frame : node.convert(node.bounds, to: scroll)
                     record.span = snapshot.horizontal ? frame.minX...frame.maxX : frame.minY...frame.maxY
                     spanReads += 1
                 }

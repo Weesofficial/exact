@@ -15,7 +15,9 @@ pub(super) mod separator;
 use scroll_overflow::scaled_content;
 
 /// The props `emit_layout` derives from a node's layout, not its author's.
-pub(super) const DERIVED_PROPS: [&str; 6] = [
+pub(super) const DERIVED_PROPS: [&str; 8] = [
+    "boxExtendEdges",
+    "boxExtension",
     "fitScale",
     "flexGrows",
     "listMarker",
@@ -551,6 +553,22 @@ impl<D: DataSource> Host<D> {
                     }
                 }
             }
+            // The edges it names to mirror on, for the host to size where the kernel has no band (`Presenter.sideExtension`)
+            m.derived_prop(
+                id,
+                "boxExtendEdges",
+                kernel
+                    .extension_edges(key)
+                    .map(|edges| edges.map(|on| if on { "1" } else { "0" }).join(" ")),
+                batch,
+            );
+            let extension = kernel.extension(key).filter(|edges| *edges != [0.0; 4]);
+            m.derived_prop(
+                id,
+                "boxExtension",
+                extension.map(|edges| edges.map(crate::style::num).join(" ")),
+                batch,
+            );
             let field_content = published_content_box(&node, kernel);
             let field_cell = node.is_cell_field();
             if self.layout_withheld
@@ -680,8 +698,14 @@ impl<D: DataSource> Host<D> {
         Ok(())
     }
 
-    /// The lists' metadata, when it moved.
+    /// The lists' metadata, when it moved, after the runner has measured the
+    /// rows this layout settled (LLP 1010 §6.5).
     pub(super) fn emit_collections(&mut self, batch: &mut Batch) -> Result<(), String> {
+        if !self.native_mode() {
+            self.runner
+                .measure_laid_out_rows()
+                .map_err(|e| format!("{e:?}"))?;
+        }
         let mut heads = self.runner.collections_shallow();
         #[cfg(target_os = "macos")]
         self.publish_section_tables(batch, &heads)?;

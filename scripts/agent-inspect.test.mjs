@@ -780,7 +780,22 @@ test('work deltas retain scope and refuse reset measurement windows', () => {
   expect(delta.hostWork.counts.ownerSync).toBe(12);
   const reset = read(10); reset.hostWork.since = 9;
   expect(() => perfDelta(read(3), reset)).toThrow('measurement coverage changed');
+  // Counting that stopped and started again between the reads, with the same start, gives no host difference either
+  const resumed = read(10); resumed.hostWork.interval = 2;
+  const broken = perfDelta({ ...read(3), hostWork: { ...read(3).hostWork, interval: 1 } }, resumed);
+  expect(broken.work.counts.kernelLayouts).toBe(7);
+  expect(broken.hostWork.unmeasured).toContain('stopped and started again');
+  // One read says when host work is not being counted
+  expect(renderPerf({ ...read(3), hostWork: { ...read(3).hostWork, measured: false } })).toContain('hostWork (counting stopped; totals until then)');
+  expect(renderPerf({ ...read(3), hostWork: { ...read(3).hostWork, since: null, measured: false } })).toContain('hostWork: no host work measured');
   expect(() => perfDelta(read(9), read(3))).toThrow('seq went back');
+  // Host work a read did not count gives no difference, and the sites' work still does
+  const uncounted = read(9); uncounted.hostWork = { ...uncounted.hostWork, since: null, measured: false, counts: { ownerSync: 0 } };
+  const kept = perfDelta({ ...read(3), hostWork: { ...read(3).hostWork, since: null, measured: false, counts: { ownerSync: 0 } } }, uncounted);
+  expect(kept.work.counts.kernelLayouts).toBe(6);
+  expect(kept.hostWork.counts).toBeUndefined();
+  expect(kept.hostWork.unmeasured).toContain('EXACT_SAMPLE_FRAMES=0');
+  expect(renderPerf(kept)).toContain('hostWork: not counted at the first read');
 });
 
 test('resource declarations require the state reply’s own plan digest', async () => {

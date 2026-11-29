@@ -23,7 +23,7 @@ const INPUT_MARKS = { PRESS_PAINT: '--exact-press-background-progress', STATE_LO
 // gives a module's text by its id.
 async function shipped(input, load = () => null) {
   const bundle = await rolldown({
-    input, external: [/navigation\.js$/],
+    input, tsconfig: false, external: [/navigation\.js$/],
     plugins: [{ name: 'page', resolveId: (id) => load(id) === null ? null : id, load, transform: (code, id) => gateAgent(code, id) }],
   });
   try {

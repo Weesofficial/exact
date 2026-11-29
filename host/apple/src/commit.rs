@@ -167,6 +167,9 @@ impl<D: DataSource> Host<D> {
         }
         if !receipts.is_empty() {
             self.emit_title(&mut batch);
+            if self.has_heads {
+                self.emit_route_head_titles(&mut batch);
+            }
         }
         let mut height_target_error = None;
         // Runner receipts retain due-time order. Unobserved motion starts at
@@ -241,15 +244,37 @@ impl<D: DataSource> Host<D> {
             batch.surface(&s);
         }
         // The capabilities the actions called, after their commits, in order.
-        // @ref LLP 1038 D7 — drain once, after all commits in this batch.
-        if let Some(change) = self.runner.take_router_change() {
-            batch.router(&change);
-        }
+        self.emit_router(&mut batch);
         for c in self.runner.take_commands() {
             batch.command(&c.name, &c.args, c.source);
         }
         batch.timed(&mut self.runner, false);
         (batch, error.or(layout_error))
+    }
+
+    pub(super) fn emit_route_head_titles(&mut self, batch: &mut Batch) {
+        if cfg!(any(target_os = "ios", test)) {
+            for (id, title) in self.runner.route_head_titles() {
+                if let Some(view) = self.mirror.get_mut(&id) {
+                    view.derived_prop(
+                        id,
+                        PropId::HeadTitle.name(),
+                        title.map(str::to_owned),
+                        batch,
+                    );
+                }
+            }
+        }
+    }
+
+    /// @ref LLP 1038 D7 — report the final revision even if the selected visit stayed the same.
+    pub(super) fn emit_router(&mut self, batch: &mut Batch) {
+        let revision = self.runner.router_revision();
+        let change = self.runner.take_router_change();
+        if revision != self.reported_router_revision || change.is_some() {
+            self.reported_router_revision = revision;
+            batch.router(revision, change.as_ref());
+        }
     }
 
     /// Persist, then the presentation after every commit in the batch.

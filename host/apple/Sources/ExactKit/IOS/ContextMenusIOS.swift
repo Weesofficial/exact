@@ -73,6 +73,8 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         /// The view a long press in a sheet fell on, when the menu is a
         /// logical ancestor's behind the sheet: its preview lifts that.
         weak var touched: UIView?
+        /// The node `touched` lay in as the press found it
+        var touchedNode: PressedNode?
         weak var homePopover: NodeView?
         weak var container: UIView?
         var inPopover = true
@@ -100,6 +102,33 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     private(set) var open: Open?
     /// The menu that set focus aside, until dismissal finishes or its interaction comes off
     private var focusOwner: (configuration: NSObject, interaction: UIInteraction)?
+    /// Each presentation's lift, by its configuration, until the presentation ends (`willEndFor`): an authored close
+    /// lets the presentation's record go before UIKit asks for the return, which then comes from here (`returning`).
+    private var lifts: [ObjectIdentifier: Lift] = [:]
+    /// Where a presentation's node lifts: its stage, the view on it and that preview's parameters, and the node
+    /// the menu is for as it was then (its view may be lent to another node, or its cell to another row)
+    private final class Lift {
+        weak var configuration: UIContextMenuConfiguration?
+        let stage: LiftStage
+        weak var view: UIView?
+        weak var source: NodeView?
+        let sourceID: UInt32, incarnation: UInt64
+        /// The node the lifted view lay in, where that view is not the source (a row in a sheet the press fell on)
+        let lifted: PressedNode?
+        /// Whether its menu showed: UIKit then ends the presentation (`willEndFor`), and the lift waits for that
+        var displayed = false
+        /// Whether its preview's press navigated: its node is under the new screen, and nothing returns there
+        var navigated = false
+        init(_ configuration: UIContextMenuConfiguration, _ stage: LiftStage, _ view: UIView, _ source: NodeView) {
+            self.configuration = configuration; self.stage = stage; self.view = view
+            self.source = source; sourceID = source.id; incarnation = source.incarnation
+            lifted = view === source ? nil : PressedNode(view)
+        }
+    }
+    /// `configuration`'s lift; none for a configuration another took the place of in memory
+    private func lift(for configuration: UIContextMenuConfiguration) -> Lift? {
+        lifts[ObjectIdentifier(configuration)].flatMap { $0.configuration === configuration ? $0 : nil }
+    }
     private var animations = 0
     var inTransition: Bool { animations > 0 }
 
@@ -416,14 +445,16 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
            let nearest = hit.contextMenuSource(at: hit.convert(location, from: view)), nearest !== source { return nil }
         let pop = link == nil ? popover(named: name) : nil
         guard link != nil || pop != nil else { log("context menu \(name) refused: no popover has that id"); return nil }
-        // A press released before its menu showed never reached `willEnd`.
+        // A press released before its menu showed never reached `willEnd`: its record goes, and its stage once UIKit is done with it.
         if let previous = open { restore(previous) }
+        // A shown menu's lift waits for its end, unless UIKit has let its configuration go without one
+        for (key, lift) in lifts where !lift.displayed || lift.configuration == nil { if lift.stage.release() { lifts[key] = nil } }
         let owner = Open(source: source, popover: pop, name: name, point: point, inlineID: run?.id, linkURL: link?.url)
         owner.interaction = interaction
         owner.fromTitle = fromTitle
         // A title's lift is the popover's as written when the press begins, before its `contextmenu` can change it
         if fromTitle { _ = liftsAvatar(owner) }
-        if !(view is NodeView) { owner.touched = hit }
+        if !(view is NodeView) { owner.touched = hit; owner.touchedNode = hit.flatMap(PressedNode.init) }
         open = owner
         // A run's picture as the finger lands: UIKit asks for the configuration
         // before a press it starts has drawn (measured), so the picture holds
@@ -573,7 +604,8 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     /// §5.1): it hides the node, lifts it and returns it. A run of text cannot
     /// lift its paragraph, which UIKit would hide whole: it lifts a picture of
     /// what lies under the run's lines (`runPreview`), and the paragraph stays
-    /// shown. Both rise over `LiftTarget.container(of:)`.
+    /// shown. The node rises on its `LiftStage`, the run's picture over
+    /// `LiftTarget.container(of:)`.
     private func targeted(_ configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
         guard let owner = open, owner.configuration === configuration, let source = owner.source, live(source),
               (configuration.identifier as? NSNumber)?.uint32Value == (owner.inlineID ?? source.id) else { return nil }
@@ -590,7 +622,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         // A title the bar no longer shows has no place to lift from or return to
         if owner.fromTitle, (owner.interaction?.view as? TitleMenuSurface)?.showsSource != true { return nil }
         // A view the touch fell on that has left the window gives way to the node
-        let shown = owner.touched.flatMap { $0.window == nil ? nil : $0 } ?? source
+        let shown = owner.touched.flatMap { $0.window != nil && owner.touchedNode?.still($0) != false ? $0 : nil } ?? source
         // A title with no preview row lifts its avatar alone, in its outline
         if owner.fromTitle, liftsAvatar(owner) {
             // Decided at the first ask: the avatar then, or none, which lifts the whole title throughout
@@ -620,30 +652,42 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
                 let parameters = UIPreviewParameters()
                 // Its shape as the cell shows now: a return finds it as it is, resized or out of the sidebar
                 parameters.visiblePath = presenter?.groupedLists?.liftShape(of: source)
-                guard let target = LiftTarget.target(cell, around: parameters.visiblePath?.bounds) else { return nil }
+                guard let target = LiftTarget.target(cell, around: parameters.visiblePath?.bounds, detached: true) else { return nil }
                 return UITargetedPreview(view: cell, parameters: parameters, target: target)
             }
         }
-        let parameters = UIPreviewParameters()
-        if shown === source, let lift = LiftTarget.clipLift(source) {
-            parameters.visiblePath = lift.outline
-            parameters.backgroundColor = lift.ground
-        } else if let outline = (shown as? GroupedMenuSurface)?.liftOutline {
-            // A standard row's cell whose ground runs on past its frame, which UIKit's preview stands in for while the
-            // press is held
-            parameters.visiblePath = outline
-        } else {
-            parameters.visiblePath = LiftTarget.rounded(shown)
-            // UIKit's lifted copy leaves out the view's own layer fill (as a
-            // pull-down's stand-in does, `MenuFocus.lendFill`): the preview's ground
-            // is that fill, so a chat bubble keeps its colour, not UIKit's white. A
-            // fill drawn otherwise (`background-clip: text`) is in the copy already.
-            if let fill = shown.ownFill, fill.alpha > 0 {
-                parameters.backgroundColor = UIColor(cgColor: fill)
-            }
+        let parameters = LiftTarget.parameters(of: shown, source: source)
+        // In its parent, which moves, fades and clips it as it is (over the controller's view where a box already cuts
+        // it, `LiftTarget.target`), unless a box that clips would cut it as UIKit grows it (a strip as tall as its
+        // cards) and a stage can take its parent's space
+        guard LiftStage.cut(shown), LiftStage.carries(shown) else {
+            return LiftTarget.target(shown, around: parameters.visiblePath?.bounds).map { UITargetedPreview(view: shown, parameters: parameters, target: $0) }
         }
-        guard let target = LiftTarget.target(shown, around: parameters.visiblePath?.bounds) else { return nil }
+        let key = ObjectIdentifier(configuration)
+        let kept = lift(for: configuration).map { $0.view === shown && $0.stage.holds(shown) } ?? false
+        if !kept {
+            lifts[key]?.stage.release()
+            lifts[key] = LiftStage(for: shown).map { Lift(configuration, $0, shown, source) }
+        }
+        guard let lift = lifts[key], let target = LiftTarget.target(shown, around: parameters.visiblePath?.bounds, on: lift.stage) else { return nil }
         return UITargetedPreview(view: shown, parameters: parameters, target: target)
+    }
+
+    /// The return of a presentation whose record an authored close let go (`close`): its node back onto the stage
+    /// it lifted on, while it still shows where it lifted from
+    private func returning(_ configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
+        guard open?.configuration !== configuration, let lift = lift(for: configuration), !lift.navigated, let view = lift.view,
+              let source = lift.source, live(source), source.id == lift.sourceID, source.incarnation == lift.incarnation,
+              // a node the app hid (`display: none`, or a `visibility` other than visible) is gone for the return, though UIKit
+              // hides it while lifted
+              ![source, lift.lifted?.node].contains(where: { $0?.style["display"]?.string == "none" || $0?.cssVisibilityHidden == true }),
+              // The node itself, a list's cell still showing its row, or a node the press fell on that is still that node: a
+              // view inside a cell may stand for another row by then, which its node cannot tell, and UIKit's own return serves it
+              view === source || (view as? GroupedMenuSurface)?.menuSource === source || lift.lifted.map({ $0.node === view && $0.still(view) }) == true else { return nil }
+        // Where a stage can no longer carry it, where the highlight would stand without one (`LiftStage.carries`)
+        let parameters = LiftTarget.parameters(of: view, source: source), around = parameters.visiblePath?.bounds
+        guard let target = LiftStage.carries(view) ? LiftTarget.target(view, around: around, on: lift.stage) : LiftTarget.target(view, around: around) else { return nil }
+        return UITargetedPreview(view: view, parameters: parameters, target: target)
     }
 
     /// Whether a title's menu lifts its avatar alone: its popover holds no
@@ -690,7 +734,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     private func linkMenu(_ owner: Open, url: URL) -> UIMenu {
         var items: [UIMenuElement] = [
             UIAction(title: "Open Link", image: UIImage(systemName: "safari")) { [weak self, owner] _ in
-                self?.follow(owner)
+                personAct(in: self?.presenter) { self?.follow(owner) }
             },
             UIAction(title: "Copy Link", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
                 guard let session = self?.presenter?.session else { return }
@@ -1113,35 +1157,6 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         return layer
     }
 
-    /// A run's picture (`picture`): its padding, with the run's words over it
-    /// unless the padding is the screen's, which holds them. The padding fades
-    /// as UIKit returns the picture (`willEndFor`, `fadePadding`), so it lands
-    /// as the screen shows it then.
-    private final class RunPicture: UIView {
-        let padding: UIView
-        init(padding: UIView) {
-            self.padding = padding
-            super.init(frame: CGRect(origin: .zero, size: padding.bounds.size))
-            padding.frame = bounds
-            addSubview(padding)
-        }
-        required init?(coder: NSCoder) { nil }
-
-        /// The padding faded: a live material by losing its effect, which
-        /// UIKit animates, and the rest by its opacity, though never a view
-        /// that holds a live material, since fading one breaks the effect
-        /// until the fade ends (`UIVisualEffectView`)
-        func fadePadding() { Self.fade(padding) }
-
-        private static func fade(_ view: UIView) {
-            if let live = view as? UIVisualEffectView { live.effect = nil; return }
-            guard view.subviews.contains(where: holdsMaterial) else { view.alpha = 0; return }
-            view.subviews.forEach(fade)
-        }
-
-        private static func holdsMaterial(_ view: UIView) -> Bool { view is UIVisualEffectView || view.subviews.contains(where: holdsMaterial) }
-    }
-
     /// What lies under a paragraph across a run's area.
     private enum Underneath {
         /// One flat color: nothing paints there but fills that cover all of it.
@@ -1296,7 +1311,8 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     }
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration, dismissalPreviewForItemWithIdentifier identifier: NSCopying) -> UITargetedPreview? {
         // After a commit that navigated, the source is under the new screen.
-        open?.navigated == true ? nil : targeted(configuration)
+        if let owner = open, owner.configuration === configuration, owner.navigated { return nil }
+        return targeted(configuration) ?? returning(configuration)
     }
 
     /// The preview tapped: its row's press, as a tap on it would be.
@@ -1333,6 +1349,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         // would (measured on iOS 27). The pushed screen's layout is the one.
         if presenter.navigation.activeKey != before {
             owner.navigated = true
+            if let configuration = owner.configuration { lift(for: configuration)?.navigated = true }
             animator.preferredCommitStyle = .pop
             animator.addAnimations { [weak presenter] in presenter?.session?.view?.layoutIfNeeded() }
             // The row back when the morph is done, if `willEndFor` has not
@@ -1369,6 +1386,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     /// the software keyboard up over the menu (MenuFocusIOS.swift).
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
         track(animator)
+        if let lift = lift(for: configuration) { lift.displayed = true; lift.stage.held = true }
         focusOwner = (configuration, interaction)
         menus?.focus.setAside()
         if let owner = open, owner.configuration === configuration { owner.shown = true }
@@ -1377,6 +1395,16 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
         track(animator)
+        // Its lift answers UIKit's return until the end's animation completes
+        if let lift = lift(for: configuration) {
+            let key = ObjectIdentifier(configuration)
+            let end = { [weak self, weak lift] in
+                guard let self, let lift else { return }
+                lift.stage.release()
+                if lifts[key] === lift { lifts[key] = nil }
+            }
+            if let animator { animator.addCompletion(end) } else { end() }
+        }
         let focus: () -> Void = { [weak self] in self?.restoreFocus(for: configuration) }
         if let animator { animator.addCompletion(focus) } else { focus() }
         guard let owner = open, owner.configuration === configuration else { return }
@@ -1403,6 +1431,8 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
     }
 
     func reset() {
+        for lift in lifts.values { lift.stage.end() }
+        lifts.removeAll()
         focusOwner = nil
         keyboardInteraction.dismissMenu()
         for interaction in projected.values {

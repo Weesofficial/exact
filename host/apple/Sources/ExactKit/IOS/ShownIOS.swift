@@ -6,7 +6,12 @@
 // its transition), and CSS starts no transition for an element that was not
 // rendered at the previous style change (CSS Transitions 1 §3): a view made,
 // put in a window or shown again since the last frame takes its place at
-// once, and the views that showed move with UIKit's animation.
+// once, and the views that showed move with UIKit's animation. Outside an
+// animation UIKit has open nothing moves: UIKit's controls animate their own
+// parts whenever they are laid out with animations on (a segmented control's
+// selection, from where an earlier layout of the same turn put it), so every
+// change there is made with animations off. A choice a control shows is the
+// control's own to animate, and its host sets it apart (`Segments.sync`).
 #if os(iOS) || os(tvOS)
 import UIKit
 
@@ -91,7 +96,7 @@ extension Presenter {
 
     /// Whether the last frame showed `view` where it is: it and every node
     /// above it, none hidden now.
-    func showed(_ view: NodeView) -> Bool {
+    package func showed(_ view: NodeView) -> Bool {
         var at: UIView? = view
         while let v = at {
             if let node = v as? NodeView, node.isHidden || !shown(node) { return false }
@@ -102,10 +107,10 @@ extension Presenter {
 
     /// Makes `change` to `view` (its op, its frame, its parts' layout) inside
     /// the animation UIKit has open around it only if the last frame showed
-    /// the view; otherwise with UIKit's animations off, so that it appears
-    /// where it is laid out. With no animation open, as it comes.
+    /// the view; otherwise, an animation open or not, with UIKit's animations
+    /// off, so that it appears where it is laid out.
     package func moveOrPlace(_ view: @autoclosure () -> NodeView?, _ change: () -> Void) {
-        guard Presenter.animationMayBeOpen, !(view().map(showed) ?? false) else { return change() }
+        if Presenter.animationMayBeOpen, view().map(showed) == true { return change() }
         UIView.performWithoutAnimation(change)
     }
 
@@ -128,7 +133,7 @@ extension NodeView {
     /// `Presenter.moveOrPlace`: a view `new` under it, made or put there
     /// since the last frame, takes its place at once.
     package func moveOrPlace(new: Bool = false, _ change: () -> Void) {
-        guard let presenter else { return change() }
+        guard let presenter else { return UIView.performWithoutAnimation(change) }
         presenter.moveOrPlace(new ? nil : self, change)
     }
 }

@@ -61,6 +61,7 @@ extension MenuHost {
                 let image = image(of: row), keeps = keeping && keepsOpen(row, in: pop, path: path)
                 let action = UIAction(title: face.title, image: image) { [weak self] action in
                     if !keeps { self?.barMenuClosed() } // A pick dismisses the menu.
+                    self?.presenter?.personAct { // The person's pick (LLP 1123 D6)
                     // The row this menu showed, not a recycled view's next node,
                     // and still enabled: a disabled or inert button does nothing (HTML)
                     func current() -> NodeView? {
@@ -94,6 +95,7 @@ extension MenuHost {
                     DispatchQueue.main.async {
                         guard current() != nil, target.incarnation == targetToken, presenter.views[target.id] === target else { return }
                         _ = self.openConfirmation(from: nil, popover: target, modal: invocation.action == .showModal, anchorItem: anchorItem, dispatchPress: false)
+                    }
                     }
                 }
                 action.subtitle = face.subtitle

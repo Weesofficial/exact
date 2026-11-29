@@ -1,6 +1,10 @@
 package dev.exact.canvas
 
 import android.app.Activity
+import android.content.ClipData
+import android.text.InputType
+import android.view.ContentInfo
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
 import org.junit.Assert.*
@@ -24,15 +28,15 @@ class FieldsTest {
         private val family = File("../../painted/tests/fonts/Inter-Regular.ttf").canonicalPath + "#0"
 
         /** A statement of one field, id 1, with these font features; with a size, placed in that box. */
-        fun statement(features: String = "", x: Float = 0f, y: Float = 0f, w: Float = 0f, h: Float = 0f, flags: Int = 0, align: Int = 0, revision: Int = 0, caret: Int = 0): IntArray =
-            statement(listOf(Told(1, x, y, w, h, if (w > 0f) 1 else 0, flags, "1111", features, align, revision, caret)))
+        fun statement(features: String = "", x: Float = 0f, y: Float = 0f, w: Float = 0f, h: Float = 0f, flags: Int = 0, align: Int = 0, revision: Int = 0, caret: Int = 0, keyboard: Int = 0, limit: Int = -1): IntArray =
+            statement(listOf(Told(1, x, y, w, h, if (w > 0f) 1 else 0, flags, "1111", features, align, revision, caret, keyboard = keyboard, limit = limit)))
 
         /** One field of a statement: its id, box, state (1 placed, 2 inert, 4 its node takes drops, 8 one above it
          * does), look flags, value, font features, alignment, selection revision and caret, and its clip
          * (x, y, width, height; none when null). */
         data class Told(val id: Int, val x: Float, val y: Float, val w: Float, val h: Float, val state: Int, val flags: Int = 0,
             val value: String = "$id", val features: String = "", val align: Int = 0, val revision: Int = 0, val caret: Int = 0,
-            val clip: FloatArray? = null, val edit: Int = 0, val keyboard: Int = 0)
+            val clip: FloatArray? = null, val edit: Int = 0, val keyboard: Int = 0, val limit: Int = -1)
 
         fun statement(told: List<Told>): IntArray {
             val words = mutableListOf(told.size)
@@ -47,7 +51,7 @@ class FieldsTest {
                 val clip = t.clip ?: floatArrayOf(0f, 0f, -1f, -1f)
                 words.addAll(listOf(t.id, 0, t.state, 0, t.x.toBits(), t.y.toBits(), t.w.toBits(), t.h.toBits()) + clip.map(Float::toBits) + t.edit)
                 string(t.value)
-                words.addAll(listOf(t.flags, t.keyboard, 0, 0, -1, t.align, -16777216, 0, 0, 0, 0, 40f.toBits(), 400, 0, 0, t.revision, t.caret, t.caret))
+                words.addAll(listOf(t.flags, t.keyboard, 0, 0, t.limit, t.align, -16777216, 0, 0, 0, 0, 40f.toBits(), 400, 0, 0, t.revision, t.caret, t.caret))
                 for (s in listOf("", "", family, "", t.features)) string(s)
             }
             return words.toIntArray()
@@ -88,6 +92,86 @@ class FieldsTest {
         check("a0", 1, 1, "0", 0, 0)
         check("47x0", 3, 3, "470", 2, 2)
         check("hello", 4, 1, "HELLO", 4, 1)
+    }
+
+    @Config(shadows = [ScrollTouchTest.Host::class])
+    @Test fun decimalAndNumericTextFieldsPreserveEditsAndRequestKeypad() {
+        val fields = Fields(RuntimeEnvironment.getApplication())
+        fields.told(statement(flags = 1024, keyboard = 5, limit = 10))
+        val text = (fields.getChildAt(0) as FrameLayout).getChildAt(0) as EditText
+        assertFalse(text.keyListener is android.text.method.DigitsKeyListener)
+        val info = EditorInfo()
+        val ime = requireNotNull(text.onCreateInputConnection(info))
+        val decimal = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+        assertEquals(decimal, info.inputType)
+        for (paste in listOf("0,0475", "1,000", "1.234,56", "1\u202f234,56", "0.0475", "123456789012")) {
+            text.setText("seed")
+            text.selectAll()
+            assertTrue(ime.commitText(paste, 1))
+            assertEquals(paste.take(10), text.text.toString())
+            text.setText("seed")
+            text.selectAll()
+            val clip = ContentInfo.Builder(ClipData.newPlainText("amount", paste), ContentInfo.SOURCE_CLIPBOARD).build()
+            assertNull(text.performReceiveContent(clip))
+            assertEquals(paste.take(10), text.text.toString())
+        }
+
+        // Numeric and tel inputmodes on text fields request their keypads without stripping pasted punctuation.
+        fields.told(statement(flags = 1024, keyboard = 4))
+        assertFalse(text.keyListener is android.text.method.DigitsKeyListener)
+        val numericInfo = EditorInfo()
+        val numericIme = requireNotNull(text.onCreateInputConnection(numericInfo))
+        assertEquals(InputType.TYPE_CLASS_NUMBER, numericInfo.inputType)
+        text.selectAll()
+        assertTrue(numericIme.commitText("123-456", 1))
+        assertEquals("123-456", text.text.toString())
+
+        fields.told(statement(flags = 1024, keyboard = 3))
+        assertFalse(text.keyListener is android.text.method.DialerKeyListener)
+        val telInfo = EditorInfo()
+        val telIme = requireNotNull(text.onCreateInputConnection(telInfo))
+        assertEquals(InputType.TYPE_CLASS_PHONE, telInfo.inputType)
+        text.selectAll()
+        assertTrue(telIme.commitText("+1 (555) 234-5678 ext. 9", 1))
+        assertEquals("+1 (555) 234-5678 ext. 9", text.text.toString())
+
+        // A multiline textarea with inputmode="decimal" keeps TYPE_TEXT_FLAG_MULTI_LINE while hinting the decimal keypad.
+        fields.told(statement(flags = 1024 or 1, keyboard = 5))
+        assertTrue(text.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0)
+        assertFalse(text.keyListener is android.text.method.DigitsKeyListener)
+        val areaInfo = EditorInfo()
+        assertNotNull(text.onCreateInputConnection(areaInfo))
+        assertEquals(decimal, areaInfo.inputType)
+
+        // Switching inputmode on a focused text field restarts input with the updated EditorInfo.inputType.
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val focusedFields = Fields(activity)
+        activity.setContentView(focusedFields)
+        focusedFields.told(statement(flags = 1024, keyboard = 5))
+        val focused = (focusedFields.getChildAt(0) as FrameLayout).getChildAt(0) as EditText
+        assertTrue(focused.requestFocus())
+        focusedFields.told(statement(flags = 1024, keyboard = 4))
+        val switchedInfo = EditorInfo()
+        assertNotNull(focused.onCreateInputConnection(switchedInfo))
+        assertEquals(InputType.TYPE_CLASS_NUMBER, switchedInfo.inputType)
+
+        // Toggling read-only off restores a text KeyListener (not DigitsKeyListener) and keeps the decimal keypad hint.
+        fields.told(statement(flags = 1024 or 8, keyboard = 5))
+        assertNull(text.keyListener)
+        fields.told(statement(flags = 1024, keyboard = 5))
+        assertNotNull(text.keyListener)
+        assertFalse(text.keyListener is android.text.method.DigitsKeyListener)
+        val restoredInfo = EditorInfo()
+        assertNotNull(text.onCreateInputConnection(restoredInfo))
+        assertEquals(decimal, restoredInfo.inputType)
+
+        // Reusing the same editor for a real number field restores Android's DigitsKeyListener and clears the override.
+        fields.told(statement(keyboard = 5))
+        assertTrue(text.keyListener is android.text.method.DigitsKeyListener)
+        fields.told(statement(keyboard = 0))
+        val plainInfo = EditorInfo()
+        assertNotNull(text.onCreateInputConnection(plainInfo))
+        assertEquals(InputType.TYPE_CLASS_TEXT, plainInfo.inputType and InputType.TYPE_MASK_CLASS)
     }
 
     @Test fun fieldsApplyDirectionWithoutReversingPhysicalAlignment() {

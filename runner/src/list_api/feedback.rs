@@ -115,6 +115,10 @@ pub struct CollectionFill {
     /// the window at a smooth scroll's destination (LLP 1055 D13).
     /// `None` uses the report's offset and subsequent anchor corrections.
     pub view_offset: Option<f64>,
+    /// The report is part of a person's act (LLP 1123 D6): the edges it reaches are the act's
+    /// dispatches and carry its lineage. Not carried on the wire, so a report decoded from
+    /// bytes carries none.
+    pub act: bool,
 }
 /// A mounted row; unmounted keys and records never cross the host seam.
 #[derive(Debug, Clone, PartialEq)]
@@ -384,6 +388,7 @@ impl CollectionFeedback {
                 gesture: flags & 64 != 0,
                 animating: flags & 128 != 0,
                 view_offset: None,
+                act: false,
             };
             let count = r.u32()? as usize;
             if count

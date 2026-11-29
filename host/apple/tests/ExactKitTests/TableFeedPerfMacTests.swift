@@ -13,6 +13,7 @@ import XCTest
 @testable import ExactKit
 
 final class TableFeedPerfMacTests: XCTestCase {
+    override func setUp() { super.setUp(); sampleFramesFromBoot() }
     private var fixture: TableFixture?
     override func tearDown() { fixture?.close(); fixture = nil; super.tearDown() }
 

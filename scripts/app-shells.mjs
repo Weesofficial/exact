@@ -206,7 +206,7 @@ exact-linux-update = ${dep('host/linux-update')}
 exact-bake = ${dep('bake')}
 ${data.krate} = ${data.dependency}
 `,
-    'build.rs': `fn main() {\n    let source = ${data.source};\n    let host_work = exact_bake::hands_out_work!(source);\n    exact_bake::host::app(${JSON.stringify(kind)}, ${JSON.stringify(app)}, source, host_work);\n}\n`,
+    'build.rs': `fn main() {\n    let source: ${data.ty} = ${data.source};\n    let host_work = exact_bake::hands_out_work!(source);\n    exact_bake::host::app(${JSON.stringify(kind)}, ${JSON.stringify(app)}, exact_bake::named!(${data.ty}, source), host_work);\n}\n`,
     [['linux', 'windows'].includes(kind) ? 'src/main.rs' : 'src/lib.rs']: `//! ${commentTitle(title)} on ${on}: the host over the Rust data crate (\`${data.ty}\`) and the baked plan.
 ${kind === 'windows' ? '#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]\n' : ''}
 include!(concat!(env!("OUT_DIR"), "/entry.rs"));
@@ -272,18 +272,20 @@ ${platform === 'apple' ? `    let platform = match std::env::var("CARGO_CFG_TARG
         Ok("ios" | "tvos" | "watchos") => "ios",
         _ => "macos",
     };
-` : ''}    exact_js_bake::build_beside(
+` : ''}    let source = || -> ${data.ty} { ${data.source} };
+    let rust = exact_js_bake::named!(${data.ty}, source());
+    exact_js_bake::build_beside(
         std::path::Path::new(${JSON.stringify(app)}),
         ${platform === 'apple' ? 'platform' : JSON.stringify(platform)},
-        &${data.source},
-        exact_js_bake::hands_out_work!(${data.source}),
+        &rust,
+        exact_js_bake::hands_out_work!(rust),
         ${data.lib}::RUST_SOURCES,
         |javascript, typescript| {
             let app = exact_runner::DataSource::app_id(&javascript).to_owned();
             Box::new(
                 exact_data::Mixed::new(
                     javascript,
-                    exact_data::Placed::new(${data.source}, exact_runner::Placement::Main).named(&app),
+                    exact_data::Placed::new(source(), exact_runner::Placement::Main).named(&app),
                     typescript,
                     ${data.lib}::RUST_SOURCES,
                 )

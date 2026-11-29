@@ -17,6 +17,9 @@ type MemberFiles = (String, Vec<(std::path::PathBuf, Picked)>, u32);
 
 /// Where every shared file lands.
 pub const SHARED: &str = "app:/tmp/shared/";
+/// Reserved query parameter carrying the launch-bound share identifier token
+/// when `share_target.claim` is `"acknowledged"` (LLP 1133.024 D1, D3).
+pub const SHARE_ID_PARAM: &str = "_exact_share";
 /// How long a host waits for a share's files before it counts the rest
 /// as dropped (D3).
 pub const COPY_BOUND_MS: f64 = 5000.0;
@@ -90,6 +93,8 @@ pub struct ShareTarget {
     pub url: Option<String>,
     /// Each `params.files` member's name, with what it accepts.
     pub files: Vec<(String, Vec<String>)>,
+    /// Whether `share_target.claim` is `"acknowledged"` (LLP 1133.024 D1, D3).
+    pub claim_acknowledged: bool,
 }
 
 impl ShareTarget {
@@ -123,12 +128,15 @@ impl ShareTarget {
                     .collect()
             })
             .unwrap_or_default();
+        let claim_acknowledged =
+            member.get("claim").and_then(|v| v.as_str()) == Some("acknowledged");
         Some(ShareTarget {
             action: member.get("action")?.as_str()?.to_owned(),
             title: name("title"),
             text: name("text"),
             url: name("url"),
             files,
+            claim_acknowledged,
         })
     }
 }
@@ -209,6 +217,7 @@ impl Pending {
             url: text("url"),
             files,
             dropped,
+            share_uuid: None,
         })
     }
 }
@@ -296,6 +305,96 @@ fn form_encode(value: &str) -> String {
     out
 }
 
+/// Appends a single form-encoded `key=value` pair to `location`, preserving any `#fragment`.
+fn append_query_param(location: &str, key: &str, value: &str) -> String {
+    let (before_frag, frag) = match location.split_once('#') {
+        Some((b, f)) => (b, Some(f)),
+        None => (location, None),
+    };
+    let sep = if before_frag.contains('?') { '&' } else { '?' };
+    let mut out = format!(
+        "{before_frag}{sep}{}={}",
+        form_encode(key),
+        form_encode(value)
+    );
+    if let Some(f) = frag {
+        out.push('#');
+        out.push_str(f);
+    }
+    out
+}
+
+/// Strips any `_exact_share` query parameter whose decoded value is not admitted
+/// by `allow`, preserving every other query pair and any `#fragment` (LLP 1133.024 D3).
+/// Mirrors `route/src/location.rs::clean` (trimming `<= ' '` and removing `\t`, `\n`, `\r`)
+/// BEFORE inspecting query keys so URL normalization can never reassemble `_exact_share`.
+pub(crate) fn sanitize_share_id_param(location: &str, allow: impl Fn(&str) -> bool) -> String {
+    let cleaned: String = location
+        .trim_matches(|c: char| c <= ' ')
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+        .collect();
+    let (before_frag, frag) = match cleaned.split_once('#') {
+        Some((b, f)) => (b, Some(f)),
+        None => (cleaned.as_str(), None),
+    };
+    let Some((before_q, query)) = before_frag.split_once('?') else {
+        return location.to_owned();
+    };
+    let mut changed = false;
+    let mut kept = Vec::new();
+    let mut kept_valid = false;
+    for pair in query.split('&').filter(|p| !p.is_empty()) {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        if form_decode(k) == SHARE_ID_PARAM {
+            let decoded = form_decode(v);
+            if !kept_valid && allow(&decoded) {
+                kept_valid = true;
+                kept.push(pair);
+            } else {
+                changed = true;
+            }
+        } else {
+            kept.push(pair);
+        }
+    }
+    if !changed {
+        return location.to_owned();
+    }
+    let mut out = before_q.to_owned();
+    if !kept.is_empty() {
+        out.push('?');
+        out.push_str(&kept.join("&"));
+    }
+    if let Some(f) = frag {
+        out.push('#');
+        out.push_str(f);
+    }
+    out
+}
+
+fn form_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let escaped = (bytes[i] == b'%')
+            .then(|| Some(hex(*bytes.get(i + 1)?)? << 4 | hex(*bytes.get(i + 2)?)?))
+            .flatten();
+        match (bytes[i], escaped) {
+            (_, Some(b)) => {
+                out.push(b);
+                i += 2;
+            }
+            (b'+', _) => out.push(b' '),
+            (b, _) => out.push(b),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// The journal's line for a share as it arrives (D9): the members present
 /// and each file's type and size, never the text.
 pub fn received_line(share: &Incoming, files: &[(String, u64)]) -> String {
@@ -357,6 +456,9 @@ pub struct Pending {
     pub files: Vec<PendingFile>,
     /// What the sender's side left out, by member.
     pub dropped: std::collections::BTreeMap<String, u32>,
+    /// Canonical lowercase UUID of a durable inbox share when claimed under
+    /// `claim: "acknowledged"` (LLP 1133.024 D3).
+    pub share_uuid: Option<String>,
 }
 
 /// One share claimed: its location, each token with its files still
@@ -367,6 +469,10 @@ pub struct Claimed {
     pub location: String,
     /// Each files member's token and what it answers now: every file pending.
     pub tokens: Vec<(String, SharedFiles)>,
+    /// Launch-bound `_exact_share` token minted for an acknowledged inbox share (D3).
+    pub share_id_token: Option<String>,
+    /// Canonical lowercase UUID of an acknowledged inbox share (D3).
+    pub share_uuid: Option<String>,
     /// The copies, by token: `(source, picked)`, the copy's name in
     /// `app:/tmp/shared/` being the end of `picked.path`.
     copies: Vec<(String, Vec<(std::path::PathBuf, Picked)>)>,
@@ -539,12 +645,21 @@ impl Claims {
             members,
         };
         let mut drawn = Vec::new();
-        let location = location(target, &incoming, |member| {
+        let mut location = location(target, &incoming, |member| {
             let t = token(self.seed, self.tokens);
             self.tokens += 1;
             drawn.push((member.to_string(), t.clone()));
             t
         });
+        let (share_id_token, share_uuid) = match (target.claim_acknowledged, share.share_uuid) {
+            (true, Some(uuid)) => {
+                let t = token(self.seed, self.tokens);
+                self.tokens += 1;
+                location = append_query_param(&location, SHARE_ID_PARAM, &t);
+                (Some(t), Some(uuid))
+            }
+            _ => (None, None),
+        };
         let mut tokens = Vec::new();
         let mut copies = Vec::new();
         for (member, t) in drawn {
@@ -563,6 +678,8 @@ impl Claims {
         Ok(Claimed {
             location,
             tokens,
+            share_id_token,
+            share_uuid,
             copies,
             landed: None,
             inbox: None,
@@ -1088,248 +1205,97 @@ impl<D: DataSource> Runner<D> {
             let _ = router.share(token, None);
         }
     }
+
+    pub(crate) fn begin_share_claim_inner(&mut self, token: &str) {
+        if let Some(router) = self.router.as_deref() {
+            router.begin_share_claim(token);
+        }
+    }
+
+    pub(crate) fn finish_share_claim_inner(&mut self, token: &str) -> bool {
+        self.router
+            .as_deref()
+            .is_some_and(|router| router.finish_share_claim(token))
+    }
+
+    pub(crate) fn has_share_visit_inner(&self, token: &str) -> bool {
+        self.router
+            .as_deref()
+            .is_some_and(|router| router.has_share_visit(token))
+    }
+
+    pub(crate) fn has_live_share_uuid_inner(&self, uuid: &str) -> bool {
+        let Some(canonical) = crate::share_ack::canonical_uuid(uuid) else {
+            return false;
+        };
+        self.router
+            .as_deref()
+            .is_some_and(|router| router.has_live_share_uuid(&canonical))
+    }
+
+    pub(crate) fn clear_share_id_inner(&mut self, token: &str) {
+        if let Some(router) = self.router.as_deref() {
+            router.unregister_share_id_token(token);
+        }
+    }
+
+    pub(crate) fn stage_share_id_inner(&mut self, token: &str, uuid: &str, file_tokens: &[String]) {
+        if let (Some(canonical), Some(router)) = (
+            crate::share_ack::canonical_uuid(uuid),
+            self.router.as_deref(),
+        ) {
+            if is_token(token) {
+                router.bind_share_id(token, &canonical, file_tokens);
+            }
+        }
+    }
+
+    pub(crate) fn bind_share_id_inner(
+        &mut self,
+        token: &str,
+        uuid: &str,
+        file_tokens: &[String],
+    ) -> Result<Option<CommitReceipt>, RunnerError> {
+        let Some(canonical) = crate::share_ack::canonical_uuid(uuid) else {
+            return Ok(None);
+        };
+        if !is_token(token) {
+            return Ok(None);
+        }
+        let Some(router) = self.router.as_deref() else {
+            return Ok(None);
+        };
+        if !router.bind_share_id(token, &canonical, file_tokens) {
+            return Ok(None);
+        }
+        match self.commit_again(Vec::new(), "shared") {
+            Ok(receipt) => Ok(Some(receipt)),
+            Err(err) => {
+                if let Some(router) = self.router.as_deref() {
+                    router.unbind_share_id(token, &canonical);
+                }
+                Err(err)
+            }
+        }
+    }
+
+    pub(crate) fn revoke_share_inner(
+        &mut self,
+        uuid: &str,
+    ) -> Result<Option<CommitReceipt>, RunnerError> {
+        let Some(canonical) = crate::share_ack::canonical_uuid(uuid) else {
+            return Ok(None);
+        };
+        let Some(router) = self.router.as_deref() else {
+            return Ok(None);
+        };
+        if !router.revoke_share_id(&canonical) {
+            return Ok(None);
+        }
+        self.commit_again(Vec::new(), "shared").map(Some)
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn share_copy_measures_bytes_and_drops_a_source_that_grows_past_the_cap() {
-        let dir = crate::TempDir(
-            std::env::temp_dir().join(format!("exact-share-copy-{}", std::process::id())),
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let source = dir.join("source.txt");
-        std::fs::write(&source, b"hello").unwrap();
-        let target = ShareTarget::from_json(&serde_json::json!({"action":"/", "params":{"files":[{"name":"files","accept":"*/*"}]}})).unwrap();
-        let pending = || {
-            Pending::from_json(
-                &serde_json::json!({"files":[{"path":source,"name":"source.txt","size":1}]}),
-                None,
-            )
-            .unwrap()
-        };
-        let mut claims = Claims::new(5.0);
-        let mut small = claims.claim(&target, pending());
-        let copied = small.copy(&dir.join("small"), false);
-        assert_eq!(copied[0].1.files[0].size, 5.0);
-        let mut grown = claims.claim(&target, pending());
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&source)
-            .unwrap()
-            .set_len(FILE_CAP + 1)
-            .unwrap();
-        let copied = grown.copy(&dir.join("large"), false);
-        assert!(copied[0].1.files.is_empty());
-        assert_eq!(copied[0].1.dropped, 1);
-        assert_eq!(std::fs::read_dir(dir.join("large")).unwrap().count(), 0);
-        assert!(source.exists());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn copy_checked_keeps_sources_and_errors_on_destination_failure() {
-        let dir = crate::TempDir(
-            std::env::temp_dir().join(format!("exact-share-copy-checked-{}", std::process::id())),
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let source = dir.join("1.txt");
-        std::fs::write(&source, b"keep me").unwrap();
-        let target = ShareTarget::from_json(&serde_json::json!({
-            "action": "/",
-            "params": { "files": [{ "name": "files", "accept": "*/*" }] }
-        }))
-        .unwrap();
-        let make_pending = || {
-            Pending::from_json(
-                &serde_json::json!({"v": 1, "files": [{"file": "1.txt", "name": "note.txt"}]}),
-                Some(&dir),
-            )
-            .unwrap()
-        };
-        let mut claims = Claims::new(11.0);
-        // Destination path is an existing regular file -> create_dir_all fails -> Err, source kept.
-        let blocked = dir.join("blocked");
-        std::fs::write(&blocked, b"not a dir").unwrap();
-        let failed = claims.claim(&target, make_pending());
-        assert!(failed.copy_checked(&blocked).is_err());
-        assert!(source.exists());
-
-        // Valid destination -> copies file and keeps inbox source intact until caller removes inbox;
-        // calling copy_checked again does not clear copies and allocates a distinct sibling without
-        // overwriting the existing file (as happens after runner replacement in the same process).
-        let dest = dir.join("shared");
-        let ok = claims.claim(&target, make_pending());
-        let (landed, created) = ok.copy_checked(&dest).unwrap();
-        assert_eq!(landed[0].1.files.len(), 1);
-        assert_eq!(landed[0].1.dropped, 0);
-        assert_eq!(created.len(), 1);
-        assert!(source.exists());
-        let (landed_again, created_again) = ok.copy_checked(&dest).unwrap();
-        assert_eq!(landed_again[0].1.files.len(), 1);
-        assert_ne!(
-            landed[0].1.files[0].path, landed_again[0].1.files[0].path,
-            "EEXIST must allocate a sibling filename instead of overwriting or failing"
-        );
-        assert_eq!(std::fs::read(&created[0]).unwrap(), b"keep me");
-        assert_eq!(std::fs::read(&created_again[0]).unwrap(), b"keep me");
-
-        // Multi-file partial failure: file 1 copies, file 2 becomes a symlink -> O_NOFOLLOW rejects it,
-        // file 1 is rolled back, and inbox sources remain intact.
-        let source2 = dir.join("2.txt");
-        std::fs::write(&source2, b"second").unwrap();
-        let mut multi_claims = Claims::new(12.0);
-        let multi_pending = Pending::from_json(
-            &serde_json::json!({
-                "v": 1,
-                "files": [
-                    { "file": "1.txt", "name": "a.txt", "type": "text/plain", "member": "files" },
-                    { "file": "2.txt", "name": "b.txt", "type": "text/plain", "member": "files" }
-                ],
-                "dropped": {}
-            }),
-            Some(&dir),
-        )
-        .unwrap();
-        let multi = multi_claims.claim_checked(&target, multi_pending).unwrap();
-        let multi_dest = dir.join("shared-multi");
-        std::fs::create_dir_all(&multi_dest).unwrap();
-        let dest1 = multi_dest.join(multi.copies[0].1[0].1.path.trim_start_matches(SHARED));
-        let symlink_target = dir.join("real.txt");
-        std::fs::write(&symlink_target, b"real").unwrap();
-        std::fs::remove_file(&source2).unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&symlink_target, &source2).unwrap();
-        #[cfg(not(unix))]
-        std::fs::create_dir_all(&source2).unwrap();
-        let err = multi.copy_checked(&multi_dest).unwrap_err();
-        assert!(err.contains("could not land"), "{err}");
-        assert!(!dest1.exists(), "partial copy 1 must be rolled back");
-        assert!(source.exists() && symlink_target.exists());
-        let _ = std::fs::remove_file(&source2);
-        let _ = std::fs::remove_dir_all(&source2);
-
-        // Directory attachment and over-limit dropped count are rejected by claim_checked
-        // without advancing Claims counters.
-        let before_files = multi_claims.files;
-        let before_tokens = multi_claims.tokens;
-        let subdir = dir.join("subdir");
-        std::fs::create_dir_all(&subdir).unwrap();
-        let bad_dir = Pending::from_json(
-            &serde_json::json!({
-                "v": 1,
-                "files": [
-                    { "file": "1.txt", "name": "a.txt", "type": "text/plain", "member": "files" },
-                    { "file": "subdir", "name": "sub", "type": "application/octet-stream", "member": "files", "size": 10 }
-                ],
-                "dropped": {}
-            }),
-            Some(&dir),
-        )
-        .unwrap();
-        assert!(multi_claims.claim_checked(&target, bad_dir).is_err());
-        assert_eq!(multi_claims.files, before_files);
-        assert_eq!(multi_claims.tokens, before_tokens);
-
-        let bad_dropped = Pending::from_json(
-            &serde_json::json!({
-                "v": 1,
-                "files": [{ "file": "1.txt", "name": "a.txt", "type": "text/plain", "member": "files" }],
-                "dropped": { "files": 10000 }
-            }),
-            Some(&dir),
-        )
-        .unwrap();
-        assert!(multi_claims.claim_checked(&target, bad_dropped).is_err());
-        assert_eq!(multi_claims.files, before_files);
-        assert_eq!(multi_claims.tokens, before_tokens);
-
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn tokens_are_the_seeds_and_never_repeat_in_a_launch() {
-        let a: Vec<String> = (0..50).map(|n| token(7.0, n)).collect();
-        assert!(a.iter().all(|t| is_token(t)));
-        assert_eq!(a, (0..50).map(|n| token(7.0, n)).collect::<Vec<_>>());
-        assert_eq!(
-            a.iter().collect::<std::collections::BTreeSet<_>>().len(),
-            50
-        );
-        assert_ne!(token(7.0, 0), token(8.0, 0));
-    }
-
-    #[test]
-    fn a_share_is_one_location_with_its_members_named_by_the_app() {
-        let target = ShareTarget {
-            action: "/share".into(),
-            title: Some("t".into()),
-            text: Some("body".into()),
-            url: None,
-            files: vec![("files".into(), vec!["text/plain".into()])],
-        };
-        let share = Incoming {
-            title: Some("A & B".into()),
-            text: Some("hi there".into()),
-            url: Some("https://x.test/a?b=c".into()),
-            members: vec!["files".into()],
-        };
-        let at = location(&target, &share, |_| "TOKEN0000000".into());
-        assert_eq!(
-            at,
-            "/share?t=A+%26+B&body=hi+there%0Ahttps%3A%2F%2Fx.test%2Fa%3Fb%3Dc&files=TOKEN0000000"
-        );
-        // Nothing shared under a member leaves it out.
-        let bare = location(&target, &Incoming::default(), |_| unreachable!());
-        assert_eq!(bare, "/share");
-        assert_eq!(
-            shared_path(3.0, 2, "../../etc/notes.TXT"),
-            "app:/tmp/shared/3-2.txt"
-        );
-    }
-
-    #[test]
-    fn a_shares_members_replace_the_actions_query_and_precede_its_fragment() {
-        // The Web Share Target spec ("Handling incoming shares") sets a GET
-        // share's query on the action URL, keeping its fragment.
-        let at = |action: &str, text: Option<&str>| {
-            let target = ShareTarget {
-                action: action.into(),
-                title: None,
-                text: Some("text".into()),
-                url: None,
-                files: vec![],
-            };
-            let share = Incoming {
-                text: text.map(Into::into),
-                ..Incoming::default()
-            };
-            location(&target, &share, |_| unreachable!())
-        };
-        assert_eq!(at("/share?from=sheet", Some("hello")), "/share?text=hello");
-        assert_eq!(
-            at("/share#preview", Some("hello")),
-            "/share?text=hello#preview"
-        );
-        assert_eq!(
-            at("/share?from=sheet#preview", Some("hello")),
-            "/share?text=hello#preview"
-        );
-        assert_eq!(at("/share?from=sheet#preview", None), "/share#preview");
-    }
-
-    #[test]
-    fn the_journal_says_what_arrived_but_not_the_text() {
-        let share = Incoming {
-            text: Some("secret words".into()),
-            ..Incoming::default()
-        };
-        let line = received_line(&share, &[("text/plain".into(), 12)]);
-        assert_eq!(line, "share: received text; files: text/plain 12 B");
-        assert!(!line.contains("secret"));
-    }
-}
+#[path = "shared_tests.rs"]
+mod tests;

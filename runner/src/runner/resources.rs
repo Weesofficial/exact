@@ -5,6 +5,9 @@ use super::*;
 pub(super) struct AskAgain {
     pub(super) context: bool,
     pub(super) refresh: bool,
+    /// An announcement or a package's report asked for it: the ask has no
+    /// lineage (LLP 1123 D6).
+    pub(super) untraced: bool,
 }
 
 #[derive(Clone, Default)]
@@ -206,5 +209,34 @@ impl<D: DataSource> Runner<D> {
         self.resource_rows()
             .position(|r| self.plan.str(r.name) == name)
             .is_some_and(|i| self.resource_ambient_taint(i).0)
+    }
+}
+
+impl<D: DataSource> Runner<D> {
+    /// Release each compiled resource value that nothing outside the
+    /// runner holds any more (`crate::held`): a live answer replaced it on
+    /// screen, or a source adopted it and answers its edits another way.
+    /// The plan's bytes stay; a later read decodes them again. After an
+    /// update, when what the tree shows is what it last saw.
+    pub(super) fn release_compiled(&mut self) {
+        for i in 0..self.resources.len() {
+            let row = &mut self.resources[i];
+            let (Some(state), Some(read)) = (row.state.as_mut(), row.value.as_mut()) else {
+                continue;
+            };
+            let Some(released) = state.value.released() else {
+                continue;
+            };
+            // Every copy must go, or the value stays: the settled state and
+            // what expressions read share one cell (settle_pass).
+            if !crate::held::Held::same(read, &state.value) {
+                continue;
+            }
+            state.value = released.clone();
+            *read = released.clone();
+            if let Some(tree) = self.tree.as_mut() {
+                tree.release_resource(i, &released);
+            }
+        }
     }
 }

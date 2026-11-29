@@ -175,9 +175,10 @@ impl Em<'_> {
                 } else {
                     "match"
                 });
+                let sh = self.shared_when_arg(row.arms, scope);
                 let _ = write!(
                     self.out,
-                    "{f}({parent},{subject},{},{});",
+                    "{f}({parent},{subject},{},{}{sh});",
                     bodies[0], bodies[1]
                 );
             }
@@ -428,26 +429,31 @@ impl Em<'_> {
                 let text = self.logical_children(self.sites.of_arm(arms[0]), &inner);
                 self.mount_templates.scope_depth -= 1;
                 let text = text?;
+                let sh = self
+                    .shared_arm_js(arms[0], scope)
+                    .map(|sh| format!(",sh:{sh}"))
+                    .unwrap_or_default();
                 let _ = write!(
                     self.out,
-                    "$vl({parent},{subject},({item},{index})=>{key},(p,{item},{index})=>{{{}}},{{...{opts},{inputs},text:({item},{index})=>{{{}}}}});",
+                    "$vl({parent},{subject},({item},{index})=>{key},(p,{item},{index})=>{{{}}},{{...{opts},{inputs}{sh},text:({item},{index})=>{{{}}}}});",
                     crate::hoist::mark(&built),
                     crate::hoist::mark(&format!("{rows_decl}return {text};"))
                 );
             }
             None => {
                 let each = self.uses.rt("each");
-                let pure = if pure { ",1" } else { "" };
+                let sh = self.shared_arm_js(arms[0], scope);
+                let pure_bit = if pure { 1 } else { 0 };
                 // A development build names the region, for inspect mode's
                 // instance paths (rt.js `Eaches`, LLP 1122 T2b).
-                let pure = if self.dev_reload {
-                    let region = scope.operand(r.to_string());
-                    match pure {
-                        "" => format!(",0,{region}"),
-                        p => format!("{p},{region}"),
+                let extra = match (self.dev_reload, sh) {
+                    (true, Some(sh)) => {
+                        format!(",{pure_bit},{},{sh}", scope.operand(r.to_string()))
                     }
-                } else {
-                    pure.to_string()
+                    (true, None) => format!(",{pure_bit},{}", scope.operand(r.to_string())),
+                    (false, Some(sh)) => format!(",{pure_bit},void 0,{sh}"),
+                    (false, None) if pure => ",1".into(),
+                    (false, None) => String::new(),
                 };
                 let params = format!("p,{item},{index}{row_key}");
                 let row =
@@ -455,7 +461,7 @@ impl Em<'_> {
                         .mount(&params, built, None, Some(region_site(plan, r)));
                 let _ = write!(
                     self.out,
-                    "{each}({parent},{subject},({item},{index})=>{key},{row}{pure});"
+                    "{each}({parent},{subject},({item},{index})=>{key},{row}{extra});"
                 );
             }
         }

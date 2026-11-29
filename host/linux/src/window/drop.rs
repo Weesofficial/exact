@@ -104,6 +104,7 @@ pub(in crate::window) enum Heard {
     Over {
         number: u64,
         point: (f32, f32),
+        copy: bool,
     },
     Left,
     Dropped {
@@ -241,7 +242,14 @@ impl Drops {
     /// Tell the presenter what the listener heard, and send back its answer.
     pub(super) fn heard<D: DataSource>(&mut self, p: &mut Presenter<D>, heard: Heard) {
         match heard {
-            Heard::Over { number, point } => {
+            Heard::Over {
+                number,
+                point,
+                copy,
+            } => {
+                // What the drag offers, which `dragover`'s answer reads (LLP 1094.000 D18): only an Android field asks
+                // whether it carries files
+                p.drag_offer(false, copy);
                 let takes = self
                     .hover
                     .take()
@@ -252,7 +260,7 @@ impl Drops {
                     point,
                     takes,
                 });
-                self.answer(p);
+                self.answer(p, true);
             }
             Heard::Left => {
                 self.hover = None;
@@ -306,18 +314,23 @@ impl Drops {
     /// moved takes the drop, as a commit may have changed it.
     pub(super) fn turn<D: DataSource>(&mut self, p: &mut Presenter<D>) {
         if self.hover.is_some() {
-            self.answer(p);
+            self.answer(p, false);
         }
     }
 
-    /// The drag is where it is: the presenter hears it, and the listener
-    /// hears whether a node there takes the drop when that changed.
-    fn answer<D: DataSource>(&mut self, p: &mut Presenter<D>) {
+    /// The drag is where it is: on a report the presenter hears it, and on
+    /// every turn the listener hears whether a node there takes the drop
+    /// when that changed, which a commit may change though nothing moved.
+    fn answer<D: DataSource>(&mut self, p: &mut Presenter<D>, report: bool) {
         let Some(hover) = self.hover.as_ref() else {
             return;
         };
         let (number, point) = (hover.number, hover.point);
-        let takes = p.drag_over(point, p.modifiers()).is_some();
+        let takes = if report {
+            p.drag_over(point, p.modifiers()).is_some()
+        } else {
+            p.drag_takes()
+        };
         if let Some(hover) = self.hover.as_mut().filter(|h| h.takes != Some(takes)) {
             hover.takes = Some(takes);
             self.send(Command::Takes { number, takes });
@@ -395,6 +408,9 @@ struct Drag {
     point: (f32, f32),
     accepted: Option<String>,
     lift: Option<u32>,
+    /// Whether its source may allow a copy, the one action the window
+    /// takes: one that allows none is followed, and never accepted.
+    copy: bool,
 }
 
 /// A drop the presenter was told of, kept until it is delivered or
@@ -705,7 +721,7 @@ impl Listener {
             match command {
                 Command::Takes { number, takes } => {
                     if let Some(drag) = self.drag.as_mut().filter(|d| d.number == number) {
-                        let mime = takes
+                        let mime = (takes && drag.copy)
                             .then(|| drag.wanted.first())
                             .flatten()
                             .map(str::to_owned);
@@ -1102,13 +1118,12 @@ impl Dispatch<WlDataDevice, ()> for Listener {
                     .unwrap_or_default();
                 // The window's own lift's offer shows the compositor began it, which its node hears first
                 let lift = state.entered_by(&types);
-                // A decoration's surface takes no drag, and neither does a drag that allows no copy or offers
-                // nothing exact2 reads
-                let wanted = (state.drag.is_none()
-                    && surface.id() == state.surface
-                    && Offered::copies(&offer))
-                .then(|| Wanted::of(&types, sandbox::sandboxed()))
-                .flatten();
+                // A decoration's surface takes no drag, and neither does a drag that offers nothing exact2 reads. One
+                // whose source allows no copy is followed, its nodes hearing it, and never accepted (LLP 1094.000 D18).
+                let wanted = (state.drag.is_none() && surface.id() == state.surface)
+                    .then(|| Wanted::of(&types, sandbox::sandboxed()))
+                    .flatten();
+                let copy = Offered::copies(&offer);
                 let Some(wanted) = wanted else {
                     offer.accept(serial, None);
                     match state.seat_of(device) {
@@ -1128,14 +1143,23 @@ impl Dispatch<WlDataDevice, ()> for Listener {
                     point,
                     accepted: None,
                     lift,
+                    copy,
                 });
-                state.tell(Heard::Over { number, point });
+                state.tell(Heard::Over {
+                    number,
+                    point,
+                    copy,
+                });
             }
             wl_data_device::Event::Motion { x, y, .. } if ours => {
                 if let Some(drag) = state.drag.as_mut() {
                     drag.point = (x as f32, y as f32);
-                    let (number, point) = (drag.number, drag.point);
-                    state.tell(Heard::Over { number, point });
+                    let (number, point, copy) = (drag.number, drag.point, drag.copy);
+                    state.tell(Heard::Over {
+                        number,
+                        point,
+                        copy,
+                    });
                 }
             }
             wl_data_device::Event::Leave => {

@@ -54,7 +54,7 @@ import { grantAdvice } from './grant-advice.mjs';
 import { checkoutPath, linkCheckout } from './paths.mjs';
 import { installedFileDependencies } from './file-dependencies.mjs';
 import { addOutside, installIn, outsideSpecifier } from './package-manager.mjs';
-import { builtContract, compilerCargo, contractTool, hostTriple, launch, prebuiltWebTools, rustMissing, sweepCompilerTarget } from './tools.mjs';
+import { builtContract, compilerCargo, contractTool, hostTriple, launch, prebuildCompilerSpawn, prebuiltWebTools, rustMissing, sweepCompilerTarget } from './tools.mjs';
 export { grantAdvice, grantLines } from './grant-advice.mjs';
 const { cargoEnvironment, appleExecutableName, HERMES_INSTALLER, hermesBundle, hermesTarget, pathFrom, readManifest, resolveApp, WEB_TOOLCHAIN, webToolchainEnv } = await import('./app.mjs');
 const { applyPattern, createApp, createGame, patternList, rustApp, UNCACHED_CRATES, wireSnapback } = await import('../game/new.mjs');
@@ -628,10 +628,9 @@ const COMPILER = resolve(ROOT, 'target/debug', process.platform === 'win32' ? 'c
  * `contract build` does not wait the minute a cold one takes (a port's first lookup, 67 s). A fresh one is a no-op. */
 function prebuildCompiler() {
   const { pre, env } = compilerCargo('build');
-  const child = spawn('cargo', pre, { detached: true, stdio: 'ignore', env });
-  child.on('error', () => {});
-  child.unref();
-  if (!existsSync(COMPILER)) console.log(`\nBuilding the Contract compiler in the background (pid ${child.pid}), so \`contract\` answers at once when you need it.`);
+  const child = prebuildCompilerSpawn(pre, env);
+  if (!child) return;
+  if (!existsSync(COMPILER)) console.log(`\nBuilding the Contract compiler in the background${process.platform === 'win32' ? '' : ` (pid ${child.pid})`}, so \`contract\` answers at once when you need it.`);
 }
 
 /** `exact contract …` runs this checkout's compiler from anywhere (LLP 1086 D4), with the tool selection in

@@ -60,20 +60,22 @@ export function apkChanges(a, apk) {
     ...record.sources.filter((root) => root.sha256 && digest(root.file) !== root.sha256).map((root) => shown(root.file))];
 }
 
-export async function phoneScreenshot({ ask, udid, appId, container, path, window, film, own, skipMotion, run = spawnSync }) {
+export async function phoneScreenshot({ ask, udid, appId, container, path, window, film, own, skipMotion, checkCapture = false, run = spawnSync }) {
   // Held-contact stills set film to skip the motion wait. They still picture the display.
   const display = window === 'display' || (!own && (!film || skipMotion));
   const source = 'tmp/exact-agent.png';
-  const request = { op: 'screenshot', window: display ? 'display' : window, ...(skipMotion ? { skipMotion } : {}) };
+  const request = { op: 'screenshot', window: display ? 'display' : window, ...(skipMotion ? { skipMotion } : {}), ...(checkCapture ? { checkCapture: true } : {}) };
   const observe = async (req, deadline) => {
     try {
       const reply = await ask(req, deadline);
+      if (reply?.stale) return reply;
       return reply?.error ? null : reply;
     } catch { return null; }
   };
   // Preparation can wait for images, motion and a canvas. The post-capture probe only reads geometry and focus.
   const r = display ? (await observe(request, 30000) ?? {})
     : await ask({ ...request, path: `${container}/${source}`, ...(film ? { film } : {}) });
+  if (r.stale) return r;
   if (r.error) throw new Error(r.error);
   const args = display
     ? ['capture', 'screenshot', '--device', udid]
@@ -89,7 +91,7 @@ export async function phoneScreenshot({ ask, udid, appId, container, path, windo
       throw new Error(`phone screenshot (${display ? 'devicectl capture' : 'devicectl copy'}): ${detail}`);
     }
     if (!display) return { ...r, screenshot: path, pixels: 'app' };
-    const reply = await displayPictureReply(req => observe(req, 2000), r, destination, { keepPixels: true });
+    const reply = await displayPictureReply(req => observe({ ...req, ...(checkCapture ? { checkCapture: true } : {}) }, 2000), r, destination, { keepPixels: true });
     renameSync(destination, out);
     return { ...reply, screenshot: path };
   } finally {
@@ -277,13 +279,13 @@ export async function openStdio({ host, plan, world, size, app, appServerUrl, en
         // A contact that went down with `mouse` (a drag's) holds the left button through its phases (review A1).
         // A button's point and the modifiers held, as the request says them.
         const at = opts.at !== undefined ? { at: opts.at } : {}, held = opts.modifiers ? { modifiers: opts.modifiers } : {};
-        const r = phase ? await heldButton.ask(kind, opts, (button) => ask({ op: 'tap', phase: kind, ...(id != null ? { id } : {}), x: opts.x, y: opts.y, dx: opts.dx, dy: opts.dy, ms: opts.ms, ...(opts.virtual ? { virtual: true } : {}), ...held, ...button })) : ['contextmenu', 'dblclick', 'mouse', 'auxclick'].includes(kind) ? await ask({ op: 'tap', id, [kind]: true, ...(kind === 'dblclick' && opts.touch ? { touch: true } : {}), ...at, ...held }) : kind === 'clicks' ? await ask({ op: 'tap', id, clicks: opts.clicks, ...at, ...held }) : kind === 'pinch' ? await ask({ op: 'tap', id, pinch: opts.pinch, at: opts.at }) : kind === 'wheel' && (opts.fling || opts.hold || opts.release) ? await platformWheel(ask, id, opts, heldWheel) : kind === 'wheel' ? await ask({ op: 'tap', id, wheel: opts.wheel, ...(opts.gesture ? { gesture: true } : {}), ...at, ...held }) : ['drop', 'dragenter', 'dragleave'].includes(kind) ? await ask({ op: 'tap', id, [kind]: opts[kind], text: opts.text, url: opts.url }) : kind === 'hover' ? await ask({ op: 'tap', id, hover: true }) : kind === 'press' ? await ask({ op: 'tap', id, ...guest, ...at, ...(opts.modifiers ? { modifiers: opts.modifiers } : {}) }) : kind === 'mediasession' ? await ask({ op: 'tap', id, mediaSession: opts.mediaSession, ...(opts.seconds != null ? { seconds: opts.seconds } : {}) }) : await ask({ op: 'type', id, text: opts.text, ...(opts.clipboard ? { clipboard: opts.clipboard } : {}), ...(opts.files ? { files: opts.files } : {}), ...(opts.image ? { image: opts.image } : {}), ...guest });
+        const r = phase ? await heldButton.ask(kind, opts, (button) => ask({ op: 'tap', phase: kind, ...(id != null ? { id } : {}), x: opts.x, y: opts.y, dx: opts.dx, dy: opts.dy, ms: opts.ms, ...(opts.virtual ? { virtual: true } : {}), ...held, ...button })) : ['contextmenu', 'dblclick', 'mouse', 'auxclick'].includes(kind) ? await ask({ op: 'tap', id, [kind]: true, ...(kind === 'dblclick' && opts.touch ? { touch: true } : {}), ...at, ...held }) : kind === 'clicks' ? await ask({ op: 'tap', id, clicks: opts.clicks, ...at, ...held }) : kind === 'pinch' ? await ask({ op: 'tap', id, pinch: opts.pinch, at: opts.at }) : kind === 'wheel' && (opts.fling || opts.hold || opts.release) ? await platformWheel(ask, id, opts, heldWheel) : kind === 'wheel' ? await ask({ op: 'tap', id, wheel: opts.wheel, ...(opts.gesture ? { gesture: true } : {}), ...at, ...held }) : ['drop', 'dragenter', 'dragleave'].includes(kind) ? await ask({ op: 'tap', id, [kind]: opts[kind], text: opts.text, url: opts.url, ...(kind === 'dragleave' ? {} : at) }) : kind === 'hover' ? await ask({ op: 'tap', id, hover: true }) : kind === 'press' ? await ask({ op: 'tap', id, ...guest, ...at, ...(opts.modifiers ? { modifiers: opts.modifiers } : {}) }) : kind === 'mediasession' ? await ask({ op: 'tap', id, mediaSession: opts.mediaSession, ...(opts.seconds != null ? { seconds: opts.seconds } : {}) }) : await ask({ op: 'type', id, text: opts.text, ...(opts.clipboard ? { clipboard: opts.clipboard } : {}), ...(opts.files ? { files: opts.files } : {}), ...(opts.image ? { image: opts.image } : {}), ...guest });
         if (r.error) throw new Error(r.error);
         return r;
       },
-      async screenshot(path, window = false, film = false, { own, skipMotion } = {}) {
+      async screenshot(path, window = false, film = false, { own, skipMotion, checkCapture = false } = {}) {
         if (device) return phoneScreenshot({ ask: (req, optionalMs) => ask(req, state.session, optionalMs),
-          udid: ph.udid, appId: a.id, container: ready.container, path, window, film, own, skipMotion });
+          udid: ph.udid, appId: a.id, container: ready.container, path, window, film, own, skipMotion, checkCapture });
         // A sandboxed Mac app writes only in its container (`mac --sandbox`, LLP 1030.005 D4); the driver moves the file out.
         const contained = macBuild && macSandboxed(a) ? resolve(homedir(), 'Library/Containers', a.id, 'Data/tmp', `exact-agent-${process.pid}${extname(path)}`) : null;
         const remote = droid ? droid.shot : contained ?? path;

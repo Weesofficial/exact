@@ -1,0 +1,16 @@
+// ShareAckTests: acknowledged inbox share end-to-end wire, coordinator, and
+// revocation coverage (LLP 1133.024 D3, D4).
+routes nav
+  home "/"
+  share "/share"
+
+component App
+  derive cur = top(nav)
+  derive sid = shareId(cur)
+  action go(loc: string)
+    nav = go(nav, loc)
+  action back
+    nav = back(nav)
+  view
+    main navigationKey=`${cur.id}` navigationBack="back" navigate=go testId="root"
+      text `${cur.name}:${sid}:${searchParam(cur, "text")}` testId="status"

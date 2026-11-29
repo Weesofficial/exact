@@ -452,7 +452,7 @@ package final class AtomElement: UIAccessibilityElement {
     }
     package override func accessibilityActivate() -> Bool {
         guard let field, field.atomsAccessibilityExposed else { return false }
-        return field.pressAtom(range)
+        return ExactSession.personAct(at: field) { field.pressAtom(range) }
     }
 }
 #endif
@@ -643,7 +643,7 @@ private final class ReaderAtomAccessibility: UIAccessibilityElement, InspectionO
     }
     override func accessibilityActivate() -> Bool {
         guard let owner, !owner.disabled, !owner.inert, owner.handlers.contains("atompress") else { return false }
-        return owner.pressReaderAtom(atom.url)
+        return ExactSession.personAct(at: owner) { owner.pressReaderAtom(atom.url) }
     }
     #if os(iOS)
     /// A draggable node's drag around the reader (LLP 1094.000 D9)

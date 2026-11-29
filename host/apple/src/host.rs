@@ -232,6 +232,7 @@ pub struct Host<D: DataSource> {
     preload_content: Vec<String>,
     preload_accepted: bool,
     runner: Runner<D>,
+    reported_router_revision: u64,
     admitting_frame: bool,
     font_hook: Option<(crate::measure::FontsFn, *mut std::ffi::c_void, usize)>,
     /// Whether the plan declares a `head`, and the title the presenter was
@@ -615,6 +616,7 @@ impl<D: DataSource> Host<D> {
         });
         exact_runner::page::set_awaits_present(was);
         let mut runner = runner.map_err(HostError::Runner)?;
+        runner.mark_inputs(layout.mark_inputs);
         runner.read_only_store(crate::watch_sync::read_only_names());
         // Its own roles from here, not those of the session it replaces (a
         // caller's scope is that one's; LLP 1121 stage 5).
@@ -667,6 +669,7 @@ impl<D: DataSource> Host<D> {
             hatches: paragraph::HatchWords::of(runner.plan()),
             flat: flat::Flat::new(layout.flat_nodes, runner.plan()),
             runner,
+            reported_router_revision: 0,
             admitting_frame: false,
             font_hook,
             mirror: IdMap::default(),
@@ -774,15 +777,15 @@ impl<D: DataSource> Host<D> {
         host.present_first_tree(previous, &order, &mut batch);
         host.declared_told = host.runner.declared_parents();
         host.emit_title(&mut batch);
+        if has_heads || previous.is_some_and(|old| old.has_heads) {
+            host.emit_route_head_titles(&mut batch);
+        }
         host.emit_language(&mut batch);
         colors::emit_roles(&mut batch);
         for s in host.runner.take_surface_updates() {
             batch.surface(&s);
         }
-        // @ref LLP 1038 D7 — drain once, after all commits in this batch.
-        if let Some(change) = host.runner.take_router_change() {
-            batch.router(&change);
-        }
+        host.emit_router(&mut batch);
         for c in host.runner.take_commands() {
             batch.command(&c.name, &c.args, c.source);
         }
@@ -1470,8 +1473,8 @@ fn kind_for(node: &NodeRef<'_>) -> &'static str {
         NodeType::Canvas => "canvas",
         NodeType::WebView => "iframe",
         NodeType::Video => "video",
-        // A head takes no space; its title is the window's (LLP 1048.003 D1).
-        NodeType::Head => "view",
+        // A head takes no space and draws nothing; its title is the window's (LLP 1048.003 D1).
+        NodeType::Head => "head",
     }
 }
 

@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+@testable import ExactKit
 
 /// A prerequisite this run lacks (a built module, a font, Metal, a scene):
 /// thrown, a skip that names it, and under EXACT_REQUIRED=1, which the async
@@ -36,6 +37,16 @@ func fixturePlan(_ key: String) throws -> Data {
     return try Data(contentsOf: URL(fileURLWithPath: path))
 }
 
+extension XCTestCase {
+    /// Sessions made until this test ends sample their frames from boot, as one the agent launched under its clock
+    /// does (`FrameSampler.atBoot`); any other samples only while a recording runs (LLP 1079 D3).
+    func sampleFramesFromBoot() {
+        let atBoot = FrameSampler.atBoot
+        FrameSampler.atBoot = true
+        addTeardownBlock { FrameSampler.atBoot = atBoot }
+    }
+}
+
 #if os(iOS)
 @testable import ExactKit
 import UIKit
@@ -43,6 +54,20 @@ import UIKit
 /// Require the same foreground eligibility as a real touch's aim.
 func requireFront(_ window: UIWindow?) throws {
     if let refusal = Agent.frontRefusal(window) { throw missing("foreground", refusal) }
+}
+
+/// The keys in a test process. An app makes its window and its first `ExactView` before its keys first show; a test
+/// process makes a window for each test, so a test's window can come after another test's keys.
+enum TestKeys {
+    /// Whether the keys have shown in this process
+    nonisolated(unsafe) static var shown = false
+
+    /// From `installTestComposition`, as the bundle loads: the watch an app's first `ExactView` starts, and the note
+    /// that the keys have shown
+    static func install() {
+        KeyboardWindow.watch()
+        NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: nil) { _ in shown = true }
+    }
 }
 
 extension XCTestCase {

@@ -168,6 +168,31 @@ final class MenuBarMacTests: XCTestCase {
         XCTAssertTrue(bar.performKeyEquivalent(with: key("d", code: 2, window: window)))
     }
 
+    /// Develop's Record Frames is enabled where the build links recordings, off until a recording runs, and starts the
+    /// recording an app starts (LLP 1079 D3).
+    func testRecordFramesStartsTheAppsRecordingFromDevelop() throws {
+        let previous = (DevMenu.session, TraceLink.command, DevMenu.traceShown)
+        var sent: [String] = [], shown: [String] = []
+        TraceLink.command = { _, name, _ in sent.append(name) }
+        DevMenu.traceShown = { _, failure in shown.append(failure) }
+        let session = ExactApp.shared.makeSession()
+        defer { session.destroy(); (DevMenu.session, TraceLink.command, DevMenu.traceShown) = previous }
+        XCTAssertNil(session.boot(size: CGSize(width: 390, height: 844)).error)
+        DevMenu.session = session
+        let bar = DevMenu.makeMenu(shortcuts: Presenter().shortcuts, documents: false, develop: true)
+        let develop = try XCTUnwrap(bar.items.first { $0.submenu?.title == "Develop" }?.submenu)
+        XCTAssertEqual(develop.items.map(\.title).drop { $0 != "Record Frames" }.prefix(2), ["Record Frames", "Save Trace"])
+        let item = try XCTUnwrap(develop.items.first { $0.title == "Record Frames" })
+        let target = try XCTUnwrap(item.target as? NSMenuItemValidation)
+        XCTAssertTrue(target.validateMenuItem(item))
+        XCTAssertEqual(item.state, .off)
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        XCTAssertEqual(sent, ["startTrace_EXPERIMENTAL"])
+        XCTAssertEqual(shown, ["Not started: the session's journal says why."], "a start that records nothing says so")
+        TraceLink.command = nil
+        XCTAssertFalse(target.validateMenuItem(item), "disabled where the build links no recordings")
+    }
+
     /// The host items `-exact-menu-remove` names beyond the window's
     /// (LLP 1021 §5.3), found by action or identifier, never by title.
     /// Develop leaves the bar and keeps its chords: Save Trace's ⌥⌘T.

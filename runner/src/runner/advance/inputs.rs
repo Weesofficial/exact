@@ -5,7 +5,7 @@
 //! was due by its arrival; [`Runner::timer_due_ms`] counts it, so a
 //! wall-clock host advances again at once.
 use super::super::{
-    Advanced, CommitReceipt, DataSource, Event, Runner, RunnerError, Timed, ViewId,
+    Advanced, CommitReceipt, DataSource, Event, InputCommit, Runner, RunnerError, Timed, ViewId,
     TIMER_FIRE_LIMIT,
 };
 
@@ -16,7 +16,11 @@ pub(super) struct Held {
 }
 
 enum Input {
-    Event(ViewId, Event, Option<Box<dyn FnOnce(bool) + Send>>),
+    Event(ViewId, Event, Option<Box<dyn FnOnce(InputCommit) + Send>>),
+    /// A person's act ended (`Event::ActEnd`), in order behind the act's own events. It
+    /// commits nothing, which its receipt callback is told ([`InputCommit::Refused`]) when it
+    /// runs.
+    Complete(Option<Box<dyn FnOnce(InputCommit) + Send>>),
     Forward(ViewId),
     ReorderTarget(exact_kernel::NodeKey, bool),
 }
@@ -25,21 +29,24 @@ impl<D: DataSource> Runner<D> {
     /// [`Runner::dispatch_at`]'s input, held until the work due by `now_ms`
     /// has run.
     pub(super) fn hold_event(&mut self, view: ViewId, event: Event, now_ms: f64) -> Advanced {
-        self.hold_input(Input::Event(view, event, None), now_ms)
+        self.hold_input(Input::of(view, event, None), now_ms)
     }
 
-    /// Dispatch as [`Runner::dispatch_at`], reporting whether this event committed its
-    /// receipt, independently of timer or later host errors. A deferred event owns
-    /// the callback until it runs; dropping the runner drops it without calling it.
+    /// Dispatch as [`Runner::dispatch_at`], telling `committed` that the runner refused
+    /// the event on arrival (at NaN, [`InputCommit::Refused`]) or what its own dispatch
+    /// committed ([`InputCommit`]): work that falls due first, other input the
+    /// call runs, and timer or later host errors are not its. A deferred event owns the
+    /// callback until it is dispatched, in a later advance or dispatch, which reports it
+    /// whether a handler runs or not; dropping the runner drops it without calling it.
     /// Hosts can keep imported resources here until the event publishes them.
     pub fn dispatch_at_with_receipt(
         &mut self,
         view: ViewId,
         event: Event,
         now_ms: f64,
-        committed: impl FnOnce(bool) + Send + 'static,
+        committed: impl FnOnce(InputCommit) + Send + 'static,
     ) -> Advanced {
-        self.hold_input(Input::Event(view, event, Some(Box::new(committed))), now_ms)
+        self.hold_input(Input::of(view, event, Some(Box::new(committed))), now_ms)
     }
 
     /// [`Runner::host_forward_at`]'s input, likewise.
@@ -48,6 +55,25 @@ impl<D: DataSource> Runner<D> {
     }
 
     fn hold_input(&mut self, input: Input, at: f64) -> Advanced {
+        // Refuse an input at NaN: no cutoff ever passes it, so held it and every
+        // input behind it would wait for ever. A time past the clock's bound is
+        // held as any other: a cutoff at or past it passes it, and it runs once
+        // its due work is refused with a clock error, at the time the clock then
+        // gives: where it stopped, or a live clock's fresh sample.
+        // Due work that stops first, at a change action's yield, leaves it at the
+        // queue's front until a later cutoff passes it again.
+        if at.is_nan() {
+            if let Input::Event(_, _, Some(committed)) | Input::Complete(Some(committed)) = input {
+                committed(InputCommit::Refused);
+            }
+            return Advanced {
+                receipts: Vec::new(),
+                now_ms: self.now_ms,
+                error: Some(RunnerError::NonFiniteClock),
+                stopped_on_request: false,
+                needs_apply: false,
+            };
+        }
         self.clock.held.push_back(Held { input, at });
         let mut a = self.run_held(self.seek_cutoff(at), false, true);
         a.now_ms = self.now_ms;
@@ -95,7 +121,7 @@ impl<D: DataSource> Runner<D> {
         while let Some(at) = self.held_input_due().filter(|at| *at <= cutoff) {
             let due = self.seek_cutoff(at);
             for _ in 0..TIMER_FIRE_LIMIT {
-                let step = self.advance_due(due, until_request, timers);
+                let step = self.advance_due(due, until_request, timers, false);
                 a.receipts.extend(step.receipts);
                 if step.needs_apply || step.stopped_on_request {
                     a.needs_apply = step.needs_apply;
@@ -120,11 +146,24 @@ impl<D: DataSource> Runner<D> {
             let due = std::mem::replace(&mut self.clock.due, false);
             let ran: Result<Option<CommitReceipt>, RunnerError> = match held.input {
                 Input::Event(view, event, committed) => {
+                    // Clear what earlier commits opened so the event is told only of its own
+                    self.take_router_opened();
                     let result = self.dispatch(view, event);
+                    let opened = self.take_router_opened();
                     if let Some(committed) = committed {
-                        committed(result.is_ok());
+                        committed(match result {
+                            Ok(_) => InputCommit::Committed { opened },
+                            Err(_) => InputCommit::Refused,
+                        });
                     }
                     result.map(Some)
+                }
+                Input::Complete(committed) => {
+                    self.renew_geometry();
+                    if let Some(committed) = committed {
+                        committed(InputCommit::Refused);
+                    }
+                    Ok(None)
                 }
                 Input::Forward(root) => self.host_forward(root),
                 Input::ReorderTarget(list, on) => {
@@ -146,3 +185,25 @@ impl<D: DataSource> Runner<D> {
         a
     }
 }
+
+impl Input {
+    /// A host's event, or the end of a person's act, marked or not, which commits nothing.
+    fn of(
+        view: ViewId,
+        event: Event,
+        committed: Option<Box<dyn FnOnce(InputCommit) + Send>>,
+    ) -> Input {
+        match event.bare() {
+            Event::ActEnd => Input::Complete(committed),
+            _ => Input::Event(view, event, committed),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "held_input_tests.rs"]
+mod held_input_tests;
+
+#[cfg(test)]
+#[path = "input_commit_tests.rs"]
+mod input_commit_tests;

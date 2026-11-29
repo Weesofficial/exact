@@ -305,7 +305,7 @@ final class ScrollPumpIOSTests: XCTestCase {
         XCTAssertNotNil(member.boxGradient)
         XCTAssertTrue(p.gradientsMove(in: a))
         XCTAssertFalse(p.gradientsMove(in: b))
-        b.addSubview(parent)
+        b.content?.addSubview(parent)
         XCTAssertFalse(p.gradientsMove(in: a))
         XCTAssertTrue(p.gradientsMove(in: b))
         parent.applyStyle(["overflow_y": .string("scroll")])

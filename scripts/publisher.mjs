@@ -502,7 +502,7 @@ export async function publishStream({ origin, row, bundle, compat, app, signer, 
       const installed = frozen?.cohort ?? (startingCohort ? row.receipt ?? cohortReceipt(build) : null);
       const locked = admission?.authenticated ? admission.head.cohortReceipt : null;
       if (locked && !installed) refuse(`the locked head's cohort receipt could not be verified: ${admission.problem}`);
-      const checked = classifyArtifacts(build, installed, {id:signer.keyId,public:app.manifest.deploy?.signing?.keys?.[signer.keyId]});
+      const checked = classifyArtifacts(build, installed, {id:signer.keyId,public:app.manifest.deploy?.signing?.keys?.[signer.keyId]}, bundle.assets);
       if (!checked.bundle || installed.compat.id !== stream.compatibilityId) refuse(`the locked cohort rejects the candidate: ${checked.missing.join('; ')}`);
       const cohort = frozen?.cohortCard ? [] : cohortFiles(installed);
       cohortCard = frozen?.cohortCard ?? cohort[0].card;

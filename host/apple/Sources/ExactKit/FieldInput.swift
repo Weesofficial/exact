@@ -73,9 +73,40 @@ extension FieldSelections {
     }
 
     /// `stands`: whether the native editor the edit came from still stands for the field, asked again after a
-    /// `beforeinput` handler ran.
+    /// `beforeinput` handler ran. UIKit's text-change delegate asks only for the person's edit, from a keyboard,
+    /// dictation, an input method or the edit menu: outside an act it opens one, which the `input` the edit makes
+    /// ends, or, for an edit UIKit drops, the next turn (LLP 1123 D6).
     func shouldEdit(_ node: NodeView, range: NSRange, replacement: String, marked: Bool, stands: () -> Bool = { true }) -> Bool {
         guard Self.tracks(node), !editing.contains(node.id), !replacing.contains(node.id), !Self.applying(node) else { return true }
+        guard let session = presenter.session, session.currentAct == nil else {
+            return beforeInput(node, range: range, replacement: replacement, marked: marked, stands: stands)
+        }
+        let act = PersonAct()
+        var allowed = true
+        session.within(act) {
+            allowed = beforeInput(node, range: range, replacement: replacement, marked: marked, stands: stands)
+            if allowed { awaitInput(node.id, session.carryAct(), in: session) }
+        }
+        session.close(act)
+        return allowed
+    }
+
+    /// The act of the edit `id`'s `input` is still to come for, which `takeEditAct` hands its dispatch; released
+    /// on the next turn if UIKit drops the edit.
+    private func awaitInput(_ id: UInt32, _ act: PersonAct?, in session: ExactSession) {
+        guard let act else { return }
+        session.releaseAct(editActs.updateValue(act, forKey: id))
+        DispatchQueue.main.async { [weak self, weak session] in
+            guard let self, self.editActs[id] === act else { return }
+            self.editActs[id] = nil
+            session?.releaseAct(act)
+        }
+    }
+
+    /// The person's edit field `id`'s `input` ends, if one awaits it.
+    func takeEditAct(_ id: UInt32) -> PersonAct? { editActs.removeValue(forKey: id) }
+
+    private func beforeInput(_ node: NodeView, range: NSRange, replacement: String, marked: Bool, stands: () -> Bool) -> Bool {
         let value = node.fieldText, selection = current(node)
         let ime = marked || composing.contains(node.id)
         let type = ime ? "insertCompositionText" : editIntent[node.id] ??
@@ -106,12 +137,16 @@ extension FieldSelections {
 
     // UIKeyInput and marked-text entry points need not ask UIKit's delegate.
     // A delegate called inside the same operation must not ask a second time.
+    // Each is the person's edit, one act with the `input` it makes (LLP 1123 D6).
     func nativeEdit(_ node: NodeView?, replacement: String, marked: Bool, stands: () -> Bool = { true }, _ perform: () -> Void) {
         guard let node, Self.tracks(node), !editing.contains(node.id), !Self.applying(node) else { return perform() }
-        guard shouldEdit(node, range: current(node).range, replacement: replacement, marked: marked, stands: stands) else { return }
-        editing.insert(node.id)
-        defer { editing.remove(node.id) }
-        perform()
-        node.typedText(node.fieldText)
+        func edit() {
+            guard shouldEdit(node, range: current(node).range, replacement: replacement, marked: marked, stands: stands) else { return }
+            editing.insert(node.id)
+            defer { editing.remove(node.id) }
+            perform()
+            node.typedText(node.fieldText)
+        }
+        if let session = presenter.session { session.personAct(edit) } else { edit() }
     }
 }

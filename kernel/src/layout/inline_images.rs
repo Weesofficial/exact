@@ -80,7 +80,7 @@ pub(super) fn place(
         let first = arena.flags(image).has(NodeFlags::CREATED);
         arena.flags_mut(image).remove(NodeFlags::HIDDEN);
         arena.set_frame(image, placed);
-        arena.set_content(image, geometry.size);
+        arena.set_content(image, geometry.size, [false; 2]);
         let (padding, border) = geometry.inset;
         let inset = Some(crate::id::BoxInset {
             scrollbar: [0.0; 2],

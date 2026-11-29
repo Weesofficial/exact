@@ -217,12 +217,13 @@ impl<D: DataSource> Presenter<D> {
                         .contains(&EventKind::Navigate)
                 {
                     let location = target.to_string();
-                    if let Some(error) =
-                        self.host.dispatch_at(id, Event::Navigate(location), now_ms)
-                    {
-                        self.host.log(error);
-                    }
-                    if let Some(error) = self.after_commit() {
+                    // The work a followed link starts is not the person's (LLP 1123 D6)
+                    let error = self.not_the_persons(|p| {
+                        (p.host)
+                            .dispatch_at(id, Event::Navigate(location), now_ms)
+                            .or(p.after_commit())
+                    });
+                    if let Some(error) = error {
                         self.host.log(error);
                     }
                     return;
@@ -268,9 +269,12 @@ impl<D: DataSource> Presenter<D> {
                 "open {location}: no navigation root takes `navigate`"
             ));
         };
-        self.host
-            .dispatch_at(root, Event::Navigate(location), now_ms)
-            .or(self.after_commit())
+        // The work a followed link starts is not the person's (LLP 1123 D6)
+        self.not_the_persons(|p| {
+            (p.host)
+                .dispatch_at(root, Event::Navigate(location), now_ms)
+                .or(p.after_commit())
+        })
     }
 
     /// The launch URL of the first window to show a host that booted with

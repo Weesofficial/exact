@@ -41,7 +41,7 @@ final class EmptyDateElement: UIAccessibilityElement, InspectionOwned {
     }
     override var accessibilityIdentifier: String? { get { (native as? UIAccessibilityIdentification)?.accessibilityIdentifier } set {} }
     override var accessibilityCustomActions: [UIAccessibilityCustomAction]? { get { native?.accessibilityCustomActions } set {} }
-    override func accessibilityActivate() -> Bool { native?.accessibilityActivate() ?? false }
+    override func accessibilityActivate() -> Bool { ExactSession.personAct(at: native as? UIView) { native?.accessibilityActivate() ?? false } }
 }
 
 #endif

@@ -22,7 +22,7 @@ struct BarSource: Equatable {
 
 /// The inputs the route hatch last ran with. A change runs it again.
 struct HatchSource: Equatable {
-    let bar: BarSource, back: String, navigation: ObjectIdentifier, dataset: String, scroll: ObjectIdentifier?
+    let bar: BarSource, navigation: ObjectIdentifier, dataset: String, scroll: ObjectIdentifier?
 }
 
 /// The bar of each navigation controller Exact builds. UIKit's bar takes
@@ -96,245 +96,6 @@ final class RouteNavigationBar: UINavigationBar {
         }
     }
 }
-
-/// A header's search field as UIKit's search controller (LLP 1075.003
-/// §9.6): text, focus and blur go to the authored field's handlers.
-final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDelegate, UITextFieldDelegate {
-    let controller = UISearchController(searchResultsController: nil)
-    weak var host: NavigationHost?
-    /// The field's placeholder is drawn in an authored colour, not UIKit's.
-    var paintsPlaceholder = false
-    /// The field's `value` the bar last showed: one that differs is the app's write.
-    var value: String?
-    /// The search bar's fields whose text Exact drew in the field's own colour or the design's FieldText, and those it
-    /// filled with the design's Field over UIKit's capsule: each is reset once the colour goes unsaid, since the search
-    /// bar can show again a field it showed before (the folded iPhone Duo's collapsed one).
-    private let inked = NSHashTable<UITextField>.weakObjects(), grounded = NSHashTable<UITextField>.weakObjects()
-    /// The scope bar's tabs, and the segment last chosen or set (LLP 1134 D3).
-    var scopeTabs: [UInt32] = [], scopeIDs: [String?] = [], scopeSettled: Int?
-    weak var scopeList: NodeView?
-    /// UIKit's field's text: the node's own colour, else the design's
-    /// FieldText where it overrides it, else UIKit's (LLP 1115 D4, LLP 1121
-    /// D9); and its fill, the design's Field where it overrides it. Set
-    /// again on a live retheme.
-    func ink() {
-        #if !os(tvOS)
-        guard let field else { return }
-        let text = controller.searchBar.searchTextField
-        // The field's own tint is its node's accent: its text, placeholder and caret in the tint resolve by it
-        text.tintColor = field.ownAccent
-        // Any `backgroundColor`, nil too, replaces UIKit's capsule (iOS 26, measured): written only where a design names a Field, cleared (unfilled) only where one was.
-        if let ground = field.fieldGroundColor { text.backgroundColor = ground; grounded.add(text) }
-        else { for painted in grounded.allObjects { painted.backgroundColor = nil }; grounded.removeAllObjects() }
-        if field.showsOwnTextColor || ThemeRoles.color("FieldText", in: field) != nil {
-            text.textColor = field.fieldInk
-            inked.add(text)
-        } else {
-            for painted in inked.allObjects { painted.textColor = .label }
-            inked.removeAllObjects()
-        }
-        #endif
-    }
-    weak var field: NodeView? {
-        didSet {
-            if oldValue !== field {
-                oldValue?.headerSearchBar = nil
-                acceptingDismissal = false
-                #if os(iOS)
-                // The field set up for the authored one before pastes through it no longer
-                if let followed, (followed.pasteDelegate as AnyObject?) === oldValue { followed.pasteDelegate = nil }
-                #endif
-                followed = nil
-            }
-            #if os(iOS)
-            // The authored field's stand-in is the search bar's field as it reads each time (`NodeView.headerField`)
-            field?.headerSearchBar = controller.searchBar
-            field?.applyFieldDirection()
-            followField()
-            #endif
-        }
-    }
-    /// The search bar's field last set up (`followField`).
-    private weak var followed: UITextField?
-    /// Sets up the search bar's field as UIKit has it now, once for each field: the search bar takes a new one as its
-    /// search opens in the toolbar on the folded iPhone Duo, and UIKit carries this text delegate to it but not the
-    /// authored field's direction, paste delegate, ink or name.
-    func followField() {
-        #if os(iOS)
-        let text = controller.searchBar.searchTextField
-        guard let field, followed !== text else { return }
-        followed = text
-        field.applyFieldDirection()
-        text.pasteDelegate = field
-        ink()
-        dress(fresh: true)
-        #endif
-    }
-    /// Writes what the authored field says of the search bar's field: its placeholder, its test id and its name.
-    /// `fresh` writes the placeholder even where the authored one is unchanged, for a field UIKit made since.
-    func dress(fresh: Bool = false) {
-        #if os(iOS)
-        guard let field, let presenter = host?.presenter else { return }
-        let bar = controller.searchBar, text = bar.searchTextField
-        let placeholder = field.props["placeholder"] ?? ""
-        // Unsaid, the placeholder is the search field's own, which UIKit
-        // draws darker than an ordinary field's `placeholderText`; an
-        // authored `::placeholder` colour or theme role wins (LLP 1104 D3).
-        if field.placeholderColor != nil || ThemeRoles.color("placeholder", in: presenter.root) != nil {
-            field.applyPlaceholder(text)
-            paintsPlaceholder = true
-        } else if fresh || paintsPlaceholder || bar.placeholder != placeholder {
-            paintsPlaceholder = false
-            text.attributedPlaceholder = nil
-            bar.placeholder = placeholder
-        }
-        // The field itself, which XCUITest finds as a search field and a
-        // person types in, carries the test id (LLP 1116 D2).
-        if text.accessibilityIdentifier != field.props["testId"] { text.accessibilityIdentifier = field.props["testId"] }
-        // Its name is the field's `aria-label`, as an `input`'s is; with none, UIKit's (the placeholder).
-        if text.accessibilityLabel != field.props["accessibilityLabel"] { text.accessibilityLabel = field.props["accessibilityLabel"] }
-        #endif
-    }
-    private weak var textDelegate: UITextFieldDelegate?
-    private var editingCompletion: (value: String, finish: () -> Void)?
-    private var acceptingDismissal = false
-    init(host: NavigationHost) {
-        self.host = host
-        super.init()
-        controller.searchBar.delegate = self
-        controller.delegate = self
-        #if os(iOS)
-        controller.searchResultsUpdater = self
-        textDelegate = controller.searchBar.searchTextField.delegate
-        controller.searchBar.searchTextField.delegate = self
-        #endif
-        controller.obscuresBackgroundDuringPresentation = false
-        controller.hidesNavigationBarDuringPresentation = true
-    }
-    /// The navigation item the controller is on.
-    weak var item: UINavigationItem?
-    /// The field scrolls away with the content only while it is empty
-    /// (`NavigationHost.searchField`), and never when its author made it
-    /// stick vertically, CSS's way to keep a box in view as its scroller
-    /// scrolls (React Navigation's `hideWhenScrolling={false}`): `position:
-    /// sticky` with a `top` or `bottom` that is not `auto` (CSS Positioned
-    /// Layout 3 §3.4: a box with both `auto` does not stick on that axis).
-    func applyHiding() {
-        #if os(iOS)
-        guard let item else { return }
-        let sticks = field.map { f in
-            f.layoutPosition == "sticky" && ["top", "bottom"].contains { f.style[$0]?.length(basis: 0) != nil }
-        } ?? false
-        let hides = (field?.props["value"] ?? "").isEmpty && !sticks
-        if item.hidesSearchBarWhenScrolling != hides { item.hidesSearchBarWhenScrolling = hides }
-        #endif
-    }
-    func willPresentSearchController(_ search: UISearchController) {
-        acceptingDismissal = false
-        followField()
-    }
-    func willDismissSearchController(_ search: UISearchController) {
-        // A disappearing route keeps its query; closing search accepts UIKit's reset
-        acceptingDismissal = editingCompletion == nil && host?.changing == false && host?.presenter.modalHost.inTransition == false
-    }
-    func didDismissSearchController(_ search: UISearchController) {
-        followField()
-        let accepts = acceptingDismissal
-        acceptingDismissal = false
-        if accepts {
-            let text = search.searchBar.text ?? ""
-            searchBar(search.searchBar, textDidChange: text)
-            if let field, let presenter = host?.presenter, presenter.views[field.id] === field {
-                // Close also commits its reset when the Search key or a drag already ended editing
-                presenter.commitEdit(field.id, text, change: field.handlers.contains("change"))
-            }
-        }
-        applyHiding()
-        #if os(iOS)
-        showScopes()
-        #endif
-    }
-    func searchBar(_ bar: UISearchBar, textDidChange text: String) {
-        guard let field, let presenter = host?.presenter, presenter.views[field.id] === field else { return }
-        field.typedText(text)
-        field.applyFieldDirection() // a `direction` that came while it composed (LLP 1001 §1)
-    }
-    func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
-        guard field?.textField(textField, shouldChangeCharactersIn: range, replacementString: string) ?? true else { return false }
-        return textDelegate?.textField?(textField, shouldChangeCharactersIn: range, replacementString: string) ?? true
-    }
-    func textFieldShouldClear(_ textField: UITextField) -> Bool {
-        guard field?.textFieldShouldClear(textField) ?? true else { return false }
-        return textDelegate?.textFieldShouldClear?(textField) ?? true
-    }
-    func textFieldDidChangeSelection(_ textField: UITextField) {
-        textDelegate?.textFieldDidChangeSelection?(textField)
-        if let field { host?.presenter.fieldSelections.changed(field) }
-        field?.applyFieldDirection() // a `direction` that came while it composed (LLP 1001 §1)
-    }
-    // UISearchBar remains the recipient of UIKit's focus, return and private callbacks. It is the field's own
-    // delegate in the search controller this object holds, so it lives as long as this object, and UIKit's own
-    // class answers the same at each call: unlike an app's delegate (`ForwardingDelegate`), it needs no strong hold
-    // and no unconditional forwarding.
-    override func responds(to selector: Selector!) -> Bool {
-        super.responds(to: selector) || (textDelegate?.responds(to: selector) ?? false)
-    }
-    override func forwardingTarget(for selector: Selector!) -> Any? {
-        textDelegate?.responds(to: selector) == true ? textDelegate : nil
-    }
-    func searchBarTextDidBeginEditing(_ bar: UISearchBar) {
-        followField()
-        host?.presenter.searchEditingChanged()
-        guard let field else { return }
-        host?.presenter.fieldSelections.focused(field)
-        host?.presenter.focus(field.id)
-    }
-    /// The keyboard's Search key is this field's Return (LLP 1115.000 D9.2):
-    /// its `submit`, then the keyboard goes away, as a hand-built search
-    /// bar's delegate resigns it, and the search stays as typed.
-    func searchBarSearchButtonClicked(_ bar: UISearchBar) {
-        if let field, let presenter = host?.presenter, presenter.views[field.id] === field {
-            presenter.commitEdit(field.id, bar.text ?? "", change: field.handlers.contains("change"))
-            if field.handlers.contains("submit") { presenter.submit(field.id) }
-        }
-        bar.resignFirstResponder()
-    }
-    func searchBarTextDidEndEditing(_ bar: UISearchBar) {
-        host?.presenter.searchEditingChanged()
-        let completion = editingCompletion
-        editingCompletion = nil
-        if let field, let presenter = host?.presenter, presenter.views[field.id] === field {
-            // UIKit can clear a dismissed bar before delivering its end-of-editing callback
-            let value = completion?.value ?? bar.text ?? ""
-            presenter.commitEdit(field.id, value, change: field.handlers.contains("change"))
-            presenter.blur(field.id)
-        }
-        if let completion { host?.presenter.afterBatch(completion.finish) }
-    }
-
-    /// Keep the authored field alive until UIKit delivers its final edit and blur.
-    func endEditing(completion: @escaping () -> Void) -> Bool {
-        guard let field, let presenter = host?.presenter, presenter.views[field.id] === field,
-              let editor = field.headerField, editor.isEditing else { return false }
-        if editingCompletion == nil {
-            editingCompletion = (editor.text ?? "", completion)
-            controller.isActive = false
-            // The field that edits, which on the folded iPhone Duo is out of the search bar's views
-            editor.endEditing(true)
-        }
-        return true
-    }
-}
-
-#if os(iOS)
-extension HeaderSearch: UISearchResultsUpdating {
-    func updateSearchResults(for search: UISearchController) {
-        // UIKit resets the query before ending editing, without the bar's text-change callback
-        guard acceptingDismissal else { return }
-        searchBar(search.searchBar, textDidChange: search.searchBar.text ?? "")
-    }
-}
-#endif
 
 /// The header's tablist as a route's title view (§9.8), kept beside the
 /// controller rather than in it.
@@ -456,6 +217,27 @@ extension NavigationHost {
     func activateChrome(_ node: NodeView, before: (CGPoint?) -> Bool = { _ in true }) -> [String: Any]? {
         guard !ExactEnv.authoredChrome else { return nil }
         let id = Int(node.id)
+        #if os(iOS) && EXACT_AGENT
+        if let button = collapsedSearch(node) {
+            let point = button.view.convert(CGPoint(x: button.box.midX, y: button.box.midY), to: nil)
+            guard before(point), !node.disabled, !node.inert, presenter.views[node.id] === node,
+                  let current = collapsedSearch(node), current.view === button.view, current.activate() else {
+                return ["error": "The native Search button requires a platform touch or has moved."]
+            }
+            return ["tapped": id, "delivery": "host-activation", "native": "search-button"]
+        }
+        // Begin editing in UIKit's field where it is drawn, as a touch on it does
+        if let field = drawnSearch(node) {
+            let point = field.convert(CGPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
+            guard before(point), !node.disabled, !node.inert, presenter.views[node.id] === node, drawnSearch(node) === field else {
+                return ["error": "UIKit's search field left the screen during the tap's pointer handlers. Run clock settle and tap it again."]
+            }
+            guard field.isFirstResponder || field.becomeFirstResponder() else {
+                return ["error": "UIKit's search field declined to begin editing. Run clock settle and tap it again."]
+            }
+            return ["tapped": id, "delivery": "host-activation", "native": "search-field"]
+        }
+        #endif
         if tabBarShows, let root = container, let tabs = NavigationTabs.of(root, presenter), let index = tabs.tabs.firstIndex(where: { $0 === node }) {
             guard !node.disabled else { return ["error": "tab #\(id) is disabled"] }
             guard before(nil), !node.disabled, !node.inert, presenter.views[node.id] === node else { return ["error": "tab #\(id) changed during its pointer handlers"] }
@@ -655,7 +437,6 @@ extension NavigationHost {
             #if os(iOS)
             presenter.menus.focus.watch(nav.navigationBar) // a bar item's menu (MenuFocusIOS), every stack, rebuilt or not
             #endif
-            projectBack(routes, in: nav, splitDetail: splitDetail)
         }
         followTablist(routes, in: stack)
         let presented = isPresented(nav)
@@ -684,22 +465,25 @@ extension NavigationHost {
             // Let a root under More go back: UIKit's Back returns to More's list
             let canGoBack = (index > 0 || detail ? canInvokeBack : front > 0) && shape?.authoredBack != true
             #if os(iOS)
-            let naturallyPopsRouter = shows && (index > 0 || (detail && columns?.nested == true))
+            let naturallyPopsRouter = shows && routerOwnsBack(at: index, in: columns)
             projectBackAction(c, wants: naturallyPopsRouter && canGoBack)
             projectBottomToolbar(c, in: nav)
             #endif
             let scroller = contentScroller(of: c), scroll = contentScrollView(of: c)
-            let dataset = c.node.props["dataset"]
             func barSource(_ key: (HeaderShape.Item) -> String) -> BarSource {
                 BarSource(bar: bar, family: shape?.family, authored: shape?.authored.map(\.id) ?? [], placed: shape?.placed.map(\.id) ?? [], header: shape?.header.id, heading: shape?.heading?.id, title: shape?.title ?? "", level: shape?.level ?? 0, leading: shape?.leading.map(key) ?? [],
                           trailing: shape?.trailing.map(key) ?? [], group: shape?.group?.source ?? "", canGoBack: canGoBack)
             }
             let source = barSource(\.source)
+            #if os(iOS)
+            if let nav {
+                let next = routes.indices.contains(index + 1) ? routes[index + 1] : index == 0 ? splitFirstDetail(of: nav, splitDetail) : nil
+                projectBack(c, before: next, heading: shows ? shape?.title : nil, in: nav)
+            }
+            #endif
             // The hatch runs again after anything Exact wrote to the item (the
             // Back control the route above gives it, too) and when the route
             // moves to another stack (a root whose tabs changed).
-            let signature = HatchSource(bar: source, back: c.backSource ?? "", navigation: ObjectIdentifier(stack), dataset: dataset ?? "",
-                                       scroll: scroll.map(ObjectIdentifier.init))
             if c.projectedSource != source {
                 c.projectedSource = source
                 // A button that only turned enabled or disabled (Refresh while it refreshes) changes on its kept
@@ -711,7 +495,12 @@ extension NavigationHost {
                 }
             }
             #if os(iOS)
-            scope(c, shape: shows ? shape : nil)
+            let field = shows ? shape?.search : nil
+            let detailSearch = field?.props["searchResultsPlacement"] == "detail"
+            let optedIn = detailSearch || field?.props["accessibilityControls"]?.contains { !$0.isWhitespace } == true
+            let ownsResults = split?.searchOwner === c || (detailSearch && tabSplits.values.contains { $0.searchOwner === c })
+            let resultsOwner = optedIn && ownsResults ? c : nil
+            scope(c, shape: shows && resultsOwner == nil ? shape : nil)
             #endif
             collapse(c, shape: shape, shows: shows, scroller: scroller)
             #if os(iOS)
@@ -719,7 +508,9 @@ extension NavigationHost {
             #endif
             reachBottom(c, in: stack, presented: presented)
             c.paintBackdrop()
-            searchField(shows ? shape?.search : nil, in: c, covered: index < routes.count - 1)
+            #if os(iOS)
+            searchField(field, in: c, covered: index < routes.count - 1, resultsOwner: resultsOwner)
+            #endif
             segmentedTitle(shows ? shape?.segments : nil, in: c)
             richTitle(shows ? shape : nil, in: c)
             #if os(iOS)
@@ -739,22 +530,14 @@ extension NavigationHost {
             #else
             c.titleInk.update(color, fonts: fonts, item: c.navigationItem, bar: nav?.navigationBar, transparent: transparent)
             #endif
-            guard c.projected != signature || !c.hatched else { continue }
-            c.projected = signature
-            guard presenter.session?.natives.hatchesConnected == true else { continue }
-            hatching(nav) { presenter.session?.natives.routeHatch(c.hatched ? .changed : .built, controller: c, navigation: nav, scroll: scroll,
-                                                                  key: c.key, dataset: dataset) }
-            #if os(iOS)
-            if let family {
-                c.titleInk.updateFamily(family, shape: shape, route: c, bar: nav?.navigationBar, color: color, fonts: fonts,
-                                        transparent: transparent, afterHatch: true)
+            hatchRoute(c, in: stack, source: source, scroll: scroll) {
+                #if os(iOS)
+                if let family {
+                    c.titleInk.updateFamily(family, shape: shape, route: c, bar: nav?.navigationBar, color: color, fonts: fonts,
+                                            transparent: transparent, afterHatch: true)
+                }
+                #endif
             }
-            #endif
-            c.hatched = true
-            c.ownedScroll = scroller
-            // Run the passes again for a selection this route's hatch made, before UIKit lays out its stack, unless a
-            // transition the hatch may have started holds them (More's own included, for a plain tab)
-            if !changing, !moreChanging, !presenter.modalHost.inTransition { runOwedScrollEdges(of: c) }
         }
         coverLifted(routes)
         keepExit(routes, in: nav)
@@ -765,19 +548,31 @@ extension NavigationHost {
         }
     }
 
-    /// Re-sync Back appearance and `backAction` across a split's columns when
-    /// it collapses, expands, or updates its stack, without touching `showBar`
-    /// or re-running hatches.
-    func syncSplitBack(_ columns: SplitIOS, splitDetail: SplitDetailProjection = .installed) {
-        projectBack(columns.list.stackRoutes.compactMap { $0 as? RouteController }, in: columns.list, splitDetail: splitDetail)
+    /// Set or clear Exact's `backAction` on each of the detail column's routes as the split collapses, expands or takes
+    /// a new stack, once UIKit holds it: the projection before the write read the detail installed then
+    func syncSplitBack(_ columns: SplitIOS) {
         #if os(iOS)
         for (index, c) in columns.detailRoutes.enumerated() {
             let (shape, bar) = barShape(of: c, in: columns.detail)
-            let canGoBack = canInvokeBack && shape?.authoredBack != true
-            let naturallyPopsRouter = bar != .hidden && (index > 0 || columns.nested)
-            projectBackAction(c, wants: naturallyPopsRouter && canGoBack)
+            projectBackAction(c, wants: bar != .hidden && routerOwnsBack(at: index, in: columns) && canInvokeBack && shape?.authoredBack != true)
         }
         #endif
+    }
+
+    /// Whether Back from the route at `index` of a stack is the router's: any pushed route's, and the detail column's
+    /// first route's while N0's pop of it is its own Back (LLP 1127 D9, D11)
+    private func routerOwnsBack(at index: Int, in columns: SplitIOS?) -> Bool {
+        index > 0 || columns.map { $0.nested && !popOnlyShowsList($0) } == true
+    }
+
+    /// The detail column's first route, whose authored Back control the list column's root carries as UIKit's Back
+    /// item for it: the installed one where the split shows N1, else none, or the one about to be installed
+    func splitFirstDetail(of nav: UINavigationController, _ splitDetail: SplitDetailProjection = .installed) -> RouteController? {
+        guard let columns = split?.list === nav ? split : tabSplits.values.first(where: { $0.list === nav }) else { return nil }
+        switch splitDetail {
+        case .installed: return columns.showsDetail ? columns.detailRoutes.first : nil
+        case .incoming(let detail): return detail
+        }
     }
 
     /// The header shape and the bar a route shows in its stack
@@ -1059,101 +854,74 @@ extension NavigationHost {
     /// Where it sits and whether it hides as the content scrolls are
     /// UIKit's own answers for the device and the bar (LLP 1115.000 D11.2):
     /// Exact once pinned it under the title (`.stacked`, never hiding).
-    private func searchField(_ field: NodeView?, in c: RouteController, covered: Bool) {
-        // tvOS navigation items carry no search controller.
-        #if !os(tvOS)
-        guard let field else {
-            // A route another now covers keeps its search until it is shown
-            // again, as UIKit's stays on the screen under a push: dismissed
-            // during the push, it took the push with it when a header wrote
-            // its field only while its route was on top (bake-off r31's
-            // contacts: a tap on a result while typing closed the search).
-            if let search = c.search, !covered {
-                search.controller.searchBar.resignFirstResponder()
-                search.field = nil
-                search.controller.isActive = false
-                c.navigationItem.searchController = nil
-                c.search = nil
-                // UIKit restores its bar at the end of search dismissal.
-                // Reapply the route's choice after that transition too.
-                let transition = search.controller.transitionCoordinator ?? c.navigationController?.transitionCoordinator
-                transition?.animate(alongsideTransition: nil) { [weak self, weak c] _ in
-                    guard let self, let c, let nav = c.navigationController else { return }
-                    self.showBar(nav, animated: false)
-                    self.coversChanged()
-                }
+    #if os(iOS)
+    private func searchField(_ field: NodeView?, in c: RouteController, covered: Bool, resultsOwner: RouteController?) {
+        // A covered ordinary route keeps its search until its bar returns.
+        if let search = c.search,
+           search.results?.owner !== resultsOwner || (search.field !== field && (field != nil || !covered || search.paired)) {
+            c.detachSearch()
+            let transition = search.controller.transitionCoordinator ?? c.navigationController?.transitionCoordinator
+            transition?.animate(alongsideTransition: nil) { [weak self, weak c] _ in
+                guard let self, let c, let nav = c.navigationController else { return }
+                self.showBar(nav, animated: false)
+                self.coversChanged()
             }
-            return
         }
-        let search = c.search ?? HeaderSearch(host: self)
+        guard let field else { return }
+        let search = c.search ?? HeaderSearch(host: self, resultsOwner: resultsOwner,
+                                             detailPlacement: field.props["searchResultsPlacement"] == "detail")
         if c.search !== search {
             c.search = search
+            if #available(iOS 26.0, *) {
+                c.navigationItem.searchBarPlacementAllowsExternalIntegration = !search.paired
+                if search.paired {
+                    c.navigationItem.searchBarPlacementAllowsToolbarIntegration = true
+                }
+            }
             c.navigationItem.searchController = search.controller
             c.definesPresentationContext = true
+            #if EXACT_AGENT
+            if #available(iOS 26.0, *), search.paired {
+                c.navigationItem.searchBarPlacementBarButtonItem.accessibilityIdentifier = "exact-search-button-\(field.id)"
+            }
+            #endif
         }
         search.field = field
+        if #available(iOS 26.0, *) {
+            let placement: UINavigationItem.SearchBarPlacement = field.props["searchStyle"] == "minimized" ? .integratedButton : .automatic
+            if c.navigationItem.preferredSearchBarPlacement != placement { c.navigationItem.preferredSearchBarPlacement = placement }
+        }
+        search.bindResults(in: c, field: field)
         // The search tab's root field says how the tab presents (TabsIOS.swift)
         if !builtTabs.isEmpty { followSearchTab() }
         search.scope(c.scoped)
-        let bar = search.controller.searchBar
         search.dress()
         search.ink()
         // The Contract's value wins, as an input's does (`writeValue`): a
         // value the app wrote since the last sync is shown even while the
         // reader types (a Clear Search button empties the field it is typing
         // in); between such writes, and while text is marked, the typing stands.
-        let value = field.props["value"] ?? "", composing = bar.searchTextField.markedTextRange != nil
-        if bar.text != value, !bar.isFirstResponder || (search.value != value && !composing) { bar.text = value }
-        if !composing { search.value = value }
-        // UIKit hides the field as the content scrolls and keeps an active
-        // search's in view. A search in effect that UIKit did not start (a
-        // value the app or the agent wrote) keeps its field in view too.
-        // Changed while UIKit presents or dismisses the search, the item
-        // leaves the active field and its Close button drawn over the bar
-        // (round 17's contacts: Close clears the text, so the app's empty
-        // value lands mid-dismissal), so it waits for the dismissal's end.
+        search.setValue(field.props["value"] ?? "")
         search.item = c.navigationItem
         if !searching(c) { search.applyHiding() }
-        #endif
     }
+    #endif
 
-    /// UIKit's back button stands for each route's authored Back control,
-    /// shaped as it is (LLP 1075.003, James's review): a symbol alone is the
-    /// chevron alone (`.minimal`); text is the button's title. UIKit reads
-    /// both from the item beneath, which is where they are written, on change.
-    private func projectBack(_ routes: [RouteController], in nav: UINavigationController, splitDetail: SplitDetailProjection = .installed) {
-        guard barShows(nav) else { return }
-        let name = container?.props["navigationBack"]
-        func apply(from upper: RouteController?, to below: RouteController) {
-            let control = upper.flatMap { up in name.flatMap { element(named: $0, in: up.node) } }
-            control?.rejectNativeActiveProperties(on: "UIKit back button")
-            let shape = control.map { HeaderShape.Item($0) }
-            let source = shape.map { "\($0.symbol ?? "")|\($0.title)" } ?? "-"
-            guard below.backSource != source else { return }
-            below.backSource = source
-            // tvOS has no back button.
-            #if !os(tvOS)
-            let item = below.navigationItem
-            switch shape {
-            case let s? where s.title.isEmpty: item.backButtonDisplayMode = .minimal; item.backButtonTitle = nil
-            case let s?: item.backButtonDisplayMode = .default; item.backButtonTitle = s.title
-            case nil: item.backButtonDisplayMode = .default; item.backButtonTitle = nil
-            }
-            #endif
-        }
-        if routes.count > 1 {
-            for index in 1..<routes.count { apply(from: routes[index], to: routes[index - 1]) }
-        }
-        // In a split view, the list column's root supplies the Back item for the detail column's first route.
-        if let root = routes.first,
-           let columns = (split?.list === nav ? split : tabSplits.values.first { $0.list === nav }) {
-            let firstDetail: RouteController?
-            switch splitDetail {
-            case .installed: firstDetail = columns.showsDetail ? columns.detailRoutes.first : nil
-            case .incoming(let detail): firstDetail = detail
-            }
-            apply(from: firstDetail, to: root)
-        }
+    func hatchRoute(_ c: RouteController, in stack: UIViewController, source: BarSource, scroll: UIScrollView?, afterHatch: () -> Void = {}) {
+        let dataset = c.node.props["dataset"]
+        let nav = stack as? UINavigationController
+        let signature = HatchSource(bar: source, navigation: ObjectIdentifier(stack), dataset: dataset ?? "",
+                                    scroll: scroll.map(ObjectIdentifier.init))
+        guard c.projected != signature || !c.hatched else { return }
+        c.projected = signature
+        guard presenter.session?.natives.hatchesConnected == true else { return }
+        hatching(nav) { presenter.session?.natives.routeHatch(c.hatched ? .changed : .built, controller: c, navigation: nav, scroll: scroll,
+                                                              key: c.key, dataset: dataset) }
+        afterHatch()
+        c.hatched = true
+        c.ownedScroll = contentScroller(of: c)
+        // A selection the hatch made can owe the edge passes before UIKit lays out the stack.
+        if !changing, !moreChanging, !presenter.modalHost.inTransition { runOwedScrollEdges(of: c) }
     }
 
     /// Stage 3 (LLP 1075.003 §3.7): a large title collapses with its route's

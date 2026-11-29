@@ -65,7 +65,7 @@ extension Runtime {
     func change(_ view: UInt32, _ value: String, selection: FieldSelection? = nil, now: Double) -> Batch {
         return on {
             let n = write(selection?.payload(value) ?? value)
-            return read(exact_dispatch(rt, view, selection == nil ? 1 : 41, n, now))
+            return read(exact_dispatch(rt, view, (selection == nil ? 1 : 41) | actMark, n, now))
         }
     }
     /// A text field's value as it moves: HTML's `input` (LLP 1069.001 D4),
@@ -73,17 +73,17 @@ extension Runtime {
     func input(_ view: UInt32, _ value: String, selection: FieldSelection? = nil, now: Double) -> Batch {
         return on {
             let n = write(selection?.payload(value) ?? value)
-            return read(exact_dispatch(rt, view, selection == nil ? 23 : 40, n, now))
+            return read(exact_dispatch(rt, view, (selection == nil ? 23 : 40) | actMark, n, now))
         }
     }
     /// The scripted replacement's one input, with its DOM inputType (kind 48).
     func replacementInput(_ view: UInt32, _ value: String, _ selection: FieldSelection, now: Double) -> Batch {
-        on { read(exact_dispatch(rt, view, 48, write(selection.payload(value)), now)) }
+        on { read(exact_dispatch(rt, view, 48 | actMark, write(selection.payload(value)), now)) }
     }
     /// A text field's `select` (kind 42, x2apps codeedit #2): its value and
     /// the selection it now has.
     func fieldSelect(_ view: UInt32, _ value: String, _ selection: FieldSelection, now: Double) -> Batch {
-        on { read(exact_dispatch(rt, view, 42, write(selection.payload(value)), now)) }
+        on { read(exact_dispatch(rt, view, 42 | actMark, write(selection.payload(value)), now)) }
     }
     /// The wall clock owns time, or the agent's clock does (the timers RFC, D1).
     func liveClock(_ yes: Bool) { setLiveClock(yes ? { ExactEnv.wall() } : nil) }
@@ -110,8 +110,13 @@ extension Runtime {
             let json = Data(bytes: exact_out(rt), count: Int(len))
             let refs = (try? JSONSerialization.jsonObject(with: json)) as? [[Any]] ?? []
             var bytes = Data(capacity: refs.count * 16)
+            var roles: [String: String] = [:]
             for r in refs {
-                guard r.count == 3, let kind = r[0] as? Int, let id = r[1] as? Int, let name = r[2] as? String,
+                if r.count == 4, r[0] as? Int == 0, let name = r[2] as? String, let role = r[3] as? String, !role.isEmpty { roles[role] = name }
+            }
+            SystemColor.noteRoles(roles)
+            for r in refs {
+                guard r.count == 4, let kind = r[0] as? Int, let id = r[1] as? Int, let name = r[2] as? String,
                       tint != nil || !name.hasPrefix("@tint") else { continue }
                 for dark in [false, true] {
                     guard let c = SystemColor.channels(name, dark: dark, tint: tint?[dark ? 1 : 0], fallback: nil), c.count == 4 else { continue }
@@ -256,14 +261,13 @@ extension Runtime {
     }
     #endif
     /// The margins UIKit's own list gives each grouped list's cards and
-    /// cells, under one layout: the card's left and right insets, then the
-    /// cell's left and right margins; nil clears them.
-    package func groupedMargins(_ lists: [(UInt32, [CGFloat]?)]) -> Batch {
+    /// cells, under one layout; nil clears them.
+    package func groupedMargins(_ lists: [(UInt32, GroupedCellMargins?)]) -> Batch {
         return on(layout: true) {
             var bytes = Data(capacity: lists.count * 24)
             for (view, margins) in lists {
-                let lengths = (margins ?? [0, 0, 0, 0]).map { Float($0).bitPattern }
-                for word in [view, margins == nil ? 9 : 8] + lengths {
+                let lengths = (margins.map { [$0.cardLeft, $0.cellLeft, $0.cellRight, $0.width] } ?? [0, 0, 0, 0]).map { Float($0).bitPattern }
+                for word in [view, margins == nil ? 9 : 31] + lengths {
                     withUnsafeBytes(of: word.littleEndian) { bytes.append(contentsOf: $0) }
                 }
             }
@@ -307,7 +311,7 @@ extension Batch {
     mutating func takeSplit(_ runtime: Runtime) {
         guard !unchanged, let asked = runtime.splitAsked else { return }
         let previous = runtime.splitReadJson
-        let read = runtime.readSplit(asked.view, retained: asked.retained, sequence: sequence)
+        let read = runtime.readSplit(asked.view, retained: asked.retained, results: asked.results, sequence: sequence)
         split = read
         splitChanged = previous?.view == asked.view && previous?.json != read.json
     }
@@ -316,12 +320,12 @@ extension Batch {
 extension Runtime {
     /// On the owner: the split rule of the stack whose root route is `view`,
     /// which each later batch that can change it carries.
-    package func readSplit(_ view: UInt32, retained: UInt32, sequence: UInt64) -> SplitRead {
-        splitAsked = (view, retained)
-        let length = exact_stack_split(rt, view, retained)
+    package func readSplit(_ view: UInt32, retained: UInt32, results: UInt32 = 0, sequence: UInt64) -> SplitRead {
+        splitAsked = (view, retained, results)
+        let length = exact_stack_split(rt, view, retained, results)
         let json = Data(bytes: exact_out(rt), count: Int(length))
         splitReadJson = (view, json)
-        return SplitRead(view: view, retained: retained, json: json, sequence: sequence)
+        return SplitRead(view: view, retained: retained, results: results, json: json, sequence: sequence)
     }
 
     /// Update the retained list carried by later batches for `view` without
@@ -329,7 +333,7 @@ extension Runtime {
     package func retainSplit(_ view: UInt32, from previous: UInt32, to retained: UInt32) {
         Owner.shared.post(counted: false) { [self] in
             if let asked = splitAsked, asked.view == view, asked.retained == previous {
-                splitAsked = (view, retained)
+                splitAsked = (view, retained, asked.results)
             }
         }
     }
@@ -379,3 +383,17 @@ extension Batch {
     }
 }
 #endif
+
+/// What UIKit's own list gives a grouped list's cards and cells under one layout (`Runtime.groupedMargins`), by name,
+/// so that no reader takes one for another by its position.
+package struct GroupedCellMargins: Equatable {
+    /// The card's left inset from the list's content box.
+    package var cardLeft: CGFloat
+    /// The cell's left and right layout margins.
+    package var cellLeft: CGFloat, cellRight: CGFloat
+    /// The cell's measured width.
+    package var width: CGFloat
+    package init(cardLeft: CGFloat, cellLeft: CGFloat, cellRight: CGFloat, width: CGFloat) {
+        (self.cardLeft, self.cellLeft, self.cellRight, self.width) = (cardLeft, cellLeft, cellRight, width)
+    }
+}

@@ -82,12 +82,15 @@ export function createStorageRequests(appId, admitted) {
           return encoder.encode(JSON.stringify(value??null));
         }
         if ([args?.path, args?.destination].some(knownFolderPath)) throw Object.assign(new Error('NotSupportedError: well-known folders are unavailable on this host'), { name: 'NotSupportedError', code: 'failed' });
-        // Two app files, never a document (LLP 1069.002 A1.1): refused before the document branch.
-        if ((op==='fs.compressImage'||op==='fs.transformImage') && ![args?.path,args?.destination].every(p=>typeof p==='string'&&p.startsWith('app:/'))) throw new Error(op.slice(3)+': needs app:/ paths');
+        // An image is read from an app file or a chosen document and written to an app file (LLP 1069.002 A1.1, A1.13),
+        // refused before the document branch otherwise; a document's is read in the page (documents-glue.js `image`).
+        const image=op==='fs.compressImage'||op==='fs.transformImage';
+        if (image && !(typeof args?.path==='string'&&(args.path.startsWith('app:/')||args.path.startsWith('doc:/'))&&typeof args?.destination==='string'&&args.destination.startsWith('app:/'))) throw new Error(op.slice(3)+': needs an app:/ destination and an app:/ or doc: source');
+        const imageIn=image&&args.path.startsWith('doc:/');
         // A document the person chose is not app storage (LLP 1069.010 D1).
         // A document copied into an app file needs app storage too (documents-glue.js `copyFile`).
         const copiesIn=op==='fs.copyFile'&&typeof args?.path==='string'&&args.path.startsWith('doc:/')&&typeof args.destination==='string'&&args.destination.startsWith('app:/');
-        if (request.version===1 && typeof args?.path==='string' && args.path.startsWith('doc:/') && !copiesIn) {
+        if (request.version===1 && typeof args?.path==='string' && args.path.startsWith('doc:/') && !copiesIn && !imageIn) {
           const data=['fs.writeFile','fs.atomicWriteFile','fs.appendFile'].includes(op)?bytes(args):null;
           const encoded=encoder.encode(JSON.stringify(await globalThis.exact.documents.run(op,args,data,scope)??null));
           if(encoded.length>maxBytes)throw new Error('storage result exceeds its byte limit');
@@ -98,7 +101,7 @@ export function createStorageRequests(appId, admitted) {
           if (!toldAgent) { toldAgent = true; console.warn(`storage refused (agent): ${agentStorageRefusal}`); }
           throw new Error(agentStorageRefusal);
         }
-        if (request.version!==1 || !args || typeof args.path!=='string' || !(args.path.startsWith('app:/') || copiesIn)) throw new Error('invalid portable storage request');
+        if (request.version!==1 || !args || typeof args.path!=='string' || !(args.path.startsWith('app:/') || copiesIn || imageIn)) throw new Error('invalid portable storage request');
         const scopeKey=scope.seal;
         if (!services.has(scopeKey)) services.set(scopeKey,{fs:createFileSystem(key,scope),sqlite:createSqlite(key,scope)});
         const {fs,sqlite}=services.get(scopeKey); let value;
@@ -134,12 +137,11 @@ export function createStorageRequests(appId, admitted) {
             case 'fs.rename':
               if(typeof args.destination!=='string'||!args.destination.startsWith('app:/'))throw new Error('portable storage needs an app:/ destination');
               value=await fs[op.slice(3)](args.path,args.destination);break;
-            case 'fs.compressImage':
-              value=await fs.compressImage(args.path,args.destination,{...present(args,['rotate','flip','crop','maxBytes','quality','type']),maxDimension:args.maxDimension});break;
-            case 'fs.transformImage': {
-              // The record is D14's options beside the two paths (LLP 1133.019 D17).
-              const {path,destination,...options}=args;
-              value=await fs.transformImage(path,destination,options);break;
+            case 'fs.compressImage': case 'fs.transformImage': {
+              // A transform's record is D14's options beside the two paths (LLP 1133.019 D17).
+              const {path,destination,...rest}=args, method=op.slice(3);
+              const options=method==='compressImage'?{...present(args,['rotate','flip','crop','maxBytes','quality','type']),maxDimension:args.maxDimension}:rest;
+              value=imageIn?await globalThis.exact.documents.image(method,path,destination,options,scope,fs):await fs[method](path,destination,options);break;
             }
             case 'fs.mkdir':case 'fs.rm':case 'fs.readdir':case 'fs.realpath':case 'fs.stat':value=await fs[op.slice(3)](args.path);break;
             default:throw new Error('unsupported storage operation '+op);

@@ -1,5 +1,7 @@
 // A box's picture mirrored past its border box (LLP 1123 D13's extension). The extension is a child of the box's own
-// view, behind its children and taking no touches: on iOS 26 a `UIBackgroundExtensionView` whose content view, placed
+// view, behind its children and taking no touches: for an image, Exact's own mirror (`ExtensionView`,
+// BackgroundMirrorIOS.swift), which keeps its mirror at the picture's edge through an animation; for another box on
+// iOS 26 a `UIBackgroundExtensionView` whose content view, placed
 // by hand at the border box, holds the box's picture (its fill, gradients, inset shadow and an image's picture), which
 // the box's own layer stops painting meanwhile; before iOS 26 a strip in the box's background colour around the border
 // box, the picture staying on the box. UIKit's extension view lays a view of its own over its content and takes every
@@ -71,6 +73,9 @@ extension NodeView {
     /// an ancestor moves or an ancestor's filter comes or goes (`extensionsUnder`), and, for the colour strip, as an agent
     /// moves the clock, which can start or end an animation of the background colour (`animatesBackground`).
     nonisolated(unsafe) static let askedToExtend = NSHashTable<NodeView>.weakObjects()
+    /// The boxes that name edges to mirror their picture on (`boxExtendEdges`), which the host sizes while the kernel
+    /// gives them no extension (`Presenter.sideExtension`).
+    nonisolated(unsafe) static let namesExtension = NSHashTable<NodeView>.weakObjects()
     static func extensionsLookAgain() {
         for view in askedToExtend.allObjects { view.applyExtension() }
     }
@@ -98,7 +103,10 @@ extension NodeView {
             if existing.outsets != outsets { existing.outsets = outsets; layer.setNeedsDisplay() }
         } else {
             let made: BoxExtension
-            if #available(iOS 26, tvOS 26, *), Self.extensionMirrors {
+            if #available(iOS 26, tvOS 26, *), Self.extensionMirrors, kind == "image" {
+                // An image mirrors itself in Exact's own view, placed with the image in one transaction (`placeMirror`)
+                made = BoxExtension(view: ExtensionView(), picture: nil, outsets: outsets)
+            } else if #available(iOS 26, tvOS 26, *), Self.extensionMirrors {
                 let view = UIBackgroundExtensionView()
                 let picture = UIView()
                 picture.isUserInteractionEnabled = false
@@ -117,6 +125,20 @@ extension NodeView {
             addSubview(made.view)
             Self.extensions.setObject(made, forKey: self)
             made.view.setPaintBehind()
+            // Made inside an animation (a fold or a column that brings the clearance the box mirrors into): placed first
+            // where the box shows now, reaching nowhere, with no animation, so that the animation grows it from the box's
+            // edges as the box moves. Placed by the animation alone it grew from a zero frame at the box's corner, the
+            // picture with it, which the mirror draws.
+            if UIView.inheritedAnimationDuration > 0, let shown = layer.presentation()?.bounds.size {
+                let outsets = made.outsets
+                made.outsets = .zero
+                UIView.performWithoutAnimation {
+                    CATransaction.begin(); CATransaction.setDisableActions(true)
+                    placeExtension(shown: shown)
+                    CATransaction.commit()
+                }
+                made.outsets = outsets
+            }
         }
         placeExtension()
     }
@@ -183,6 +205,8 @@ extension NodeView {
     /// Ends the box's extension: its picture goes back to the box's own layer.
     func clearExtension() {
         guard let view = boxExtension?.view else { return }
+        // An image's own picture layer draws again (`placeMirror`)
+        if view is ExtensionView { imageLayer?.isHidden = false }
         rehostPicture { more.boxExtension = nil }
         view.removeFromSuperview()
         Self.extensions.removeObject(forKey: self)
@@ -203,10 +227,22 @@ extension NodeView {
         return laidOutBox.inset(by: UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right))
     }
 
-    /// The extension's frames: the view's (`extensionFrame`), and the picture or the strip's hole at the border box.
-    func placeExtension() {
-        guard let e = boxExtension, let frame = extensionFrame else { return }
-        let box = CGRect(x: e.outsets.left, y: e.outsets.top, width: laidOutBox.width, height: laidOutBox.height)
+    /// An animated picture showed its next frame: its mirror draws it, since the image's own layer is hidden while it
+    /// mirrors itself (`placeMirror`). A style change reaches the mirror as the box next displays (`NodeLayer.display`).
+    package func mirrorFrameChanged() {
+        if boxExtension?.view is ExtensionView { placeExtension() }
+    }
+
+    /// The extension's frames: the view's (`extensionFrame`), and the picture or the strip's hole at the border box;
+    /// with `shown`, for a box of that size, as it shows before an animation moves it.
+    func placeExtension(shown: CGSize? = nil) {
+        guard let e = boxExtension, var frame = extensionFrame else { return }
+        let laid = shown.map { CGRect(origin: .zero, size: $0) } ?? laidOutBox
+        if shown != nil {
+            let o = e.outsets
+            frame = laid.inset(by: UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right))
+        }
+        let box = CGRect(x: e.outsets.left, y: e.outsets.top, width: laid.width, height: laid.height)
         if e.view.frame != frame {
             e.view.frame = frame
             // An ancestor that clips one axis fits its clip to what its children paint, the strip among it
@@ -214,6 +250,31 @@ extension NodeView {
         }
         e.picture?.frame = box
         (e.view as? ExtensionStrip)?.place(around: box)
+        if let mirror = e.view as? ExtensionView { placeMirror(mirror, box, shown: shown) }
+    }
+
+    /// An image's mirror (`ExtensionView`): its box at `box` drawing its picture as the image does (`applyImageLayer`),
+    /// and the box mirrored about each edge the extension reaches past, placed in the transaction that places the image
+    /// (`BackgroundMirrorIOS.swift`'s header says why). The image's own picture layer stays hidden meanwhile, so no
+    /// pixel at the edge is drawn twice.
+    private func placeMirror(_ mirror: ExtensionView, _ box: CGRect, shown: CGSize? = nil) {
+        // A layout transition's surface paints the box meanwhile, the image's own picture with it, the mirror hidden
+        guard surface == nil, flightLook == nil, let image = raster?.image else { imageLayer?.isHidden = false; return }
+        if imageLayer?.isHidden == false { imageLayer?.isHidden = true }
+        // At `shown`, the content box keeps its insets from the border box
+        let laid = contentBox(), edge = CGRect(origin: .zero, size: shown ?? bounds.size)
+        let inner = shown == nil ? laid : CGRect(x: laid.minX, y: laid.minY, width: max(0, edge.width - laid.minX - (bounds.width - laid.maxX)),
+                                                 height: max(0, edge.height - laid.minY - (bounds.height - laid.maxY)))
+        let fit = style["object_fit"]?.string ?? "fill"
+        let drawn = RasterGeometry.rect(natural: image.naturalSize, content: inner, fit: fit, position: style["object_position"]?.array)
+            .offsetBy(dx: -inner.minX, dy: -inner.minY)
+        let corners = cornerRadii(in: edge).contains { $0 > 0 } ? roundedPath(in: edge).cgPath : nil
+        let blurs = more.mirrorBlurs ?? MirrorBlurStore()
+        more.mirrorBlurs = blurs
+        let look = MirrorLook(rendering: style["image_rendering"]?.string, hdr: image.isHDR, headroom: image.headroom,
+                              limit: style["dynamic_range_limit"]?.string)
+        mirror.place(box, inner: inner, drawn: drawn, pixels: ImageLink.animated?.frame(for: self) ?? image.image, load: loadGeneration, blurs: blurs,
+                     tint: channels("tint_color").map { TextEngine.color($0).cgColor }, look: look, corners: corners)
     }
 
     /// Runs `change`, which starts or ends the extension, moving the picture layers to where the box paints its picture

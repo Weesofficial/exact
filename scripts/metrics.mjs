@@ -52,6 +52,7 @@ import { childFailure as failure, failureSummary } from './agent-build.mjs';
 import { fileURLToPath } from 'node:url';
 import { gateMetric } from './gate.mjs';
 import { builtFile } from '../host/web-js/content-names.mjs';
+import { stopBuildTree } from '../host/web/dev-startup.mjs';
 
 const t0 = Date.now();
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -501,7 +502,7 @@ await step('boot', () => {
     fresh = mkdtempSync(resolve(tmpdir(), 'exact-metrics-'));
     child = spawn(chrome, ['--headless=new', '--remote-debugging-pipe', `--user-data-dir=${fresh}`,
       '--no-sandbox', '--disable-extensions', '--disable-background-networking', '--no-first-run',
-      '--no-default-browser-check', 'about:blank'], { detached: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+      '--no-default-browser-check', 'about:blank'], { detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
     exited = new Promise(resolve => {
       child.once('exit', () => { cdp?.fail('metrics Chrome exited'); resolve(); });
       child.on('error', error => { if (!child.pid) { cdp?.fail(error.message); resolve(); } });
@@ -621,7 +622,7 @@ await step('boot', () => {
   const port = 20000 + Math.floor(Math.random() * 20000);
   const dev = spawn(process.execPath, [resolve(ROOT, 'host/web/dev.mjs'), '--app', app.name, '--port', String(port)], {
     cwd: ROOT, env: appEnv,
-    stdio: ['ignore', 'pipe', 'pipe'], detached: true,
+    stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true,
   });
   let compilerPid = null, diagnostic = '', devExited = false;
   dev.stderr.on('data', chunk => { diagnostic = (diagnostic + chunk).slice(-8000); });
@@ -648,7 +649,7 @@ await step('boot', () => {
     if (ready && !unavailable) {
       page = spawn(chrome, ['--headless=new', '--remote-debugging-pipe', `--user-data-dir=${profile}`,
         '--no-sandbox', '--disable-extensions', '--disable-background-networking', '--no-first-run',
-        '--no-default-browser-check', 'about:blank'], { detached: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+        '--no-default-browser-check', 'about:blank'], { detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
       exited = new Promise(resolve => {
         page.once('exit', () => { cdp?.fail('dev metrics Chrome exited'); resolve(); });
         page.on('error', error => { if (!page.pid) { cdp?.fail(error.message); resolve(); } });
@@ -739,11 +740,14 @@ await step('boot', () => {
     await sleep(300);
     try { if (page) await quitBrowser(page, cdp, exited); }
     finally {
-      // Both groups, explicitly: the driver's and its resident compiler's.
-      try { process.kill(-dev.pid, 'SIGTERM'); } catch {}
-      await sleep(200);
-      try { process.kill(-dev.pid, 'SIGKILL'); } catch {}
-      if (compilerPid) { try { process.kill(-Number(compilerPid), 'SIGKILL'); } catch {} }
+      if (process.platform === 'win32') await stopBuildTree(dev);
+      else {
+        // Both groups, explicitly: the driver's and its resident compiler's.
+        try { process.kill(-dev.pid, 'SIGTERM'); } catch {}
+        await sleep(200);
+        try { process.kill(-dev.pid, 'SIGKILL'); } catch {}
+        if (compilerPid) { try { process.kill(-Number(compilerPid), 'SIGKILL'); } catch {} }
+      }
     }
   }
   out._reload_s = (Date.now() - t) / 1000;

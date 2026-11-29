@@ -213,5 +213,174 @@ final class CollectionFillMacTests: XCTestCase {
         XCTAssertEqual(p.listHost.rowsToCover(1, ahead: -200), 0, "the first item is built")
         XCTAssertEqual(p.listHost.rowsToCover(1, ahead: 0), 0)
     }
+
+    private func measuredWindow() -> (Presenter, NodeView, NSScrollView) {
+        let (p, list, _) = fixture(rows: 4)
+        p.listHost.onFeedback = { _ in }
+        p.listHost.settle()
+        let measuredRows: [[String: Any]] = (0..<4).map {
+            ["view": 2 + $0, "root": 2 + $0, "epoch": 1, "index": $0, "size": 72, "measured": true]
+        }
+        p.apply(batch([[
+            "op": "collections", "items": [[
+                "view": 1, "revision": 2, "scrollSequence": 0, "count": 100, "totalExtent": 7200, "pending": false,
+                "rows": measuredRows, "correction": NSNull(),
+                "window": ["built": [0, 288], "retire": [72, 216], "reveal": [0, 7200], "edges": [72, 7128],
+                           "margin": [0, 0], "mask": 0, "leadSeconds": 0.25, "maxLead": 400]
+            ]]
+        ]]))
+        p.listHost.settle()
+        return (p, list, list.scroll!)
+    }
+
+    func testQuietTravelStaysSilentInsideBuiltWindowAndRestedRestoresWindow() throws {
+        let (p, _, scroll) = measuredWindow()
+        defer { p.listHost.reset() }
+        let drag = try XCTUnwrap(KnobDrag.of(scroll))
+        // Live scroll flips readerScrolling to true once; subsequent moves inside built stay quiet.
+        drag.began()
+        p.listHost.flushIfNeeded()
+        var reports = 0
+        p.listHost.onFeedback = { _ in reports += 1 }
+        let flushes = p.listHost.flushes
+        let clip = scroll.contentView
+        for offset in 1...60 {
+            clip.scroll(to: NSPoint(x: 0, y: CGFloat(20 + offset)))
+        }
+        XCTAssertEqual(reports, 0, "scroll ticks inside window.built send no reports")
+        XCTAssertEqual(p.listHost.flushes, flushes, "inside window.built no flush runs")
+        XCTAssertTrue(p.listHost.fillPending.isEmpty)
+        XCTAssertEqual(p.listHost.entries[1]?.travelled, true)
+        drag.ended()
+        XCTAssertEqual(p.listHost.entries[1]?.travelled, false)
+        XCTAssertTrue(p.listHost.resting.contains(1))
+        XCTAssertTrue(p.listHost.fillPending.contains(1))
+        // Executing the rest slice delivers the resting report and clears pending rest state.
+        p.listHost.fillSlice(1, limit: 4)
+        XCTAssertEqual(reports, 1, "rest slice reports the settled window once")
+        XCTAssertFalse(p.listHost.resting.contains(1))
+        XCTAssertTrue(p.listHost.fillPending.isEmpty)
+    }
+
+    func testKnobDragRestorationPrecedesRestedWithoutRetainCycle() throws {
+        weak var weakDrag: KnobDrag?
+        try autoreleasepool {
+            let (p, _, scroll) = measuredWindow()
+            defer { p.listHost.reset() }
+            let drag = try XCTUnwrap(KnobDrag.of(scroll))
+            weakDrag = drag
+            var event: NSEvent.EventType? = .leftMouseDown
+            drag.currentEventType = { event }
+            drag.began()
+            p.listHost.flushIfNeeded()
+            let clip = scroll.contentView
+            clip.scroll(to: NSPoint(x: 0, y: 60))
+            XCTAssertTrue(drag.admits(clip))
+            // Simulate AppKit's mouse-up jump to a different offset before didEndLiveScroll.
+            event = .leftMouseUp
+            clip.scroll(to: NSPoint(x: 0, y: 90))
+            drag.ended()
+            XCTAssertEqual(clip.bounds.minY, 60, accuracy: 0.5, "mouse-up restores the reader's last offset")
+            XCTAssertEqual(p.listHost.entries[1]?.quietDue, false, "restoration inside ended() must not start a 300ms quiet timer")
+            XCTAssertEqual(p.listHost.entries[1]?.travelled, false)
+            XCTAssertTrue(p.listHost.resting.contains(1))
+            p.reset()
+        }
+        XCTAssertNil(weakDrag, "KnobDrag.liveChanged must not strongly retain KnobDrag")
+    }
+
+    func testAuthoredScrollJumpInsideBuiltWindowIsNotDroppedByQuietFlush() throws {
+        let (p, _, scroll) = measuredWindow()
+        defer { p.listHost.reset() }
+        // Keep readerScrolling steady (true) so Reading does not change and only `owed`
+        // prevents quiet flushing from discarding the authored scrollTop jump.
+        let drag = try XCTUnwrap(KnobDrag.of(scroll))
+        drag.began()
+        p.listHost.flushIfNeeded()
+        var reported: [Double] = []
+        p.listHost.onFeedback = { bytes in
+            reported.append(bytes.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 24, as: Double.self) })
+        }
+        p.listHost.userIntent(1)
+        p.listHost.correcting = true
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 60))
+        p.listHost.correcting = false
+        p.listHost.flushIfNeeded()
+        XCTAssertEqual(reported, [60], "authored scroll jump must reach the runner even inside window.built")
+    }
+
+    func testLandingWhileTravellingDefersRetirementAndRequestsLeadBuildOnly() throws {
+        let (p, _, scroll) = measuredWindow()
+        defer { p.listHost.reset() }
+        let drag = try XCTUnwrap(KnobDrag.of(scroll))
+        drag.began()
+        p.listHost.flushIfNeeded()
+        var reports = 0, builds = 0, inFlight = false
+        p.listHost.onFeedback = { _ in reports += 1 }
+        p.listHost.onFill = { _, _ in builds += 1; inFlight = true }
+        p.listHost.filling = { inFlight }
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 60))
+        p.listHost.fillSlice(1, limit: 3)
+        XCTAssertEqual(builds, 1)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 80))
+        p.listHost.motion = { _ in 3000 }
+        inFlight = false
+        p.listHost.landed(1, at: ProcessInfo.processInfo.systemUptime)
+        XCTAssertTrue(p.listHost.fillPending.contains(1), "missing lead schedules another fill slice")
+        p.listHost.fillSlice(1, limit: 3)
+        XCTAssertEqual(reports, 0, "missing lead alone owes no retire-only report while travelling")
+        XCTAssertEqual(builds, 2)
+    }
+
+    func testRowResizeInvalidatesQuietTravelUntilAcknowledged() throws {
+        let (p, _, scroll) = measuredWindow()
+        defer { p.listHost.reset() }
+        let drag = try XCTUnwrap(KnobDrag.of(scroll))
+        drag.began()
+        p.listHost.flushIfNeeded()
+        var reports = 0
+        p.listHost.onFeedback = { _ in reports += 1 }
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 40))
+        XCTAssertEqual(reports, 0)
+        // A batch touching only an unrelated view leaves rowsChanged false so flush stays quiet.
+        p.apply(batch([["op": "frame", "id": 999, "x": 0.0, "y": 0.0, "w": 10.0, "h": 10.0]]))
+        XCTAssertEqual(p.listHost.entries[1]?.rowsChanged, false)
+        p.listHost.flushIfNeeded()
+        XCTAssertEqual(reports, 0, "unrelated frame op keeps quiet travel intact")
+        // A batch changing a mounted row's height invalidates rowsChanged so flush reports immediately.
+        p.apply(batch([["op": "frame", "id": 2, "x": 10.0, "y": 20.0, "w": 280.0, "h": 96.0]]))
+        XCTAssertEqual(p.listHost.entries[1]?.rowsChanged, true)
+        p.listHost.flushIfNeeded()
+        XCTAssertEqual(reports, 1, "resized row breaks quiet travel and reports on flush")
+    }
+
+    func testLeadTimeIncludesMeasuredFillLatencyAndDetachedWindowGuard() throws {
+        let (p, list, scroll) = measuredWindow()
+        defer { p.listHost.reset() }
+        let baseline = p.leadTime(1)
+        XCTAssertEqual(baseline, p.refreshInterval * 2, accuracy: 1e-9)
+        var inFlight = false
+        p.listHost.onFill = { _, _ in inFlight = true }
+        p.listHost.filling = { inFlight }
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 80))
+        let sent = ProcessInfo.processInfo.systemUptime
+        p.listHost.fillSlice(1, limit: 2)
+        inFlight = false
+        p.listHost.landed(1, at: sent + 0.025)
+        XCTAssertGreaterThanOrEqual(p.leadTime(1), baseline + 0.02, "measured fill latency extends leadTime")
+        XCTAssertTrue(p.listHost.isAttached(1), "headless presenter treats viewport descendants as attached")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = p.viewport
+        defer { window.close() }
+        XCTAssertTrue(p.listHost.isAttached(1))
+        list.removeFromSuperview()
+        XCTAssertFalse(p.listHost.isAttached(1), "a list detached from a live window is not attached")
+        p.root.addSubview(list)
+        XCTAssertTrue(p.listHost.isAttached(1))
+        window.contentView = nil
+        XCTAssertFalse(p.listHost.isAttached(1), "once windowed, detaching the viewport leaves its lists off-window")
+    }
 }
 #endif

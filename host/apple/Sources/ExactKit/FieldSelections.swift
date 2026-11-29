@@ -79,6 +79,8 @@ package final class FieldSelections {
         presenter.onInput?(id, value)
     }
     var inputDetails: [UInt32: FieldInput] = [:]
+    /// The person's edit each field's `input` is still to come for, which its dispatch ends (`shouldEdit`).
+    var editActs: [UInt32: PersonAct] = [:]
     var editIntent: [UInt32: String] = [:]
     var composing: Set<UInt32> = []
     var editing: Set<UInt32> = []

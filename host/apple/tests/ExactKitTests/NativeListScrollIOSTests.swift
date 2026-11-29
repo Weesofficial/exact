@@ -421,7 +421,7 @@ final class NativeListScrollIOSTests: GroupedListFixture {
         XCTAssertNil(host(p).lists[1])
         XCTAssertFalse(try XCTUnwrap(p.views[2]).hiddenByHost)
         XCTAssertFalse(try XCTUnwrap(p.views[3]).hiddenByHost)
-        XCTAssertTrue(p.views[2]?.superview === plain)
+        XCTAssertTrue(p.views[2]?.superview === plain.content)
         owner.retainScrollPosition(from: plain)
         XCTAssertNotNil(owner.pendingScrollTop)
         _ = original.collection.accessibilityScroll(.down)

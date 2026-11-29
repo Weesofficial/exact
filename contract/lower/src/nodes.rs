@@ -89,6 +89,25 @@ impl Lowerer<'_> {
         let Some(t) = tags::tag(tag).or_else(|| native::tag(tag)) else {
             return Err(unknown_tag(tag, *span));
         };
+        // @ref LLP 1084.000 D1, D5 — a row's chevron carries its mark (`rowDisclosure`, below) and is drawn as the
+        // portable role; its author's `disclosure` is read into the mark (the image itself: a swipe scroll lowering
+        // wraps around a row keeps its span and instance)
+        let mark = crate::disclosure::row_disclosure(*span, *instance).filter(|_| tag == "image");
+        let (marked_source, unauthored);
+        let positional = match mark {
+            Some(_) => {
+                marked_source = crate::disclosure::marked_source(positional);
+                &marked_source
+            }
+            None => positional,
+        };
+        let attrs = match crate::disclosure::without_authored(tag, attrs) {
+            Some(rest) => {
+                unauthored = rest;
+                &unauthored
+            }
+            None => attrs,
+        };
         // Two layout refusals the compiler can make without measuring
         // (LLP 1017 P1c; the measured ones are bake's). Conservative:
         // only the case nothing on the path can bound is refused.
@@ -311,6 +330,7 @@ impl Lowerer<'_> {
         // type is a text field, `checkbox` a form control.
         let canonical_type = controls::canonical_type_attrs(tag, expanded);
         let expanded = canonical_type.as_deref().unwrap_or(expanded);
+        controls::check_search_results_placement(tag, parent_tag, expanded)?;
         let control = controls::control(tag, expanded, button.as_ref().is_some_and(|b| b.native))?;
         let t = control.map_or(t.clone(), |kind| controls::tag(kind, t.clone()));
         let face = (control == Some("button"))
@@ -534,6 +554,10 @@ impl Lowerer<'_> {
             let said = self.b.constant(&Value::Bool(acting));
             bindings.push(prop_row(exact_kernel::PropId::GroupedAction, said, IMPLIED));
         }
+        if let Some(mode) = mark {
+            let mode = self.fixed(false, mode);
+            bindings.push(prop_row(exact_kernel::PropId::RowDisclosure, mode, IMPLIED));
+        }
         if separated {
             let on = self.b.constant(&Value::Bool(true));
             bindings.push(prop_row(
@@ -667,6 +691,10 @@ impl Lowerer<'_> {
         let (custom, refused_custom) = custom_props::merged(expanded, scope, &self.types.shapes);
         self.errors.extend(refused_custom);
         for (index, a) in expanded.iter().enumerate() {
+            // LLP 1048.003 D1: literal none leaves the title field unwritten.
+            if tag == "head" && a.name == "title" && matches!(a.value, Expr::None(_)) {
+                continue;
+            }
             if panel.is_some() && matches!(a.name.as_str(), "href" | "target" | "windowKind") {
                 continue;
             }

@@ -32,11 +32,38 @@ impl<D: DataSource> Runner<D> {
                 (None, Some(files)) => Some(self.admitted_files(files).0),
                 (None, None) => None,
             };
+            let bound_files = node
+                .props
+                .str(PropId::DataTransferEntries)
+                .and_then(exact_plan::decode_drag_entries)
+                .is_some_and(|(files, _)| files.iter().any(|f| !f.is_empty()))
+                || node
+                    .props
+                    .str(PropId::DataTransferFiles)
+                    .is_some_and(|f| !f.is_empty());
+            let pictures = node
+                .props
+                .str(PropId::DataTransferPictures)
+                .map(|p| self.admitted_entries(p).0.files);
+            if let Some(markup) = node.props.str(PropId::DataTransferMarkup) {
+                let files = files.as_ref().map_or("", |f| f.files.as_str());
+                let html = super::drag_html::detached_html(
+                    markup,
+                    files,
+                    pictures.as_deref().unwrap_or(""),
+                    bound_files,
+                );
+                admitted.push((PropId::DataTransferHtml, html));
+            }
+            if let Some(pictures) = pictures {
+                admitted.push((PropId::DataTransferPictures, pictures));
+            }
             if let Some(files) = files {
                 admitted.push((PropId::DataTransferFiles, files.files));
                 admitted.push((PropId::DataTransferNames, files.names));
             }
             node.props.remove(PropId::DataTransferEntries);
+            node.props.remove(PropId::DataTransferMarkup);
             for (prop, kept) in admitted {
                 if kept.is_empty() {
                     node.props.remove(prop);

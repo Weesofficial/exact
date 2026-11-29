@@ -8,8 +8,8 @@
 use crate::arena::NodeArena;
 use crate::control::ControlKind;
 use crate::generated::{
-    Display, FlexDirection, FontStyle, NodeType, Overflow, PropId, StyleId, StyleMask,
-    TextOverflow, WhiteSpace,
+    Display, FlexDirection, FontStyle, NodeType, Overflow, PositionType, PropId, StyleId,
+    StyleMask, TextOverflow, WhiteSpace,
 };
 use crate::id::ViewId;
 use crate::kernel::{Kernel, NodeRef};
@@ -74,6 +74,9 @@ pub struct GroupedSection {
     /// part then stays its own element, where a header of texts and images
     /// is one heading named by `header`.
     pub header_parts: bool,
+    /// Whether its `header` stays at the list's top while its rows scroll under it: its author's
+    /// `position: sticky`, as a pinned section header does on a host whose list pins them.
+    pub header_sticky: bool,
     /// Its `footer`'s text.
     pub footer: Option<String>,
     /// How its header's text is set where its author said so.
@@ -410,6 +413,8 @@ impl Kernel {
                 for part in nodes(section) {
                     match part.props.str(PropId::SemanticTag) {
                         Some("header") => {
+                            out.header_sticky = part.style.position_type == PositionType::Sticky
+                                && part.style.written.has(StyleId::PositionType);
                             let parts = nodes(&part);
                             let custom = !parts.is_empty()
                                 && !matches!(&parts[..], [t] if t.node_type == NodeType::Text);
@@ -762,6 +767,8 @@ pub struct GroupedMargins {
     pub card: [f32; 2],
     /// The cell's left and right layout margins.
     pub cell: [f32; 2],
+    /// The cell border box width when measured directly by the host.
+    pub width: Option<f32>,
 }
 
 /// The margins of the list `slot` holds the rows of, when it is a section's
@@ -801,6 +808,9 @@ pub(crate) fn apply_card_margins(arena: &NodeArena, slot: u32, s: &mut taffy::st
     if let Some(m) = group_margins(arena, slot) {
         s.margin.left = Lpa::length(m.card[0]);
         s.margin.right = Lpa::length(m.card[1]);
+        if let Some(width) = m.width {
+            s.size.width = taffy::style::Dimension::length(width);
+        }
     }
 }
 
@@ -831,6 +841,18 @@ pub(crate) fn apply_margins(arena: &NodeArena, slot: u32, s: &mut taffy::style::
             return;
         };
         let written = &arena.style(slot).written;
+        if let Some(width) = m.width {
+            s.size.width = taffy::style::Dimension::length(width);
+            s.margin.left = Lpa::length(0.0);
+            s.margin.right = Lpa::length(0.0);
+            if !written.has(StyleId::PaddingLeft) {
+                s.padding.left = Lp::length(m.cell[0]);
+            }
+            if !written.has(StyleId::PaddingRight) {
+                s.padding.right = Lp::length(m.cell[1]);
+            }
+            return;
+        }
         if written.has(StyleId::PaddingLeft) {
             if !written.has(StyleId::MarginLeft) && s.margin.left != Lpa::length(0.0) {
                 s.margin.left = Lpa::length(m.card[0]);

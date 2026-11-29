@@ -221,7 +221,7 @@ export function P(e, name, f) {
   if (PrepareTasks && ['navigationKey', 'navigationBack', 'aria-selected', 'aria-controls', 'id'].includes(name))
     (e.$taskProps ??= {})[name] = f;
   if (name === 'data-scrolldocument') onMount(() => Docs.add(e));
-  effect(() => {
+  const fx = effect(() => {
     let v = f();
     v = rel(name, v == null ? null : typeof v === 'boolean' ? String(v) : String(v));
     if (name === 'tabindex') e.exactAuthoredTabIndex = v;
@@ -281,6 +281,10 @@ export function P(e, name, f) {
     else if (name === 'popover' && e.parentElement?.hasAttribute('data-exact-list-item')) Hooks.listItem(e);
     if (e.localName === 'a' && (name === 'rel' || name === 'target' || name === 'href')) Links?.prop(e, name, v);
   });
+  if (name === 'data-shared-element') fx.$sharedProp = [e, f];
+  else if (name === 'scrollTop' || name === 'scrollLeft') fx.$scroll = e;
+  else if (name === 'navigationKey' || name === 'aria-selected' || name === 'aria-controls' || name === 'id')
+    fx.$tabAttr = [e, name, f];
 }
 /** A reader uses built pieces; new text loads the parser on demand. */
 export function md(e, f, prepared) {

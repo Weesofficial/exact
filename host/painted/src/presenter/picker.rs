@@ -362,13 +362,14 @@ impl<D: DataSource> Presenter<D> {
         let event = match result {
             Ok(mut files) if !files.0.is_empty() => {
                 let event = Event::Change(ControlValue::Files(files.0.clone()));
+                let event = event.acted(self.host.in_act());
                 let now = self.host.now();
                 let advanced = self.host.runner_mut().dispatch_at_with_receipt(
                     view,
                     event,
                     now,
                     move |committed| {
-                        if committed {
+                        if matches!(committed, exact_runner::InputCommit::Committed { .. }) {
                             files.0.clear();
                         }
                     },

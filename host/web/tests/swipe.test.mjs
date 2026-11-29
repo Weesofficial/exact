@@ -7,6 +7,7 @@ const check = need('chrome', unavailable);
 let server, browser;
 const modules = {
   '/motion-glue.js': new URL('../motion-glue.js', import.meta.url),
+  '/touch-action.js': new URL('../touch-action.js', import.meta.url),
   '/input-glue.js': new URL('../input-glue.js', import.meta.url),
 };
 const fixture = `<!doctype html>

@@ -1,3 +1,4 @@
+import { stageHostHelpers } from './tests/stand-ins.mjs';
 import { hostFixtureFile } from './tests/glue-fixture.mjs';
 // The page's module realm (module-glue.js) over the real prelude, in a vm
 // context standing in for its iframe, and its worker placement on a Worker,
@@ -266,6 +267,7 @@ test('a parked answer is asked again after another answer delivers its storage',
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-module-storage-'));
   const saved = Object.fromEntries(['fetch', 'document', 'location'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   try {
+    stageHostHelpers(dir);
     for (const name of ['module-glue.js', 'storage.js', 'grant-admission.js', 'faults.js', 'navigation.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
     writeFileSync(resolve(dir, 'storage-environment.js'), `export const directories = Object.freeze({ data: 'app:/data', cache: 'app:/cache', temporary: 'app:/tmp' });
 export const storageKey = () => 'k'; export const agentStorageRefusal = 'no store'; export const agentReads = []; export const emptyRead = () => []; export const agentSeed = () => null;

@@ -14,7 +14,7 @@ import { resolve, relative, dirname, basename, join, sep, isAbsolute, toNamespac
 // The bake writes the binding's generator beside this file in its stage (js/bake/src/resident.rs `BINDING`).
 import { moduleBinding, languageModelToolCheck, languageModelToolNote, languageModelTools, languageModelToolSources, TOOL_CHECK, unownedTools } from './__exact_binding.mjs';
 // And the settings' reader beside it (resident.rs `ENV`).
-import { checkPreloadBackend, checkerOutput, declaredSettings, envReads, inlineSettings, moduleResolution, orderImportEdges, packageOrigin, productionManifest, recordSourceInputs, resolutionCandidates, settingSources } from './__exact_env.mjs';
+import { checkPreloadBackend, checkerOutput, declaredSettings, envReads, inlineSettings, invalidatePackageOriginCache, moduleResolution, orderImportEdges, packageOrigin, productionManifest, recordSourceInputs, resolutionCandidates, settingSources } from './__exact_env.mjs';
 import { grantsDeclaration, launchGrants as grantsWithLaunches, launchModule, launchSource } from './__exact_launch_setting.mjs';
 export { launchModule, launchSource };
 // And the check of what package code may use (resident.rs `PORTABLE`).
@@ -513,7 +513,7 @@ export function stagePackages(stage, parse) {
     peerRefusals:peerRefusals.sort(),
   });
   const recordPath=resolve(stage,PACKAGES);
-  if (!existsSync(recordPath) || readFileSync(recordPath,'utf8')!==record) writeFileSync(recordPath,record);
+  if (!existsSync(recordPath) || readFileSync(recordPath,'utf8')!==record) { writeFileSync(recordPath,record); invalidatePackageOriginCache(recordPath); }
 }
 
 // Package code (LLP 1027 D5, "Package code"). A package's JavaScript is
@@ -811,7 +811,7 @@ export function capturedSources(stage, refusals=null, discovery=false) {
         files:listed, edges:resolved, digests,
       });
       const path=resolve(stage,RECORD);
-      if (!existsSync(path) || readFileSync(path,'utf8')!==record) writeFileSync(path,record);
+      if (!existsSync(path) || readFileSync(path,'utf8')!==record) { writeFileSync(path,record); invalidatePackageOriginCache(path); }
       writeFileSync(resolve(stage,CODE_WARNINGS),JSON.stringify([...warned].sort()));
     },
   };
@@ -1476,7 +1476,8 @@ export async function ambientDiagnostics(app) {
   const found=[];
   let mounts={};
   try { mounts=JSON.parse(readFileSync(resolve(app,'app.json'),'utf8')).typescript?.sources ?? {}; } catch { /* plain Contract directory */ }
-  const bundle=await rolldown({input:resolve(app,'app.ts'), logLevel:'silent', external:source=>!!packageName(source),
+  const ownTsconfig=resolve(app,'tsconfig.json');
+  const bundle=await rolldown({input:resolve(app,'app.ts'), tsconfig:existsSync(ownTsconfig) ? ownTsconfig : false, logLevel:'silent', external:source=>!!packageName(source),
     plugins:[{name:'contract-ambient', async resolveId(source,importer) {
       if (!importer || !source.startsWith('.')) return null;
       const path=resolve(dirname(importer),source), child=relative(app,path).split(sep);

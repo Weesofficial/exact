@@ -1412,7 +1412,6 @@ engineTest.chromium('warm observers, image load, and superseded tabs work when a
 
     await page.click('[data-testid="go-item"]');
     await flushMicrotasksWhileHeld();
-    expect(await page.evaluate(() => document.querySelector('[data-testid="state-in-route"]'))).toBeNull();
     await page.evaluate(() => window.__releaseVT());
     await waitState('in-route', 'hit:sized');
     await waitState('sidebar-on-route', 'hit:sized');
@@ -1424,11 +1423,14 @@ engineTest.chromium('warm observers, image load, and superseded tabs work when a
 
     await page.click('[data-testid="go-back"]');
     await flushMicrotasksWhileHeld();
+    // Popping `item` (which declares `::view-transition-old`) defers the tree flush until the transition runs.
+    expect(await page.evaluate(() => document.querySelector('[data-testid="state-after-pop"]'))).toBeNull();
     await page.evaluate(() => window.__releaseVT());
     await waitState('after-pop', 'hit:sized');
 
     await page.click('[data-testid="toggle-share"]');
     await flushMicrotasksWhileHeld();
+    expect(await page.evaluate(() => document.querySelector('[data-testid="state-after-shared"]'))).toBeNull();
     await page.evaluate(() => window.__releaseVT());
     await waitState('after-shared', 'hit:sized');
     await page.waitForFunction(() => {

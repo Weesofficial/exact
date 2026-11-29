@@ -46,7 +46,9 @@ extension ExactSession {
         }
         var inherited: [UInt32: [String: String]] = [:]
         if batch.replacesTree && !resolver.hasSameAssets(as: app.resolver) {
+            let cover = app.defaultMediaArtwork
             for (id, view) in presenter.views {
+                if view.video != nil, let cover { inherited[id, default: [:]]["mediaDefaultArtwork"] = cover }
                 for (key, source) in view.props where properties.contains(key) {
                     if let name = asset(source) { inherited[id, default: [:]][key] = name }
                 }

@@ -119,7 +119,7 @@ final class NodePoolIOSTests: XCTestCase {
         XCTAssertNil(p.views[10]); XCTAssertNil(p.views[11]); XCTAssertNil(p.views[12])
         XCTAssertTrue(p.views[20] === row && p.views[21] === glyph && p.views[22] === button, "the same views")
         XCTAssertEqual([row.id, glyph.id, button.id], [20, 21, 22])
-        XCTAssertTrue(row.superview === p.views[1]?.scroll, "never left the list")
+        XCTAssertTrue(row.superview === p.views[1]?.scroll?.content, "never left the list")
         XCTAssertFalse(row.isHidden)
         XCTAssertEqual(row.frame, CGRect(x: 0, y: 44, width: 300, height: 44))
         XCTAssertEqual(row.props["testId"], "row-20"); XCTAssertEqual(row.accessibilityIdentifier, "row-20")
@@ -232,11 +232,11 @@ final class NodePoolIOSTests: XCTestCase {
                ["op": "frame", "id": 30, "x": 0.0, "y": 0.0, "w": 300.0, "h": 44.0]]))
         XCTAssertFalse(p.views[30] === old)
         XCTAssertTrue(p.pool.isParked(old)); XCTAssertTrue(old.isHidden)
-        XCTAssertTrue(old.superview === p.views[1]?.scroll, "parked where it was")
+        XCTAssertTrue(old.superview === p.views[1]?.scroll?.content, "parked where it was")
         XCTAssertEqual(p.pool.count, 1)
         // The list's next children op leaves it parked.
         p.apply(wireBatch([["op": "children", "id": 1, "ids": [30]]]))
-        XCTAssertTrue(old.superview === p.views[1]?.scroll)
+        XCTAssertTrue(old.superview === p.views[1]?.scroll?.content)
         p.reset()
         XCTAssertNil(old.superview, "a reset takes the parked views too")
         XCTAssertEqual(p.pool.count, 0)
@@ -407,7 +407,7 @@ final class NodePoolIOSTests: XCTestCase {
         XCTAssertNil(old.superview)
         XCTAssertFalse(p.pool.isParked(old))
         XCTAssertTrue(p.views[12] === button)
-        XCTAssertTrue(button.superview === p.views[1]?.scroll)
+        XCTAssertTrue(button.superview === p.views[1]?.scroll?.content)
     }
 
     // LLP 1068 §4.2.1: a row that holds an inner virtualized list pools with
@@ -472,7 +472,7 @@ final class NodePoolIOSTests: XCTestCase {
         XCTAssertEqual(scroll.contentOffset, .zero, "at a new list's offset")
         XCTAssertEqual(scroll.contentSize.width, 3600, "sized by the new content op")
         XCTAssertTrue(p.views[210] === card && p.views[220] === other, "the cards came back under the same list")
-        XCTAssertTrue(card.superview === scroll)
+        XCTAssertTrue(card.superview === scroll.content)
         XCTAssertNotEqual(list.incarnation, before)
         XCTAssertFalse(row.isHidden || card.isHidden || other.isHidden)
         XCTAssertEqual(p.pool.count, 0); XCTAssertEqual(p.pool.innerCount, 0)
@@ -515,7 +515,7 @@ final class NodePoolIOSTests: XCTestCase {
         XCTAssertTrue(p.views[202] === list && list.scroll === scroll, "its inner list's, with its scroll view")
         XCTAssertEqual(scroll.contentOffset, .zero, "at a new list's offset")
         XCTAssertTrue(p.views[210] === card && p.views[220] === other, "the cards came back under the same list")
-        XCTAssertTrue(card.superview === scroll)
+        XCTAssertTrue(card.superview === scroll.content)
         XCTAssertFalse(row.isHidden || card.isHidden || other.isHidden)
         XCTAssertEqual(p.pool.count, 0); XCTAssertEqual(p.pool.innerCount, 0)
     }

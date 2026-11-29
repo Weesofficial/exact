@@ -44,7 +44,7 @@ async function browser() {
   const profileDir = mkdtempSync(join(tmpdir(), 'e3-bench-'));
   const child = spawn(executable, ['--headless=new', '--remote-debugging-pipe', `--user-data-dir=${profileDir}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions',
     '--disable-background-networking', '--disable-component-update', '--use-mock-keychain', '--password-store=basic', '--window-size=412,915', 'about:blank'],
-  { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], detached: true });
+  { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true });
   let cdp;
   const exited = new Promise(resolve => {
     child.once('exit', () => { cdp?.fail('bench Chrome exited'); resolve(); });

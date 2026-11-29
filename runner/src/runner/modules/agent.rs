@@ -212,12 +212,13 @@ impl<D: DataSource> Runner<D> {
             return refuse("prefer extension: an object of `extension.source`".into());
         };
         let literal = v["literal"] == true;
-        if let Err(why) = self.check_substitutes(group, literal, false) {
-            return refuse(why);
-        }
+        let group = match self.check_substitutes(group, literal, false) {
+            Ok(resolved) => resolved,
+            Err(why) => return refuse(why),
+        };
         let mut told = std::collections::BTreeSet::new();
         let mut moved = Vec::new();
-        for (key, value) in group {
+        for (key, value) in &group {
             moved.push((key, self.extensions.preferred.get(key).cloned()));
             // A list whose changes are the device's events (`spans.rs`).
             let listed = (self.plan.modules.iter())
@@ -289,12 +290,15 @@ impl<D: DataSource> Runner<D> {
         Some((receipts, Ok(reply.to_string())))
     }
 
+    /// Checks each of `group`'s values and answers them as they are set: a
+    /// drive's numeric shorthand as the record it spells, as a ticket's.
     pub(super) fn check_substitutes(
         &self,
         group: &Map<String, Json>,
         literal: bool,
         restoring: bool,
-    ) -> Result<(), String> {
+    ) -> Result<Map<String, Json>, String> {
+        let mut resolved = group.clone();
         for (key, value) in group {
             let clear = !literal && value == "clear";
             if let Some(ty) = self.agent_word(key) {
@@ -339,8 +343,10 @@ impl<D: DataSource> Runner<D> {
                 && sub["track"] != true
                 && sub["network"] != "browse"
             {
-                self.typed(&row, &value.to_string())
+                let record = self
+                    .typed(&row, &value.to_string())
                     .map_err(|e| format!("prefer extension: {e}"))?;
+                resolved.insert(key.clone(), record);
             } else {
                 check_source_substitute(
                     &self.plan,
@@ -354,7 +360,7 @@ impl<D: DataSource> Runner<D> {
                 .map_err(|e| format!("prefer extension: {e}"))?;
             }
         }
-        Ok(())
+        Ok(resolved)
     }
 
     /// The type of `key` (`speech-recognition.heard`) where it is one of the

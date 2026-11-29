@@ -159,6 +159,21 @@ upstream's. `rustls_http.rs` sends patch 23's counted reader through the resend
 (`send`), the reader rewound so its bytes sent are told again from zero.
 Manifests, locks, data inputs and the bundle pin did not change.
 
+The November 28 refresh adopts expo/ibex#6 (`1400f3a5`) alone, merged three
+ways from its parent `24cd0ae8`, Exact `3f6e18ae45`'s vendor tree and
+`1400f3a5`: an image job may read a chosen document as its source, never as
+its destination (exact2 LLP 1069.002 A1.13). Its nine changed inputs are
+`host.rs`, `task.rs`, `stdlib/{app_fs,app_fs_unix,app_fs_windows,documents,fs_image,windows_directory}.rs`
+and `tests/app_storage.rs`. The `app_fs` and Windows changes are patch 18's
+under upstream's names, so this tree keeps patch 18's; `read_document_bounded`
+matches a selected file by its logical `name`, as `copy_document` does, and
+patch 9a's transform fields, call names and tests take the new `documents`
+argument. Upstream's three Hermes bundle commits before it (`286bb856`,
+`e88aaa7c`, `24cd0ae8`) are not adopted: Exact's `hermes-lean-sys` and
+`install.cc` already carry their own v7 bundle and Android Intl work, which
+differs from upstream's, and reconciling the two is a refresh of its own. The
+pin above stays `a0183568` for every other input.
+
 For another refresh, export the four named crate trees and all three data inputs
 from the selected commit into a temporary directory. Recover the current local
 delta against the pin above before replacing them; classify each difference
@@ -441,7 +456,9 @@ refused. It admits `fs.read` on the document, then
 `AppDirectories::copy_in` admits `fs.write` on the destination, and only then
 is the provider asked. The source opens as `readFile` opens it
 (`app_fs::document_file`, Unix and Windows) and the host copies its bytes, so
-no result envelope bounds them. Replay on a refresh.
+no result envelope bounds them. Upstream's `document_file` (expo/ibex#6) has
+the same signature and refusals; this tree keeps patch 18's, whose `document`
+also carries `Stat`'s `mode` and `is_symlink`. Replay on a refresh.
 
 ## Local patch 26, `realpath` of a chosen document on a desktop
 

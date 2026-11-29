@@ -151,7 +151,7 @@ final class RangeSlider: UISlider {
         set { put = newValue; if value != Float(newValue) { value = Float(newValue) } }
     }
     private var put: Double?
-    override func accessibilityIncrement() { adjust?(self, 1) }
-    override func accessibilityDecrement() { adjust?(self, -1) }
+    override func accessibilityIncrement() { ExactSession.personAct(at: self) { adjust?(self, 1) } }
+    override func accessibilityDecrement() { ExactSession.personAct(at: self) { adjust?(self, -1) } }
 }
 #endif

@@ -7,9 +7,10 @@ first screen when that screen lays out content well below its bottom (`scripts/v
 
 | File | What it is |
 |---|---|
-| `feel.m` | the recorder: a dylib inserted at launch that watches, samples the main thread's stack, and moves the list only for the blank check (`probe.mjs` builds it into `target/feel/recorder-sim.dylib`) |
+| `feel.m`, `feel.h` | the recorder: a dylib inserted at launch that watches, samples the main thread's stack, and moves the list only for the blank check (`probe.mjs` builds it into `target/feel/recorder-sim.dylib`) |
 | `probe.mjs` | relaunches the app with the recorder, plays the gestures through the touch runner (`host/apple/touches.mjs`), analyzes; `play` is the gestures alone, for a drive that launched the app itself (`verify`) |
 | `analyze.mjs` | trace → `feel.json` and `feel.txt`; given several output directories, a comparison table; `findings`, each tell or bad with UIKit's value and its cause for an app author |
+| `render.m` | render inventories (LLP 1144 D6): what the app hands Core Animation, at rest, during motion and as contents set over a gesture; `bench/scroll-render` drives them |
 
 ## Running it
 
@@ -38,6 +39,24 @@ rest. `bench/bakeoff/round.mjs` passes a spec's `feel-steps.txt` (lines starting
 
 If the screen the steps reach has no shown scroll view whose content is at least 1.5 × its height + 100 pt, the
 result is `no-scrollable-list` (exit 0), not a failure.
+
+## Measuring a transition
+
+`measure <step>` in `--steps` times one step's transition (a push, Back, a sheet, a picker's switch) instead of
+scrolling a list: the step, then a window of 1.8 s in which the recorder keeps recording after the touch
+(`FEEL_HOLD`). For each one `feel.txt` and `feel.json`'s `measures` give the main thread's busy time over the window,
+its late frames, and whose their sampled time was, by the same labels as the scrolling's hitches:
+
+```sh
+bun host/apple/feel/probe.mjs --udid U --app B --steps 'measure tap "Mount Fuji";measure tap "Info"'
+measure tap "Info": main thread busy 445 ms in 2191 ms, 3 late frames (276 ms late, the longest 240 ms); late frames' time: Exact host 315 ms (in maps 116, UIKit 89) · …
+```
+
+What a label shows "in" a platform framework is that framework's work under the label's frames: in a push, Exact's
+host starting UIKit's own transition, which a hand-built app pays too; in Info above, MapKit making and laying out the
+app's map. The app's own native modules (`libexact_modules.dylib`) are `app code`. The busy time includes the
+accessibility work the touch runner's accessibility adds (labelled `accessibility`); compare runs with each other, not
+with a Time Profiler trace of a plain launch. With measured steps, no list is scrolled.
 
 ## What it does
 
@@ -208,6 +227,47 @@ no frame before showed. UIKit's collection view configures a screen of cells in 
 stack takes 50 to 150. Exact builds a glimpse a frame (`CollectionFill::glimpse`: the rows nearest the middle that
 three fifths of a frame fits), so the rest of the port shows blank until the finger holds, and a feed post that
 costs more than a frame still makes that frame late.
+
+## Render inventories
+
+With `FEEL_RENDER` set (`recorderEnv(path, { render })` in `probe.mjs`), the recorder reads the app's model layer
+tree instead of timing it (`render.m`): what the app gave Core Animation. The render tree Core Animation builds from
+it is private, so an inventory says what the render server was given, not what it did. A render run has no display
+link of its own, no stack sampler and no blank check, and it reads its switches off the main thread, so the main
+run loop wakes only for what a request asks. One mode a launch:
+
+- `rest`: a request written to `$FEEL_OUT.render`, `{"offset": [x, y], "at": [x, y], "label": "…"}`, moves the
+  scroll view at window point `at` (else the largest shown one) to `offset` (else leaves it) and reads the tree
+  every 100 ms until it **settles**: two reads in a row are equal, the main run loop woke between them only for the
+  second, and the app reports no work pending. An app reports its own text rasters, picture loads and decodes by
+  exporting `int FeelPendingWork(void)`; without it `pending` is `unreported` and equality alone settles. A read
+  that has not settled in 5 s is written with `settled: false`.
+- `moving`: while `$FEEL_OUT.mark` exists, a passive `UIUpdateLink` (iOS 18 and later; it asks for no update and
+  no frame rate) reads the tree after each update's commit and after its low-latency commit. Both phase callbacks
+  of one update carry its number (`update`), and a read after a flush may already hold edits for the next update.
+  A walk on each update can change what the app schedules, so a moving inventory investigates and gates nothing.
+- `churn`: a hook on `-[CALayer setContents:]`, installed at launch, counts while `$FEEL_OUT.mark` exists the sets,
+  the distinct sources among them and their decoded bytes, and the update link's phase callbacks; it reads no tree.
+  A set can reuse a cached source and transfer nothing, and a drawing store redrawn in place sets nothing and is
+  not seen. The mark's pictures and surfaces are held until it ends, so a freed source's address, reused, is not
+  taken for one already seen.
+
+An inventory counts the layers in the key window, from its layer down:
+
+| Field | What it counts |
+|---|---|
+| `mounted` | the layers that are not hidden, whose opacity with their ancestors' is above zero, and that no empty mask hides |
+| `layers`, `bounds`, `boundsPerViewport` | of those, the ones whose bounds, clipped by their `masksToBounds` ancestors and the window, are not empty; their clipped bounds summed in device pixels; that sum over the window's pixels. Summed rectangles, not filled pixels: an empty container counts its rectangle, a border paints only its edges, a shadow reaches outside it, occlusion is not subtracted, a rotated layer counts its bounding rectangle, and a child that overflows an unclipped parent counts |
+| `kinds` | the shown layers by what they draw, several per layer: `contents`, `background`, `border`, `gradient`, `shape`, `text` (a `CATextLayer`, a label's, a text view's, Exact's ink), `metal`, `material` |
+| `features` | `[count, pixels]` of the shown layers with each feature that can need an offscreen pass: `mask`, `group` (opacity below 1 over sublayers, with `allowsGroupOpacity`), `shadow` (without a `shadowPath`), `corner` (a rounded corner that clips sublayers), `filter` (filters, or a compositing filter that blends), `rasterize`, `material` (a `UIVisualEffectView`, counted once: its own layers count as nothing else) |
+| `private` | `[count, pixels]` of the backdrop (`CABackdropLayer`) and portal (`CAPortalLayer`) layers, which only a class name tells; `unavailable` where this runtime has no such class |
+| `storage` | each picture a shown layer or its mask shows (`images`, by `imageColumns`: where, its pixels, depth, bytes per row, colour space (`none` for an alpha-only mask, such as Exact's single-ink text), headroom, decoded footprint, source, and `sourceScale`, its pixels over the pixels it is shown at after its crop and `contentsGravity`), each surface (`surfaces`), and the drawing stores' `contentsFormat`s (`drawn`). `bytes` keeps a surface's allocation (`IOSurfaceGetAllocSize`), which is observed, apart from an image source's estimate, the largest footprint among the pictures shown from it; `unknown` counts the sources it cannot size. A source is a data provider or a surface, which several pictures can share. The walk never reads a picture's pixels, which could decode one that ImageIO decodes lazily |
+| `range` | how many shown layers have each `preferredDynamicRange` and `contentsHeadroom` (iOS 26) and `toneMapMode` (iOS 18), and the headroom tags of their contents and, apart, of the colours they paint |
+
+`visited` counts the layers the walk read and `ms` how long it took; `animating` counts the layers read from their
+own presentation values, the only ones so read. A stopped recording's render inventory (`RenderInventoryIOS.swift`)
+counts `mounted`, `layers`, `bounds`, `features` and `private` the same way, and `bench/scroll-render/run.mjs known`
+holds the two together.
 
 ## Limits
 

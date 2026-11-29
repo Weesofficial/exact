@@ -32,7 +32,7 @@ package enum HatchDiagnosticsLink {
 
     /// Whether hatch calls are timed now (main thread): from boot where
     /// frames are sampled from boot, else from `measurePerf`.
-    nonisolated(unsafe) static package var measuring = available && FrameSampler.atBoot
+    nonisolated(unsafe) static package var measuring = available && FrameSampler.workAtBoot
 
     /// A new session's store, or nil in a production composition.
     static package func store() -> (any HatchDiagnosing)? {

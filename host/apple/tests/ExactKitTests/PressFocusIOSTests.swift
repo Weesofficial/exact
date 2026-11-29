@@ -85,7 +85,7 @@ final class PressFocusIOSTests: XCTestCase {
         let text = try XCTUnwrap(p.views[5])
         let scroll = try XCTUnwrap(p.views[4]?.scroll)
         window.layoutIfNeeded()
-        XCTAssertTrue(text.superview === scroll, "the authored text is beneath Exact's inserted UIScrollView")
+        XCTAssertTrue(text.superview === scroll.content, "the authored text is beneath Exact's inserted UIScrollView")
         let point = scroll.convert(CGPoint(x: scroll.bounds.minX + 20, y: scroll.bounds.midY), to: nil)
         let hit = try XCTUnwrap(window.hitTest(window.convert(point, from: nil), with: nil))
         guard hit === text else {
@@ -247,8 +247,8 @@ final class PressFocusIOSTests: XCTestCase {
                           ["op": "content", "id": 6, "w": 900.0, "h": 44.0],
                           ["op": "children", "id": 6, "ids": [5]], ["op": "children", "id": 4, "ids": [6]]]))
         let inner = try XCTUnwrap(p.views[6]?.scroll), outer = try XCTUnwrap(p.views[4]?.scroll)
-        XCTAssertTrue(text.superview === inner)
-        XCTAssertTrue(p.views[6]?.superview === outer)
+        XCTAssertTrue(text.superview === inner.content)
+        XCTAssertTrue(p.views[6]?.superview === outer.content)
         outer.contentOffset.x = 100; inner.contentOffset.x = 20
         var pressed: [UInt32] = []; p.onPress = { pressed.append($0) }
         let point = outer.convert(CGPoint(x: outer.bounds.minX + 20, y: outer.bounds.midY), to: nil)

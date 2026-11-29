@@ -1076,9 +1076,16 @@ writes and mutations keep their order; `exactIndependentHttp` remains the opt-ou
 requests that leave the ordered sequence altogether (including bypassing send barriers and
 using the independent lane's budget). [Native HTTP scheduling](reference.md#what-a-data-module-can-use)
 
-To capture a slow return in your own development app on a connected iPhone, tap
-with four fingers and choose **Save Trace**. On the Mac run
-`bun scripts/agent.mjs trace --phone <phone-UDID> --app <app-directory>` from the Exact repo.
+To capture a slow return in your own development app on a connected iPhone, tap with
+four fingers and choose **Save Trace**: it has the session's journal and work. On the
+Mac run `bun scripts/agent.mjs trace --phone <phone-UDID> --app <app-directory>` from
+the Exact repo to copy that trace. For its frames, choose **Record Frames** first,
+reproduce it, then choose **Record Frames** again to stop: the recording's trace is
+saved and put on the clipboard as compact JSON, and the alert's **Share…** sends the
+saved file to the Mac, where `bun scripts/agent.mjs trace <file> --json` reads it whole
+(the default rendering skips a recording's segments and late frames); `trace --phone`
+copies only Save Trace's. A build samples frames only while it records, as a production
+bake does, unless the agent launched it under its clock.
 The simulator can reach the Mac’s fixture at `127.0.0.1`. On a phone that address
 reaches the phone itself.
 
@@ -3154,6 +3161,7 @@ lists any literal colour, font size or weight an app's `.contract` files still w
 | the same, `listStyle="plain"`, each `section`'s `header` one letter (Contacts) | the list with UIKit's A–Z section index at its trailing edge, when every section has a row; sections above the letters (Favorites) stay out of it; a name that starts with no letter A–Z goes under `#`, not nowhere. Its headers pin as the list scrolls, over UIKit's blur; a `grouped` list's scroll away |
 | the same, `listStyle="sidebar"`, a list of places to go (folders, sections) | UIKit's sidebar list (`.sidebar`) at every width: its ground, no separators; the web, the Mac and the painted hosts draw the plain list |
 | a `section`'s `header` holding boxes of your own, not one `text`: `header` › `row gap=8 align-items="center"` › a sized `image` (or a box around one) and a `text` | UIKit's header holding your views (an avatar beside a name), laid out as you wrote them and starting at the cell's margin, so write no padding at its ends; a `padding-left` or `padding-right` you write is from the card's edge, as UIKit's header view spans the card (16 for a hand-built view pinned 16 inside it). Above and below them is UIKit's header inset, 10 points; `padding-top` and `padding-bottom` on the `header` replace it (12 for a hand-built header view's). Pinned in a plain list as a one-text header is, and one VoiceOver heading named by its texts (a header that holds a button keeps each part its own element). Several bare `text`s are refused: put them in a `row` or a `column`. A `footer` holds one `text` |
+| `position="sticky" top=0` on a grouped list's section `header` | UIKit's header pinned to the list's top while its section's rows scroll under it (`pinToVisibleBounds`), as a plain list's are by default; unsaid, an inset grouped list's header scrolls away with its rows, as UIKit's does |
 | `list` with no `appearance`, its rows down the page (each child is a row) | a plain list's cells: UIKit's separators, the cell's grey ground while a row is pressed, the row selected under the screen it pushed. Draw none of it, and no inset either: a row's content stands at the cell's margin (16 at each end; UIKit's, 20 in an iPhone's landscape) where you write no padding, the row `border-box` (LLP 1138); write a padding to choose your own. The row is your box; a border you write on a row is yours and replaces the separator there (`border-bottom="none"`: none), and `appearance="none"` keeps rows of your own (a transcript, a feed of cards). The Mac shows a table, the web and the Linux desktop one line between rows, Android none (LLP 1115.000 D16) |
 | `delete=remove(id)` on either list's row (`disabled` beside it: no delete) | the cell's swipe action Delete, which a full swipe performs (`contract vocab swipe`) |
 | `input type="checkbox" switch` | `UISwitch`; in a grouped list's row, the row and its switch are one VoiceOver element, as a Settings row is, named by the row's `aria-label`, else the switch's, else the row's text |
@@ -3179,6 +3187,7 @@ lists any literal colour, font size or weight an app's `.contract` files still w
 | a route with `navigationBar="none"` | no navigation bar: a full-bleed screen that draws its own way back; the edge swipe still goes back unless the route's control named by `navigationBack` is disabled; [disable that control during a run](recipes/navigation-stack.md) to refuse Back |
 | a route with `navigationPresentation="modal"` | a sheet |
 | a route pushed while a sheet is on top, with no `navigationPresentation` of its own | pushed inside the sheet, with the system Back; the sheet's swipe down, or a tap behind a `closedby="any"` one, closes the sheet with every route pushed inside it |
+| a sheet route with `navigationInspector=true` | an expanded split's inspector column beside the detail, iOS 26 (LLP 1127 §7; no decision yet); a sheet at a compact width and on other hosts |
 
 On iOS, a system dialog sheet can use the same resting heights as a modal route.
 For a form that opens tall and can be dragged down to half height, write
@@ -3426,7 +3435,7 @@ logs why; copy the file into `app:/cache` first. An HTML, SVG or XML file is giv
 as `application/octet-stream`, so it never runs as the app: read its bytes, into a
 Blob of your own for an SVG `img`, or into a `srcdoc` frame under a `sandbox`
 without `allow-same-origin` for HTML. The web, macOS and iOS give files; Android
-does not (LLP 1020.001 D7). Shrink a picked photo for an upload limit with
+does not (LLP 1020.001 D7). Shrink a picked or dropped photo for an upload limit with
 `storage.fs.compressImage(path, to, {maxDimension, maxBytes})`, which writes an
 upright JPEG with no location metadata (`quality`, 0 to 1, sets its quality, with
 or without `maxBytes`; `type: "image/png"` writes a PNG that keeps transparency; [Exact developer reference](reference.md#shrink-a-picked-image-for-upload-storagefscompressimage));
@@ -4019,6 +4028,20 @@ restart, start another drive on the same `--storage`. See [host commands](contra
   one written in it is still its button's menu, never more bar buttons.
 - The header's `input type="search"` hides when scrolling while it is empty, as UIKit's
   does; `position="sticky" top=0` on it keeps the search field visible.
+- The search's close button (iOS's ✕ beside an open search) empties the field, as UIKit's
+  does, and the field hears `input` with `""`. It fires `cancel` at the field first, HTML's
+  event for a close the person asks for: an action that calls `preventDefault()` there keeps
+  the text, so the closed bar still holds it and opening the search again shows it
+  (`input type="search" value=query input=search cancel=keepQuery` with `action keepQuery`
+  calling `preventDefault()`).
+- In an iOS split list, give the header's search input an `aria-controls` that names one
+  direct body child of its route. Use a unique ID for each visit. The child holds the
+  results in the same route, and its authored visibility determines when UIKit shows its
+  results controller over the ordinary list; add `searchResultsPlacement="detail"` to show
+  them in the detail column while the split is expanded. An auto-sized results root fills
+  UIKit's viewport, so a `flex=1 min-height=0` list inside its flex column scrolls there.
+  An authored result link can `open` a detail directly from the list visit. On web and
+  macOS the results child stays in the authored layout. See LLP 1127.000.
 - A header's buttons that press, and its disabled ones (dimmed, as UIKit's), are bar
   items; any other element is an item drawn as written ("Tabs and stacks"). Inside a box
   around the heading, what the title does not show is hidden on iOS
@@ -5707,7 +5730,8 @@ handles of any type, a folder's included, with the drag's `text` and `url`,
 and takes a file drag over a field inside its node (a dropped file is lent:
 copy an attachment the app keeps, [taking a drop](recipes/drag-in.md)); an app can show a drop
 overlay at `dragenter`, which the `drop` action clears when the drop lands
-and `dragleave` clears otherwise; a `paste`'s `ClipboardEvent` carries `files` too. See
+and `dragleave` clears otherwise, and `dragover` tells a node where the drag is, at most once a frame, to draw where a
+drop would land (it decides nothing); a `paste`'s `ClipboardEvent` carries `files` too. See
 [Pointer](contract-grammar.md#pointer) and [Clipboard](contract-grammar.md#clipboard).
 A Paste button can send a mutation that calls `@exact/clipboard`'s `readText()` with the
 `clipboard.read` grant. To insert the result at the caret, call `setRangeText(id, text)`

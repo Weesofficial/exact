@@ -53,10 +53,123 @@ struct ShareInbox {
         completeChecked().entries
     }
 
+    /// Opens a directory descriptor pinned with `O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`,
+    /// retrying `EINTR`. Returns `-1` on failure with `errno` set.
+    static func openDirectoryFd(_ url: URL) -> Int32 {
+        url.withUnsafeFileSystemRepresentation { path -> Int32 in
+            guard let path else { errno = EINVAL; return -1 }
+            while true {
+                let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+                if fd < 0 && errno == EINTR { continue }
+                return fd
+            }
+        }
+    }
+
+    /// POSIX `renameat(2)` relative to pinned parent directory descriptors, retrying `EINTR`.
+    static func renameAt(fromFd: Int32, fromName: String, toFd: Int32, toName: String) -> Int32 {
+        fromName.withCString { src in
+            toName.withCString { dst in
+                while true {
+                    let rc = renameat(fromFd, src, toFd, dst)
+                    if rc < 0 && errno == EINTR { continue }
+                    return rc
+                }
+            }
+        }
+    }
+
+    /// Syncs a pinned directory descriptor (honoring `@testable syncHook` in tests).
+    static func syncDirectoryFd(_ fd: Int32, url: URL) -> Bool {
+        if let hook = syncHook { return hook(url) }
+        return syncFd(fd)
+    }
+
+    /// Recovers any unconfirmed `staging/retiring-<nonce>-<uuid>` directories back
+    /// into `shares/<uuid>` after a crash or 502 teardown before retirement sync
+    /// completed (LLP 1133.024 D4). Runs across both claim modes so switching back
+    /// to `"delivered"` never strands an interrupted retirement. Returns true on
+    /// contention or transient I/O error so callers retry without letting newer
+    /// shares overtake an in-flight retirement.
+    func recoverUnfinishedRetirements() -> Bool {
+        let staging = ackStagingDirectory
+        let dirs: [URL]
+        do {
+            dirs = try FileManager.default.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil)
+        } catch let err as NSError {
+            if err.domain == NSCocoaErrorDomain && err.code == NSFileReadNoSuchFileError { return false }
+            if err.domain == NSPOSIXErrorDomain && err.code == Int(ENOENT) { return false }
+            return true
+        }
+        let candidates = dirs.filter { $0.lastPathComponent.hasPrefix("retiring-") }
+        guard !candidates.isEmpty else { return false }
+        let stagingFd = Self.openDirectoryFd(staging)
+        if stagingFd < 0 {
+            return errno != ENOENT && errno != ENOTDIR
+        }
+        defer { close(stagingFd) }
+        let sharesFd = Self.openDirectoryFd(directory)
+        if sharesFd < 0 {
+            return errno != ENOENT && errno != ENOTDIR
+        }
+        defer { close(sharesFd) }
+        var recoveredAny = false
+        for dir in candidates {
+            let name = dir.lastPathComponent
+            let rest = name.dropFirst("retiring-".count)
+            guard let dash = rest.firstIndex(of: "-") else { continue }
+            let origName = String(rest[rest.index(after: dash)...])
+            guard Self.canonicalUUID(origName) != nil else { continue }
+            switch Self.tryAcquireLock(dir) {
+            case .vanished:
+                continue
+            case .locked, .transientError:
+                return true
+            case .acquired(let fd):
+                defer { close(fd) }
+                var st = stat()
+                let statRc: Int32 = {
+                    while true {
+                        let r = fstatat(fd, "share.json", &st, AT_SYMLINK_NOFOLLOW)
+                        if r < 0 && errno == EINTR { continue }
+                        return r
+                    }
+                }()
+                if statRc != 0 {
+                    if errno == ENOENT || errno == ENOTDIR { continue }
+                    return true
+                }
+                var dstStat = stat()
+                let dstRc: Int32 = origName.withCString { p in
+                    while true {
+                        let r = fstatat(sharesFd, p, &dstStat, AT_SYMLINK_NOFOLLOW)
+                        if r < 0 && errno == EINTR { continue }
+                        return r
+                    }
+                }
+                if dstRc == 0 { continue }
+                if errno != ENOENT { return true }
+                guard Self.renameAt(fromFd: stagingFd, fromName: name, toFd: sharesFd, toName: origName) == 0 else {
+                    if errno == EEXIST || errno == ENOTEMPTY { continue }
+                    return true
+                }
+                recoveredAny = true
+            }
+        }
+        if recoveredAny {
+            _ = Self.syncDirectoryFd(sharesFd, url: directory)
+            _ = Self.syncDirectoryFd(stagingFd, url: staging)
+        }
+        return false
+    }
+
     /// Scans `directory` in FIFO order, reporting `hadTransientError` if reading the
-    /// inbox or stating an entry's `share.json` failed transiently so callers retry
-    /// instead of letting newer shares overtake an unreadable older share.
+    /// inbox, stating an entry's `share.json`, or locking the FIFO head failed transiently
+    /// so callers retry instead of letting newer shares overtake an unreadable or locked older share.
     func completeChecked() -> (entries: [URL], hadTransientError: Bool) {
+        if recoverUnfinishedRetirements() {
+            return ([], true)
+        }
         let dirs: [URL]
         do {
             dirs = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
@@ -88,17 +201,30 @@ struct ShareInbox {
                 // stop scanning rather than letting newer entries overtake it.
                 return ([], true)
             }
+            let mtime = Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9
+            dated.append((dir, mtime))
+        }
+        dated.sort { $0.1 < $1.1 }
+        var ready: [URL] = []
+        for (dir, _) in dated {
             switch Self.probeLock(dir) {
             case .unlocked:
-                let mtime = Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9
-                dated.append((dir, mtime))
+                ready.append(dir)
+            case .vanished:
+                continue
             case .locked:
+                // Under `"claim": "acknowledged"`, never let a newer share overtake an older
+                // locked head still present in `shares/`. Under default `"delivered"` mode,
+                // keep the existing behavior of skipping locked entries.
+                if isAcknowledged {
+                    return (ready, ready.isEmpty)
+                }
                 continue
             case .transientError:
                 return ([], true)
             }
         }
-        return (dated.sorted { $0.1 < $1.1 }.map(\.0), false)
+        return (ready, false)
     }
 
     /// Upper bound on `share.json` size read from the inbox (4 MB).
@@ -132,17 +258,19 @@ struct ShareInbox {
     /// Outcome of acquiring a non-blocking exclusive `flock` on an inbox directory.
     enum LockOutcome {
         case acquired(Int32)
-        /// Held by another consumer/writer or already removed: safe to skip.
-        case busy
+        /// Directory is already gone or replaced (safe to advance to the next entry).
+        case vanished
+        /// Held by another consumer/writer while still linked in `shares/` (stop and retry to preserve FIFO).
+        case locked
         /// Transient I/O/descriptor error: stop scanning and retry to preserve FIFO.
         case transientError
     }
 
     private enum LockProbe {
-        case unlocked, locked, transientError
+        case unlocked, vanished, locked, transientError
     }
 
-    private enum InodeMatch {
+    enum InodeMatch {
         case matched, mismatched, transientError
     }
 
@@ -151,7 +279,9 @@ struct ShareInbox {
         case .acquired(let fd):
             close(fd)
             return .unlocked
-        case .busy:
+        case .vanished:
+            return .vanished
+        case .locked:
             return .locked
         case .transientError:
             return .transientError
@@ -176,7 +306,7 @@ struct ShareInbox {
         }
         guard fd >= 0 else {
             let err = errno
-            return (err == ENOENT || err == ENOTDIR || err == ELOOP) ? .busy : .transientError
+            return (err == ENOENT || err == ENOTDIR || err == ELOOP) ? .vanished : .transientError
         }
         while true {
             let rc = flock(fd, LOCK_EX | LOCK_NB)
@@ -184,14 +314,14 @@ struct ShareInbox {
             if errno == EINTR { continue }
             let err = errno
             close(fd)
-            return (err == EWOULDBLOCK || err == EAGAIN) ? .busy : .transientError
+            return (err == EWOULDBLOCK || err == EAGAIN) ? .locked : .transientError
         }
         switch Self.matchInode(fd, url: dir) {
         case .matched:
             return .acquired(fd)
         case .mismatched:
             close(fd)
-            return .busy
+            return .vanished
         case .transientError:
             close(fd)
             return .transientError
@@ -200,7 +330,7 @@ struct ShareInbox {
 
     /// Verifies `fd` still refers to the directory inode currently linked at `url`,
     /// distinguishing confirmed missing/replaced entries from transient I/O errors.
-    private static func matchInode(_ fd: Int32, url: URL) -> InodeMatch {
+    static func matchInode(_ fd: Int32, url: URL) -> InodeMatch {
         var fdStat = stat()
         while true {
             if fstat(fd, &fdStat) == 0 { break }
@@ -273,12 +403,19 @@ struct ShareInbox {
         guard let record = try? JSONSerialization.jsonObject(with: data) else {
             return .corrupt
         }
-        return .ok([
+        var payload: [String: Any] = [
             "target": target,
             "share": record,
             "inbox": dir.path,
             "inboxInode": [UInt64(dirStat.st_dev), UInt64(dirStat.st_ino)],
-        ])
+        ]
+        if isAcknowledged {
+            guard let shareId = Self.canonicalUUID(dir.lastPathComponent) else {
+                return .corrupt
+            }
+            payload["shareId"] = shareId
+        }
+        return .ok(payload)
     }
 
     /// Test-friendly helper that acquires a temporary lock and reads `share.json`.
@@ -390,8 +527,12 @@ struct ShareInbox {
         }
     }
 
+    /// Test hook for injecting transient `syncBestEffort` failures (nil in production).
+    nonisolated(unsafe) static var syncHook: ((URL) -> Bool)?
+
     @discardableResult
-    private static func syncBestEffort(_ url: URL, isDirectory: Bool = true) -> Bool {
+    static func syncBestEffort(_ url: URL, isDirectory: Bool = true) -> Bool {
+        if let hook = syncHook { return hook(url) }
         let flags: Int32 = O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC | (isDirectory ? O_DIRECTORY : 0)
         let fd = url.withUnsafeFileSystemRepresentation { path -> Int32 in
             guard let path else { return -1 }
@@ -475,6 +616,14 @@ final class ShareInboxPing {
         sessions.removeAll { $0.session == nil || $0.session === session }
     }
 
+    /// Schedules an inbox claim on whichever session is live when the next main-queue
+    /// turn runs (so closing two windows in the same turn never drops the wake).
+    static func wakeRecipient() {
+        DispatchQueue.main.async {
+            ShareInboxPing.shared.recipient?.claimInbox()
+        }
+    }
+
     func listen(_ name: String, for session: ExactSession) {
         sessions.removeAll { $0.session == nil || $0.session === session }
         sessions.append(WeakSession(session))
@@ -491,11 +640,19 @@ final class ShareInboxPing {
 
 /// Per-session ownership of an unlanded share claim (cold boot or warm delivery
 /// whose `Navigate` succeeded while attachment landing failed) or a delivered share
-/// whose inbox retirement failed transiently, plus deferral, in-flight batch, and
-/// bounded retry timer state.
+/// whose inbox retirement failed transiently, plus deferral, in-flight batch,
+/// bounded retry timer, and acknowledged-retirement idempotency state.
 private final class ShareSessionState {
-    var pendingLand: (dir: URL, lockFd: Int32)?
+    enum PendingLand {
+        case delivered(dir: URL, lockFd: Int32)
+        /// Lock fd is owned solely by `ShareAckCoordinator.shared.active`.
+        case acknowledged(uuid: String)
+    }
+
+    var pendingLand: PendingLand?
     var pendingRetire: ShareInbox.PendingRetire?
+    var recentlyRetired: Set<String> = []
+    var cancelledAckTickets: Set<UInt64> = []
     var deferred = false
     var claiming = false
     var waitingForBatch = false
@@ -511,7 +668,9 @@ private final class ShareSessionState {
     func releasePendingLand() -> Bool {
         guard let claim = pendingLand else { return false }
         pendingLand = nil
-        if claim.lockFd >= 0 { close(claim.lockFd) }
+        if case .delivered(_, let lockFd) = claim, lockFd >= 0 {
+            close(lockFd)
+        }
         return true
     }
 
@@ -541,11 +700,105 @@ extension ExactSession {
         return created
     }
 
+    func shareAckCancel(_ ticket: UInt64) {
+        shareState.cancelledAckTickets.insert(ticket)
+    }
+
+    func consumeCancelledShareAck(_ ticket: UInt64) -> Bool {
+        shareState.cancelledAckTickets.remove(ticket) != nil
+    }
+
+    func hasRecentlyRetiredShare(_ uuid: String) -> Bool {
+        shareSessionStates.object(forKey: self)?.recentlyRetired.contains(uuid) == true
+    }
+
+    func recordRecentlyRetiredShare(_ uuid: String) {
+        shareState.recentlyRetired.insert(uuid)
+    }
+
     /// Test helper: attaches a held lock to this session's `pendingLand` slot.
     func setPendingLandForTests(_ dir: URL, lockFd: Int32) {
         let st = shareState
         st.releasePendingLand()
-        st.pendingLand = (dir: dir, lockFd: lockFd)
+        st.pendingLand = .delivered(dir: dir, lockFd: lockFd)
+    }
+
+    /// Reconciles Swift's active share coordinator lease and `pendingLand` against
+    /// Rust's actual post-boot / post-replacement share state (never guessing from
+    /// Swift flags whether Rust carried or cleared `cold_share` and `share_ids`).
+    func reconcileShareStateAfterBoot() {
+        guard state != .destroyed else { return }
+        let st = shareSessionStates.object(forKey: self)
+        st?.cancelledAckTickets.removeAll()
+        let activeUuid: String? = {
+            guard let cur = ShareAckCoordinator.shared.active, cur.session === self else { return nil }
+            return cur.uuid
+        }()
+        let hasPendingLand = st?.pendingLand != nil
+        guard activeUuid != nil || hasPendingLand else { return }
+        var payload: [String: Any] = ["op": "reconcile", "hasPendingLand": hasPendingLand]
+        if let activeUuid { payload["id"] = activeUuid }
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        let batch = runtime.share(String(decoding: data, as: UTF8.self), now: now())
+        if batch.held || batch.busy {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak self] in
+                self?.reconcileShareStateAfterBoot()
+            }
+            return
+        }
+        guard let err = batch.error else { return }
+        let dropActive = err == "share: released-all" || err == "share: released-active"
+        let dropLand = err == "share: released-all" || err == "share: released-land"
+        var released = false
+        if dropActive, ShareAckCoordinator.shared.releaseOwned(by: self) {
+            released = true
+        }
+        if dropLand, let st {
+            st.cancelRetry()
+            if st.releasePendingLand() { released = true }
+            st.waitingForBatch = false
+            st.deferred = false
+        }
+        if released {
+            DispatchQueue.main.async { [weak self] in
+                if let self, self.state != .destroyed {
+                    self.claimInbox()
+                } else {
+                    ShareInboxPing.shared.recipient?.claimInbox()
+                }
+            }
+        }
+    }
+
+    /// Revokes Rust launch and file tokens when a staged delivery/landing batch was
+    /// dropped across a carried reload before reveal, retrying `held`/`busy` even
+    /// across carried generation bumps until revocation completes or the session is
+    /// destroyed (since `"op": "revoke"` is keyed strictly by canonical UUID).
+    private func revokeDroppedShare(_ uuid: String, onDone: @escaping () -> Void) {
+        guard state != .destroyed else {
+            onDone()
+            return
+        }
+        let payload: [String: Any] = ["op": "revoke", "id": uuid]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else {
+            onDone()
+            return
+        }
+        let batch = runtime.share(String(decoding: data, as: UTF8.self), now: now())
+        if batch.held || batch.busy {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak self] in
+                guard let self else { onDone(); return }
+                self.revokeDroppedShare(uuid, onDone: onDone)
+            }
+            return
+        }
+        var ran = false
+        let finish: () -> Void = {
+            guard !ran else { return }
+            ran = true
+            onDone()
+        }
+        apply(batch, barrier: true, onLanded: finish, onDropped: finish)
     }
 
     /// Releases observers, retry timers, and held inbox locks on session destruction,
@@ -556,18 +809,19 @@ extension ExactSession {
             shareInboxObserver = nil
         }
         ShareInboxPing.shared.remove(self)
+        let releasedAck = ShareAckCoordinator.shared.releaseOwned(by: self)
         let releasedLock: Bool
         if let st = shareSessionStates.object(forKey: self) {
             st.cancelRetry()
             let releasedLand = st.releasePendingLand()
             let releasedRetire = st.releasePendingRetire()
-            releasedLock = releasedLand || releasedRetire
+            releasedLock = releasedLand || releasedRetire || releasedAck
             shareSessionStates.removeObject(forKey: self)
         } else {
-            releasedLock = false
+            releasedLock = releasedAck
         }
-        if releasedLock, let survivor = ShareInboxPing.shared.recipient, survivor !== self {
-            DispatchQueue.main.async { [weak survivor] in survivor?.claimInbox() }
+        if releasedLock {
+            ShareInboxPing.wakeRecipient()
         }
     }
 
@@ -624,6 +878,7 @@ extension ExactSession {
             return
         }
         guard let inbox = ShareInbox.main else { return }
+        if inbox.isAcknowledged, ShareAckCoordinator.shared.hasLiveActive() { return }
         let st = shareState
         let scan = inbox.completeChecked()
         guard !scan.hadTransientError else { return }
@@ -631,7 +886,10 @@ extension ExactSession {
             let lockFd: Int32
             switch ShareInbox.tryAcquireLock(dir) {
             case .acquired(let fd): lockFd = fd
-            case .busy: continue
+            case .vanished: continue
+            case .locked:
+                if inbox.isAcknowledged { return }
+                continue
             case .transientError: return
             }
             let request: [String: Any]
@@ -654,7 +912,17 @@ extension ExactSession {
             let batch = runtime.share(String(decoding: data, as: UTF8.self), now: 0)
             if !batch.held, !batch.busy, batch.error == nil {
                 st.releasePendingLand()
-                st.pendingLand = (dir: dir, lockFd: lockFd)
+                if inbox.isAcknowledged,
+                   let uuid = request["shareId"] as? String,
+                   let inode = request["inboxInode"] as? [UInt64],
+                   inode.count == 2 {
+                    ShareAckCoordinator.shared.begin(
+                        session: self, inbox: inbox, dir: dir, uuid: uuid, dev: inode[0], ino: inode[1], lockFd: lockFd
+                    )
+                    st.pendingLand = .acknowledged(uuid: uuid)
+                } else {
+                    st.pendingLand = .delivered(dir: dir, lockFd: lockFd)
+                }
                 return
             }
             if batch.error?.hasPrefix("share: invalid: ") == true {
@@ -721,10 +989,20 @@ extension ExactSession {
             scheduleInboxRetry(st)
             return false
         }
-        if batch.error == "share: no cold share claimed" {
-            // A fresh-state reboot cleared the bridge's pending share state without
-            // deleting the inbox; release the lock and let `claimInbox()` re-claim it.
+        if batch.error == "share: no cold share claimed"
+            || batch.error == "share: deferred: share visit was not retained" {
+            // A fresh-state reboot cleared the bridge's pending share state or the
+            // router navigated away from the share visit before landing; release the
+            // lock without retiring the inbox so it can be re-claimed safely.
+            let wasDeferred = batch.error == "share: deferred: share visit was not retained"
+            if case .acknowledged(let uuid) = claim {
+                ShareAckCoordinator.shared.releaseIfOwned(by: self, uuid: uuid)
+            }
             st.releasePendingLand()
+            if wasDeferred {
+                scheduleInboxRetry(st)
+                return false
+            }
             return true
         }
         if batch.error != nil {
@@ -749,57 +1027,100 @@ extension ExactSession {
             }
             return false
         }
-        guard let inbox = ShareInbox.main else {
-            st.releasePendingLand()
-            apply(batch, barrier: true)
-            return true
-        }
-        // Only retire once the landed batch actually applies (`onLanded`); if it is
-        // dropped before reveal or during session destruction, release `lockFd` without
-        // deleting the inbox directory so a surviving session or next launch recovers it.
-        st.pendingLand = nil
-        st.waitingForBatch = true
-        var settledSync = false
-        var finished = false
-        var retiredOk = false
-        let onLanded: () -> Void = { [weak self] in
-            guard !finished else { return }
-            finished = true
-            guard let self, self.state != .destroyed, let cur = shareSessionStates.object(forKey: self) else {
-                inbox.retire(claim.dir, lockFd: claim.lockFd)
-                return
-            }
-            cur.waitingForBatch = false
-            if let deferred = inbox.retireOrDefer(claim.dir, lockFd: claim.lockFd) {
-                cur.releasePendingRetire()
-                cur.pendingRetire = deferred
-                self.scheduleInboxRetry(cur)
-            } else {
-                retiredOk = true
+        switch claim {
+        case .acknowledged(let uuid):
+            // Acknowledged mode (LLP 1133.024 D4): keep the inbox directory intact and
+            // exclusively locked after landing; wait for `acknowledgeShare(id)`.
+            st.pendingLand = nil
+            st.waitingForBatch = true
+            var finished = false
+            apply(batch, barrier: true, onLanded: { [weak self] in
+                guard !finished else { return }
+                finished = true
+                guard let self else { return }
+                if self.state == .destroyed {
+                    if ShareAckCoordinator.shared.releaseIfOwned(by: self, uuid: uuid) {
+                        ShareInboxPing.wakeRecipient()
+                    }
+                    return
+                }
+                guard let cur = shareSessionStates.object(forKey: self) else { return }
+                cur.waitingForBatch = false
                 cur.retryAttempt = 0
-                if !settledSync {
-                    DispatchQueue.main.async { self.claimInbox() }
+                ShareAckCoordinator.shared.markLanded(uuid: uuid, for: self)
+            }, onDropped: { [weak self] in
+                guard !finished else { return }
+                finished = true
+                guard let self else { return }
+                if self.state == .destroyed {
+                    ShareAckCoordinator.shared.releaseIfOwned(by: self, uuid: uuid)
+                    ShareInboxPing.wakeRecipient()
+                    return
+                }
+                self.revokeDroppedShare(uuid) { [weak self] in
+                    guard let self else { return }
+                    ShareAckCoordinator.shared.releaseIfOwned(by: self, uuid: uuid)
+                    if self.state == .destroyed {
+                        ShareInboxPing.wakeRecipient()
+                        return
+                    }
+                    guard let cur = shareSessionStates.object(forKey: self) else { return }
+                    cur.waitingForBatch = false
+                    self.scheduleInboxRetry(cur)
+                }
+            })
+            return false
+        case .delivered(let dir, let lockFd):
+            guard let inbox = ShareInbox.main else {
+                st.releasePendingLand()
+                apply(batch, barrier: true)
+                return true
+            }
+            // Only retire once the landed batch actually applies (`onLanded`); if it is
+            // dropped before reveal or during session destruction, release `lockFd` without
+            // deleting the inbox directory so a surviving session or next launch recovers it.
+            st.pendingLand = nil
+            st.waitingForBatch = true
+            var settledSync = false
+            var finished = false
+            var retiredOk = false
+            let onLanded: () -> Void = { [weak self] in
+                guard !finished else { return }
+                finished = true
+                guard let self, self.state != .destroyed, let cur = shareSessionStates.object(forKey: self) else {
+                    inbox.retire(dir, lockFd: lockFd)
+                    return
+                }
+                cur.waitingForBatch = false
+                if let deferred = inbox.retireOrDefer(dir, lockFd: lockFd) {
+                    cur.releasePendingRetire()
+                    cur.pendingRetire = deferred
+                    self.scheduleInboxRetry(cur)
+                } else {
+                    retiredOk = true
+                    cur.retryAttempt = 0
+                    if !settledSync {
+                        DispatchQueue.main.async { self.claimInbox() }
+                    }
                 }
             }
-        }
-        let onDropped: () -> Void = { [weak self] in
-            guard !finished else { return }
-            finished = true
-            if claim.lockFd >= 0 { close(claim.lockFd) }
-            guard let self else { return }
-            if self.state == .destroyed {
-                if let survivor = ShareInboxPing.shared.recipient, survivor !== self {
-                    DispatchQueue.main.async { [weak survivor] in survivor?.claimInbox() }
+            let onDropped: () -> Void = { [weak self] in
+                guard !finished else { return }
+                finished = true
+                if lockFd >= 0 { close(lockFd) }
+                guard let self else { return }
+                if self.state == .destroyed {
+                    ShareInboxPing.wakeRecipient()
+                    return
                 }
-                return
+                guard let cur = shareSessionStates.object(forKey: self) else { return }
+                cur.waitingForBatch = false
+                self.scheduleInboxRetry(cur)
             }
-            guard let cur = shareSessionStates.object(forKey: self) else { return }
-            cur.waitingForBatch = false
-            self.scheduleInboxRetry(cur)
+            apply(batch, barrier: true, onLanded: onLanded, onDropped: onDropped)
+            settledSync = true
+            return finished && retiredOk
         }
-        apply(batch, barrier: true, onLanded: onLanded, onDropped: onDropped)
-        settledSync = true
-        return finished && retiredOk
     }
 
     /// Retries a share claim that was deferred by a reset hold, contention, or
@@ -837,6 +1158,9 @@ extension ExactSession {
         if st.pendingLand != nil {
             guard tryLandPendingShare() else { return }
         }
+        if inbox.isAcknowledged, ShareAckCoordinator.shared.hasLiveActive() {
+            return
+        }
         inbox.sweepIncomplete()
         let scan = inbox.completeChecked()
         if scan.hadTransientError {
@@ -852,7 +1176,13 @@ extension ExactSession {
             let lockFd: Int32
             switch ShareInbox.tryAcquireLock(dir) {
             case .acquired(let fd): lockFd = fd
-            case .busy: continue
+            case .vanished: continue
+            case .locked:
+                if inbox.isAcknowledged {
+                    scheduleInboxRetry(st)
+                    return
+                }
+                continue
             case .transientError:
                 scheduleInboxRetry(st)
                 return
@@ -921,7 +1251,17 @@ extension ExactSession {
                 // `Navigate` already committed per LLP 1133.024 D3; keep the lock in
                 // `pendingLand` so retries call `landShare()` only.
                 st.releasePendingLand()
-                st.pendingLand = (dir: dir, lockFd: lockFd)
+                if inbox.isAcknowledged,
+                   let uuid = request["shareId"] as? String,
+                   let inode = request["inboxInode"] as? [UInt64],
+                   inode.count == 2 {
+                    ShareAckCoordinator.shared.begin(
+                        session: self, inbox: inbox, dir: dir, uuid: uuid, dev: inode[0], ino: inode[1], lockFd: lockFd
+                    )
+                    st.pendingLand = .acknowledged(uuid: uuid)
+                } else {
+                    st.pendingLand = .delivered(dir: dir, lockFd: lockFd)
+                }
                 st.waitingForBatch = true
                 var finished = false
                 let done: () -> Void = { [weak self] in
@@ -955,10 +1295,23 @@ extension ExactSession {
             }
             if hasFiles {
                 // LLP 1133.024 D3: the route and text arrived with `pending > 0` without
-                // blocking on attachment copies; hand `(dir, lockFd)` to `pendingLand` so
+                // blocking on attachment copies; hand ownership to `pendingLand` so
                 // attachments copy and land on the next turn once this route batch applies.
                 st.releasePendingLand()
-                st.pendingLand = (dir: dir, lockFd: lockFd)
+                let ackUuid: String?
+                if inbox.isAcknowledged,
+                   let uuid = request["shareId"] as? String,
+                   let inode = request["inboxInode"] as? [UInt64],
+                   inode.count == 2 {
+                    ShareAckCoordinator.shared.begin(
+                        session: self, inbox: inbox, dir: dir, uuid: uuid, dev: inode[0], ino: inode[1], lockFd: lockFd
+                    )
+                    st.pendingLand = .acknowledged(uuid: uuid)
+                    ackUuid = uuid
+                } else {
+                    st.pendingLand = .delivered(dir: dir, lockFd: lockFd)
+                    ackUuid = nil
+                }
                 st.waitingForBatch = true
                 var finished = false
                 apply(batch, barrier: true, onLanded: { [weak self] in
@@ -971,15 +1324,64 @@ extension ExactSession {
                     guard !finished else { return }
                     finished = true
                     guard let self else { return }
+                    if let ackUuid, self.state == .destroyed {
+                        ShareAckCoordinator.shared.releaseIfOwned(by: self, uuid: ackUuid)
+                    }
                     if self.state == .destroyed {
-                        if let survivor = ShareInboxPing.shared.recipient, survivor !== self {
-                            DispatchQueue.main.async { [weak survivor] in survivor?.claimInbox() }
-                        }
+                        ShareInboxPing.wakeRecipient()
                         return
                     }
                     guard let cur = shareSessionStates.object(forKey: self) else { return }
                     cur.waitingForBatch = false
                     self.scheduleInboxRetry(cur)
+                })
+                return
+            }
+            if inbox.isAcknowledged,
+               let uuid = request["shareId"] as? String,
+               let inode = request["inboxInode"] as? [UInt64],
+               inode.count == 2 {
+                // Text/URL-only acknowledged share: hold lock and keep inbox intact
+                // until `acknowledgeShare(id)`; strict FIFO stops draining here (D4).
+                ShareAckCoordinator.shared.begin(
+                    session: self, inbox: inbox, dir: dir, uuid: uuid, dev: inode[0], ino: inode[1], lockFd: lockFd
+                )
+                st.waitingForBatch = true
+                var finished = false
+                apply(batch, barrier: true, onLanded: { [weak self] in
+                    guard !finished else { return }
+                    finished = true
+                    guard let self else { return }
+                    if self.state == .destroyed {
+                        if ShareAckCoordinator.shared.releaseIfOwned(by: self, uuid: uuid) {
+                            ShareInboxPing.wakeRecipient()
+                        }
+                        return
+                    }
+                    guard let cur = shareSessionStates.object(forKey: self) else { return }
+                    cur.waitingForBatch = false
+                    cur.retryAttempt = 0
+                    ShareAckCoordinator.shared.markLanded(uuid: uuid, for: self)
+                }, onDropped: { [weak self] in
+                    guard !finished else { return }
+                    finished = true
+                    guard let self else { return }
+                    if self.state == .destroyed {
+                        ShareAckCoordinator.shared.releaseIfOwned(by: self, uuid: uuid)
+                        ShareInboxPing.wakeRecipient()
+                        return
+                    }
+                    self.revokeDroppedShare(uuid) { [weak self] in
+                        guard let self else { return }
+                        ShareAckCoordinator.shared.releaseIfOwned(by: self, uuid: uuid)
+                        if self.state == .destroyed {
+                            ShareInboxPing.wakeRecipient()
+                            return
+                        }
+                        guard let cur = shareSessionStates.object(forKey: self) else { return }
+                        cur.waitingForBatch = false
+                        self.scheduleInboxRetry(cur)
+                    }
                 })
                 return
             }
@@ -1014,9 +1416,7 @@ extension ExactSession {
                 if lockFd >= 0 { close(lockFd) }
                 guard let self else { return }
                 if self.state == .destroyed {
-                    if let survivor = ShareInboxPing.shared.recipient, survivor !== self {
-                        DispatchQueue.main.async { [weak survivor] in survivor?.claimInbox() }
-                    }
+                    ShareInboxPing.wakeRecipient()
                     return
                 }
                 guard let cur = shareSessionStates.object(forKey: self) else { return }

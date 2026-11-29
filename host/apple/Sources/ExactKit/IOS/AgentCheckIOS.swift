@@ -18,13 +18,26 @@ extension Agent {
     func check(_ req: [String: Any]) -> [String: Any] {
         finishCheckPicture()
         if req["release"] as? Bool == true { return [:] }
+        let startCheckEpoch = checkEpoch
         let holding = req["capture"] as? Bool == true
-        if holding { checkPicture = preparePicture(req) }
-        else { _ = settleForPicture(); settleMotion() }
+        setPictureHold(true)
+        if holding {
+            let prepared = preparePicture(req)
+            guard checkEpoch == startCheckEpoch, prepared.generation == session.generation else {
+                finishCheckPicture()
+                return ["stale": true, "error": "check: interrupted during preparation"]
+            }
+            checkPicture = prepared
+            CATransaction.flush()
+        } else {
+            _ = settleForPicture()
+            settleMotion()
+        }
         presenter.menus.beginCheck()
         defer { if !holding { finishCheckPicture() } }
         let vp = presenter.viewport
         guard let win = vp.window else { finishCheckPicture(); return ["error": "check: the app has no window yet"] }
+        win.updateTraitsIfNeeded()
         // What lies over a view is what a finger at its middle lands on, not the cell's widening of its field's
         // target: a touch a grouped row leaves to no control falls to the row's field, which covers nothing the
         // row draws (LLP 1116.009 D5).
@@ -514,8 +527,154 @@ extension Agent {
             let text = spec.runs.filter { !$0.hidden }.map(\.text).joined().split(whereSeparator: \.isWhitespace).joined(separator: " ")
             guard !text.isEmpty else { return }
             item["text"] = text.count > 40 ? String(text.prefix(39)) + "…" : text
-            if var fg = rgba(spec.color) { fg[3] = Double(r2(CGFloat(fg[3]) * alpha)); item["fg"] = fg }
-            if let under = backing(n, b) {
+            let layout = n.paragraphLayout()
+            let box = n.paragraphBox()
+            // UTF-16 ranges of glyphs CoreText actually paints inside unclipped lines
+            // (excluding truncated/clamped text, the synthetic ellipsis token, and overflow-clipped lines).
+            let clipHeight: CGFloat? = (n.overflowClips || n.clipBox != nil) ? n.contentBox().height : nil
+            let paintedRanges: [Range<Int>]? = layout.map { p in
+                var ranges: [Range<Int>] = []
+                for i in p.lines.indices {
+                    if let limit = clipHeight, i < p.lineBottoms.count {
+                        let lineTop = i == 0 ? 0 : p.lineBottoms[i - 1]
+                        if p.lineBottoms[i] <= 0 || lineTop >= limit - 0.5 { continue }
+                    }
+                    let drawnLine = spec.ellipsis ? p.ellipsized(i, spec: spec, width: box.width) : p.lines[i]
+                    for case let ctRun as CTRun in (CTLineGetGlyphRuns(drawnLine) as [AnyObject]) {
+                        let attrs = CTRunGetAttributes(ctRun) as NSDictionary
+                        if attrs[NSAttributedString.Key.exactTruncation] != nil { continue }
+                        let r = CTRunGetStringRange(ctRun)
+                        if r.length > 0 { ranges.append(r.location..<(r.location + r.length)) }
+                    }
+                }
+                return ranges
+            }
+            let runEnds = layout?.shape?.identity.runEnds
+            let baseRole = n.systemColor("text_color")
+            let baseFg: [Double]? = rgba(spec.color).map { var c = $0; c[3] = Double(r2(CGFloat(c[3]) * alpha)); return c }
+            let paraSize = Double(n.number("font_size", PageFacts.defaultRootFontSize))
+            let paraWeight = Double(n.number("font_weight", 400))
+            let paintedInlines = (n.props["markup"] != "markdown" && n.props["text"] == nil) ? n.inlineText.filter(\.paints) : []
+            let under = backing(n, b)
+            func composite(_ over: [Double], onto under: [Double]?) -> [Double] {
+                let oa = over[3]
+                guard let under else { return over }
+                let ua = under[3], outA = oa + ua * (1 - oa)
+                guard outA > 0.0001 else { return [0, 0, 0, 0] }
+                let ch: (Int) -> Double = { i in Double(r2(CGFloat((over[i] * oa + under[i] * ua * (1 - oa)) / outA))) }
+                return [ch(0), ch(1), ch(2), Double(r2(CGFloat(outA)))]
+            }
+            func paintedRunText(_ raw: String, start: Int, end: Int) -> String {
+                guard let ranges = paintedRanges else { return raw }
+                guard !ranges.isEmpty else { return "" }
+                let ns = raw as NSString
+                let len = ns.length
+                var out = ""
+                for r in ranges {
+                    let lo = max(r.lowerBound, start), hi = min(r.upperBound, end)
+                    if hi > lo {
+                        let localLo = lo - start, localLen = min(hi - lo, len - localLo)
+                        if localLo >= 0, localLen > 0 {
+                            out += ns.substring(with: NSRange(location: localLo, length: localLen))
+                        }
+                    }
+                }
+                return out
+            }
+            // Collect only foregrounds painted by visible non-whitespace runs that survive
+            // layout/clamping, with each run's own role, fixed-ink flag, background, size, and weight.
+            var visibleRuns: [[String: Any]] = []
+            var seenRunKeys = Set<String>()
+            var utf16Cursor = 0
+            for (idx, run) in spec.runs.enumerated() {
+                let runStart = (runEnds != nil && idx < runEnds!.count) ? (idx == 0 ? 0 : runEnds![idx - 1]) : utf16Cursor
+                let runEnd = (runEnds != nil && idx < runEnds!.count) ? runEnds![idx] : (utf16Cursor + (run.box != nil ? 1 : run.text.utf16.count))
+                utf16Cursor = runEnd
+                guard !run.hidden else { continue }
+                let surviving = paintedRunText(run.text, start: runStart, end: runEnd)
+                let runText = surviving.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                guard !runText.isEmpty, var runFg = rgba(run.color ?? spec.color) else { continue }
+                let hasInlineBg = run.background != nil || !run.outerBackgrounds.isEmpty
+                // When a run shares an opacity group with its own fill, UIKit composites
+                // glyphs onto the fill inside that group and fades the combined group once.
+                let commonOpacityCount: Int = {
+                    guard hasInlineBg else { return 0 }
+                    let bgOpacity = run.background != nil ? run.backgroundOpacity : (run.outerBackgrounds.first?.opacity ?? [])
+                    return zip(run.opacity, bgOpacity).prefix(while: { $0.0 == $0.1 }).count
+                }()
+                let sharedGroupAlpha: CGFloat = hasInlineBg
+                    ? run.opacity.prefix(commonOpacityCount).reduce(alpha) { $0 * CGFloat($1.alpha) }
+                    : 1.0
+                let fgLocalAlpha: CGFloat = hasInlineBg
+                    ? run.opacity.dropFirst(commonOpacityCount).reduce(1.0) { $0 * CGFloat($1.alpha) }
+                    : run.opacity.reduce(alpha) { $0 * CGFloat($1.alpha) }
+                runFg[3] = Double(r2(CGFloat(runFg[3]) * fgLocalAlpha))
+                guard runFg[3] * Double(sharedGroupAlpha) > 0.005 else { continue }
+                let runRole: String? = {
+                    if n.props["markup"] == "markdown" {
+                        return (run.color == nil || run.color == spec.color) ? baseRole : nil
+                    }
+                    if n.props["text"] != nil {
+                        return baseRole
+                    }
+                    if idx < paintedInlines.count, !paintedInlines[idx].fixedInk,
+                       case .object(let o)? = paintedInlines[idx].colorRef {
+                        return o["sys"]?.string
+                    }
+                    return run.color == nil ? baseRole : nil
+                }()
+                let runFixed = runRole == nil && run.fixedInk
+                // Inline backgrounds (outer containers outermost-first, then the run's own pill).
+                var runBg: [Double]? = nil
+                for outer in run.outerBackgrounds.reversed() {
+                    if var bg = rgba(outer.color) {
+                        let outerAlpha: CGFloat = outer.opacity.count >= commonOpacityCount
+                            ? outer.opacity.dropFirst(commonOpacityCount).reduce(1.0) { $0 * CGFloat($1.alpha) }
+                            : outer.opacity.reduce(alpha) { $0 * CGFloat($1.alpha) } / max(sharedGroupAlpha, 0.0001)
+                        bg[3] = Double(r2(min(1.0, CGFloat(bg[3]) * outerAlpha)))
+                        if bg[3] > 0.005 { runBg = composite(bg, onto: runBg) }
+                    }
+                }
+                if let ownBg = run.background, var bg = rgba(ownBg) {
+                    let bgLocalAlpha = run.backgroundOpacity.dropFirst(commonOpacityCount).reduce(1.0) { $0 * CGFloat($1.alpha) }
+                    bg[3] = Double(r2(CGFloat(bg[3]) * bgLocalAlpha))
+                    if bg[3] > 0.005 { runBg = composite(bg, onto: runBg) }
+                }
+                let groupAlphaVal: Double? = (runBg != nil && sharedGroupAlpha < 0.999) ? Double(r2(sharedGroupAlpha)) : nil
+                if runBg == nil && hasInlineBg {
+                    runFg[3] = Double(r2(CGFloat(runFg[3]) * sharedGroupAlpha))
+                }
+                let runSize = Double(r2(run.size)), runWeight = Double(run.weight)
+                let runKey = "\(runFg)|\(runBg?.description ?? "")|\(groupAlphaVal?.description ?? "")|\(runSize)|\(runWeight)|\(runRole ?? "")|\(runFixed)"
+                guard seenRunKeys.insert(runKey).inserted else { continue }
+                var entry: [String: Any] = [
+                    "fg": runFg,
+                    "size": runSize,
+                    "weight": runWeight,
+                    "text": runText.count > 40 ? String(runText.prefix(39)) + "…" : runText,
+                ]
+                if let runRole { entry["role"] = runRole }
+                if runFixed { entry["fixed"] = true }
+                if let runBg { entry["bg"] = runBg }
+                if let groupAlphaVal { entry["groupAlpha"] = groupAlphaVal }
+                visibleRuns.append(entry)
+            }
+            if let first = visibleRuns.first, let firstFg = first["fg"] as? [Double] {
+                let firstSize = (first["size"] as? Double) ?? paraSize
+                let firstWeight = (first["weight"] as? Double) ?? paraWeight
+                item["fg"] = firstFg
+                item["size"] = firstSize
+                item["weight"] = firstWeight
+                if first["fixed"] as? Bool == true { item["fgFixed"] = true }
+                if visibleRuns.count > 1 || firstFg != baseFg || (first["role"] as? String) != baseRole
+                    || first["bg"] != nil || first["fixed"] != nil
+                    || abs(firstSize - paraSize) > 0.05 || firstWeight != paraWeight {
+                    item["fgRuns"] = visibleRuns
+                }
+            } else {
+                item["size"] = paraSize; item["weight"] = paraWeight
+            }
+            if let under {
                 item["bg"] = under.bg; item["on"] = under.by == Int(n.id) ? "own" : under.by.map { $0 as Any } ?? "page"
                 if under.solid { item["solid"] = true }
                 // On the accent's fill (LLP 1116.020 D7): the box that paints it follows the tint.
@@ -525,7 +684,6 @@ extension Agent {
                     at = cur.superview
                 }
             }
-            item["size"] = Double(n.number("font_size", PageFacts.defaultRootFontSize)); item["weight"] = Double(n.number("font_weight", 400))
             if let role = n.systemColor("text_color") { item["fgRole"] = role }
             if spec.lineClamp > 0 || spec.ellipsis { item["clamp"] = true }
             if spec.ellipsis { item["ellipsis"] = true }
@@ -545,8 +703,8 @@ extension Agent {
                 up = cur.superview
             }
             // Its text against its own box, and the first ancestor that clips part of it away (never one that scrolls).
-            if let p = n.paragraphLayout() {
-                let content = n.contentBox(), box = n.paragraphBox()
+            if let p = layout {
+                let content = n.contentBox()
                 let widths = p.lines.map { CGFloat(CTLineGetTypographicBounds($0, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth($0)) }
                 let dx = (widths.max() ?? 0) - content.width, dy = p.height - content.height
                 if dx > 1 || dy > 1 { item["over"] = [Double(r2(max(0, dx))), Double(r2(max(0, dy)))]; if n.overflowClips || n.clipBox != nil { item["clips"] = true } }
@@ -907,6 +1065,23 @@ extension Agent {
         if let top = presenter.keyboardTop { return top }
         guard let container = presenter.keyboardContainer, let top = presenter.keyboardGuideTop(in: container) else { return nil }
         return container.convert(CGPoint(x: 0, y: top), to: nil).y
+    }
+}
+
+extension Agent {
+    /// `boxes` (the test runner's comparison with a fresh build, `rebuild`): each shown node's box in the content of
+    /// the nearest scroller around it, so how far a page or a list is scrolled does not count, else in the window.
+    /// The box is the view's whole bounds, a reach past its laid-out box included: a reach kept from before is
+    /// what the comparison is for.
+    func boxes() -> [String: Any] {
+        var boxes: [String: [Double]] = [:]
+        for (id, v) in presenter.views where v.window != nil {
+            let chain = sequence(first: v as UIView, next: { $0.superview })
+            guard !chain.contains(where: { $0.isHidden || $0.alpha == 0 }) else { continue }
+            let f = v.convert(v.bounds, to: chain.dropFirst().first { $0 is UIScrollView })
+            boxes[String(id)] = [f.minX, f.minY, f.width, f.height].map(Agent.r2)
+        }
+        return ["boxes": boxes]
     }
 }
 #endif

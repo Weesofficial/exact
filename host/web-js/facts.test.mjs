@@ -1,15 +1,21 @@
-import { expect, test } from 'bun:test';
+import { afterAll, expect, test } from 'bun:test';
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { bundleHostModule } from './glue.mjs';
+
+// The globals the viewport test stands in for the browser; the file leaves them as it found them.
+const pageGlobals = ['location', 'document', 'addEventListener', 'matchMedia', 'screen', 'innerWidth', 'innerHeight', 'devicePixelRatio', 'getComputedStyle', 'visualViewport'];
+const globalsNow = () => pageGlobals.map(key => [key, globalThis[key]]);
+const globalsBefore = globalsNow();
+afterAll(() => expect(globalsNow()).toEqual(globalsBefore));
 
 // LLP 1139.003 D2: a plan that reads only `exactViewport()` shares the
 // session's one page reporter, so the agent's `prefer gpu-tier` reaches its
 // `gpuTier`; with no prefer it is the agent's launch value, `high`.
 test('a viewport-only plan reads the tier the agent prefers', async () => {
   const media = new Map(), orientation = Object.assign(new EventTarget(), {type: "portrait-primary", angle: 0});
-  const priorScreen = Object.getOwnPropertyDescriptor(globalThis, "screen");
+  const prior = pageGlobals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   Object.assign(globalThis, {
     location: { search: '?agent', href: 'http://127.0.0.1/?agent' },
     document: { createElement: () => ({}), addEventListener() {}, documentElement: { style: { setProperty() {} } } },
@@ -68,8 +74,10 @@ test('a viewport-only plan reads the tier the agent prefers', async () => {
     expect(geometry()).toEqual([24, 34, [[844, 0, 185, 0], [844, 205, 185, 0]]]);
     expect(globalThis.exact.page.read()['gpu-tier']).toBe('low');
   } finally {
-    if (priorScreen) Object.defineProperty(globalThis, "screen", priorScreen);
-    else delete globalThis.screen;
+    for (const [key, descriptor] of prior) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -341,5 +349,71 @@ test("a geometry reader that reads other arguments, or has gone, keeps no snapsh
     rects.current = { ...rects.current, top: 60 };
     for (const a of After) a();
     expect(commits).toEqual([]);
+  } finally { Object.assign(globalThis, prior); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a scroll answers a geometry fact again, and what the browser reports of a correction's layout continues its chain", async () => {
+  // LLP 1123 D6, D17: a scroll moves the boxes it holds without a commit, so the fact is compared once a frame after
+  // one; a box whose resize handler answers its own growth stops at the bound of eight corrections rather than
+  // restarting it at each report, while the person's input and a commit with another cause start a new chain
+  const rects = { hero: { left: 10, top: 120, width: 200, height: 80 } };
+  const element = (id) => rects[id] && { getClientRects: () => [rects[id]], getBoundingClientRect: () => rects[id] };
+  const listeners = {}, frames = [];
+  const prior = { document: globalThis.document, addEventListener: globalThis.addEventListener, requestAnimationFrame: globalThis.requestAnimationFrame };
+  Object.assign(globalThis, {
+    document: { getElementById: element }, scrollX: 0, scrollY: 0,
+    addEventListener: (type, f) => { (listeners[type] ??= []).push(f); },
+    requestAnimationFrame: (f) => { frames.push(f); return frames.length; },
+  });
+  const fire = (type) => { for (const f of listeners[type] ?? []) f({ type }); };
+  const frame = () => { for (const f of frames.splice(0)) f(); };
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-geometry-scroll-'));
+  try {
+    writeFileSync(resolve(dir, 'facts.js'), await Bun.file(resolve(import.meta.dir, 'facts.js')).text());
+    writeFileSync(resolve(dir, 'navigation.js'), await bundleHostModule(resolve(import.meta.dir, '../..'), 'navigation.js'));
+    writeFileSync(resolve(dir, 'rt.js'), `export const deferForReplacement = () => false; export const data = {}, Sounds = {}, After = [], commits = [], said = [];
+      export const Reporting = { now: false };
+      export const Resources = [{ name: 'g', source: 'exactGeometry', asked: ['hero'] }];
+      export function R(r) { commits.at(-1).read.push(data.reserved.exactGeometry(null, r.asked, r.name)); }
+      export function commit(f, why) { commits.push({ why, read: [] }); f(); for (const a of After) a(); }
+      export const Refusal = Error, Kept = () => '', say = (m) => said.push(m);`);
+    const { geometry } = await import(resolve(dir, 'facts.js'));
+    const { data, commits, said, Reporting, commit } = await import(resolve(dir, 'rt.js'));
+    geometry({ g: [['available', 'frame'], null] });
+    const read = () => data.reserved.exactGeometry(null, ['hero'], 'g');
+    read();
+    // A scroll moves the box with no commit: once the frame comes, a commit of its own answers again
+    rects.hero = { ...rects.hero, top: 60 };
+    fire('scroll');
+    fire('scroll');
+    expect(commits).toEqual([]);
+    frame();
+    expect(commits.map(c => c.why)).toEqual(['geometry']);
+    // A box that grows by its own answer: eight corrections, then held; the resize report of its last layout, which
+    // its handler answers with a commit, continues that chain rather than starting another
+    commits.length = 0;
+    let width = 200;
+    // (each read lays the box out one wider than it read)
+    data.reserved.exactGeometry = ((inner) => (s, args, name) => {
+      const answer = inner(s, args, name);
+      rects.hero = { ...rects.hero, width: ++width };
+      return answer;
+    })(data.reserved.exactGeometry);
+    rects.hero = { ...rects.hero, width: ++width };
+    commit(() => {}, 'commit');
+    expect(commits.filter(c => c.why === 'geometry').length).toBe(8);
+    const reported = () => { Reporting.now = true; try { commit(() => {}, 'resize'); } finally { Reporting.now = false; } };
+    reported();
+    reported();
+    expect(commits.filter(c => c.why === 'geometry').length).toBe(8);
+    // The same report after the person's input starts a new chain, as a commit with another cause does
+    fire('pointerdown');
+    rects.hero = { ...rects.hero, width: ++width };
+    reported();
+    expect(commits.filter(c => c.why === 'geometry').length).toBe(16);
+    rects.hero = { ...rects.hero, width: ++width };
+    commit(() => {}, 'commit');
+    expect(commits.filter(c => c.why === 'geometry').length).toBe(24);
+    expect(said.filter(m => m.startsWith('geometry-feedback')).length).toBe(3);
   } finally { Object.assign(globalThis, prior); rmSync(dir, { recursive: true, force: true }); }
 });

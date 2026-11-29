@@ -2,11 +2,11 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
-import { alternateIcons, appIconProblems, iconDigests, iconFile, opaque, pickIcon, placeRgba, pngAlpha, readPng, resize, webIconLinks, webThemeColors, WINDOWS_ICON_SIZES, windowsIconRes, writeTinted } from './app-icons.mjs';
+import { alternateIcons, appIconProblems, mediaArtworkProblems, iconDigests, iconFile, opaque, pickIcon, pickWindowsIcons, placeRgba, pngAlpha, readPng, resize, webIconLinks, webThemeColors, WINDOWS_ICON_SIZES, windowsIconRes, writeTinted } from './app-icons.mjs';
 import { decodePng, encodePng } from './png.mjs';
 import { validate } from './app.mjs';
 
@@ -19,6 +19,28 @@ const inDir = (body) => {
   done();
   return result;
 };
+test('the default media cover belongs to the bundled assets', () => inDir(dir => {
+  mkdirSync(resolve(dir, 'assets'));
+  writeFileSync(resolve(dir, 'assets', 'cover.png'), 'cover');
+  writeFileSync(resolve(dir, 'outside.png'), 'outside');
+  symlinkSync(resolve(dir, 'outside.png'), resolve(dir, 'assets', 'link.png'));
+  const problems = path => mediaArtworkProblems({ media_session: { default_artwork: path } }, dir);
+  mkdirSync(resolve(dir, 'assets', '_covers'));
+  writeFileSync(resolve(dir, 'assets', '_covers', 'cover.png'), 'cover');
+  for (const name of ['a'.repeat(128), 'a'.repeat(129), '_cover.png', '雪.png']) {
+    writeFileSync(resolve(dir, 'assets', name), 'cover');
+  }
+  assert.deepEqual(problems('assets/cover.png'), []);
+  assert.deepEqual(problems('assets/_cover.png'), []);
+  assert.deepEqual(problems('assets/' + 'a'.repeat(128)), []);
+  for (const path of ['assets/_covers/cover.png', 'assets/' + 'a'.repeat(129), 'assets/雪.png']) {
+    assert.equal(problems(path).length, 1, path);
+  }
+  for (const path of ['assets/COVER.png', 'ASSETS/cover.png', 'assets/missing.png', 'assets/link.png', 'assets/../outside.png', 'https://example.com/a.png']) {
+    assert.equal(problems(path).length, 1, path);
+  }
+}));
+
 /** A `width` × `height` image of one RGBA colour. */
 const image = (width, height, colour = [255, 255, 255, 255]) => ({ width, height, data: Uint8Array.from({ length: width * height * 4 }, (_, i) => colour[i % 4]) });
 const put = (dir, src, bytes) => { mkdirSync(resolve(dir, src, '..'), { recursive: true }); writeFileSync(resolve(dir, src), bytes); return resolve(dir, src); };
@@ -162,6 +184,91 @@ test('the Windows icon resource holds an RT_ICON PNG per size and RT_GROUP_ICON 
   assert.deepEqual(WINDOWS_ICON_SIZES.map((_, i) => [group[6 + 14 * i] || 256, group.readUInt32LE(6 + 14 * i + 8), group.readUInt16LE(6 + 14 * i + 12)]),
     WINDOWS_ICON_SIZES.map((side, i) => [side, entries[i + 1].data.length, i + 1]));
 });
+
+test('Windows icon selection picks the smallest PNG filling each frame size and preserves exact-size pixels (#2190)', () => inDir((dir) => {
+  const red = [220, 40, 40, 255];
+  const blue = [40, 80, 220, 255];
+  const semi = [100, 50, 200, 10];
+  const smallImg = image(32, 32, red);
+  smallImg.data.set(semi, 0);
+  put(dir, 'assets/small-32.png', encodePng(smallImg));
+  put(dir, 'assets/full-256.png', encodePng(image(256, 256, blue)));
+  put(dir, 'assets/only-128.png', encodePng(image(128, 128, red)));
+
+  // No Windows icon when none is declared; refused when every candidate is under 256 px.
+  assert.equal(pickWindowsIcons({}, dir), null);
+  assert.throws(() => pickWindowsIcons({ icons: [{ src: 'assets/small-32.png' }, { src: 'assets/only-128.png' }] }, dir),
+    /assets\/only-128\.png is 128×128 px, and the Windows icon needs at least 256 px/);
+
+  // 16–32 px frames take small-32.png; 40–256 px frames take full-256.png.
+  const manifest = { icons: [{ src: 'assets/small-32.png' }, { src: 'assets/full-256.png' }] };
+  const picked = pickWindowsIcons(manifest, dir);
+  assert.deepEqual(picked.map(({ side, icon }) => [side, icon.src]), [
+    [16, 'assets/small-32.png'],
+    [20, 'assets/small-32.png'],
+    [24, 'assets/small-32.png'],
+    [32, 'assets/small-32.png'],
+    [40, 'assets/full-256.png'],
+    [48, 'assets/full-256.png'],
+    [64, 'assets/full-256.png'],
+    [256, 'assets/full-256.png'],
+  ]);
+
+  // Built .res carries the small drawing at 16–32 px (with exact 32×32 RGBA preserved) and the full drawing at 40–256 px.
+  const bySide = new Map(picked.map(({ side, icon }) => [side, readPng(icon.path)]));
+  const res = windowsIconRes(bySide);
+  const frames = [];
+  for (let at = 0; at < res.length;) {
+    const size = res.readUInt32LE(at), header = res.readUInt32LE(at + 4);
+    const type = res.readUInt16LE(at + 10);
+    if (type === 3) frames.push(decodePng(res.subarray(at + header, at + header + size)));
+    at += header + size + ((4 - (size % 4)) % 4);
+  }
+  assert.deepEqual(frames.map((f) => f.width), WINDOWS_ICON_SIZES);
+  for (const frame of frames) {
+    const lastPixel = [...frame.data.subarray(frame.data.length - 4)];
+    assert.deepEqual(lastPixel, frame.width <= 32 ? red : blue, `frame ${frame.width} px`);
+  }
+  const exact32 = frames.find((f) => f.width === 32);
+  assert.deepEqual([...exact32.data.subarray(0, 4)], semi, 'exact-size 32×32 frame keeps semi-transparent pixel unrounded');
+}));
+
+test('prepareWindowsIcon caches a content-addressed .res and rebuilds when a small-size drawing changes (#2190)', async () => inDir(async (dir) => {
+  const { prepareWindowsIcon } = await import('../host/windows/build.mjs');
+  const red = [220, 40, 40, 255], green = [40, 200, 80, 255], blue = [40, 80, 220, 255];
+  put(dir, 'assets/small-32.png', encodePng(image(32, 32, red)));
+  put(dir, 'assets/full-256.png', encodePng(image(256, 256, blue)));
+  const cache = resolve(dir, 'out');
+  const app = { dir, target: cache, manifest: { icons: [{ src: 'assets/small-32.png' }, { src: 'assets/full-256.png' }] } };
+  const first = prepareWindowsIcon(app, cache);
+  assert.match(first, /windows-icons[\\/][0-9a-f]{16}\.res$/);
+  const firstBytes = readFileSync(first);
+  // Set a known past mtime so a genuine cache hit preserves it without rewriting the file.
+  const past = new Date(2020, 0, 1);
+  utimesSync(first, past, past);
+  const mtimeBefore = statSync(first).mtimeMs;
+  assert.equal(prepareWindowsIcon(app, cache), first);
+  assert.equal(statSync(first).mtimeMs, mtimeBefore);
+
+  // Updating only the small-size drawing produces a new content-addressed .res with updated 16–32 px frames.
+  put(dir, 'assets/small-32.png', encodePng(image(32, 32, green)));
+  const second = prepareWindowsIcon(app, cache);
+  assert.notEqual(second, first);
+  const updated = readFileSync(second);
+  assert.notDeepEqual(updated, firstBytes);
+  const frames = [];
+  for (let at = 0; at < updated.length;) {
+    const size = updated.readUInt32LE(at), header = updated.readUInt32LE(at + 4);
+    if (updated.readUInt16LE(at + 10) === 3) frames.push(decodePng(updated.subarray(at + header, at + header + size)));
+    at += header + size + ((4 - (size % 4)) % 4);
+  }
+  assert.deepEqual([...frames.find((f) => f.width === 16).data.subarray(0, 4)], green);
+  assert.deepEqual([...frames.find((f) => f.width === 40).data.subarray(0, 4)], blue);
+
+  // A maskable-only small icon is not mixed into an `any` icon set (LLP 1163 D5: purpose before size).
+  const mixed = pickWindowsIcons({ icons: [{ src: 'assets/small-32.png', purpose: 'maskable' }, { src: 'assets/full-256.png', purpose: 'any' }] }, dir);
+  assert.ok(mixed.every(({ icon }) => icon.src === 'assets/full-256.png'));
+}));
 
 test('a slot takes its preferred purpose, then the smallest file large enough, and refuses what it cannot draw', () => inDir((dir) => {
   png(dir, 'assets/tiny.png', 16);

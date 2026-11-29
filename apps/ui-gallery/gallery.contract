@@ -152,7 +152,7 @@ component GalleryDemo
           text sectionTitle(section) role="heading" aria-level=1 font-size=(authoredHeader ? 22 : 34) font-weight=600
         if sectionTitle(section) != "" and not authoredHeader and host != "web"
           text sectionTitle(section) role="heading" aria-level=1
-      if section != "hdr" and section != "menus" and section != "drag" and (host != "web" or section == "images") and (section != "media" or nativeFeatures.video)
+      if section != "hdr" and section != "menus" and section != "drag" and (host != "web" or section == "images" or section == "media") and (section != "media" or nativeFeatures.video)
         // Keep it as tall as the list column's inline navigation bar at least, while the split is expanded, so
         // both columns' headers end level once scrolled and the page's bar hides (the Duo, iOS 27.1); a wrapped
         // label or a larger text size makes it taller.
@@ -331,6 +331,8 @@ component GalleryDemo
             if nativeFeatures.video
               text "Video color profiles" class=Section
               text "The same three-second clip without controls and with native controls. A moving dark bar confirms playback. The page limit applies to both players." class=Legend
+              if host == "web"
+                text "PQ, HLG and P3 SDR are HEVC videos, which Safari plays and Chrome does not." class=Legend
               column row-gap=12 padding-top=8 padding-bottom=12
                 row role="tablist" aria-label="Video color profile" testId="video-formats"
                   button "SDR" role="tab" aria-selected=(videoSource == "assets/sdr.mp4") press=chooseVideo("assets/sdr.mp4") testId="video-sdr"

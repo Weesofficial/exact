@@ -1,6 +1,19 @@
 // @ref LLP 1033: paint the same ordered inline runs the kernel measures.
 import Foundation
 
+/// Appearance and colour environment that `paragraphSpec()` resolved against,
+/// so a spec cached before joining a window or across an appearance change
+/// never outlives the traits it was built for.
+struct TextSpecKey: Equatable {
+    let dark: Bool
+    let contrast: Bool
+    let elevated: Bool
+    let emphasized: Bool
+    let theme: Int
+    let system: Int
+    let tint: [Double]?
+}
+
 extension NodeView {
     /// Resolve the computed tagged row after inheritance, using this node's font.
     package var usedLineHeight: CGFloat? {
@@ -220,8 +233,50 @@ extension NodeView {
     /// The props a paragraph's spec reads (`paragraphSpec`): setting one
     /// invalidates what was laid out from the old value, whoever asked first.
     static let paragraphProps: Set<String> = ["text", "markup", "atoms", "atomFaces", "atomStyles", "href", "fitScale"]
+    private func textNeedsTint() -> Bool {
+        if let cached = cachedNeedsTint { return cached }
+        let needed = style.values.contains(where: \.namesTint) || inlineText.contains(where: \.namesTint)
+        cachedNeedsTint = needed
+        return needed
+    }
+
+    private func currentTextSpecKey(night: Bool, contrast: Bool?, elevated: Bool, tint: PlatformColor?) -> TextSpecKey {
+        #if os(macOS)
+        let emphasized = inEmphasizedRow
+        #else
+        let emphasized = false
+        #endif
+        let effectiveContrast = contrast ?? SystemColor.highContrast
+        let resolvedTint = tint.flatMap { SystemColor.channels("@tint", dark: night, contrast: effectiveContrast, elevated: elevated, tintColor: $0, fallback: nil) }
+        return TextSpecKey(dark: night, contrast: effectiveContrast, elevated: elevated, emphasized: emphasized,
+                           theme: ThemeRoles.generation, system: SystemColor.generation, tint: resolvedTint)
+    }
+
+    #if os(iOS) || os(tvOS)
+    /// A paragraph whose spec was cached off-window may have joined a window
+    /// with a different appearance (`traitCollectionDidChange` receives
+    /// `previous == nil` on first mount).
+    func refreshTextForAppearance() {
+        guard isParagraph, let cachedKey = cachedTextSpecKey else { return }
+        let tint = textNeedsTint() ? viewTint : nil
+        let key = currentTextSpecKey(night: drawsDark, contrast: drawsHighContrast, elevated: drawsElevated, tint: tint)
+        guard cachedKey != key else { return }
+        invalidateText()
+        setNeedsDisplay()
+        presenter?.requestTextPublication()
+    }
+    #endif
+
     package func paragraphSpec() -> Spec {
-        if let spec = cachedTextSpec { return spec }
+        // An inline run is not in the view hierarchy — its paragraph owns it
+        // and it was removed from any superview — so it has no appearance of
+        // its own to read. It inherits the paragraph's, which is the one
+        // actually on screen. @ref LLP 1034 D2
+        let night = drawsDark, contrast = drawsHighContrast, elevated = drawsElevated
+        // The view's own tint, read once, where anything here names it (LLP 1095 D8).
+        let tint = textNeedsTint() ? viewTint : nil
+        let specKey = currentTextSpecKey(night: night, contrast: contrast, elevated: elevated, tint: tint)
+        if let spec = cachedTextSpec, cachedTextSpecKey == specKey { return spec }
         #if os(macOS)
         // In a table's selected row that AppKit draws emphasized, a role's ink is the selected item's (TableInkMac.swift).
         let outer = SystemColor.selectedItem
@@ -229,13 +284,6 @@ extension NodeView {
         defer { SystemColor.selectedItem = outer }
         #endif
         var runs: [Run] = []
-        // An inline run is not in the view hierarchy — its paragraph owns it
-        // and it was removed from any superview — so it has no appearance of
-        // its own to read. It inherits the paragraph's, which is the one
-        // actually on screen. @ref LLP 1034 D2
-        let night = drawsDark, contrast = drawsHighContrast, elevated = drawsElevated
-        // The view's own tint, read once, where anything here names it (LLP 1095 D8).
-        let tint = style.values.contains(where: \.namesTint) || inlineText.contains(where: \.namesTint) ? viewTint : nil
         let ink = textChannels("text_color", dark: night) ?? SystemColor.canvasTextChannels(dark: night, contrast: contrast)
         if props["markup"] == "markdown", let source = props["text"] {
             // Markdown source: the archive expands it into runs, the same
@@ -243,7 +291,7 @@ extension NodeView {
             // Every piece is in the node's ink, or a share of it: one kind.
             var base = textRun("")
             base.fixedInk = style["text_color"]?.fixesInk == true
-            let atoms = MarkdownAtoms(kinds: props["atoms"] ?? "", faces: props["atomFaces"] ?? "", styles: props["atomStyles"] ?? "", dark: night, contrast: contrast == true,
+            let atoms = MarkdownAtoms(kinds: props["atoms"] ?? "", faces: props["atomFaces"] ?? "", styles: props["atomStyles"] ?? "", dark: night, contrast: contrast ?? SystemColor.highContrast,
                                       rtl: style["direction"]?.string == "rtl")
             runs = MarkdownLink.installed?.expand(source, base: base, color: textChannels("text_color", dark: night),
                                                   boldText: text?.boldTextSteps(base.family) == true, atoms: atoms) ?? [textRun(source)]
@@ -338,6 +386,7 @@ extension NodeView {
         }
         spec.gatherShadows()
         cachedTextSpec = spec
+        cachedTextSpecKey = specKey
         return spec
     }
 

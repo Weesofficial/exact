@@ -16,7 +16,7 @@ extension NodeView {
     static func emptyBoxAccessibility(of node: NodeView) -> [Any]? {
         if let list = emptyBoxAccessibility(in: node) { return list }
         let holder = node.container
-        guard holder !== node, !(holder is PlainView), !(holder is ScrollView), holder.accessibilityElements == nil else { return nil }
+        guard holder !== node, !(holder is PlainView), !(holder is ScrollView), !(holder is ScrollContent), holder.accessibilityElements == nil else { return nil }
         return emptyBoxAccessibility(in: holder)
     }
 

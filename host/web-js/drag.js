@@ -6,12 +6,15 @@
 // by pair into `data-datatransferfiles` and `data-datatransfernames`, by D14's name rule (`plan/src/drag_name.rs`).
 // A prop left with nothing is removed. A refusal is journaled once while it stands, as the runner's is. `install`
 // takes the runtime's hooks and journal, as follow.js does, so the rules load without a page. The drag itself is the
-// browser's, its data `drag-out.js`'s.
+// browser's, its data `drag-out.js`'s. Its formatted text (D19) is read from `data-datatransfermarkup` against the
+// admitted files and pictures into `data-datatransferhtml` (drag-html.js), again whenever any of them changes.
 import { listen, writeDraggable } from '../web/drag-out.js';
+import { canonicalHtml } from './drag-html.js';
 import { httpUrlRefusal } from './url.js';
 
 const FILES = 'data-datatransferfiles', URL_PROP = 'data-datatransferurl';
 const ENTRIES = 'data-datatransferentries', NAMES = 'data-datatransfernames';
+const MARKUP = 'data-datatransfermarkup', PICTURES = 'data-datatransferpictures', HTML = 'data-datatransferhtml';
 /** Separates the names from the files in the entries (`exact_plan::DRAG_NAMES_MARK`). */
 const NAMES_MARK = '\u001e';
 
@@ -101,7 +104,8 @@ export function admitUrl(url, refuse) {
   return '';
 }
 
-export function install({ PropHooks, say, document = globalThis.document, signal }) {
+export function install({ PropHooks, say, document = globalThis.document, signal, roles = {} }) {
+  const isRole = (name) => Object.hasOwn(roles, name);
   const last = new WeakMap(), standing = new WeakMap();
   const write = (e, name, kept) => (kept ? e.setAttribute(name, kept) : e.removeAttribute(name));
   // Each element's refusals by attribute, journaled once while they stand: matched one for one by what was refused
@@ -125,16 +129,40 @@ export function install({ PropHooks, say, document = globalThis.document, signal
     journaled(e, name, (refuse) => run(e, v, refuse));
     return true;
   });
-  hook(FILES, (e, v, refuse) => write(e, FILES, v == null ? '' : admit(v, refuse)));
+  // Each element's formatted text as bound, and what it is admitted against
+  const formatted = new WeakMap();
+  const lines = (joined) => joined.split('\n').filter(Boolean);
+  const reformat = (e, change) => {
+    const f = Object.assign(formatted.get(e) ?? formatted.set(e, { markup: '', files: [], pictures: [], bound: false, set: false }).get(e), change);
+    if (!f.markup && !f.set) return;
+    journaled(e, HTML, (refuse) => {
+      const { html, refused } = f.markup ? canonicalHtml(f.markup, f.files, f.pictures, !f.bound, isRole) : { html: '', refused: [] };
+      for (const line of refused) refuse(line, line);
+      write(e, HTML, html);
+      f.set = !!html;
+    });
+  };
+  hook(FILES, (e, v, refuse) => {
+    const kept = v == null ? '' : admit(v, refuse);
+    write(e, FILES, kept);
+    reformat(e, { files: lines(kept), bound: !!v });
+  });
   hook(URL_PROP, (e, v, refuse) => write(e, URL_PROP, v == null ? '' : admitUrl(v, refuse)));
   hook(ENTRIES, (e, v, refuse) => {
     const kept = v == null ? { files: '', names: '' } : admitEntries(v, refuse);
     write(e, FILES, kept.files);
     write(e, NAMES, kept.names);
+    reformat(e, { files: lines(kept.files), bound: !!v && !!decodeEntries(v)?.files.some(Boolean) });
   });
+  hook(PICTURES, (e, v, refuse) => {
+    const kept = v == null ? { files: '' } : admitEntries(v, refuse);
+    write(e, PICTURES, kept.files);
+    reformat(e, { pictures: lines(kept.files) });
+  });
+  hook(MARKUP, (e, v) => reformat(e, { markup: v ?? '' }));
   // A render on the server (main-server.js) admits the data and hears no drag.
   if (!document) return;
   // The listener keeps the app's `draggable` on the node, which a field's contact turns off for a time (drag-out.js).
   PropHooks.draggable = (e, v) => (writeDraggable(e, v), true);
-  listen(document, (e) => e.$exactTree === true, { signal });
+  listen(document, (e) => e.$exactTree === true, { signal, roles });
 }

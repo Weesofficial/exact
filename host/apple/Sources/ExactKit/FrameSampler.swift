@@ -28,25 +28,41 @@ package final class FrameSampler: NSObject {
     /// (`EXACT_SAMPLE_FRAMES=0`); explicit recordings still work. Settable, so
     /// a test runs as a bake.
     static var measured = !ExactEnv.productionBake && ExactEnv.environment["EXACT_SAMPLE_FRAMES"] != "0"
-    /// Whether it measures from boot: a development build, or one the agent
-    /// launched. A release build starts at the first ask (`measurePerf`).
-    static let atBoot = !ExactEnv.releaseBuild || ExactEnv.agentFreezes
+    /// Whether a session samples frames from boot: one the agent launched under
+    /// its clock, whose reads need the frames since launch. Any other session,
+    /// one the agent drives under platform timing included, runs the sampler's
+    /// display link only while a recording runs, as a production bake does (LLP
+    /// 1079 D3). Settable, so a test samples from boot.
+    static var atBoot = ExactEnv.agentFreezes
+    /// Whether a session counts its sites' work and times hatches from boot: a
+    /// development build, or a release build under the agent's clock (LLP 1079
+    /// D1). The runner forwards its failure alerts only while it counts.
+    static let workAtBoot = !ExactEnv.releaseBuild || ExactEnv.agentFreezes
 
     /// A new session's sampler, where it samples from boot. Where it starts
     /// at the first ask instead, so does the count of its runner's plan
     /// sites' work (LLP 1079 D1), which is told before the first runner
     /// boots.
-    static func fromBoot(_ session: ExactSession, atBoot: Bool = atBoot) -> FrameSampler? {
+    static func fromBoot(_ session: ExactSession, atBoot: Bool = atBoot, workAtBoot: Bool = workAtBoot) -> FrameSampler? {
         guard measured else { return nil }
-        guard atBoot else { _ = workFromFirstAsk; return nil }
-        return FrameSampler(session: session)
+        if workAtBoot { _ = workPhases } else { _ = workFromFirstAsk }
+        return atBoot ? FrameSampler(session: session) : nil
     }
+    /// The host phases' counts and totals, which `perf … during` reads, for as long as the sites' work is counted,
+    /// with or without a sampler, which adds each phase's segments (`HostPhases.on`).
+    static let workPhases: Void = HostPhases.shared.hold(true)
     /// Told once a process: a later session must not undo an earlier ask,
     /// after which every runtime booted counts from boot.
     private static let workFromFirstAsk: Void = exact_measure_work_later()
     static let ring = 600, lateKept = 100, quiet = 0.5
-    /// A release build's frames before anything asked for them.
-    static let unmeasured = "a release build measures frames from the first agent request or trace; this is the first"
+    /// Frames where no sampler runs
+    static var unmeasured: String { "no frame sampler runs in this session: " + howToRecord + ", and the agent samples them where it launched the app under its clock" }
+    /// How a person records frames in this build: Record Frames, or, where the build links no recordings (a
+    /// `--link plan` build whose plan uses none), a build that links them
+    static var howToRecord: String {
+        ExactSession.canRecordFrames ? "Record Frames in the developer menu records them"
+            : "this build links no recordings (a `--link plan` build links them only where its plan uses them), so build without `--link plan` to record them"
+    }
 
     package struct Record {
         package let t: Double, interval: Double, missed: Int, seq: (UInt64, UInt64)?, batches: Int, apply: Double
@@ -150,6 +166,8 @@ package final class FrameSampler: NSObject {
     /// `stopTrace_EXPERIMENTAL`, and the scroller a person moved last, read where each
     /// turn ends, apart from what a held fling reads (`tracked`).
     package final class Recording {
+        /// What the recording reads: UI updates through a passive `UIUpdateLink`, or the sampler's display link
+        package var source = "display-link"
         package var work: [String: Any] = [:]
         package var records: [Record] = []
         package var dropped = 0
@@ -237,6 +255,10 @@ package final class FrameSampler: NSObject {
     /// A passive recording's `UpdateRecorder` (iOS and tvOS 18 and later),
     /// which keeps the recording's frames in place of the display link.
     private(set) var recorder: AnyObject?
+    /// Whether a passive recording runs and the display-link ring has nothing of it: the agent does not hold the
+    /// sampler, or holds it under its clock, where its link runs only inside observation and has sampled no frame
+    var ringless: Bool { recorder != nil && (session?.samplerHeld != true || presented == 0) }
+    static let ringlessReason = "a passive recording runs: its updates are in the trace that stopping it saves, and no display-link ring is kept"
     /// The frame sampled in the UI update now running, with when and the
     /// recording's scroller as it stood then, until that update's commit
     /// says whether it was late: UIKit runs the update's display-link
@@ -244,9 +266,11 @@ package final class FrameSampler: NSObject {
     private var open: (record: Record, at: CFTimeInterval, scrolled: Scrolled?)?
     typealias Scrolled = (offset: Double, phase: String, taken: Int)
 
-    package init(session: ExactSession) {
+    /// `observes` false gives an empty sampler for a reply's shape alone: it turns on no host phases and hears nothing.
+    package init(session: ExactSession, observes: Bool = true) {
         self.session = session
         super.init()
+        guard observes else { return }
         HostPhases.shared.on = true
         let center = NotificationCenter.default
         #if canImport(UIKit)
@@ -275,8 +299,8 @@ package final class FrameSampler: NSObject {
 
     /// Something visible may be happening: open a segment, or keep it open.
     func activity() {
-        // A passive recording takes no display link where the binary does not measure on its own
-        guard let session, (session.clock == nil || observing), session.state != .destroyed, recorder == nil || Self.measured else { return }
+        // A passive recording takes no display link unless the agent also reads the ring
+        guard let session, (session.clock == nil || observing), session.state != .destroyed, recorder == nil || session.samplerHeld else { return }
         active = CACurrentMediaTime()
         // A segment begun before the view was in a window reads UIKit's deadlines once it is
         guard link == nil else { watchUpdates(); return }
@@ -433,8 +457,8 @@ package final class FrameSampler: NSObject {
 
     @objc func tick(_ link: CADisplayLink) {
         observe(now: link.timestamp, target: link.targetTimestamp, at: CACurrentMediaTime())
-        // Which images show without their pixels this frame (LLP 1145 D2).
-        session?.rasters?.sampleBlank()
+        // Which images show without their pixels this frame (LLP 1145 D2), unless a passive recorder checks each update
+        if recorder == nil { session?.rasters?.sampleBlank() }
         // The session's own frame source running is activity too.
         if session?.frames.link != nil || held { active = CACurrentMediaTime() }
         if !observing && CACurrentMediaTime() - active > Self.quiet { stop() }
@@ -521,6 +545,7 @@ package final class FrameSampler: NSObject {
         #if (os(iOS) || os(tvOS)) && !targetEnvironment(macCatalyst)
         if #available(iOS 18.0, tvOS 18.0, *), let session {
             let passive = Recording()
+            passive.source = "ui-updates"
             if let recorder = UpdateRecorder(session: session, recording: passive) {
                 self.recorder = recorder
                 recording = passive
@@ -664,14 +689,31 @@ extension ExactSession {
                 "performanceClaim": !ExactEnv.agentMode && !substitutedFiles && !substitutedSecrets && !frozen]
     }
 
-    /// Let a production bake's sampler go once no recording keeps it, or
+    /// Let the sampler go once neither a recording nor the agent holds it, or
     /// its session is destroyed, and the host phases with the last sampler
-    /// any session keeps. A build that measures on its own keeps its sampler.
-    package func releaseSampler(measured: Bool = FrameSampler.measured) {
-        guard !measured, sampler?.recording == nil || state == .destroyed else { return }
+    /// any session keeps.
+    package func releaseSampler() {
+        guard state == .destroyed || (!samplerHeld && sampler?.recording == nil) else { return }
         sampler?.stop()
         sampler = nil
-        if !app.sessions.contains(where: { $0.sampler != nil }) { HostPhases.shared.on = false }
+        if !app.sessions.contains(where: { $0.sampler != nil && $0.state != .destroyed }) { HostPhases.shared.on = false }
+    }
+
+    /// Why this session has no display-link frames to give, or nil where its sampler's ring has them: no sampler
+    /// runs, or a passive recording keeps its updates for its own trace (LLP 1079 D3)
+    package var framesUnavailable: String? {
+        guard let sampler else { return FrameSampler.unmeasured }
+        return sampler.ringless ? FrameSampler.ringlessReason : nil
+    }
+
+    /// Whether a recording runs: the developer menu's Record Frames, or the app's own
+    package var recordsFrames: Bool { sampler?.recording != nil }
+    /// Whether this build links the recording Record Frames starts and stops (`TraceLink`)
+    package static var canRecordFrames: Bool { TraceLink.command != nil }
+    /// Record Frames in the developer menu (LLP 1079 D3): the recording an app starts and stops
+    /// (`startTrace_EXPERIMENTAL`), which saves its trace when it stops (`lastRecordedTrace`).
+    package func recordFrames(_ on: Bool) {
+        trace(on ? "startTrace_EXPERIMENTAL" : "stopTrace_EXPERIMENTAL", [])
     }
 
     /// Save Trace (LLP 1079 D5): this session's journal, its presented frames,
@@ -682,15 +724,20 @@ extension ExactSession {
     /// waits for (LLP 1142 D5).
     public func saveTrace(signalled: Bool = false) -> Result<URL, Error> {
         guard FrameSampler.measured else { return .failure(TraceError.production) }
-        // A release build's first trace starts its measuring: it has the
-        // journal and the sites' work, and frames and hatch timings empty.
+        // A release build's first trace starts its work counting and hatch
+        // timing: it has the journal, and frames and hatch timings empty. Frames
+        // come from a recording or the agent, never from a trace (LLP 1079 D3).
         defer { measurePerf() }
-        let frames = sampler?.reply(late: FrameSampler.lateKept, all: true)
-            ?? FrameSampler(session: self).reply(late: 0, all: true).merging(["unmeasured": FrameSampler.unmeasured]) { a, _ in a }
+        let frames: [String: Any]
+        if let why = framesUnavailable {
+            frames = FrameSampler(session: self, observes: false).reply(late: 0, all: true).merging(["unmeasured": why]) { a, _ in a }
+        } else {
+            frames = sampler?.reply(late: FrameSampler.lateKept, all: true) ?? [:]
+        }
         let raw = { (json: String) in (try? JSONSerialization.jsonObject(with: Data(json.utf8))) ?? ["error": "unreadable"] }
         // The sites' work, which a release build counts from here: its live
         // instances, and no work yet.
-        runtime.measureWork()
+        measureWork()
         let perf = raw(runtime.ask(exact_perf, "{}"))
         #if canImport(UIKit)
         let host = "ios", device = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"].map { "\($0) (simulator)" } ?? UIDevice.current.model
@@ -757,14 +804,21 @@ extension ExactSession {
     enum TraceError: Error { case production }
 
     /// Start measuring what `perf` reads, where this binary can and has not
-    /// yet (a release build, LLP 1079): the presented frames, the hatch
-    /// calls' timing and the plan sites' work. The agent's requests, and
-    /// Save Trace, ask.
-    func measurePerf(frameSampler: Bool = true) {
+    /// yet (LLP 1079 D1): the hatch calls' timing and the work. The agent's
+    /// requests and Save Trace ask. Frames come from a launch under the
+    /// agent's clock or a recording, never from here (D3).
+    func measurePerf() {
         guard FrameSampler.measured else { return }
         HatchDiagnosticsLink.measuring = true
-        if frameSampler, sampler == nil { sampler = FrameSampler(session: self) }
+        measureWork()
+    }
+
+    /// Count the plan sites' work from here, and the host phases' with it where
+    /// this binary measures on its own, for as long as the process runs (LLP
+    /// 1079 D1)
+    package func measureWork() {
         runtime.measureWork()
+        if FrameSampler.measured { _ = FrameSampler.workPhases }
     }
     /// The last saved trace, beside the stamped one (`agent.mjs` reads the name).
     static let latestTrace = "trace-latest.json"

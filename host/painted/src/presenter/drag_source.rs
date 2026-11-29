@@ -20,6 +20,8 @@ pub(super) struct Lifting {
     /// The source node, and the point in its box where the drag began.
     pub(super) key: NodeKey,
     offsets: (f64, f64),
+    /// That point from the viewport (LLP 1094.000 D18).
+    client: (f64, f64),
     /// Whether the platform began it, and the node heard `dragstart`.
     begun: bool,
     /// The app's own drop of the drag while it loads, which holds its end.
@@ -50,6 +52,7 @@ impl<D: exact_runner::DataSource> Presenter<D> {
                 id,
                 key,
                 offsets: (record.offset_x, record.offset_y),
+                client: (record.client_x, record.client_y),
                 begun: false,
                 dropping: None,
                 delivered: None,
@@ -72,9 +75,10 @@ impl<D: exact_runner::DataSource> Presenter<D> {
             return;
         };
         source.begun = true;
-        let (key, offsets, renewed) = (source.key, source.offsets, source.renewed);
+        let (key, offsets, client, renewed) =
+            (source.key, source.offsets, source.client, source.renewed);
         if !renewed {
-            self.source_event(key, offsets, None, held);
+            self.source_event(key, offsets, client, None, held);
         }
     }
 
@@ -138,7 +142,13 @@ impl<D: exact_runner::DataSource> Presenter<D> {
             true => DropEffect::Copy,
             false => DropEffect::None,
         };
-        self.source_event(source.key, source.offsets, Some(effect), held);
+        self.source_event(
+            source.key,
+            source.offsets,
+            source.client,
+            Some(effect),
+            held,
+        );
     }
 
     /// The node `key`, while it is mounted, hears its drag's start, or its
@@ -147,6 +157,7 @@ impl<D: exact_runner::DataSource> Presenter<D> {
         &mut self,
         key: NodeKey,
         offsets: (f64, f64),
+        client: (f64, f64),
         end: Option<DropEffect>,
         held: KeyModifiers,
     ) {
@@ -156,6 +167,8 @@ impl<D: exact_runner::DataSource> Presenter<D> {
         let data = DropEvent {
             offset_x: offsets.0,
             offset_y: offsets.1,
+            client_x: client.0,
+            client_y: client.1,
             files: Vec::new(),
             text: String::new(),
             url: String::new(),

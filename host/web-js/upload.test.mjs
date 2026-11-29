@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { open } from '../../scripts/agent.mjs';
 import { webCompiler } from './module.mjs';
 import { localImports } from './glue.mjs';
-import { runtimeSource } from '../web/tests/stand-ins.mjs';
+import { runtimeSource, stageHostHelpers } from '../web/tests/stand-ins.mjs';
 
 // LLP 1016.000 D10, end to end on the web JS target: an app downloads a file
 // into its store (`exactBodyTo`), then uploads it as a resource's stream with
@@ -136,6 +136,7 @@ export function answer(name: string, args: any[]): any {
 
 function stageAdmission(root, dir) {
   writeFileSync(resolve(dir, 'admission.js'), localImports(readFileSync(resolve(root, 'host/web-js/admission.js'), 'utf8')));
+  stageHostHelpers(dir);
   for (const name of ['grant-admission.js', 'address-space.js', 'faults.js', 'navigation.js', 'storage-environment.js', 'http-body.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(root, 'host/web', name)));
 }
 
@@ -167,7 +168,7 @@ const inits = [
 ];
 export function answer(name, args) { return fetch(...inits[args[0]]); }
 `);
-  writeFileSync(resolve(dir, 'ts-data.js'), readFileSync(resolve(root, 'host/web-js/ts-data.js'), 'utf8')
+  writeFileSync(resolve(dir, 'ts-data.js'), runtimeSource('ts-data.js')
     .replace('__APP_TS__', pathToFileURL(resolve(dir, 'source.js')).href).replace('__AUTH_IMPORT__', '').replace('__AUTH_INSTALL__', '').replace("'__FETCH_MODULE__'", "'./ts-fetch.js'"));
   writeFileSync(resolve(dir, 'rt.js'), 'export const clock={agent:false,now:0},journal=[],Resources=[],inflight={n:0};export const drive=()=>{},time=()=>{},Origin={now:()=>"app"};export const checkpoint=()=>({kept:null});export const commit=f=>f();export const R=()=>{};export const painted=()=>Promise.resolve();export const canvasCommitted=()=>Promise.resolve();\n');
   writeFileSync(resolve(dir, 'rt-link.js'), "import * as rt from './rt.js'; export { rt };\n");
@@ -243,7 +244,7 @@ test('an untraced async tool handler keeps its origin for fetches and nested mod
     writeFileSync(resolve(dir, 'source.js'), `import {fetch} from './ts-fetch.js';
 const ask = () => fetch('https://127.0.0.1/').then(() => 'sent', e => e.message);
 export const tools = { async probe() { const before = await ask(); await Promise.resolve(); const after = await ask(); const module = await globalThis.__exact_module({extension:'fixture', source:'ask'}); return {before, after, module}; }, throws() { throw new Error('handler failed'); } };`);
-    writeFileSync(resolve(dir, 'ts-data.js'), readFileSync(resolve(root, 'host/web-js/ts-data.js'), 'utf8').replace('__APP_TS__', './source.js').replace('__AUTH_IMPORT__', '').replace('__AUTH_INSTALL__', '').replace("'__FETCH_MODULE__'", "'./ts-fetch.js'"));
+    writeFileSync(resolve(dir, 'ts-data.js'), runtimeSource('ts-data.js').replace('__APP_TS__', './source.js').replace('__AUTH_IMPORT__', '').replace('__AUTH_INSTALL__', '').replace("'__FETCH_MODULE__'", "'./ts-fetch.js'"));
     writeFileSync(resolve(dir, 'rt.js'), 'export const clock={agent:false,now:0},journal=[],Resources=[],inflight={n:0};export const drive=()=>{},time=()=>{},Origin={now:()=>"app"};export const checkpoint=()=>({kept:null});export const commit=f=>f();export const R=()=>{};export const painted=()=>Promise.resolve();export const canvasCommitted=()=>Promise.resolve();');
     writeFileSync(resolve(dir, 'rt-link.js'), "import * as rt from './rt.js'; export { rt };\n");
     writeFileSync(resolve(dir, 'names.js'), 'export const sourceTypes={};');

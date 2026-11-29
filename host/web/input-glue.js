@@ -1,5 +1,5 @@
 import { navigation, clickFromInput, suppressPointerClick, focusStack, viewChildren, viewParent, modalLayers } from './navigation.js';
-import { receive, takes } from './drag-in.js';
+import { dragEvent } from './drag-in.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
 import "./prompt-glue.js"; // a prompt's Return
 import "./alert-message.js"; // a grouped alert's message box
@@ -34,6 +34,8 @@ const physicalKey = e => {
 };
 /** The modifiers an event holds, as a chord prefix (a pointer record's last field; glue.js's press writes the same). */
 const modifiers = e => (e.shiftKey ? "Shift+" : "") + (e.ctrlKey ? "Control+" : "") + (e.altKey ? "Alt+" : "") + (e.metaKey ? "Meta+" : "");
+/** A `DragEvent`'s point line: from the content box, then from the viewport (LLP 1094.000 D18), and the modifiers. */
+const dragLine = (el, e) => `${pointerLine(el, e).split(",").slice(0, 2)},${e.clientX},${e.clientY},${modifiers(e)}`;
 /** The `PointerEvent` line of `e` at `el`: the point from its content box in its own CSS px (a scale undone), the button and the buttons, pressure, device, id, the viewport point (LLP 1094 D11) and modifiers. */
 function pointerLine(el, e, lifted = false, button = e.button ?? -1) {
   const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
@@ -1233,6 +1235,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
   };
   return {
     arrive, // once the piece is made (the stack as it stands), then after each commit's tree, its focus commands and its `autofocus`
+    dragLine, // a drag's record at `el` at the current layout, which documents-glue.js takes before a step's handlers run
     ...(WASM_HOST && {
       // @ref LLP 1005 §3 — `pointerdown`/`pointerup`, DOM's own: the primary
       // button or a touch going down on the node, then up or cancelled, bubbling to every enabled ancestor that hears either
@@ -1320,15 +1323,9 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
         if (kind === "beforeunload") return el.isConnected && fire(36, "");
         if (el.matches(":disabled") || inertAncestor(el)) return;
         if (kind === "wheel") return e.exactStopped || fire(37, `${pointerLine(el, e).split(",").slice(0, 2)},${e.deltaX},${e.deltaY},${e.deltaMode},${modifiers(e)}`);
-        if (kind === "dragover") { if (takes(el, e)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } return; }
-        if (kind === "dragenter" || kind === "dragleave") return fire(kind === "dragenter" ? 55 : 56, `${pointerLine(el, e).split(",").slice(0, 2)},${modifiers(e)}`);
-        if (kind === "drop") {
-          if (!takes(el, e)) return;
-          e.preventDefault(); e.stopPropagation(); e.exactTaken = true;
-          const at = `${pointerLine(el, e).split(",").slice(0, 2)},${modifiers(e)}`;
-          const live = () => el.isConnected && !retiredViews.has(el);
-          return track(receive(e, documents, (found, text, url) => live() && (fire(38, `${at}\n${JSON.stringify([found, text, url])}`), true), log));
-        }
+        // A node gone, or made inert or disabled while a drop's files were read, takes nothing
+        const live = () => el.isConnected && !retiredViews.has(el) && !el.matches(":disabled") && !inertAncestor(el);
+        if (dragEvent(kind, el, e, { fire, line: dragLine, live, track, glue: documents, say: log })) return;
         // A field keeps the browser's own double-click, and a text field its edit menu (navigation.js `editMenu`); a control's input has no edit menu, so its node's `contextmenu` runs.
         if (kind === "contextmenu" ? editMenu(e.target) : e.target.closest("input,textarea,[contenteditable]")) return;
         e.preventDefault(); e.stopPropagation();

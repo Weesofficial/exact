@@ -4,7 +4,8 @@
 // the detail (D7). A book's row pushes the book, and a row chosen beside a
 // book replaces it, as the list-detail pattern's rows do; the book pushes
 // its notes, a sheet and a full-screen cover. `renew` writes the book's
-// route anew under its key, and `swap` replaces the notes with another visit.
+// route anew under its key, `swap` replaces the notes with another visit,
+// and `home` goes from the notes back to the list in one batch.
 // A collapsed split animates as a pushed stack: a page's own entrance and
 // exit (`Slides`), a photo's zoom from its `navigationSource`, and Next's
 // `replace` of the book with a page as UIKit's push. A row that only counts,
@@ -13,7 +14,10 @@
 // book's and the photo's headers have an item, and a book's and the notes'
 // Back is their `id="back"` control. The root asks with
 // `navigationSplit="split"`; Plain makes it say `"none"`, and the
-// stack pushes as one that does not split.
+// stack pushes as one that does not split. Forget makes it say
+// `navigationSplitRestore="none"`: a Back to the list while folded then
+// closes the page. Stuck's Back control refuses its first two presses: a
+// Back the router refuses.
 // A titled page's pressable title names a menu. Page's row is current while a page shows; one row's press pushes book c,
 // another's replaces the book with book d, and another's shows book c alone.
 routes nav
@@ -21,11 +25,13 @@ routes nav
     book "/book/:id"
     notes "/notes/:id"
     share "/share/:id"
+    info "/info/:id"
     cover "/cover/:id"
     page "/page/:id"
     photo "/photo/:id"
     bare "/bare/:id"
     titled "/titled/:id"
+    stuck "/stuck/:id"
 
 keyframes enter-end
   from opacity=0 translate="10% 0"
@@ -42,12 +48,15 @@ component App
   state renewals = 0
   state counted = 0
   state plain = false
+  state forget = false
   action follow(url: string)
     nav = top(nav).name == "book" and url.startsWith("/book/") ? replace(nav, url) : go(nav, url)
   action back
     nav = back(nav)
   action openNotes(id: string)
     nav = push(nav, path("notes", id))
+  action openInfo(id: string)
+    nav = push(nav, path("info", id))
   action openShare(id: string)
     nav = push(nav, path("share", id))
   action openCover(id: string)
@@ -56,14 +65,22 @@ component App
     renewals = renewals + 1
   action swap
     nav = push(back(nav), path("notes", "z"))
+  action home
+    nav = go(nav, "/")
   action openPhoto(id: string)
     nav = push(nav, path("photo", id))
   action next
     nav = replace(nav, path("page", "n"))
   action count
     counted = counted + 1
+  state refusals = 0
+  action stuckBack
+    nav = refusals >= 2 ? back(nav) : nav
+    refusals = refusals + 1
   action pushOnly
     plain = true
+  action forgetPages
+    forget = true
   action pushBook(id: string)
     nav = push(nav, path("book", id))
   action replaceBook(id: string)
@@ -74,7 +91,7 @@ component App
     main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow testId="app" width="100%" height="100%"
       for e in stack(nav) key=e.id
         if e.name == "library"
-          column navigationKey=`${e.id}` navigationSplit=(plain ? "none" : "split") position="absolute" inset=0 display="flex" flex-direction="column"
+          column navigationKey=`${e.id}` navigationSplit=(plain ? "none" : "split") navigationSplitRestore=(forget ? "none" : "auto") position="absolute" inset=0 display="flex" flex-direction="column"
             header
               text "Library" role="heading" aria-level=1
             list testId="books" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
@@ -93,6 +110,8 @@ component App
                   text "Count"
                 button press=pushOnly testId="row-plain"
                   text "Plain"
+                button press=forgetPages testId="row-forget"
+                  text "Forget"
                 button press=pushBook("c") testId="row-press"
                   text "Book c"
                 button press=replaceBook("d") testId="row-replace"
@@ -105,6 +124,9 @@ component App
                 link href=path("titled", "t") testId="row-titled"
                   text "Titled"
                   image "symbol:forward-chevron"
+                link href=path("stuck", "s") testId="row-stuck"
+                  text "Stuck"
+                  image "symbol:forward-chevron"
         if e.name == "book"
           for r in [renewals] key=r
             column navigationKey=`${e.id}` position="absolute" inset=0 display="flex" flex-direction="column" testId=`book-${e.params.id}`
@@ -114,6 +136,8 @@ component App
                   text "Renew"
               button press=openNotes(e.params.id) testId=`notes-${e.params.id}`
                 text "Notes"
+              button press=openInfo(e.params.id) testId=`info-${e.params.id}`
+                text "Info"
               button press=openShare(e.params.id) testId=`share-${e.params.id}`
                 text "Share"
               button press=openCover(e.params.id) testId=`cover-${e.params.id}`
@@ -134,8 +158,23 @@ component App
             text "Notes on the book"
             button press=swap testId=`swap-${e.params.id}`
               text "Swap"
+            button press=home testId=`home-${e.params.id}`
+              text "Home"
+            button press=openInfo(e.params.id) testId=`notes-info-${e.params.id}`
+              text "Info"
             button id="back" press=back testId=`back-notes-${e.params.id}`
               text "Back"
+        if e.name == "info"
+          // A band above a grouped list that is the route's scroll, on no ground its author wrote
+          column navigationKey=`${e.id}` navigationPresentation="modal" navigationInspector=true navigationScroll="info-facts" position="absolute" inset=0 display="flex" flex-direction="column" testId="info-page"
+            view padding=16 testId="info-band"
+              text "About the book"
+              button press=back testId="info-close"
+                text "Close"
+            list id="info-facts" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0 testId="info-facts"
+              section
+                text "Pages"
+                text "Chapters"
         if e.name == "share"
           column navigationKey=`${e.id}` navigationPresentation="modal" position="absolute" inset=0 testId="share-page"
             text "Share the book"
@@ -156,6 +195,11 @@ component App
             column id="titled-menu" popover="auto" role="menu"
               button press=count popovertarget="titled-menu" popovertargetaction="hide" testId="titled-count"
                 text "Count"
+        if e.name == "stuck"
+          column navigationKey=`${e.id}` position="absolute" inset=0 testId="stuck-page"
+            text "Stuck"
+            button id="back" press=stuckBack testId="back-stuck"
+              text "Back"
         if e.name == "photo"
           column navigationKey=`${e.id}` navigationSource=`art-${e.params.id}` position="absolute" inset=0 testId="photo-page"
             header

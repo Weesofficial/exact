@@ -102,10 +102,13 @@ pub(crate) fn constant(parts: &[TemplatePart]) -> Option<String> {
 /// `platform`. The first use of a build says the whole advice and each later one is a line
 /// pointing at it; the caller keeps the group whole and out of [`crate::MAX_WARNINGS`] (the
 /// euxy port's forty paragraphs filled the cap, so the warnings after them were never printed).
+/// Without `blank_too` it is left out, for a source drawn as its role whatever its spelling (a
+/// row's disclosure, LLP 1084.000 D1).
 pub(crate) fn image_source(
     e: &Expr,
     platform: &mut Vec<LowerError>,
     selection: &crate::WarningSelection,
+    blank_too: bool,
 ) -> Vec<LowerError> {
     match e {
         // A template of literals is linted as the literal it folds to.
@@ -113,6 +116,7 @@ pub(crate) fn image_source(
             &Expr::Str(constant(parts).unwrap_or_default(), *span),
             platform,
             selection,
+            blank_too,
         ),
         Expr::Str(s, span) => {
             let alias = |message| LowerError {
@@ -134,7 +138,7 @@ pub(crate) fn image_source(
                     "symbol `{name}` is the role `{role}`: write `symbol:{role}`"
                 ))];
             }
-            let Some(sf) = s.strip_prefix("symbol:sf/") else {
+            let Some(sf) = s.strip_prefix("symbol:sf/").filter(|_| blank_too) else {
                 return Vec::new();
             };
             let targets = crate::icons::non_apple_targets();
@@ -188,10 +192,23 @@ pub(crate) fn image_source(
             Vec::new()
         }
         Expr::Ternary(_, a, b, _) => {
-            let mut out = image_source(a, platform, selection);
-            out.extend(image_source(b, platform, selection));
+            let mut out = image_source(a, platform, selection, blank_too);
+            out.extend(image_source(b, platform, selection, blank_too));
             out
         }
+        _ => Vec::new(),
+    }
+}
+
+/// Each literal source [`image_source`] reads in `e`, with its text: a string, a template of
+/// literals as the string it folds to, and each arm of a choice.
+pub(crate) fn diagnosed(e: &Expr) -> Vec<(String, Expr)> {
+    match e {
+        Expr::Template(parts, span) => constant(parts)
+            .map(|text| vec![(text.clone(), Expr::Str(text, *span))])
+            .unwrap_or_default(),
+        Expr::Str(text, _) => vec![(text.clone(), e.clone())],
+        Expr::Ternary(_, a, b, _) => [diagnosed(a), diagnosed(b)].concat(),
         _ => Vec::new(),
     }
 }

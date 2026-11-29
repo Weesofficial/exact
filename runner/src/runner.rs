@@ -1,5 +1,4 @@
 //! The runner: boot, actions, events, resources, timers, the clock.
-//!
 //! @ref LLP 1004 D3 (the refusal tuple) / D4 (the data seam) / D5 (restart)
 //! Each event settles derives and changed resource arguments, evaluates all
 //! sites, and applies one atomic kernel batch; hosts then lay out and paint.
@@ -17,6 +16,7 @@ mod background;
 mod commit;
 mod console;
 mod drag_files;
+mod drag_html;
 pub use console::Console;
 mod completion;
 mod control;
@@ -191,7 +191,7 @@ pub use carry::Carried;
 pub use checkpoint::Checkpoint;
 use exact_kernel::{CommitReceipt, Kernel, ViewId};
 use exact_plan::{ActionsId, Code, EventKind, MutationMode, MutationsId, NodesId, Plan, Value};
-pub use router::{launch_matches, routing, RouterChange, Routing};
+pub use router::{launch_matches, routing, InputCommit, RouterChange, Routing};
 pub use split::{press_writes_router, RouteInspector, StackSplit};
 pub use uploads::{UploadEnd, UploadMark};
 
@@ -610,10 +610,10 @@ pub struct Runner<D: DataSource> {
     geometry: geometry_facts::Facts,
     // @ref LLP 1069.000 D2 — visibility, connectivity, the share sheet.
     platform: crate::page::Platform,
-    // @ref LLP 1094.000 D2 — each node's standing drag refusals, by its url
-    // or its files, each by what was refused, so a refusal is journaled once
-    // while it stands.
-    drag_refused: std::collections::HashMap<(exact_kernel::ViewId, bool), Vec<String>>,
+    // @ref LLP 1094.000 D2, D19 — each node's standing drag refusals by part, each journaled once while it
+    // stands, and its formatted text as bound with what it is admitted against.
+    drag_refused: std::collections::HashMap<(ViewId, drag_files::DragPart), Vec<String>>,
+    drag_html: std::collections::HashMap<ViewId, drag_html::DragHtml>,
     page: crate::page::Page,
     presented: crate::page::Presented, // `exactPage().presented` (LLP 1069.000 D2)
     window_name: String,               // the page's `name` (LLP 1030.004 D2)
@@ -649,7 +649,8 @@ pub struct Runner<D: DataSource> {
     held: held::Held,
     fonts: std::rc::Rc<std::cell::RefCell<crate::bridge::RuntimeFonts>>,
     /// Auth sessions (LLP 1069.006): live ones, and answers to deliver.
-    auth: crate::auth::Sessions,
+    pub(crate) auth: crate::auth::Sessions,
+    pub(crate) share_ack: crate::share_ack::PendingAcks,
     /// The device capabilities linked (LLP 1047 D3): [`DeviceLinks`].
     device_links: DeviceLinks<D>,
     /// The view whose event is being dispatched, stamped on the commands
@@ -1010,6 +1011,7 @@ impl<D: DataSource> Runner<D> {
             place: launched_place.clone().unwrap_or_default(),
             platform: crate::page::Platform::at_boot(),
             drag_refused: Default::default(),
+            drag_html: Default::default(),
             window_name: crate::time::launch_window_name(),
             host_direction: crate::time::launch_direction(),
             surface_records: Default::default(),
@@ -1039,6 +1041,7 @@ impl<D: DataSource> Runner<D> {
             device_holds: Vec::new(),
             held_replies: Vec::new(),
             auth: Default::default(),
+            share_ack: Default::default(),
             device_links: DeviceLinks::CORE,
             input_source: None,
             journal_start: 0,
@@ -1154,11 +1157,6 @@ impl<D: DataSource> Runner<D> {
         runner.roles.install();
         runner.origins.booted();
         Ok(runner)
-    }
-
-    /// The auth sessions this runner keeps (LLP 1069.006; [`crate::auth`]).
-    pub fn auth_mut(&mut self) -> &mut crate::auth::Sessions {
-        &mut self.auth
     }
 
     /// Append a line to the journal the agent API's `logs` reads, stamped
@@ -1435,11 +1433,9 @@ impl<D: DataSource> Runner<D> {
         self.full = full;
     }
 
-    /// Rebind a list row that leaves the window to the item the window
-    /// needs next, instead of destroying it and building one (LLP 1078; off
-    /// by default). The receipts name every view of a rebound row
-    /// `renewed`: a host that turns this on resets what it keeps by view
-    /// for each of them, as for a new one.
+    /// Rebind a list row that leaves the window to the item the window needs next, instead of destroying it and
+    /// building one (LLP 1078; off by default). The receipts name every view of a rebound row `renewed`: a host that
+    /// turns this on resets what it keeps by view for each of them, as for a new one.
     pub fn set_row_reuse(&mut self, on: bool) {
         self.reuse = on;
     }
@@ -1491,6 +1487,10 @@ impl<D: DataSource> Runner<D> {
     fn eval(&self, code: Code, params: &[Value], frames: &[Frame]) -> Result<Value, RunnerError> {
         let env = self.env(params, frames);
         Ok(vm::eval(self.plan.code(code), &env, &[])?.value)
+    }
+    /// The auth sessions this runner keeps (LLP 1069.006; [`crate::auth`]).
+    pub fn auth_mut(&mut self) -> &mut crate::auth::Sessions {
+        &mut self.auth
     }
 }
 #[cfg(test)]

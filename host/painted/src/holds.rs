@@ -73,7 +73,9 @@ impl<D: DataSource> Host<D> {
             exact_plan::EventKind::Swipeleft => Event::Swipeleft,
             _ => return Ok(false),
         };
-        let result = self.runner.dispatch_bound(binding, event);
+        let result = self
+            .runner
+            .dispatch_bound(binding, event.acted(self.in_act()));
         if matches!(
             result,
             Err(exact_runner::runner::ActionBindingError::Refused(_))

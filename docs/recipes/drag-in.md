@@ -1,20 +1,20 @@
 # Recipe: things dragged into the app
 
 A `drop` node's `DragEvent` has `files` (`doc:` handles), `text` and
-`url`; check `url` before following it.
+`url`; check `url` before following it. `dragover` says where a drag is,
+to draw where it lands ([grammar](../contract-grammar.md#pointer)).
 
-**A dropped file is lent, not given.** On the Mac, Windows, Linux and a
-browser giving file handles, its handle reads the source's file, which
-may change or go; on iOS, Android, from a Mac promise and in other
-browsers, a copy. An unkept handle ends with the session. Keep it one of
-two ways:
+**A dropped file is lent, not given.** Its handle reads the source's file,
+which may change or go (Mac, Windows, Linux, a browser's file handles),
+or a copy (iOS, Android, a Mac promise, other browsers), and ends with the
+session. Keep it one of two ways:
 
 - **As the app's own**: copy it into `app:/data` in a mutation the drop
   sends, as below.
 - **As the person's document**, in place: declare its type
   (`file_handlers`) and grant `doc.keep` and `fs.write doc:/`;
   [the reference](../reference.md#documents-the-person-chose-doc) says which
-  drops reopen. Editing a copy changes only the copy.
+  drops reopen.
 
 ```contract
 shape Kept
@@ -78,8 +78,7 @@ writer is assumed.
 
 ## Testing it
 
-Beside the test, `fixtures/a/notes.txt` has 19 bytes and
-`fixtures/b/notes.txt` 5:
+`fixtures/a/notes.txt` has 19 bytes, `fixtures/b/notes.txt` 5:
 
 ```contract-test
 test "two files of one name are kept"

@@ -103,6 +103,7 @@ pub(super) fn read(plan: &Plan, ins: &Instruction) -> Option<String> {
                         | Stdlib::SearchParam
                         | Stdlib::Fragment
                         | Stdlib::SharedFiles
+                        | Stdlib::ShareId
                 )
             {
                 return None;

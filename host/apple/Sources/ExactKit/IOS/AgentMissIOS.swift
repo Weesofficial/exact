@@ -9,9 +9,14 @@ extension Agent {
     /// is back. A suspended app answers nothing, so the driver fails the op it
     /// waits on at once instead of waiting out its reply bound. The line goes
     /// out inside a background task, before the system suspends the process.
+    private nonisolated(unsafe) static var watchingForeground = false
+
     static func watchForeground() {
+        guard !watchingForeground else { return }
+        watchingForeground = true
         let notifications = NotificationCenter.default
         _ = notifications.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            for session in ExactApp.shared.sessions { session.agentBox?.finishCheckPicture() }
             let task = UIApplication.shared.beginBackgroundTask(withName: "exact agent")
             raw("{\"pushed\":\"background\"}")
             UIApplication.shared.endBackgroundTask(task)

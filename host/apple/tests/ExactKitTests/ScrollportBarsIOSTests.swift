@@ -22,13 +22,13 @@ final class ScrollportBarsIOSTests: XCTestCase {
         let p = presenter(in: scene)
         let (scroller, bar, button, row) = (try view(p, 2), try view(p, 3), try view(p, 4), try view(p, 5))
         let sv = try XCTUnwrap(scroller.scroll)
-        XCTAssertTrue(bar.superview === sv, "a bar not yet on the scrollport is in the content")
+        XCTAssertTrue(bar.superview === sv.content, "a bar not yet on the scrollport is in the content")
         ScrollportBars.set([3], in: p)
         let holder = try XCTUnwrap(scroller.scrollportHolder)
         XCTAssertTrue(bar.superview === holder && holder.superview === scroller)
         XCTAssertGreaterThan(try XCTUnwrap(scroller.subviews.firstIndex(of: holder)), try XCTUnwrap(scroller.subviews.firstIndex(of: sv)), "over the scroll view")
         XCTAssertEqual(holder.frame, scroller.bounds)
-        XCTAssertTrue(row.superview === sv, "the content stays in the scroll view")
+        XCTAssertTrue(row.superview === sv.content, "the content stays in the scroll view")
         // Its frames are placed on the pixel grid from its scroller's origin, 20 points down, and
         // follow the scroller as it moves
         p.apply(wireBatch([["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 300.0, "h": 50.0]]))
@@ -87,8 +87,8 @@ final class ScrollportBarsIOSTests: XCTestCase {
         }
         // Off the scrollport, the bar is the content's again, the holder gone
         ScrollportBars.set([], in: p)
-        XCTAssertTrue(bar.superview === again && scroller.scrollportHolder == nil && holder.superview == nil)
-        XCTAssertEqual(Array(again.subviews.compactMap { ($0 as? NodeView)?.id }.prefix(3)), [3, 5, 6], "in its place among them")
+        XCTAssertTrue(bar.superview === again.content && scroller.scrollportHolder == nil && holder.superview == nil)
+        XCTAssertEqual(Array((again.content?.subviews ?? []).compactMap { ($0 as? NodeView)?.id }.prefix(3)), [3, 5, 6], "in its place among them")
     }
 
     /// A presenter of its own in a scene window: a root (1) holding a scroller (2), 300 by 380 and 20

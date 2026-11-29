@@ -38,6 +38,10 @@ pub(super) fn hand_out<D: DataSource>(
     lift(executor, held);
     for r in runner.take_requests() {
         runner.record_render_request(&r);
+        if r.request.is_share_ack() {
+            let _ = exact_runner::share_ack::arm(runner, &r, false);
+            continue;
+        }
         // Device capabilities: the environment has none; nor may a long poll run on other work (LLP 1016.000 D8).
         if r.request.surface.is_some()
             || r.request.storage.is_some()
@@ -107,7 +111,27 @@ fn settle_with_clock<D: DataSource>(
     let mut held = Held::default();
     loop {
         hand_out(runner, executor, &mut held);
-        if settle_aborts(runner, executor)? {
+        let mut settled_ack = false;
+        while clock() < deadline {
+            let Some((ticket, outcome)) = exact_runner::share_ack::take_any_settled(runner) else {
+                break;
+            };
+            runner.fulfill_measured(ticket, outcome, None)?;
+            settled_ack = true;
+            if clock() >= deadline {
+                return Ok(Settled::Deadline);
+            }
+        }
+        if clock() >= deadline {
+            if let Some(item) = exact_runner::share_ack::take_any_settled(runner) {
+                exact_runner::share_ack::requeue_settled(runner, vec![item]);
+                return Ok(Settled::Deadline);
+            }
+        }
+        if settled_ack || settle_aborts(runner, executor)? {
+            if clock() >= deadline {
+                return Ok(Settled::Deadline);
+            }
             continue;
         }
         if let Some(settled) = completion(runner, &held) {

@@ -51,9 +51,10 @@ pub(super) struct Copies {
     files: Vec<Copied>,
 }
 
-/// A copy: its path, its folder's and its own name in the drag's folder,
-/// and the file it is (device and inode).
+/// A copy: the entry it copies, its path, its folder's and its own name in
+/// the drag's folder, and the file it is (device and inode).
 struct Copied {
+    entry: String,
     path: PathBuf,
     own: CString,
     leaf: CString,
@@ -68,6 +69,15 @@ impl Copies {
 
     pub(super) fn len(&self) -> usize {
         self.files.len()
+    }
+
+    /// The copy of `entry`, a shipped `assets/…` name or an `app:/` path, if
+    /// it was made.
+    pub(super) fn path_of(&self, entry: &str) -> Option<&Path> {
+        self.files
+            .iter()
+            .find(|c| c.entry == *entry)
+            .map(|c| c.path.as_path())
     }
 
     /// Copy `n` as a path alone (`O_PATH`), as the portal takes it: found
@@ -241,6 +251,7 @@ fn stage_in(
         let own = CString::new(n.to_string()).expect("a number holds no NUL");
         match copy_into(&held, &own, &leaf, name, assets, app) {
             Ok(id) => files.push(Copied {
+                entry: name.clone(),
                 path: path
                     .join(OsStr::from_bytes(own.as_bytes()))
                     .join(OsStr::from_bytes(leaf.as_bytes())),

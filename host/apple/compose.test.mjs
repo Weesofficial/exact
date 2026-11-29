@@ -2,8 +2,9 @@ import { test, expect, spyOn } from 'bun:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { packageCompiler } from './compose.mjs';
+import { tmpdir } from 'node:os';
+import { dirname, resolve } from 'node:path';
+import { appSwiftPackageGraph, lockSwiftPackages, packageCompiler } from './compose.mjs';
 import * as appleToolchain from './toolchain.mjs';
 import { useXcode } from './devices.mjs';
 
@@ -352,3 +353,125 @@ public final class PeerModule: ExactPackage {
     rmSync(dir, { recursive: true, force: true });
   }
 }, 120_000);
+
+test('Swift lock discovery skips apps with no Apple platform and passes explicit --target-dir for Apple apps (#2189)', () => {
+  const scratch = mkdtempSync(resolve(tmpdir(), 'swift-lock-platforms-'));
+  const dir = resolve(scratch, 'app');
+  const put = (file, value) => {
+    const path = resolve(dir, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, typeof value === 'string' ? value : JSON.stringify(value));
+  };
+  const dependency = { url: 'https://github.com/apple/swift-collections.git', exactVersion: '1.1.4', products: ['DequeModule'] };
+  const implementation = {
+    kind: 'implementation', implements: '@fixture/queue@1.0.0', platform: 'apple',
+    targets: ['macos', 'ios'], sources: { swift: ['Queue.swift'] }, class: 'Queue', swiftPackages: [dependency],
+  };
+  let spy;
+  const savedTarget = process.env.CARGO_TARGET_DIR;
+  const savedBuildTarget = process.env.CARGO_BUILD_TARGET;
+  const savedRoot = process.env.EXACT_ROOT;
+  try {
+    put('package.json', { dependencies: { '@fixture/queue': '1.0.0', '@fixture/one': '1.0.0', '@fixture/two': '1.0.0' } });
+    put('app.contract', 'component App\n  view\n    queue-view\n');
+    put('node_modules/@fixture/queue/package.json', {
+      name: '@fixture/queue', version: '1.0.0',
+      exports: { '.': './exact.json', './apple': './apple/exact.json' },
+    });
+    put('node_modules/@fixture/queue/exact.json', { kind: 'interface', name: '@fixture/queue', names: [], views: ['queue-view'] });
+    put('node_modules/@fixture/queue/apple/exact.json', implementation);
+    for (const name of ['one', 'two']) {
+      put(`node_modules/@fixture/${name}/package.json`, { name: `@fixture/${name}`, version: '1.0.0', exports: './exact.json' });
+      put(`node_modules/@fixture/${name}/exact.json`, { ...implementation, targets: ['ios'] });
+    }
+
+    const calls = [];
+    let reportedSubdir = 'debug';
+    spy = spyOn(appleToolchain, 'spawnSync').mockImplementation((command, args, opts) => {
+      calls.push([command, args, opts?.env]);
+      if (command === 'cargo') {
+        const targetDir = args[args.indexOf('--target-dir') + 1];
+        const exe = process.platform === 'win32' ? '.exe' : '';
+        const noise = '{not-json}\n' + JSON.stringify({ reason: 'compiler-artifact', target: { name: 'contract', kind: ['rlib'] }, executable: null }) + '\n';
+        const artifacts = ['contract', 'exact-bake'].map(name => JSON.stringify({
+          reason: 'compiler-artifact', target: { name, kind: ['bin'] }, executable: resolve(targetDir, reportedSubdir, `${name}${exe}`),
+        })).join('\n');
+        return { status: 0, stdout: noise + artifacts + '\n', stderr: '' };
+      }
+      if (command.endsWith('exact-bake') || command.endsWith('exact-bake.exe')) {
+        return { status: 0, stdout: JSON.stringify({ extensions: { queue: '@fixture/queue' } }), stderr: '' };
+      }
+      return { status: 0, stdout: '', stderr: '' };
+    });
+
+    // Windows-only, Android-only, web-only and host-less apps have no Swift lock to settle.
+    for (const host of [{ windows: {} }, { android: {} }, { web: {} }, undefined]) {
+      const app = { dir, target: resolve(scratch, 'target'), manifest: { name: 'Koma', app: { id: 'dev.exact.koma', name: 'Koma' }, ...(host ? { host } : {}) } };
+      expect(appSwiftPackageGraph(app)).toEqual([]);
+      expect(lockSwiftPackages(app)).toBeNull();
+    }
+    expect(calls).toEqual([]);
+
+    // A macOS-only app discovers its tools under an explicit --target-dir, clears CARGO_BUILD_TARGET, pins EXACT_ROOT,
+    // and ignores iOS-only conflicts.
+    const root = resolve(import.meta.dir, '../..');
+    const exe = process.platform === 'win32' ? '.exe' : '';
+    const macApp = { dir, target: resolve(scratch, 'target'), manifest: { name: 'Koma', app: { id: 'dev.exact.koma', name: 'Koma' }, host: { macos: {} } } };
+    delete process.env.CARGO_TARGET_DIR;
+    process.env.CARGO_BUILD_TARGET = 'x86_64-unknown-linux-gnu';
+    process.env.EXACT_ROOT = '/wrong/checkout';
+    expect(appSwiftPackageGraph(macApp).map(p => p.identity)).toEqual(['swift-collections']);
+    const defaultTarget = resolve(root, 'target');
+    expect(calls.map(([c, a]) => [c, a])).toEqual([
+      ['cargo', ['build', '-q', '--target-dir', defaultTarget, '--target', 'host-tuple', '-p', 'contract', '-p', 'exact-bake', '--bins', '--message-format=json']],
+      [resolve(defaultTarget, `debug/contract${exe}`), ['build', resolve(dir, 'app.contract'), '-o', expect.stringMatching(/app\.plan$/)]],
+      [resolve(defaultTarget, `debug/exact-bake${exe}`), ['graph', expect.stringMatching(/app\.plan$/), expect.stringMatching(/compat\.json$/), 'aarch64-apple-darwin', dir]],
+    ]);
+    for (const [, , env] of calls) {
+      expect(env.CARGO_BUILD_TARGET).toBeUndefined();
+      expect(env.EXACT_ROOT).toBe(root);
+    }
+
+    // A relative CARGO_TARGET_DIR and a config-driven target triple subdir use Cargo's reported executable paths.
+    calls.length = 0;
+    reportedSubdir = 'aarch64-apple-darwin/debug';
+    process.env.CARGO_TARGET_DIR = 'custom-rel-target';
+    const resolvedRel = resolve('custom-rel-target');
+    expect(appSwiftPackageGraph(macApp).map(p => p.identity)).toEqual(['swift-collections']);
+    expect(calls[0].slice(0, 2)).toEqual(['cargo', ['build', '-q', '--target-dir', resolvedRel, '--target', 'host-tuple', '-p', 'contract', '-p', 'exact-bake', '--bins', '--message-format=json']]);
+    expect(calls[1][0]).toBe(resolve(resolvedRel, `aarch64-apple-darwin/debug/contract${exe}`));
+    expect(calls[2][0]).toBe(resolve(resolvedRel, `aarch64-apple-darwin/debug/exact-bake${exe}`));
+
+    // An authored iOS crate or Apple deploy.store entry without a host key still participates in Swift lock discovery,
+    // while explicit non-Apple or macOS-only manifest platforms take precedence over a retained apple/ crate.
+    calls.length = 0;
+    const deployOnly = { dir, target: resolve(scratch, 'target'), manifest: { name: 'Koma', app: { id: 'dev.exact.koma', name: 'Koma' }, deploy: { store: { macos: '0' } } } };
+    expect(appSwiftPackageGraph(deployOnly).map(p => p.identity)).toEqual(['swift-collections']);
+    expect(calls.length).toBe(3);
+
+    calls.length = 0;
+    put('apple/Cargo.toml', '[package]\nname = "koma-apple"\nversion = "0.1.0"\n');
+    const winWithRetainedApple = { dir, target: resolve(scratch, 'target'), manifest: { name: 'Koma', app: { id: 'dev.exact.koma', name: 'Koma' }, host: { windows: {} } } };
+    expect(appSwiftPackageGraph(winWithRetainedApple)).toEqual([]);
+    expect(lockSwiftPackages(winWithRetainedApple)).toBeNull();
+    expect(calls.length).toBe(0);
+
+    // Explicit macos-only manifest does not re-enable iOS even with a shared apple/ crate.
+    expect(appSwiftPackageGraph(macApp).map(p => p.identity)).toEqual(['swift-collections']);
+    expect(calls.length).toBe(3);
+
+    calls.length = 0;
+    const authoredApple = { dir, target: resolve(scratch, 'target'), manifest: { name: 'Koma', app: { id: 'dev.exact.koma', name: 'Koma' } } };
+    expect(() => appSwiftPackageGraph(authoredApple)).toThrow(/one.*two.*queue.*ios/);
+    expect(calls.length).toBe(3);
+  } finally {
+    spy?.mockRestore();
+    if (savedTarget === undefined) delete process.env.CARGO_TARGET_DIR;
+    else process.env.CARGO_TARGET_DIR = savedTarget;
+    if (savedBuildTarget === undefined) delete process.env.CARGO_BUILD_TARGET;
+    else process.env.CARGO_BUILD_TARGET = savedBuildTarget;
+    if (savedRoot === undefined) delete process.env.EXACT_ROOT;
+    else process.env.EXACT_ROOT = savedRoot;
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});

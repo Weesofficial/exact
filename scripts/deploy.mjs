@@ -904,7 +904,9 @@ export async function classify({ app, opts, origin, channel, snapshot, release, 
     const started=!head&&!record&&known?.build?known:null;
     const installed=frozen ?? started?.cohort ?? (!head&&!record&&candidate?cohortReceipt(candidate):null);
     if(started) notes.push(`${platform} stream ${compatibilityId.slice(0,8)} starts from the production build receipt ${anchors.get(compatibilityId) ?? '(its path not given)'}: binary ${started.cohort.binary.slice(0,12)}`);
-    const check=classifyArtifacts(candidate,installed,signingKey);
+    const inputs=installed?.compat.inputs ?? compat[platform]?.inputs;
+    const selectedBundle=update?.bundle ?? streamBundle(bundle,platform,inputs);
+    const check=classifyArtifacts(candidate,installed,signingKey,selectedBundle.assets);
     if (update?.reason) { check.bundle = false; check.missing = [update.reason]; }
     if (!update && check.bundle && installed.binaryInputs && (head || record)) {
       try { await readBinaryInputFile(origin, installed, known?.build ?? builds?.[platform]); }
@@ -917,8 +919,6 @@ export async function classify({ app, opts, origin, channel, snapshot, release, 
     // A plan whose first frame the binary's own data crate baked is for the binary built from that crate (LLP 1030.007
     // D5): an older binary keeps its bundle, and only a new binary carries the change.
     if (update?.nativeData?.length) { check.bundle = false; check.warnings = []; check.missing = [`its binary predates these native sources: ${update.nativeData.join(', ')}`]; }
-    const inputs=installed?.compat.inputs ?? compat[platform]?.inputs;
-    const selectedBundle=update?.bundle ?? streamBundle(bundle,platform,inputs);
     const changes=admission?.usable?changesAgainst(selectedBundle,admission.head,sunsetFor(app,stream)):head?[{name:'exact.json',change:'repair',note:admission.problem}]:changesAgainst(selectedBundle,null,sunsetFor(app,stream));
     let seq=admission?.seq;
     if(changes.length && (check.bundle || item.platform)) {

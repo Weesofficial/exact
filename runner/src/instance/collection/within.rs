@@ -13,7 +13,7 @@ impl Collection {
             || self.fixed.is_some()
             || self.restored_at.is_some()
             || self.at_end
-            || self.follow_end
+            || (self.follow_end && self.correction.is_some())
             || self.target.is_some()
             || self.port_unknown
             || self.preview.is_some()

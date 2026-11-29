@@ -229,6 +229,19 @@ export function createRequestExecutor(appId, sourceSet, readBody = response => r
   const loads = {};
 
   return async (req, signal, controller, call) => {
+    if (req.url === 'exact-share-ack:') {
+      let id = null;
+      try {
+        const raw = typeof req.body === 'string' ? req.body : new TextDecoder().decode(req.raw ?? new Uint8Array());
+        id = JSON.parse(raw)?.id;
+      } catch {}
+      const valid = typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+      const status = valid ? 501 : 400;
+      const msg = valid
+        ? 'acknowledgeShare: this host has no durable share inbox (LLP 1133.024 D3)'
+        : 'acknowledgeShare(id): id must be a canonical UUID string';
+      return { status, headers: [['content-type', 'text/plain']], body: new TextEncoder().encode(msg) };
+    }
     const admitted = scopedGrantSet(sourceSet, req.scope);
     const why = grantError(admitted);
     if (why) return { failed: 2, message: why };

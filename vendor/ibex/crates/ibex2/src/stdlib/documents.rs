@@ -419,6 +419,47 @@ pub fn copy_document(
     })
 }
 
+/// The regular file `path` names, read through the provider's lease to at most
+/// `cap` bytes, observing `canceled` between chunks, as an app file's bounded
+/// read is; `fs.read` on `path` is admitted first, and the lease is held until
+/// the read ends.
+pub(crate) fn read_document_bounded(
+    grants: &GrantSet,
+    documents: Option<&Documents>,
+    path: &str,
+    cap: u64,
+    canceled: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, HostError> {
+    boundary::admit(grants, &Operation::FsRead { path: path.into() })?;
+    let parts = components(path).map_err(|e| e.guest(path))?;
+    let documents =
+        documents.ok_or_else(|| DocumentError::new(DocumentErrorKind::Unsupported).guest(path))?;
+    // Report a provider's own result limit as an I/O failure: only this read's bound is the quota
+    let lease = documents(path, DocumentAccess::Read).map_err(|e| match e.kind {
+        DocumentErrorKind::ResultLimit => DocumentError::new(DocumentErrorKind::Io).guest(path),
+        _ => e.guest(path),
+    })?;
+    let file = match &lease.target {
+        Target::File {
+            directory,
+            leaf,
+            name,
+        } if parts.len() == 2 && parts[1] == name => {
+            super::app_fs::document_file(directory, leaf).map_err(DocumentError::from)
+        }
+        Target::Directory {
+            directory,
+            relative,
+        } => super::app_fs::document_file(directory, relative).map_err(DocumentError::from),
+        Target::Root(_) | Target::File { .. } => {
+            Err(DocumentError::new(DocumentErrorKind::PermissionDenied))
+        }
+    }
+    .map_err(|e| e.guest(path))?;
+    super::fs::read_bounded_file(file, cap, canceled)
+        .map_err(|e| DocumentError::from(e).guest(path))
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -643,6 +684,111 @@ mod tests {
         .unwrap_err();
         assert!(!e.to_string().contains(f.0.to_str().unwrap()));
         std::fs::remove_dir_all(moved).unwrap();
+    }
+    /// A bounded document read reaches a file inside a chosen folder, refuses
+    /// the folder itself and a symlink as `readFile` does, reads nothing once
+    /// cancelled, and holds the provider's lease until the read ends.
+    #[test]
+    fn a_bounded_document_read_holds_its_lease_and_refuses_what_read_file_refuses() {
+        struct Guard(Arc<AtomicBool>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        let f = Fixture::new();
+        std::fs::create_dir(f.0.join("folder")).unwrap();
+        std::fs::write(f.0.join("folder/inside"), b"inside").unwrap();
+        std::os::unix::fs::symlink("folder/inside", f.0.join("link")).unwrap();
+        let root = Arc::new(File::open(&f.0).unwrap());
+        let alive = Arc::new(AtomicBool::new(false));
+        let held = alive.clone();
+        let provider = move |path: &str, access: DocumentAccess| {
+            assert_eq!(access, DocumentAccess::Read);
+            held.store(true, Ordering::SeqCst);
+            DocumentLease::directory(
+                root.clone(),
+                path.strip_prefix("doc:/1/root")
+                    .unwrap()
+                    .trim_start_matches('/')
+                    .into(),
+                Arc::new(Guard(held.clone())),
+            )
+        };
+        let during = AtomicBool::new(false);
+        let read = read_document_bounded(
+            &grants(),
+            Some(&provider),
+            "doc:/1/root/folder/inside",
+            64,
+            &|| {
+                during.store(alive.load(Ordering::SeqCst), Ordering::SeqCst);
+                false
+            },
+        );
+        assert_eq!(read.unwrap(), b"inside");
+        assert!(
+            during.load(Ordering::SeqCst),
+            "the lease was held while the file was read"
+        );
+        assert!(
+            !alive.load(Ordering::SeqCst),
+            "and let go once the read ended"
+        );
+        let refused = |path: &str| {
+            read_document_bounded(&grants(), Some(&provider), path, 64, &|| false)
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(refused("doc:/1/root/folder").contains("EISDIR"));
+        assert_eq!(
+            refused("doc:/1/root/link"),
+            "document EIO: doc:/1/root/link"
+        );
+        let cancelled = read_document_bounded(
+            &grants(),
+            Some(&provider),
+            "doc:/1/root/folder/inside",
+            64,
+            &|| true,
+        );
+        assert_eq!(
+            cancelled.unwrap_err(),
+            HostError::Failed("document EIO: doc:/1/root/folder/inside".into())
+        );
+        assert!(!alive.load(Ordering::SeqCst));
+        let over = read_document_bounded(
+            &grants(),
+            Some(&provider),
+            "doc:/1/root/folder/inside",
+            3,
+            &|| false,
+        );
+        assert_eq!(
+            over.unwrap_err(),
+            HostError::Failed(super::super::fs::RESULT_LIMIT.into())
+        );
+        // A provider's own result limit is an I/O failure, not this read's quota
+        let claims = |_: &str, _: DocumentAccess| -> Result<DocumentLease, DocumentError> {
+            Err(DocumentError::new(DocumentErrorKind::ResultLimit))
+        };
+        assert_eq!(
+            read_document_bounded(&grants(), Some(&claims), "doc:/1/photo", 64, &|| false)
+                .unwrap_err(),
+            HostError::Failed("document EIO: doc:/1/photo".into())
+        );
+        // `fs.read` is admitted before the provider is asked
+        let never = |_: &str, _: DocumentAccess| -> Result<DocumentLease, DocumentError> {
+            panic!("a refused grant resolved the document")
+        };
+        assert!(matches!(
+            read_document_bounded(&GrantSet::none(), Some(&never), "doc:/1/photo", 64, &|| {
+                false
+            }),
+            Err(HostError::Denied {
+                capability: "fs.read"
+            })
+        ));
     }
     #[test]
     fn directory_descendants_refuse_symlinks_and_nonrecursive_remove_respects_selection() {

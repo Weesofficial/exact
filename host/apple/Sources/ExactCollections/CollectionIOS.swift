@@ -147,7 +147,10 @@ extension CollectionHost {
     }
     /// The insets UIKit adjusts the list's port by, at its start edges. A
     /// safe area its frame changed reaches the scroll view in a layout
-    /// pass, which is taken now, inside the batch that moved it.
+    /// pass, which is taken now, inside the batch that moved it. After a
+    /// fill's batch the pass is chiefly the scroll view's own, which adding
+    /// rows marks it for: the Core Animation commit that ends the fill's
+    /// turn would take that pass anyway.
     func portInsets(_ id: UInt32) -> [Double]? {
         guard let node = presenter?.views[id], let scroll = node.scroll else { return nil }
         node.layoutIfNeeded()
@@ -248,7 +251,9 @@ extension CollectionHost {
         } else {
             let bottom = node.layoutBounds.height - content.maxY
             let height = max(node.scrollFloor(scroll), PixelGrid.length(max(CGFloat(extent) + content.minY + bottom, node.content.height), from: node.grid?.origin ?? .zero, vertical: true, scale: presenter?.gridScale ?? 1))
-            if scroll.contentSize.height != height { scroll.contentSize.height = height }
+            // A scroll to the top holds it back as it holds a scroller's
+            let size = CGSize(width: scroll.contentSize.width, height: height)
+            if !node.holdsSize(scroll, for: size), scroll.contentSize != size { scroll.contentSize = size }
         }
     }
     /// A smooth correction's target that arrived while one was animating.
@@ -416,13 +421,15 @@ extension CollectionHost {
         guard scroll.contentOffset != target else { return }
         scroll.setContentOffset(target, animated: false)
     }
+    func covers(_ id: UInt32) -> Bool { covers(id, ahead: 0) }
     /// Coverage runs retain gaps and outlying pins. An offset-only frame
     /// compares the port with those numbers without visiting row views.
-    func covers(_ id: UInt32) -> Bool {
+    /// `ahead` extends the port toward the travel, by the lead it needs.
+    func covers(_ id: UInt32, ahead: CGFloat) -> Bool {
         guard let entry = entries[id], let scroll = presenter?.views[id]?.scroll,
               let records = rowRecords(id) else { return false }
         let port = entry.snapshot.horizontal ? scroll.bounds.minX...scroll.bounds.maxX : scroll.bounds.minY...scroll.bounds.maxY
-        return records.coverage?.covers(port) ?? false
+        return records.coverage?.covers((port.lowerBound + min(0, ahead))...(port.upperBound + max(0, ahead))) ?? false
     }
     /// Rows beyond the coverage run at the port's leading edge, at the
     /// mounted rows' mean size. A pinned row across a gap cannot end travel.

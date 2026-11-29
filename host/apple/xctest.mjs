@@ -68,9 +68,12 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     { platform: prefix === 'EXACT' ? 'macos' : 'ios', icons: [{ svg: 'two.svg', viewBox: '0 0 24 24' }] });
 
   contract([resolve(root, 'host/apple/tests/fixtures/fragment.contract'), '-o', env[`${prefix}_FRAGMENT_PLAN`] = resolve(dir, 'fragment.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/geometry-acts.contract'), '-o', env[`${prefix}_GEOMETRY_ACTS_PLAN`] = resolve(dir, 'geometry-acts.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/share-ack.contract'), '-o', env[`${prefix}_SHARE_ACK_PLAN`] = resolve(dir, 'share-ack.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/table-access.contract'), '-o', env[`${prefix}_TABLE_ACCESS_PLAN`] = resolve(dir, 'table-access.plan')]);
   contract([resolve(root, 'scripts/fixtures/prose-list.contract'), '-o', env[`${prefix}_PROSE_LIST_PLAN`] = resolve(dir, 'prose-list.plan')]);
   if (prefix === 'TEST_RUNNER_EXACT') {
+    contract([resolve(root, 'host/apple/tests/fixtures/media-cover.contract'), '-o', env[`${prefix}_MEDIA_COVER_PLAN`] = resolve(dir, 'media-cover.plan')]);
     contract([resolve(root, 'host/apple/tests/fixtures/header-family.contract'), '-o', env[`${prefix}_HEADER_FAMILY_PLAN`] = resolve(dir, 'header-family.plan')]);
     contract([resolve(root, 'host/apple/tests/fixtures/header-family-hatch.contract'), '-o', env[`${prefix}_HEADER_FAMILY_HATCH_PLAN`] = resolve(dir, 'header-family-hatch.plan')]);
     // LaunchColorIOSTests reads the build's XML and compiled catalogue as an app bundle.
@@ -99,6 +102,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/overflowing-tabs.contract'), '-o', env[`${prefix}_OVERFLOWING_TABS_PLAN`] = resolve(dir, 'overflowing-tabs.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/shop-scroll.contract'), '-o', env[`${prefix}_SHOP_SCROLL_PLAN`] = resolve(dir, 'shop-scroll.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/quiet-scroll.contract'), '-o', env[`${prefix}_QUIET_SCROLL_PLAN`] = resolve(dir, 'quiet-scroll.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/padded-rows.contract'), '-o', env[`${prefix}_PADDED_ROWS_PLAN`] = resolve(dir, 'padded-rows.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/image-rows-route.contract'), '-o', env[`${prefix}_IMAGE_ROWS_ROUTE_PLAN`] = resolve(dir, 'image-rows-route.plan')]);
   const filteredFeed = resolve(dir, 'filtered-feed.contract');
   writeFileSync(filteredFeed, readFileSync(resolve(root, 'host/apple/tests/fixtures/quiet-scroll.contract'), 'utf8')
     .replace('for n in items ', 'for n in items.filter(n => n % 2 != 0) '));
@@ -106,6 +111,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/quiet-edge.contract'), '-o', env[`${prefix}_QUIET_EDGE_PLAN`] = resolve(dir, 'quiet-edge.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/scroll-facts.contract'), '-o', env[`${prefix}_SCROLL_FACTS_PLAN`] = resolve(dir, 'scroll-facts.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/sheet-scroll.contract'), '-o', env[`${prefix}_SHEET_SCROLL_PLAN`] = resolve(dir, 'sheet-scroll.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/scroll-clock.contract'), '-o', env[`${prefix}_SCROLL_CLOCK_PLAN`] = resolve(dir, 'scroll-clock.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/scroll-snap.contract'), '-o', env[`${prefix}_SCROLL_SNAP_PLAN`] = resolve(dir, 'scroll-snap.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/fixed-page.contract'), '-o', env[`${prefix}_FIXED_PAGE_PLAN`] = resolve(dir, 'fixed-page.plan')]);
   contract([resolve(root, 'scripts/fixtures/collection-fixed-chat.contract'), '-o', env[`${prefix}_COLLECTION_FIXED_PLAN`] = resolve(dir, 'collection-fixed.plan')]);
@@ -149,12 +155,99 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   const sidebar = resolve(dir, 'split-sidebar.contract');
   writeFileSync(sidebar, readFileSync(resolve(root, 'scripts/fixtures/split-back.contract'), 'utf8').replace('listStyle="inset-grouped"', 'listStyle="sidebar"'));
   contract([sidebar, '-o', env[`${prefix}_SPLIT_SIDEBAR_PLAN`] = resolve(dir, 'split-sidebar.plan')]);
-  for (const [name, key] of [['saved-scheme', 'SAVED_SCHEME'], ['grouped-card', 'GROUPED_CARD'], ['frame-health', 'FRAME_HEALTH'], ['store-refresh', 'STORE_REFRESH'], ['headless', 'HEADLESS'], ['headless-markdown', 'HEADLESS_MARKDOWN'], ['headless-hidden-markdown', 'HEADLESS_HIDDEN_MARKDOWN'], ['headless-live', 'HEADLESS_LIVE'], ['headless-back', 'HEADLESS_BACK'], ['native-navigation-scroll', 'NATIVE_SCROLL'], ['intersect', 'INTERSECT'], ['native-buttons', 'BUTTONS'], ['keyboard-form', 'KEYBOARD'], ['tab-edge', 'TAB_EDGE'], ['repaint', 'REPAINT'], ['still-title', 'STILL_TITLE'], ['navigation-bars', 'NAVIGATION_BARS'], ['large-title', 'LARGE_TITLE'], ['transparent-bar', 'TRANSPARENT_BAR'], ['bar-band', 'BAR_BAND'], ['pad-bar', 'PAD_BAR'], ['pushed-title', 'PUSHED_TITLE'], ['inline-frame', 'INLINE_FRAME'], ['fieldless', 'FIELDLESS'], ['web-documents', 'WEB_DOCUMENTS'], ['iframe-post-messages', 'IFRAME_POST_MESSAGES'], ['iframe-partition', 'IFRAME_PARTITION'], ['iframe-windows', 'IFRAME_WINDOWS'], ['iframe-pdf', 'IFRAME_PDF'], ['iframe-resident-popover', 'IFRAME_RESIDENT_POPOVER'], ['tab-owner', 'TAB_OWNER'], ['grouped-list-reveal', 'GROUPED_REVEAL'], ['due-now', 'DUE_NOW'], ['caret-reveal', 'CARET_REVEAL'], ['cover-scroll', 'COVER_SCROLL'], ['page-edges', 'PAGE_EDGES'], ['barless-route', 'BARLESS_ROUTE'], ['page-edges-grouped', 'PAGE_EDGES_GROUPED'], ['control-bars', 'CONTROL_BARS'], ['cover-tabs', 'COVER_TABS'], ['cover-barless-top', 'COVER_BARLESS_TOP'], ['root-tabs-order', 'ROOT_TABS_ORDER'], ['layout-insert', 'LAYOUT_INSERT'], ['search-scope', 'SEARCH_SCOPE'], ['barless-tab', 'BARLESS_TAB'], ['pull-refresh', 'PULL_REFRESH'], ['edge-effect', 'EDGE_EFFECT'], ['sticky-bar', 'STICKY_BAR'], ['glass-press', 'GLASS_PRESS'], ['surface-pairs', 'SURFACE_PAIRS'], ['prevent-focus', 'PREVENT_FOCUS'], ['accent-bars', 'ACCENT_BARS'], ['accent-tabs', 'ACCENT_TABS'], ['search-tabs', 'SEARCH_TABS'], ['beside-routes', 'BESIDE_ROUTES'], ['bar-insets', 'BAR_INSETS'], ['bar-hero', 'BAR_HERO'], ['bar-control', 'BAR_CONTROL'], ['tips', 'TIPS'], ['boot-control-top', 'BOOT_CONTROL_TOP'], ['boot-control-bottom', 'BOOT_CONTROL_BOTTOM'], ['boot-control-tab', 'BOOT_CONTROL_TAB'], ['boot-dialog', 'BOOT_DIALOG'], ['boot-tabs', 'BOOT_TABS'], ['boot-clipboard', 'BOOT_CLIPBOARD'], ['boot-motion', 'BOOT_MOTION'], ['boot-plain', 'BOOT_PLAIN'], ['boot-padded', 'BOOT_PADDED'], ['boot-transform', 'BOOT_TRANSFORM'], ['boot-tip', 'BOOT_TIP'], ['split-custom', 'SPLIT_CUSTOM'], ['split-tabs', 'SPLIT_TABS'], ['split-back', 'SPLIT_BACK'], ['split-boot', 'SPLIT_BOOT'], ['split-change', 'SPLIT_CHANGE'], ['split-late', 'SPLIT_LATE'], ['split-ground', 'SPLIT_GROUND']]) {
+  // SplitSidebarIOSTests' written ground: split-ground's directory with a background its author wrote (LLP 1127 D3).
+  const written = resolve(dir, 'split-ground-written.contract');
+  writeFileSync(written, readFileSync(resolve(root, 'scripts/fixtures/split-ground.contract'), 'utf8').replace('list testId="books" appearance="auto"', 'list testId="books" appearance="auto" background-color="light-dark(#fff8e1, #3e2723)"'));
+  contract([written, '-o', env[`${prefix}_SPLIT_GROUND_WRITTEN_PLAN`] = resolve(dir, 'split-ground-written.plan')]);
+  // One fixture to a line, so branches that each add one merge as a union
+  const fixtures = [
+    ['saved-scheme', 'SAVED_SCHEME'],
+    ['grouped-card', 'GROUPED_CARD'],
+    ['frame-health', 'FRAME_HEALTH'],
+    ['store-refresh', 'STORE_REFRESH'],
+    ['headless', 'HEADLESS'],
+    ['headless-markdown', 'HEADLESS_MARKDOWN'],
+    ['headless-hidden-markdown', 'HEADLESS_HIDDEN_MARKDOWN'],
+    ['headless-live', 'HEADLESS_LIVE'],
+    ['headless-back', 'HEADLESS_BACK'],
+    ['native-navigation-scroll', 'NATIVE_SCROLL'],
+    ['intersect', 'INTERSECT'],
+    ['native-buttons', 'BUTTONS'],
+    ['keyboard-form', 'KEYBOARD'],
+    ['tab-edge', 'TAB_EDGE'],
+    ['repaint', 'REPAINT'],
+    ['still-title', 'STILL_TITLE'],
+    ['navigation-bars', 'NAVIGATION_BARS'],
+    ['large-title', 'LARGE_TITLE'],
+    ['transparent-bar', 'TRANSPARENT_BAR'],
+    ['bar-band', 'BAR_BAND'],
+    ['pad-bar', 'PAD_BAR'],
+    ['pushed-title', 'PUSHED_TITLE'],
+    ['inline-frame', 'INLINE_FRAME'],
+    ['fieldless', 'FIELDLESS'],
+    ['web-documents', 'WEB_DOCUMENTS'],
+    ['iframe-post-messages', 'IFRAME_POST_MESSAGES'],
+    ['iframe-partition', 'IFRAME_PARTITION'],
+    ['iframe-windows', 'IFRAME_WINDOWS'],
+    ['iframe-pdf', 'IFRAME_PDF'],
+    ['iframe-resident-popover', 'IFRAME_RESIDENT_POPOVER'],
+    ['tab-owner', 'TAB_OWNER'],
+    ['grouped-list-reveal', 'GROUPED_REVEAL'],
+    ['due-now', 'DUE_NOW'],
+    ['caret-reveal', 'CARET_REVEAL'],
+    ['cover-scroll', 'COVER_SCROLL'],
+    ['page-edges', 'PAGE_EDGES'],
+    ['barless-route', 'BARLESS_ROUTE'],
+    ['page-edges-grouped', 'PAGE_EDGES_GROUPED'],
+    ['control-bars', 'CONTROL_BARS'],
+    ['cover-tabs', 'COVER_TABS'],
+    ['cover-barless-top', 'COVER_BARLESS_TOP'],
+    ['root-tabs-order', 'ROOT_TABS_ORDER'],
+    ['layout-insert', 'LAYOUT_INSERT'],
+    ['search-scope', 'SEARCH_SCOPE'],
+    ['barless-tab', 'BARLESS_TAB'],
+    ['pull-refresh', 'PULL_REFRESH'],
+    ['edge-effect', 'EDGE_EFFECT'],
+    ['sticky-bar', 'STICKY_BAR'],
+    ['glass-press', 'GLASS_PRESS'],
+    ['surface-pairs', 'SURFACE_PAIRS'],
+    ['prevent-focus', 'PREVENT_FOCUS'],
+    ['accent-bars', 'ACCENT_BARS'],
+    ['accent-tabs', 'ACCENT_TABS'],
+    ['search-tabs', 'SEARCH_TABS'],
+    ['beside-routes', 'BESIDE_ROUTES'],
+    ['bar-insets', 'BAR_INSETS'],
+    ['bar-hero', 'BAR_HERO'],
+    ['bar-control', 'BAR_CONTROL'],
+    ['tips', 'TIPS'],
+    ['boot-control-top', 'BOOT_CONTROL_TOP'],
+    ['boot-control-bottom', 'BOOT_CONTROL_BOTTOM'],
+    ['boot-control-tab', 'BOOT_CONTROL_TAB'],
+    ['boot-dialog', 'BOOT_DIALOG'],
+    ['boot-tabs', 'BOOT_TABS'],
+    ['boot-clipboard', 'BOOT_CLIPBOARD'],
+    ['boot-motion', 'BOOT_MOTION'],
+    ['boot-plain', 'BOOT_PLAIN'],
+    ['boot-padded', 'BOOT_PADDED'],
+    ['boot-transform', 'BOOT_TRANSFORM'],
+    ['boot-tip', 'BOOT_TIP'],
+    ['split-custom', 'SPLIT_CUSTOM'],
+    ['split-tabs', 'SPLIT_TABS'],
+    ['split-back', 'SPLIT_BACK'],
+    ['split-boot', 'SPLIT_BOOT'],
+    ['split-change', 'SPLIT_CHANGE'],
+    ['split-late', 'SPLIT_LATE'],
+    ['split-ground', 'SPLIT_GROUND'],
+    ['search-levels', 'SEARCH_LEVELS'],
+  ];
+  for (const [name, key] of fixtures) {
     contract([resolve(root, `scripts/fixtures/${name}.contract`), '-o', env[`${prefix}_${key}_PLAN`] = resolve(dir, `${name}.plan`)]);
   }
   // NamedWindowsTests' links that name a window (LLP 1030.004).
   contract([resolve(root, 'host/apple/tests/fixtures/named-windows.contract'), '-o', env[`${prefix}_NAMED_WINDOWS_PLAN`] = resolve(dir, 'named-windows.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/sticky-transition.contract'), '-o', env[`${prefix}_STICKY_TRANSITION_PLAN`] = resolve(dir, 'sticky-transition.plan')]);
+  // KeyboardDismissIOSTests' bar field: a route's search over a scroller a finger drags (LLP 1123 D7).
+  contract([resolve(root, 'host/apple/tests/fixtures/bar-field-drag.contract'), '-o', env[`${prefix}_BAR_FIELD_DRAG_PLAN`] = resolve(dir, 'bar-field-drag.plan')]);
   // DiscreteSwipeTests': `swipe` on a bar with a field and inside an inert node.
   contract([resolve(root, 'host/apple/tests/fixtures/discrete-swipe.contract'), '-o', env[`${prefix}_DISCRETE_SWIPE_PLAN`] = resolve(dir, 'discrete-swipe.plan')]);
   // SwipeScrollDragTests': swipeleft and swiperight rows and a scroller's drag events.
@@ -173,6 +266,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/scroll-timelines.contract'), '-o', env[`${prefix}_SCROLL_TIMELINES_PLAN`] = resolve(dir, 'scroll-timelines.plan')]);
   // AgentStickyReveal{Mac,IOS}Tests': rows under a sticky header and dock.
   contract([resolve(root, 'host/apple/tests/fixtures/sticky-tap.contract'), '-o', env[`${prefix}_STICKY_TAP_PLAN`] = resolve(dir, 'sticky-tap.plan')]);
+  // AgentCheckAppearanceIOSTests': dynamic text colours with CSS transitions under dark `check`.
+  contract([resolve(root, 'host/apple/tests/fixtures/check-dark-transition.contract'), '-o', env[`${prefix}_CHECK_DARK_TRANSITION_PLAN`] = resolve(dir, 'check-dark-transition.plan')]);
   // GroupedCustomHeadersIOSTests': section headers of an avatar beside a name.
   contract([resolve(root, 'host/web-js/conformance/grouped-settings.contract'), '-o', env[`${prefix}_GROUPED_SETTINGS_PLAN`] = resolve(dir, 'grouped-settings.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/grouped-header.contract'), '-o', env[`${prefix}_GROUPED_HEADER_PLAN`] = resolve(dir, 'grouped-header.plan')]);
@@ -394,7 +489,9 @@ export async function macTests(pkg, scratch, env, canvasGpu, only = null) {
  *  always all run; reports their failures together. Most run bare in the xctest agent.
  *  Those that need what only an app gives (a window scene to present in, UIKit's accessibility
  *  runtime; `hostedTests`) run hosted in an app with one scene (`hostSource`, built here) with the
- *  accessibility runtime on for that run alone. The Canvas 2D GPU module's own run apart with it
+ *  accessibility runtime on for that run alone. Tests needing real touches share one hosted process,
+ *  one after another, except a test that says `missing("process", …)`: it runs before them, in a process
+ *  of its own, on a touch runner no drive has used. The Canvas 2D GPU module's own run apart with it
  *  loaded (`canvasGpu`): loaded, every canvas draws on the GPU, and the others read the Core
  *  Graphics path a runner without it draws. `runApple` and `run` are build.mjs's: they throw on
  *  failure, and `runApple` refuses a mixed deployment target. `only`, when
@@ -424,6 +521,10 @@ export async function iosTestRuns({ pkg, derived, destination, udid, env, canvas
   const selected = t => !classes || classes.some(c => t.startsWith(`${c}/`));
   const touchOnly = hostedTests(testDir, 'touch').filter(selected);
   const hostedOnly = hostedTests(testDir).filter(selected).filter(t => !touchOnly.includes(t));
+  // A touch test that says missing("process", …) runs in a hosted process of its own, before the touch tests that share one
+  const ownProcess = hostedTests(testDir, 'process').filter(selected);
+  const untouched = ownProcess.filter(t => !touchOnly.includes(t));
+  if (untouched.length) throw new Error(`${untouched.join(', ')}: missing("process", …) without missing("touch", …); only the touch run gives a test a process of its own, so say both in the test`);
   const failures = [];
   // A test still running at its allowance fails, and the run goes on with the next test in a new
   // process: a test that hangs (as a share sheet waiting on a simulator's `sharingd` can) costs its
@@ -479,10 +580,22 @@ export async function iosTestRuns({ pkg, derived, destination, udid, env, canvas
       run('xcrun', ['simctl', 'bootstatus', udid, '-b']);
       const { openTouches } = await import('./touches.mjs');
       touches = await openTouches({ udid, appId: 'com.exact.testhost' });
+      // A test of its own takes a runner no drive has used: what an earlier keyboard leaves may be the runner's
+      if (ownProcess.length && touches.kept) {
+        const failed = await touches.end();
+        if (failed) throw failed;
+        touches = await openTouches({ udid, appId: 'com.exact.testhost' });
+      }
+      // One runner takes each process's connections in turn, with the port and token handed off once
       const { port, token } = await touches.handoff();
-      testRun(hosted, touchOnly.map(t => `-only-testing:${t}`), {
-        ...env, TEST_RUNNER_EXACT_TOUCH_PORT: String(port), TEST_RUNNER_EXACT_TOUCH_TOKEN: token,
-      }, false);
+      const touchEnv = { ...env, TEST_RUNNER_EXACT_TOUCH_PORT: String(port), TEST_RUNNER_EXACT_TOUCH_TOKEN: token };
+      // Each test of its own first: after the shared process's keyboard tests the card's tap failed in a process of its
+      // own too, on the same simulator and touch runner, so what they leave outlives the process. The simulator is a
+      // fresh boot here when the hosted run went before, since xcodebuild shuts it down while it tests on clones. Run
+      // the shared process only when it has tests: xcodebuild with no -only-testing runs every test
+      for (const test of ownProcess) testRun(hosted, [`-only-testing:${test}`], touchEnv, false);
+      const shared = touchOnly.filter(t => !ownProcess.includes(t));
+      if (shared.length) testRun(hosted, shared.map(t => `-only-testing:${t}`), touchEnv, false);
     } catch (error) { failures.push(error); }
     finally {
       try {
@@ -741,7 +854,9 @@ function declarations(dir, platform) {
 /** The tests in `dir` that need what only an app gives them, `ExactKitTests/<Class>/<test>`:
  *  those that throw `missing("scene", …)` (a presentation completes only in a scene's
  *  window) or `missing("accessibility", …)` (UIKit's accessibility runtime), which run
- *  hosted. `missing("touch", …)` selects tests that need the XCTest touch runner too.
+ *  hosted. `missing("touch", …)` selects tests that need the XCTest touch runner too, and
+ *  `missing("process", …)` those of them that need a hosted process of their own, before any other
+ *  touch test.
  *  Each must say so in the test method itself, so a helper's need is not missed. A test method in
  *  an extension of a test class, in any file, is that class's. */
 export function hostedTests(dir, prerequisite = 'scene|accessibility') {

@@ -1413,6 +1413,18 @@ test('updates require the raster renditions installed by their Apple cohort', ()
   expect(classifyArtifacts(candidate({ 'two.svg': red }), { ...cohort, compat: { inputs: { store: { L: 'A' } } } }).bundle).toBe(false);
 });
 
+test('an installed default cover must still exist in the signed update', () => {
+  const cover = 'assets/old.png';
+  const cohort = { sources: {}, binary: 'same', compat: { inputs: { store: { L: 'A' }, capabilities: { defaultMediaArtwork: cover } } } };
+  const candidate = (name, sha256) => ({ binary: { sha256: 'same' }, graph: { sources: {}, artifacts: [
+    { name: 'app.plan', requires: {} }, { name, sha256, requires: {} },
+  ] } });
+  expect(classifyArtifacts(candidate(cover, 'new-bytes'), cohort).bundle).toBe(true);
+  const renamed = classifyArtifacts(candidate('assets/new.png', 'new-bytes'), cohort);
+  expect(renamed.bundle).toBe(false);
+  expect(renamed.missing.join(' ')).toContain(cover);
+});
+
 test('older cohorts reject bundles that add, change, or remove plan-bound requirements', () => {
   const base = {
     commands: '1111111111111111',

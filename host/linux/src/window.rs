@@ -161,6 +161,7 @@ impl<D: DataSource + Default> App<'_, D> {
                 .dark = dark;
         }
         exact_runner::page::set_awaits_present(true);
+        self.config.mark_the_persons_acts();
         let boot = boot_presenter::<D>(
             self.config,
             (size.width as f32 / scale, size.height as f32 / scale),
@@ -466,7 +467,9 @@ impl<D: DataSource + Default> Live<D> {
         let extent = (size.width, size.height, scale);
         let p = &mut self.presenter;
         if extent != self.extent {
-            warn(p.resize_scaled(size.width as f32 / scale, size.height as f32 / scale, scale));
+            // A resize of the window is a native change, which renews the budget (LLP 1123 D6)
+            let viewport = (size.width as f32 / scale, size.height as f32 / scale);
+            warn(p.person_resized(now, viewport, scale));
             self.extent = extent;
         }
         if p.wants_frames() {

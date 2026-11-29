@@ -555,6 +555,10 @@ impl<D: DataSource> Presenter<D> {
         if let Some(error) = error {
             return Err(HostError::Layout(error));
         }
+        // The replacement keeps the session's budget from its own boot (LLP 1123 D6)
+        if self.host.marks_acts() {
+            host.mark_inputs();
+        }
         self.restore_time(&mut host)?;
         let mut images = self.images.candidate(assets.clone());
         if !images.prepare_metadata(host.kernel(), &host.preorder(), Duration::from_secs(1)) {

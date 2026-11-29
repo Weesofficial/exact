@@ -1005,7 +1005,9 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
 // A sheet dragged between detents moves what the status bar sits over
 // with no batch (LLP 1105 D5).
 extension ModalHost: UISheetPresentationControllerDelegate {
+    /// UIKit calls it only when the person picks the detent: a native change whose sample the owners tell (LLP 1123 D6).
     func sheetPresentationControllerDidChangeSelectedDetentIdentifier(_ sheetPresentationController: UISheetPresentationController) {
+        presenter.session?.nativeChange { presenter.owners.awaitSample($0) }
         presenter.resolveStatusBar()
         guard let layer = layers.first(where: { $0.controller.sheetPresentationController === sheetPresentationController }) else { return }
         layer.controller.paintSurface()

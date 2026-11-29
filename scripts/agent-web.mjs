@@ -324,7 +324,9 @@ async function openWebUnlocked({
         ...netFlags({ ...process.env, ...env }),
         'about:blank',
       ],
-      { detached: true, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true },
+      // On Windows, a detached Chrome has no console so each helper process opens a window; sharing the hidden
+      // console avoids that while closeWindowsBrowser stops the tree.
+      { detached: process.platform !== 'win32', stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true },
     );
     // Bun exposes null stdio on a failed spawn; wait before constructing CDP.
     // A pid is a started child: Bun 1.4.2 can drop the 'spawn' event of the
@@ -738,7 +740,7 @@ async function openWebUnlocked({
         }
         const r = id == null ? null : (await ask({ op: 'layout' })).nodes.find(n => n.id === id);
         if (id != null && (!r || (r.w === 0 && r.h === 0))) throw new Error(`view ${id} has no box on screen`);
-        const point = ['contextmenu', 'mouse', 'auxclick', 'clicks', 'dblclick', 'wheel', 'press'].includes(kind)
+        const point = ['contextmenu', 'mouse', 'auxclick', 'clicks', 'dblclick', 'wheel', 'press', 'drop', 'dragenter'].includes(kind)
           ? opts.at
           : null;
         // CDP's bits for the modifiers held: Alt 1, Control 2, Meta 4, Shift 8.

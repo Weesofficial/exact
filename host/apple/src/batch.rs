@@ -23,7 +23,7 @@ pub(crate) struct ContentBox {
 pub struct Batch {
     /// Deferred store read and data activation still need a retry (LLP 1126.001 WP12).
     pub store_status: Option<(bool, bool)>,
-    ops: Vec<String>,
+    pub(crate) ops: Vec<String>,
     /// The first frame updates the native views left by the previous runner.
     pub(crate) replaces_tree: bool,
     /// The views this batch creates: each starts at its presentation's
@@ -396,8 +396,14 @@ impl Batch {
     /// @ref LLP 1038 D7 — one coalesced router change beside commands; its
     /// `url` carries the visit's fragment, and `scroll` asks for the scroll
     /// to it (LLP 1153 D5).
-    pub fn router(&mut self, change: &exact_runner::RouterChange) {
-        let mut s = format!("{{\"op\":\"router\",\"top\":{},\"url\":", change.top);
+    pub fn router(&mut self, revision: u64, change: Option<&exact_runner::RouterChange>) {
+        let mut s = format!("{{\"op\":\"router\",\"revision\":\"{revision}\"");
+        let Some(change) = change else {
+            s.push('}');
+            self.ops.push(s);
+            return;
+        };
+        let _ = write!(s, ",\"top\":{},\"url\":", change.top);
         quote(&change.location(), &mut s);
         s.push_str(",\"fragment\":");
         quote(&change.fragment, &mut s);
@@ -1311,22 +1317,8 @@ pub fn value_json(v: &exact_plan::Value, out: &mut String) {
 }
 
 #[cfg(test)]
-mod timer_tests {
-    #[test]
-    fn batches_carry_deadlines_and_omit_them_without_timers() {
-        let next = super::Batch::new().finish(Some(16.0), false, 0.0, None);
-        assert!(next.contains("\"timer_due_ms\":16,"), "{next}");
-        assert!(next.contains("\"timers\":true"), "{next}");
-        let empty = super::Batch::new().finish(None, false, 0.0, None);
-        assert!(!empty.contains("timer_due_ms"), "{empty}");
-        assert!(empty.contains("\"timers\":false"), "{empty}");
-        assert!(!empty.contains("frames"), "{empty}");
-        let mut frames = super::Batch::new();
-        frames.frames = true;
-        let frames = frames.finish(None, false, 0.0, None);
-        assert!(frames.contains("\"frames\":true"), "{frames}");
-    }
-}
+#[path = "batch_timer_tests.rs"]
+mod timer_tests;
 
 #[cfg(test)]
 mod finish_bytes_tests {

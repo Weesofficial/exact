@@ -1007,7 +1007,7 @@ fn publish(
         let moved = !arena.frame(s).bits_eq(frame) || arena.flags(s).has(NodeFlags::CREATED);
         let hidden = arena.style(s).display == crate::Display::None;
         arena.set_frame(s, frame);
-        arena.set_content(s, f.content);
+        arena.set_content(s, f.content, f.reversed);
         let inset = facts.insets.get(&f.node).copied().unwrap_or_default();
         arena.set_inset(s, (!inline).then_some(inset));
         if let Some(&margins) = facts.margins.get(&f.node) {

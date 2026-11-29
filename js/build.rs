@@ -283,6 +283,7 @@ fn main() {
         "error-events",
         "error-events-load",
         "llp1195",
+        "share-ack",
     ] {
         let source = manifest.join(format!("tests/fixtures/{name}.ts"));
         println!("cargo:rerun-if-changed={}", source.display());

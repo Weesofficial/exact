@@ -66,10 +66,17 @@ extension Presenter {
         return viewportPoints(viewport.convert(shown, from: nil))
     }
 
-    /// Ends editing wherever the session is mounted; whether any editor resigned.
+    /// Ends editing wherever the session is mounted; whether any editor resigned. A bar's search field ends
+    /// through its search, which holds the end back while UIKit moves the bar into search (`HeaderSearch.resign`).
     @discardableResult
-    package func endEditing() -> Bool {
-        presentations(includingRetiring: true).reduce(documentHost.endEditing(true)) { $1.endEditing(true) || $0 }
+    package func endEditing(pressed view: UIView? = nil) -> Bool {
+        #if os(iOS)
+        // Rows in UIKit's search results leave that search field editing.
+        if let view, let results = navigation.searchResultsSurface, view.isDescendant(of: results),
+           editor?.headerSearch != nil { return false }
+        #endif
+        if navigation.resignSearch() { return true }
+        return presentations(includingRetiring: true).reduce(documentHost.endEditing(true)) { $1.endEditing(true) || $0 }
     }
 
     /// The next view reached by a touch or its listeners: the superview,
@@ -82,7 +89,7 @@ extension Presenter {
         if let node = view as? NodeView, navigation.routeSurfaces[node.id]?.node === node, modals.mounts(node) {
             return eventParent(of: node)
         }
-        return navigation.lifted?.parent(of: view) ?? view.superview
+        return navigation.searchResultsParent(of: view) ?? navigation.lifted?.parent(of: view) ?? view.superview
     }
 
     /// The next view a press bubbles to (`listenerParent`), through a
@@ -238,6 +245,8 @@ package final class OwnerBlocks {
     private var toldBarItems: Set<UInt32> = []
     private var toldSideBars: [UInt32: UIEdgeInsets] = [:]
     private var resetting = false, revealOwed = false
+    /// The native changes whose sample the next telling brings (`ExactSession.nativeChange`).
+    private var awaiting: [PersonAct] = []
     private var viewChanges = 0
     /// Each block's rectangle in its root's coordinates (`BatchOp.blockRect`),
     /// as the last layout sent it: what an open popover is reported by.
@@ -276,36 +285,41 @@ package final class OwnerBlocks {
     /// whether a window shows that view: a route under a pushed one, or in a
     /// tab not selected, is out of the window.
     private var routes: [(route: any RouteSurface, view: UIView, block: CGRect, shown: Bool, presented: Bool)] {
-        presenter.navigation.primaryStacks.flatMap { routes(of: $0, presented: false) } + presenter.modals.navigations.flatMap { routes(of: $0, presented: true) }
+        // The keyboard's editor, found once for every route's block: finding it asks the responder chain
+        let editor = presenter.keyboardEditor
+        return presenter.navigation.primaryStacks.flatMap { routes(of: $0, presented: false, editor: editor) }
+            + presenter.modals.navigations.flatMap { routes(of: $0, presented: true, editor: editor) }
     }
 
     /// A stack's routes: a navigation controller's, or a plain tab's one route.
-    private func routes(of stack: UIViewController, presented: Bool) -> [(route: any RouteSurface, view: UIView, block: CGRect, shown: Bool, presented: Bool)] {
+    private func routes(of stack: UIViewController, presented: Bool, editor: UIView?) -> [(route: any RouteSurface, view: UIView, block: CGRect, shown: Bool, presented: Bool)] {
         var controllers = stack.stackRoutes
         if let leaving = (stack as? UINavigationController)?.transitionCoordinator?.viewController(forKey: .from),
            !controllers.contains(where: { $0 === leaving }) { controllers.append(leaving) }
         return controllers.compactMap { controller in
             guard let route = controller as? any RouteSurface, let view = route.bootSurface ?? route.viewIfLoaded,
                   presenter.views[route.node.id] === route.node else { return nil }
-            let block = self.block(in: view)
-            route.fitContentViewport(in: block)
+            let block = self.block(in: view, editor: editor)
+            route.fitContentViewport(in: block, editor: editor)
             return (route, view, block, view.window != nil && !block.isEmpty, presented)
         }
     }
 
     /// A native route keeps its controller's bounds and avoids only its own keyboard.
     /// Authored chrome keeps the document's allocation.
-    package func block(in view: UIView) -> CGRect {
+    package func block(in view: UIView) -> CGRect { block(in: view, editor: presenter.keyboardEditor) }
+
+    /// `block(in:)`, the keyboard's editor (`Presenter.keyboardEditor`) given
+    private func block(in view: UIView, editor: UIView?) -> CGRect {
         var block = view.bounds
         if ExactEnv.authoredChrome, let document = presenter.navigation.container, view.isDescendant(of: document) {
             let end = view.convert(CGPoint(x: 0, y: document.bounds.height), from: document).y
             block.size.height = max(0, min(block.height, end - block.minY))
             return block
         }
-        // Only an editor in the content shortens it. A search field in the
-        // bar is UIKit's: the content keeps its layout and takes the keys as
-        // safe area (`RouteController.fitContentViewport`).
-        guard presenter.edits(in: view) else { return block }
+        if let search = presenter.navigation.searchContentBlock(in: view) { return search }
+        // Outside paired search, an editor in the content shortens its own block.
+        guard editor?.isDescendant(of: view) == true else { return block }
         #if !os(tvOS)
         if let sheet = presenter.modals.coordinateView, view.isDescendant(of: sheet),
            let top = presenter.keyboardGuideTop(in: sheet) {
@@ -323,12 +337,12 @@ package final class OwnerBlocks {
     /// first box begins its boundary. Retiring routes remain visible but
     /// claim no modal boundary (LLP 1123 D2).
     var presented: [TopLayerBox] {
-        let top = presenter.modals.topNavigation
+        let top = presenter.modals.topNavigation, editor = presenter.keyboardEditor
         var boxes = presenter.modals.navigations.flatMap { nav in
             let backdrop = (nav === top ? nav.parent?.presentationController : nil)
                 .flatMap { NativeGeometry.sheetBackdrop(of: $0, in: presenter.viewport) }
                 .map { (presenter.viewportPoints($0.bounds), $0.excluding.map(presenter.viewportPoints)) }
-            return routes(of: nav, presented: true).filter(\.shown).map { route in
+            return routes(of: nav, presented: true, editor: editor).filter(\.shown).map { route in
                 TopLayerBox(view: route.view,
                             frame: (route.route.node.id, presenter.viewportPoints(NativeGeometry.convert(route.block, from: route.view, to: presenter.viewport)), nil),
                             modal: nav === top ? nav : nil, backdrop: backdrop)
@@ -336,6 +350,15 @@ package final class OwnerBlocks {
         }
         if let top, !boxes.contains(where: { $0.modal === top }) { boxes.append(TopLayerBox(view: top.view, frame: nil, modal: top)) }
         return boxes
+    }
+
+    /// `act`, a native change's (`ExactSession.nativeChange`), ends once the next telling after UIKit's layout has
+    /// told what the change brought, or found it unchanged; a newer change's act takes over from an older one's.
+    package func awaitSample(_ act: PersonAct?) {
+        guard let act, let session = presenter.session else { return }
+        for older in awaiting { session.releaseAct(older) }
+        awaiting = [act]
+        DispatchQueue.main.async { [weak self] in self?.publish() }
     }
 
     /// UIKit may report several routes while a viewport change lays out its containers.
@@ -373,9 +396,13 @@ package final class OwnerBlocks {
             DispatchQueue.main.async { [weak self] in self?.publish() }
             return
         }
-        let records = takeChanges(shown: true)
-        if !records.isEmpty {
-            session.applyUnlessEmpty(session.runtime.blocks(records), scrolled: true)
+        // The native change awaiting this sample ends once what it brought has landed
+        let act = awaiting.popLast()
+        session.resumeAct(act) {
+            let records = takeChanges(shown: true)
+            if !records.isEmpty {
+                session.applyUnlessEmpty(session.runtime.blocks(records), scrolled: true)
+            }
         }
         revealIfOwed()
     }
@@ -436,6 +463,12 @@ package final class OwnerBlocks {
             sample(id, route, view)
             #endif
         }
+        if let results = presenter.navigation.measureSearchResults(), let owner = presenter.navigation.container, !results.block.isEmpty {
+            let placement = results.shown && results.view.window != nil
+                ? BlockPlacement(rect: NativeGeometry.convert(results.block, from: results.view, to: owner), within: owner.id)
+                : told[results.root.id]?.placement
+            now[results.root.id] = (.stretch(results.block.size), placement)
+        }
         #if os(iOS)
         if #available(iOS 27.1, *) {
             let panes = samplesOwners ? presenter.arrangements.shownPanes : [:]
@@ -463,9 +496,6 @@ package final class OwnerBlocks {
         #endif
         // A block taken back forgets its placement with it
         blocks += told.keys.filter { now[$0] == nil && presenter.views[$0] != nil }.map { ($0, nil) }
-        // How a route shows is told of its block only: one given again starts
-        // in its stack in the kernel, so how it shows is told again (LLP 1127 D8)
-        for id in Array(toldShown.keys) where now[id] == nil { toldShown[id] = nil }
         told = now
         // A bar item's block is told as one; one taken back is none
         let items = Set(presenter.navigation.barItemBlocks.keys)
@@ -484,15 +514,24 @@ package final class OwnerBlocks {
             return Runtime.blockRecords(blocks, placements: placements, barItems: barItems, sideBars: sideChanges)
         }
         let shown = shownChanges()
-        toldShown = presenter.navigation.routesShown.filter { told[$0.key] != nil }
+        toldShown = visibilityClaims()
         return Runtime.blockRecords(blocks, placements: placements, shown: shown, barItems: barItems, sideBars: sideChanges)
     }
 
     /// How the routes with a block show against their stacks' tops, where
     /// that changed since it was last told (`NavigationHosting.routesShown`).
     private func shownChanges() -> [(UInt32, BlockShown)] {
-        let shown = presenter.navigation.routesShown.filter { told[$0.key] != nil }
-        return Set(toldShown.keys).union(shown.keys).filter { toldShown[$0] != shown[$0] }.map { ($0, shown[$0] ?? .inStack) }
+        let shown = visibilityClaims()
+        return Set(toldShown.keys).union(shown.keys).compactMap { id in
+            guard toldShown[id] != shown[id], presenter.views[id] != nil else { return nil }
+            return (id, shown[id] ?? .inStack)
+        }
+    }
+
+    private func visibilityClaims() -> [UInt32: BlockShown] {
+        var shown = presenter.navigation.routesShown.filter { told[$0.key] != nil }
+        for id in presenter.navigation.searchCoveredNodes { shown[id] = .under }
+        return shown
     }
 
     private func revealIfOwed() {
@@ -528,6 +567,8 @@ package final class OwnerBlocks {
     /// The runtime is being replaced: the routes `teardown` takes down were
     /// the old runtime's, which is not told, and the new one knows no block.
     func reset(_ teardown: () -> Void) {
+        for act in awaiting { presenter.session?.cancelAct(act) }
+        awaiting = []
         resetting = true
         teardown()
         resetting = false

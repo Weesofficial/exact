@@ -264,7 +264,7 @@ final class GlassGroupIOSTests: XCTestCase {
         XCTAssertTrue(p.views[2]?.superview === view.contentView)
         p.apply(wireBatch([["op": "style", "id": 1, "style": ["overflow_y": "scroll", "text_color": [0, 0, 0, 255]]]]))
         XCTAssertNil(group.glassGroupView)
-        XCTAssertTrue(p.views[2]?.superview === group.scroll)
+        XCTAssertTrue(p.views[2]?.superview === group.scroll?.content)
         p.apply(wireBatch([["op": "style", "id": 1, "style": ["text_color": [0, 0, 0, 255]]]]))
         XCTAssertNotNil(group.glassGroupView)
     }

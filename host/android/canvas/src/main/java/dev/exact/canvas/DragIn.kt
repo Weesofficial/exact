@@ -36,6 +36,8 @@ internal class DragIn(private val root: View) {
 
     /** Whether the drag carries a file, text or a link, as its description says ([carries]). */
     private var carries = false
+    /** Whether the drag's description names a file type, which decides whether a field keeps it (LLP 1094.000 D18). */
+    private var files = false
 
     /** Whether the drag owes exact2 no leave at its end: it was released, or a field took it. */
     private var settled = false
@@ -49,7 +51,9 @@ internal class DragIn(private val root: View) {
     /** The root's drag event: whether it takes it. */
     fun heard(event: DragEvent): Boolean {
         when (event.action) {
-            DragEvent.ACTION_DRAG_STARTED -> { dragging = true; settled = false; carries = carries(event.clipDescription) }
+            DragEvent.ACTION_DRAG_STARTED -> {
+                dragging = true; settled = false; carries = carries(event.clipDescription); files = describesFile(event.clipDescription)
+            }
             DragEvent.ACTION_DRAG_LOCATION -> inPage(root, event).let { (x, y) -> over(x, y) }
             DragEvent.ACTION_DRAG_EXITED -> exited()
             DragEvent.ACTION_DROP -> inPage(root, event).let { (x, y) -> return drop(event, x, y) }
@@ -123,11 +127,12 @@ internal class DragIn(private val root: View) {
     /** The drag is at ([x], [y]) in the page view's pixels. */
     private fun over(x: Float, y: Float) {
         main.removeCallbacks(exit)
-        if (carries) Exact.dragOver(x, y)
+        if (carries) Exact.dragOver(x, y, files)
     }
 
     private fun exited() {
         main.removeCallbacks(exit)
+        if (carries && !settled) Exact.dragPaused()
         main.post(exit)
     }
 
@@ -203,6 +208,9 @@ internal class DragIn(private val root: View) {
 
         /** Whether a drag with [description] carries a file, text or a link: one that carries none finds no target. */
         fun carries(description: ClipDescription?): Boolean = types(description).any { text(it) || file(it) }
+
+        /** Whether a drag with [description] names a file type: a field keeps one that names none (D2). */
+        fun describesFile(description: ClipDescription?): Boolean = types(description).any(::file)
 
         /** Whether [clip] holds a `content:` item that is no text by its provider's type: a file, which a field gives
          * to the node above it, where a text file is the field's (D2). */

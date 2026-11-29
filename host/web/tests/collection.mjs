@@ -21,7 +21,7 @@ cpSync(process.env.EXACT_COLLECTION_DIST, dist, { recursive: true });
 // A frozen baseline from before the after-paint pieces has none to copy.
 const sources = webHostFiles('base');
 const source = name => javascript ? resolve(javascript, name) : resolve(import.meta.dir, '../../..', sources[name]);
-const pieces = ['glue.js', 'navigation.js', ...['collection-glue.js', 'motion-glue.js'].filter(name => existsSync(source(name)))];
+const pieces = ['glue.js', 'navigation.js', ...['collection-glue.js', 'motion-glue.js', 'touch-action.js'].filter(name => existsSync(source(name)))];
 for (const name of pieces) cpSync(source(name), dist + '/' + name);
 const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex');
 writeFileSync(dir + '/identity.json', JSON.stringify({carrier: resolve(process.env.EXACT_COLLECTION_DIST), javascript,

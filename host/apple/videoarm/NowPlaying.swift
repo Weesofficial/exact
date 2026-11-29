@@ -56,7 +56,7 @@ final class NowPlaying {
     /// of plain videos leaves AVKit's Now Playing alone.
     private var published = false
     private var targets: [Any] = []
-    private var artwork: (source: String, image: MPMediaItemArtwork?, error: String?, generation: Int) = ("", nil, nil, 0)
+    private var artwork: (source: String, resolved: String, fallback: String, image: MPMediaItemArtwork?, error: String?, generation: Int) = ("", "", "", nil, nil, 0)
     /// What was built for the owner, published or not: `state`'s readback.
     private(set) var info: [String: Any]?
     private(set) var enabled: [String] = []
@@ -116,7 +116,7 @@ final class NowPlaying {
         owner = next
         guard let p = next else { clear(); return }
         let props = p.sessionProps, publish = props["exactPublish"] != "false"
-        loadArtwork(props["mediaArtwork"] ?? "", resolved: props["mediaArtworkURL"] ?? "")
+        loadArtwork(props["mediaArtwork"] ?? "", resolved: props["mediaArtworkURL"] ?? "", fallback: props["mediaDefaultArtwork"] ?? "")
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: props["mediaTitle"] ?? "",
             MPMediaItemPropertyArtist: props["mediaArtist"] ?? "",
@@ -153,7 +153,7 @@ final class NowPlaying {
         #if os(macOS)
         playbackState = "stopped"
         #endif
-        artwork = ("", nil, nil, artwork.generation + 1)
+        artwork = ("", "", "", nil, nil, artwork.generation + 1)
         guard published else { return }
         published = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -222,25 +222,45 @@ final class NowPlaying {
     /// Its own loader and generation (the poster's drops a failure without a
     /// word): a resolved URL loads, a newer source cancels the load in
     /// flight, and an unresolved or failed one sets `artworkError` (D7).
-    private func loadArtwork(_ source: String, resolved: String) {
-        guard source != artwork.source else { return }
-        artwork = (source, nil, nil, artwork.generation + 1)
-        guard !source.isEmpty else { return }
-        guard let url = URL(string: resolved), !resolved.isEmpty else {
-            artwork.error = source.hasPrefix("app:/") ? "an app:/ artwork is not published until the media element takes an app:/ source (LLP 1098 §7)" : "the artwork's source did not resolve"
-            return
+    private func loadArtwork(_ source: String, resolved: String, fallback: String) {
+        let primary = resolved.isEmpty ? nil : URL(string: resolved)
+        if artwork.source == source && artwork.resolved == resolved {
+            guard artwork.fallback != fallback else { return }
+            artwork.fallback = fallback
+            // A cover-only update leaves a decoded or pending primary alone. A pending fetch reads the latest fallback on failure.
+            if primary != nil && artwork.error == nil { return }
+            artwork.image = nil
+            artwork.generation += 1
+        } else {
+            artwork = (source, resolved, fallback, nil, nil, artwork.generation + 1)
+            if let primary {
+                fetchArtwork(primary, primary: true, generation: artwork.generation)
+                return
+            }
+            if !source.isEmpty {
+                artwork.error = source.hasPrefix("app:/") ? "an app:/ artwork is not published until the media element takes an app:/ source (LLP 1098 §7)" : "the artwork's source did not resolve"
+            }
         }
-        let token = artwork.generation
+        if !fallback.isEmpty, let url = URL(string: fallback) { fetchArtwork(url, primary: false, generation: artwork.generation) }
+    }
+
+    private func fetchArtwork(_ url: URL, primary: Bool, generation: Int) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let data = try? Data(contentsOf: url)
             DispatchQueue.main.async {
-                guard let self, self.artwork.generation == token else { return }
+                guard let self, self.artwork.generation == generation else { return }
                 #if os(macOS)
                 let image = data.flatMap(NSImage.init(data:))
                 #else
                 let image = data.flatMap(UIImage.init(data:))
                 #endif
-                guard let image else { self.artwork.error = "the artwork did not load"; return }
+                guard let image else {
+                    if self.artwork.error == nil { self.artwork.error = "the artwork did not load" }
+                    if primary, !self.artwork.fallback.isEmpty, let fallback = URL(string: self.artwork.fallback), fallback != url {
+                        self.fetchArtwork(fallback, primary: false, generation: generation)
+                    }
+                    return
+                }
                 self.artwork.image = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                 self.refresh()
             }

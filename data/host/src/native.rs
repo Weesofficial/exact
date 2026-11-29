@@ -155,7 +155,7 @@ fn execute(
         };
     }
     if op == "fs.compressImage" || op == "fs.transformImage" {
-        return image(op == "fs.transformImage", grants, directories, args);
+        return image_request(op == "fs.transformImage", grants, directories, None, args);
     }
     let (operation, destination, data) = operation(op, args)?;
     if path.starts_with("app:/")
@@ -222,10 +222,11 @@ fn operation<'a>(op: &str, args: &'a Value) -> Result<Operation<'a>, String> {
 /// same in either language. The record is the TypeScript options beside
 /// `path` and `destination`; what the codec reads travels as one JSON value
 /// (D17), as the prelude sends it.
-fn image(
+fn image_request(
     transform: bool,
     grants: &GrantSet,
     directories: Option<&AppDirectories>,
+    documents: Option<std::sync::Arc<fs::Documents>>,
     args: &Value,
 ) -> Result<Value, String> {
     let (from, to) = (text(args, "path")?, text(args, "destination")?);
@@ -243,6 +244,7 @@ fn image(
         let file = run_image(
             grants,
             directories,
+            documents.clone(),
             from,
             to,
             ImageRequest {
@@ -293,6 +295,7 @@ fn image(
     let file = run_image(
         grants,
         directories,
+        documents,
         from,
         to,
         ImageRequest {
@@ -317,6 +320,7 @@ fn image(
 fn run_image(
     grants: &GrantSet,
     directories: Option<&AppDirectories>,
+    documents: Option<std::sync::Arc<fs::Documents>>,
     from: &str,
     to: &str,
     request: ImageRequest,
@@ -330,6 +334,7 @@ fn run_image(
         &work,
         service.as_ref(),
         directories.cloned().map(std::sync::Arc::new),
+        documents,
         std::sync::Arc::new(grants.clone()),
         from,
         to,
@@ -587,13 +592,21 @@ pub(super) fn run(
         let grants = GrantSet::parse(&exact_runner::io_grants(grants)).map_err(error)?;
         // A sibling source's refresh can read files this writer cannot read.
         let app_grants = GrantSet::parse(&exact_runner::io_grants(app_grants)).map_err(error)?;
-        // Two app files, never a document or a disk path (LLP 1069.002 A1.1).
-        if (op == "fs.compressImage" || op == "fs.transformImage")
-            && ![&args["path"], &args["destination"]]
-                .iter()
-                .all(|p| p.as_str().is_some_and(|p| p.starts_with("app:/")))
+        // An image is read from an app file or a chosen document and written to an app file, never a document or a
+        // disk path (LLP 1069.002 A1.1, A1.13)
+        let image = op == "fs.compressImage" || op == "fs.transformImage";
+        if image
+            && !(args["path"]
+                .as_str()
+                .is_some_and(|p| p.starts_with("app:/") || exact_data::documents::is_document(p))
+                && args["destination"]
+                    .as_str()
+                    .is_some_and(|p| p.starts_with("app:/")))
         {
-            return Err(format!("{}: needs app:/ paths", &op[3..]));
+            return Err(format!(
+                "{}: needs an app:/ destination and an app:/ or doc: source",
+                &op[3..]
+            ));
         }
         let app_directories = || {
             let paths = paths.ok_or("storage is unavailable in an unconfigured host")?;
@@ -602,7 +615,18 @@ pub(super) fn run(
             }
             AppDirectories::new(&paths.data, &paths.cache, &paths.temporary).map_err(error)
         };
-        let result = if args["path"]
+        let result = if image {
+            // A chosen document opens through the session's lease (`documents`)
+            let provider: std::sync::Arc<fs::Documents> =
+                std::sync::Arc::new(move |path: &str, _| documents(path, owner));
+            image_request(
+                op == "fs.transformImage",
+                &grants,
+                Some(&app_directories()?),
+                Some(provider),
+                args,
+            )
+        } else if args["path"]
             .as_str()
             .is_some_and(exact_data::documents::is_document)
         {

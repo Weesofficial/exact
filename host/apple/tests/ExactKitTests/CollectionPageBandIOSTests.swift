@@ -41,6 +41,49 @@ final class CollectionPageBandIOSTests: XCTestCase {
         XCTAssertEqual(scroll.contentOffset.y + node.scrollTopInset(scroll), 100, accuracy: 0.5)
     }
 
+    /// A batch that moves a list out from under a safe area, and one that moves it back, read its new insets as they
+    /// end (`portInsets` lays the list out to read them; nothing else lays it out before the asserts), and the list keeps
+    /// its `scrollTop` through both.
+    func testABatchThatMovesAListOutFromUnderASafeAreaReadsItsNewInsets() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.additionalSafeAreaInsets.top = 100
+        let p = Presenter()
+        host.view.addSubview(p.viewport)
+        p.viewport.frame = host.view.bounds
+        defer { p.reset(); window.isHidden = true }
+        p.apply(wireBatch([
+            ["op": "collections", "items": [["view": 1, "revision": 1, "scrollSequence": 0, "count": 20,
+                "totalExtent": 1000, "rows": [["view": 2, "root": 2, "epoch": 1]], "correction": NSNull()]]],
+            ["op": "create", "id": 1, "kind": "list", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 2, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 300, "h": 400],
+            ["op": "frame", "id": 2, "x": 0, "y": 0, "w": 300, "h": 50],
+            ["op": "content", "id": 1, "w": 300, "h": 1000]
+        ]))
+        let node = try XCTUnwrap(p.views[1]), scroll = try XCTUnwrap(node.scroll)
+        scroll.contentInsetAdjustmentBehavior = .always
+        window.layoutIfNeeded()
+        XCTAssertEqual(scroll.adjustedContentInset.top, 100, "the list starts under the safe area")
+        scroll.contentOffset.y = 200
+        window.layoutIfNeeded()
+        func scrollTop() -> CGFloat { scroll.contentOffset.y + node.scrollTopInset(scroll) }
+        let top = scrollTop()
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": 0, "y": 150, "w": 300, "h": 250]]))
+        XCTAssertEqual(scroll.adjustedContentInset.top, 0, "out from under the safe area as the batch ends")
+        XCTAssertEqual(scrollTop(), top, accuracy: 0.5)
+        window.layoutIfNeeded()
+        XCTAssertEqual(scrollTop(), top, accuracy: 0.5, "and through the frame's layout")
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": 0, "y": 0, "w": 300, "h": 400]]))
+        XCTAssertEqual(scroll.adjustedContentInset.top, 100, "back under it as the batch ends")
+        XCTAssertEqual(scrollTop(), top, accuracy: 0.5)
+        window.layoutIfNeeded()
+        XCTAssertEqual(scrollTop(), top, accuracy: 0.5)
+    }
+
     func testThePhysicalPortAndEveryOffsetConversionIncludeThePageBands() throws {
         let p = Presenter()
         p.viewport.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
@@ -247,6 +290,191 @@ final class CollectionPageBandIOSTests: XCTestCase {
         node.keepingScrollTop(of: list) { list.contentInset.top += 82 }
         p.listHost.endBatch()
         XCTAssertEqual(list.contentOffset.y, end(), accuracy: 0.5)
+    }
+
+    /// A reopened conversation's transcript as its route first appears: the list opens at its end, then its port grows,
+    /// a bar's inset comes, reach grows its frame under the bar keeping CSS `scrollTop`, and a page band takes the
+    /// composer's depth at its foot. Each writer moves the offset, and each layout keeps the end from the one fact the
+    /// list holds, so no frame shows its end anywhere else.
+    func testAListThatOpensAtItsEndKeepsItThroughEveryWriterOfAFirstAppearance() throws {
+        let p = Presenter()
+        p.viewport.frame = CGRect(x: 0, y: 0, width: 400, height: 900)
+        defer { p.reset() }
+        let (node, scroll) = try reachedList(in: p, axis: "y", reach: .zero)
+        p.apply(wireBatch([["op": "content", "id": 1, "w": 300, "h": 2000], ["op": "props", "id": 1, "set": ["scrollStart": "end"]]]))
+        let list = try XCTUnwrap(scroll as? ScrollView), end = { list.end(under: list.adjustedContentInset) }
+        list.contentOffset.y = end()
+        list.kept(under: list.adjustedContentInset)
+        XCTAssertTrue(list.restsAtEnd)
+        // The port grows, and its offset moves before its layout keeps the end: the move judges nothing
+        list.frame.size.height += 38
+        list.contentOffset.y -= 38
+        list.layoutIfNeeded()
+        XCTAssertEqual(list.contentOffset.y, end(), accuracy: 0.5, "the port grew")
+        // A bar's inset
+        list.contentInset.top += 82
+        XCTAssertEqual(list.contentOffset.y, end(), accuracy: 0.5, "the bar's inset")
+        // Reach under the bar, keeping CSS scrollTop, then D14's writer
+        node.setReach(UIEdgeInsets(top: 44, left: 0, bottom: 0, right: 0))
+        list.layoutIfNeeded()
+        XCTAssertEqual(list.contentOffset.y, end(), accuracy: 0.5, "reach")
+        // A page band at its foot, as the composer's
+        node.setPageBand(UIEdgeInsets(top: 0, left: 0, bottom: 69, right: 0))
+        list.layoutIfNeeded()
+        XCTAssertEqual(list.contentOffset.y, end(), accuracy: 0.5, "the page band")
+        // A batch whose insets changed keeps the end, not the start it began with
+        p.listHost.beginBatch(wireBatch([]))
+        list.contentInset.bottom += 20
+        p.listHost.endBatch()
+        XCTAssertEqual(list.contentOffset.y, end(), accuracy: 0.5, "the batch")
+    }
+
+    /// A reader who moved away from the end is not pulled back to it by a change of the port's geometry.
+    func testAListAwayFromItsEndKeepsItsPlaceThroughAGeometryChange() throws {
+        let p = Presenter()
+        p.viewport.frame = CGRect(x: 0, y: 0, width: 400, height: 900)
+        defer { p.reset() }
+        let (_, scroll) = try reachedList(in: p, axis: "y", reach: .zero)
+        p.apply(wireBatch([["op": "content", "id": 1, "w": 300, "h": 2000], ["op": "props", "id": 1, "set": ["scrollStart": "end"]]]))
+        let list = try XCTUnwrap(scroll as? ScrollView), end = { list.end(under: list.adjustedContentInset) }
+        list.contentOffset.y = end()
+        list.kept(under: list.adjustedContentInset)
+        // The reader's place, 100 points up, under the geometry it was kept in
+        list.contentOffset.y = end() - 100
+        XCTAssertFalse(list.restsAtEnd)
+        list.contentInset.top += 82
+        list.frame.size.height += 40
+        list.layoutIfNeeded()
+        XCTAssertNotEqual(list.contentOffset.y, end(), accuracy: 0.5)
+        XCTAssertFalse(list.restsAtEnd)
+    }
+
+    /// A list at its end that the runner does not follow keeps the end of the content it rested at the end of when its
+    /// content grows and a page band comes in one batch: the port follows no growth of its content itself.
+    func testAListAtItsEndKeepsTheEndOfTheContentItRestedAtAsItGrowsInABatch() throws {
+        let p = Presenter()
+        p.viewport.frame = CGRect(x: 0, y: 0, width: 400, height: 900)
+        defer { p.reset() }
+        let (node, scroll) = try reachedList(in: p, axis: "y", reach: .zero)
+        p.apply(wireBatch([["op": "content", "id": 1, "w": 300, "h": 2000], ["op": "props", "id": 1, "set": ["scrollStart": "end"]]]))
+        let list = try XCTUnwrap(scroll as? ScrollView)
+        list.contentOffset.y = list.end(under: list.adjustedContentInset)
+        list.kept(under: list.adjustedContentInset)
+        XCTAssertTrue(list.restsAtEnd)
+        let footEdge = { list.contentOffset.y + list.bounds.height - list.adjustedContentInset.bottom }
+        let edge = footEdge()
+        // The body's `content` op, as the presenter applies it, then the band
+        p.listHost.beginBatch(wireBatch([]))
+        node.content.height += 500
+        node.fitScroll()
+        XCTAssertEqual(list.contentSize.height, 2500)
+        node.setPageBand(UIEdgeInsets(top: 0, left: 0, bottom: 69, right: 0))
+        XCTAssertEqual(footEdge(), edge, accuracy: 0.5, "the band")
+        p.listHost.endBatch()
+        XCTAssertEqual(footEdge(), edge, accuracy: 0.5, "the batch")
+        XCTAssertFalse(list.restsAtEnd, "the grown content's end is not where it rests")
+    }
+
+    /// A reader 30 points up is not taken for one at the end as the port shrinks and a writer raises its offset (reach
+    /// going under a bar, its `scrollTop` kept) before a layout records the new geometry.
+    func testAReaderAwayFromTheEndStaysAwayAsThePortShrinksUnderAWriter() throws {
+        let p = Presenter()
+        p.viewport.frame = CGRect(x: 0, y: 0, width: 400, height: 900)
+        defer { p.reset() }
+        let (_, scroll) = try reachedList(in: p, axis: "y", reach: .zero)
+        p.apply(wireBatch([["op": "content", "id": 1, "w": 300, "h": 2000], ["op": "props", "id": 1, "set": ["scrollStart": "end"]]]))
+        let list = try XCTUnwrap(scroll as? ScrollView), end = { list.end(under: list.adjustedContentInset) }
+        list.contentOffset.y = end()
+        list.kept(under: list.adjustedContentInset)
+        list.contentOffset.y = end() - 30
+        XCTAssertFalse(list.restsAtEnd)
+        // The frame first, then the offset, as `reachScroll` writes them: 14 points past the end under the old geometry
+        list.frame = list.frame.inset(by: UIEdgeInsets(top: 44, left: 0, bottom: 0, right: 0))
+        list.contentOffset.y += 44
+        list.layoutIfNeeded()
+        XCTAssertFalse(list.restsAtEnd, "not taken for a reader at the end")
+        XCTAssertEqual(end() - list.contentOffset.y, 30, accuracy: 0.5, "not pulled to the end")
+    }
+
+    /// A pooled scroll view goes to another list without the end it held or the geometry it kept, and judges the next
+    /// list's end from that list's own geometry.
+    func testARecycledScrollViewForgetsItsEndAndJudgesTheNextListsOwn() throws {
+        let p = Presenter()
+        p.viewport.frame = CGRect(x: 0, y: 0, width: 400, height: 900)
+        defer { p.reset() }
+        let (node, scroll) = try reachedList(in: p, axis: "y", reach: .zero)
+        p.apply(wireBatch([["op": "content", "id": 1, "w": 300, "h": 2000], ["op": "props", "id": 1, "set": ["scrollStart": "end"]]]))
+        let list = try XCTUnwrap(scroll as? ScrollView)
+        list.contentOffset.y = list.end(under: list.adjustedContentInset)
+        list.kept(under: list.adjustedContentInset)
+        XCTAssertTrue(list.restsAtEnd)
+        node.recycleScroll()
+        XCTAssertNil(list.endContent)
+        // The next list is shorter and its port taller, and its end is written before any layout: its first scroll
+        // judges under that geometry
+        list.frame.size.height += 100
+        node.content.height = 1000
+        node.fitScroll()
+        list.contentOffset.y = list.end(under: list.adjustedContentInset)
+        XCTAssertEqual(list.endContent, 1000)
+    }
+
+    /// A list that stops following its end keeps its offset through a geometry change, and the end it held goes with it.
+    func testAListThatStopsFollowingItsEndKeepsItsOffsetThroughAGeometryChange() throws {
+        let p = Presenter()
+        p.viewport.frame = CGRect(x: 0, y: 0, width: 400, height: 900)
+        defer { p.reset() }
+        let (_, scroll) = try reachedList(in: p, axis: "y", reach: .zero)
+        p.apply(wireBatch([["op": "content", "id": 1, "w": 300, "h": 2000], ["op": "props", "id": 1, "set": ["scrollFollowEnd": "true"]]]))
+        let list = try XCTUnwrap(scroll as? ScrollView)
+        list.contentOffset.y = list.end(under: list.adjustedContentInset)
+        list.kept(under: list.adjustedContentInset)
+        XCTAssertTrue(list.restsAtEnd)
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["scrollFollowEnd": "false"]]]))
+        let offset = list.contentOffset.y
+        list.contentInset.bottom += 20
+        list.layoutIfNeeded()
+        XCTAssertEqual(list.contentOffset.y, offset, accuracy: 0.5)
+        XCTAssertNil(list.endContent)
+    }
+
+    /// A list 50 points up whose content shrinks by 50 rests at its end with no scroll, and keeps it as a band comes.
+    func testAListWhoseContentShrinksToItsOffsetKeepsItsEnd() throws {
+        let p = Presenter()
+        p.viewport.frame = CGRect(x: 0, y: 0, width: 400, height: 900)
+        defer { p.reset() }
+        let (node, scroll) = try reachedList(in: p, axis: "y", reach: .zero)
+        p.apply(wireBatch([["op": "content", "id": 1, "w": 300, "h": 2000], ["op": "props", "id": 1, "set": ["scrollFollowEnd": "true"]]]))
+        let list = try XCTUnwrap(scroll as? ScrollView), end = { list.end(under: list.adjustedContentInset) }
+        list.contentOffset.y = end()
+        list.kept(under: list.adjustedContentInset)
+        list.contentOffset.y = end() - 50
+        XCTAssertFalse(list.restsAtEnd)
+        node.content.height -= 50
+        node.fitScroll()
+        XCTAssertTrue(list.restsAtEnd, "the shrunk content's end is where it rests")
+        node.setPageBand(UIEdgeInsets(top: 0, left: 0, bottom: 69, right: 0))
+        list.layoutIfNeeded()
+        XCTAssertEqual(list.contentOffset.y, end(), accuracy: 0.5)
+    }
+
+    /// A list at rest at its start keeps it as a bar's inset grows in a reaction a layout ran before.
+    func testAListAtItsStartKeepsItThroughADeferredInsetReaction() throws {
+        guard #available(iOS 17.4, *) else { throw XCTSkip("before iOS 17.4 nothing tells UIKit's scroll animation from rest") }
+        let p = Presenter()
+        p.viewport.frame = CGRect(x: 0, y: 0, width: 400, height: 900)
+        defer { p.reset() }
+        let (_, scroll) = try reachedList(in: p, axis: "y", reach: .zero)
+        p.apply(wireBatch([["op": "content", "id": 1, "w": 300, "h": 2000]]))
+        let list = try XCTUnwrap(scroll as? ScrollView)
+        list.contentInset.top = 20
+        list.contentOffset.y = -list.adjustedContentInset.top
+        list.kept(under: list.adjustedContentInset)
+        SafeAreaSteps.stepping {
+            list.contentInset.top += 30
+            list.layoutIfNeeded()
+        }
+        XCTAssertEqual(list.contentOffset.y, -list.adjustedContentInset.top, accuracy: 0.5, "it stays at its start under the grown bar")
     }
 
     /// A list in a 300 by 200 box, `axis` "x" for a row list, given `reach` and the insets and offset D14's writer

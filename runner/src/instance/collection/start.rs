@@ -150,14 +150,15 @@ impl Collection {
             offset
         }
     }
-    /// The list opened: a report that shows the port at rest at its end, its
-    /// rows there (`rows_measured`), nothing owed or corrected. Until then the
-    /// window there is still filling, and a host may clamp its port to rows it
-    /// has laid out before the runner measured them: a measurement that grows
-    /// the extent leaves the port short of the new end, or owes a correction
-    /// to it. The report that measures the last row opens a list whose port
-    /// is already at the end, as a short list's is, since none may follow it.
-    /// From then on `scrollFollowEnd` decides.
+    /// The list opened: a report, or the commit that measures the rows the
+    /// last one found, that shows the port at rest at its end, its rows there
+    /// (`rows_measured`), nothing owed or corrected. Until then the window
+    /// there is still filling, and a host may clamp its port before a
+    /// correction lands: a measurement that grows the extent leaves the port
+    /// short of the new end, or owes a correction to it. The report or commit
+    /// that finds the last row measured opens a list whose port is already at
+    /// the end, as a short list's is, since none may follow it. From then on
+    /// `scrollFollowEnd` decides.
     pub(super) fn settle_start(&mut self) {
         let Some(g) = &self.geometry else {
             return;

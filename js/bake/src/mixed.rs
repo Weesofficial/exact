@@ -10,6 +10,10 @@ use std::path::Path;
 /// the mixed bakes' `host_work`.
 pub use exact_runner::hands_out_work;
 
+/// Pair a `DataSource` expression with its Rust type path so `app.json`'s `rust.data.type` may name a re-export or
+/// type alias.
+pub use exact_bake::named;
+
 /// Bake a mixed app using each source's own identity and grants. Metadata reads
 /// never invoke or activate the Rust implementation; first-frame values bake
 /// through TypeScript alone. `host_work`: the Rust source's
@@ -35,21 +39,21 @@ pub fn build_mixed(
 ///
 /// The source's type is the one app.json's `rust.data` names, when it names one (LLP 1153.003 D2): the web build
 /// runs that one.
-pub fn build_mixed_with<D: DataSource>(
+pub fn build_mixed_with<S: exact_bake::host::SourceRef>(
     app: &Path,
     platform: &str,
-    rust: &D,
+    rust: &S,
     host_work: bool,
     rust_sources: &[&str],
     compose: impl Fn(Module) -> Box<dyn DataSource>,
 ) -> Result<(), BakeError> {
     let manifest = contract::Manifest::read(app).map_err(BakeError)?;
+    let (rust, passed) = rust.as_source();
     if let Some(declared) = manifest.rust_data().map_err(BakeError)? {
-        let passed = std::any::type_name::<D>();
         if passed != declared.ty {
             return Err(BakeError(format!(
-                "app.json's rust.data names the source type `{}`, and this build passes a `{passed}`: pass the source the manifest names, which the web build also runs",
-                declared.ty
+                "app.json's rust.data names the source type `{}`, and this build passes a `{passed}`: pass the source the manifest names, which the web build also runs (wrap a re-exported or aliased type with `exact_js_bake::named!({}, …)`)",
+                declared.ty, declared.ty
             )));
         }
     }
@@ -74,10 +78,10 @@ pub fn build_mixed_with<D: DataSource>(
 /// it answers, as the crate composes them at run time (`TYPESCRIPT_SOURCES`, which the bake writes into
 /// `module.rs`). `host_work`: `rust`'s [`hands_out_work!`]. On `android`, the Canvas host's bake, as
 /// `build_android` makes it.
-pub fn build_beside<D: DataSource>(
+pub fn build_beside<S: exact_bake::host::SourceRef>(
     app: &Path,
     platform: &str,
-    rust: &D,
+    rust: &S,
     host_work: bool,
     rust_sources: &[&str],
     compose: impl Fn(Module, &[&str]) -> Box<dyn DataSource>,

@@ -218,6 +218,158 @@ final class FileDragMacTests: XCTestCase {
         XCTAssertEqual(heard, ["1:55", "1:55", "1:55"])
     }
 
+    /// LLP 1094.000 D18: a column hearing `dragover` hears where a drag is at
+    /// the next frame's look, which each report asks for, once for each
+    /// change, with the host's answer for it there, and nothing waiting goes
+    /// out at the release.
+    func testAColumnHearsWhereADragIsAtTheFrameOnlyWhenItChanges() throws {
+        let p = presenter(column: ["drop", "dragover"])
+        p.onClipboard = { [unowned self] id, kind, line in heard.append("\(id):\(kind):\(line)") }
+        let column = try XCTUnwrap(p.views[1]), box = try XCTUnwrap(p.views[3]), editor = try XCTUnwrap(p.views[2]?.textArea)
+        XCTAssertEqual(column.draggingEntered(drag([file], at: middle(box))), .copy)
+        XCTAssertEqual(heard, [], "nothing before the frame")
+        XCTAssertTrue(FileDrag.frameForTesting(), "the report asked for a frame")
+        XCTAssertEqual(heard.count, 1)
+        let first = try XCTUnwrap(heard.first)
+        XCTAssertTrue(first.hasPrefix("1:71:150.0,120.0,"), first)
+        XCTAssertTrue(first.hasSuffix("\ncopy"), first)
+        XCTAssertFalse(FileDrag.frameForTesting(), "nothing asks while nothing moves")
+        // Nothing changed: no more
+        _ = column.draggingUpdated(drag([file], at: middle(box)))
+        XCTAssertTrue(FileDrag.frameForTesting())
+        XCTAssertEqual(heard.count, 1)
+        // A text drag over the textarea is the field's: the column's answer is none
+        _ = column.draggingUpdated(drag([], at: middle(editor), text: "Fuji"))
+        XCTAssertTrue(FileDrag.frameForTesting())
+        XCTAssertEqual(heard.count, 2)
+        XCTAssertTrue(heard[1].hasSuffix("\nnone"), heard[1])
+        // A source that allows no copy: none
+        _ = column.draggingUpdated(drag([file], at: middle(box), operations: .move))
+        XCTAssertTrue(FileDrag.frameForTesting())
+        XCTAssertEqual(heard.count, 3)
+        XCTAssertTrue(heard[2].hasPrefix("1:71:150.0,120.0,") && heard[2].hasSuffix("\nnone"), heard[2])
+        // The release owes no look, and sends none
+        _ = column.draggingUpdated(drag([file], at: middle(box)))
+        _ = column.performDragOperation(drag([file], at: middle(box)))
+        XCTAssertFalse(FileDrag.frameForTesting(), "the release owes no look")
+        XCTAssertFalse(heard.dropFirst(3).contains { $0.hasPrefix("1:71:") }, "\(heard)")
+    }
+
+    /// LLP 1094.000 D18: a commit under a still drag asks for a frame, whose
+    /// look finds the drag again and sends the new offsets.
+    func testACommitUnderAStillDragSendsItsNewOffsetsAtTheFrame() throws {
+        let p = presenter(column: ["drop", "dragover"])
+        p.onClipboard = { [unowned self] id, kind, line in heard.append("\(id):\(kind):\(line)") }
+        let column = try XCTUnwrap(p.views[1]), box = try XCTUnwrap(p.views[3]), point = middle(box)
+        _ = column.draggingEntered(drag([file], at: point))
+        XCTAssertTrue(FileDrag.frameForTesting())
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": 10.0, "y": 0.0, "w": 390.0, "h": 200.0]]))
+        window.layoutIfNeeded()
+        XCTAssertTrue(FileDrag.frameForTesting(), "the commit asked for a frame")
+        XCTAssertEqual(heard.count, 2, "\(heard)")
+        XCTAssertTrue(heard[1].hasPrefix("1:71:140.0,120.0,"), heard[1])
+    }
+
+    /// LLP 1094.000 D18: after an exit no frame is asked for until the drag
+    /// is reported again, and a node still under it keeps its visit, so an
+    /// unchanged record is not heard again.
+    func testAnExitLooksNoMoreAndANodeStillUnderTheDragKeepsItsVisit() throws {
+        let p = presenter(column: ["drop", "dragover"])
+        let column = try XCTUnwrap(p.views[1]), box = try XCTUnwrap(p.views[3])
+        _ = column.draggingEntered(drag([file], at: middle(box)))
+        XCTAssertTrue(FileDrag.frameForTesting())
+        XCTAssertEqual(heard, ["1:71"])
+        column.draggingExited(drag([file], at: middle(box)))
+        XCTAssertFalse(FileDrag.frameForTesting(), "no look after the exit")
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0]]))
+        XCTAssertFalse(FileDrag.frameForTesting(), "a commit asks for none after the exit")
+        _ = column.draggingEntered(drag([file], at: middle(box)))
+        XCTAssertTrue(FileDrag.frameForTesting())
+        XCTAssertEqual(heard, ["1:71"], "the same record on the same visit")
+    }
+
+    /// LLP 1094.000 D18: a node that hears `dragover` alone, where a drop
+    /// still waiting for its files is, holds a newer drag's point until that
+    /// drop lands, then hears it at the next frame.
+    func testANewerDragsDragoverAtAWaitingDropsNodeWaitsForItToLand() throws {
+        let p = presenter(column: ["drop", "dragover"])
+        let column = try XCTUnwrap(p.views[1]), box = try XCTUnwrap(p.views[3])
+        _ = column.draggingEntered(drag([file], at: middle(box)))
+        XCTAssertTrue(FileDrag.frameForTesting())
+        XCTAssertEqual(heard, ["1:71"])
+        FileDrag.ended(dropped: true)
+        FileDrag.waits([FileDrag.Shown(column)])
+        _ = column.draggingEntered(drag([file], at: middle(box)))
+        XCTAssertTrue(FileDrag.frameForTesting())
+        XCTAssertEqual(heard, ["1:71"], "the newer drag's point waits")
+        FileDrag.lands([FileDrag.Shown(column)])
+        XCTAssertTrue(FileDrag.frameForTesting(), "the landing asked for a frame")
+        XCTAssertEqual(heard, ["1:71", "1:71"], "the drop landed: the newer drag's point, on a visit of its own")
+    }
+
+    /// LLP 1094.000 D18: a newer drag held at a waiting drop's node that the
+    /// content moved away from it while the drop waited hears no enter there
+    /// when the drop lands, as its chain is found again first.
+    func testANewerDragMovedOffAWaitingDropsNodeHearsNoEnterThere() throws {
+        let p = presenter(column: ["drop", "dragenter", "dragleave"])
+        let column = try XCTUnwrap(p.views[1]), box = try XCTUnwrap(p.views[3]), point = middle(box)
+        _ = column.draggingEntered(drag([file], at: point))
+        FileDrag.ended(dropped: true)
+        FileDrag.waits([FileDrag.Shown(column)])
+        _ = column.draggingEntered(drag([file], at: point))
+        XCTAssertEqual(heard, ["1:55"], "the newer drag's enter waits")
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": 1000.0, "y": 0.0, "w": 400.0, "h": 200.0]]))
+        window.layoutIfNeeded()
+        FileDrag.lands([FileDrag.Shown(column)])
+        XCTAssertEqual(heard, ["1:55"], "the column is no longer under the drag: no enter, and no leave of one never heard")
+    }
+
+    /// LLP 1094.000 D18: an enter a drop held, whose drop lands while the
+    /// newer drag's exit paused it, is heard once the drag is reported again.
+    func testAHeldEnterWaitsThroughAnExitForTheNextReport() throws {
+        let p = presenter(column: ["drop", "dragenter", "dragleave"])
+        let column = try XCTUnwrap(p.views[1]), box = try XCTUnwrap(p.views[3])
+        _ = column.draggingEntered(drag([file], at: middle(box)))
+        FileDrag.ended(dropped: true)
+        FileDrag.waits([FileDrag.Shown(column)])
+        _ = column.draggingEntered(drag([file], at: middle(box)))
+        column.draggingExited(drag([file], at: middle(box)))
+        FileDrag.lands([FileDrag.Shown(column)])
+        XCTAssertEqual(heard, ["1:55"], "the exit paused the drag")
+        _ = column.draggingUpdated(drag([file], at: middle(box)))
+        XCTAssertEqual(heard, ["1:55", "1:55"], "the report found its chain, and the enter went out")
+    }
+
+    /// LLP 1094.000 D18: a platform's drag that takes over the agent's held
+    /// drag ends it first, its nodes leaving at the agent's point, so its
+    /// visits, and their first `dragover`, are new.
+    func testAPlatformsDragTakingOverTheAgentsStartsNewVisits() throws {
+        let p = presenter(column: ["drop", "dragenter", "dragleave", "dragover"])
+        let column = try XCTUnwrap(p.views[1]), box = try XCTUnwrap(p.views[3])
+        p.onClipboard = { [unowned self] id, kind, line in heard.append("\(id):\(kind)" + (kind == 56 ? ":" + line : "")) }
+        FileDrag.agentHover(at: middle(box), in: window, files: true)
+        FileDrag.agentPayload = [file.path, "", ""]
+        XCTAssertEqual(heard, ["1:55", "1:71"])
+        _ = column.draggingEntered(drag([file], at: column.convert(NSPoint(x: 350, y: 50), to: nil)))
+        XCTAssertEqual(heard.count, 4, "\(heard)")
+        XCTAssertTrue(heard[2].hasPrefix("1:56:150.0,120.0,"), "the agent's drag leaves at its own point: \(heard)")
+        XCTAssertEqual(heard[3], "1:55")
+        XCTAssertTrue(FileDrag.frameForTesting())
+        XCTAssertEqual(heard.last, "1:71", "the new visit's first dragover")
+    }
+
+    /// LLP 1094.000 D18: the agent's `dragenter` runs one hover frame of its
+    /// own before it answers.
+    func testTheAgentsDragenterRunsOneHoverFrameOfItsOwn() throws {
+        let p = presenter(column: ["drop", "dragover"])
+        let box = try XCTUnwrap(p.views[3])
+        FileDrag.agentHover(at: middle(box), in: window, files: true)
+        XCTAssertEqual(heard, ["1:71"])
+        FileDrag.agentHover(at: middle(box), in: window, files: true)
+        XCTAssertEqual(heard, ["1:71"], "the same point again sends nothing")
+        FileDrag.ended()
+    }
+
     /// An input that is not being edited takes the drag itself (`Field`).
     func testAFileDragOverAnInputIsTheColumnsDrop() throws {
         let p = presenter(column: ["drop", "dragenter", "dragleave"])

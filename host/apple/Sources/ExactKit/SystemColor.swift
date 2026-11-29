@@ -56,6 +56,24 @@ package enum SystemColor {
     ]
     #endif
 
+    /// Each kernel role's platform colour by the role's name (`label` is
+    /// `labelColor`), as the bridge's colour references give them.
+    nonisolated(unsafe) private static var roleNames: [String: String] = [:]
+
+    static func noteRoles(_ roles: [String: String]) {
+        lock.lock(); roleNames = roles; lock.unlock()
+    }
+
+    /// The channels (0–255) the kernel's role `name` (`label`, `CanvasText`)
+    /// shows in the app now, under its tint and the system's contrast, for
+    /// a drag's formatted text (LLP 1094.000 D19); nil for a role this
+    /// platform has no colour for. On main, which reads the tint.
+    package static func role(_ name: String, dark: Bool) -> [Double]? {
+        lock.lock(); let native = roleNames[name]; lock.unlock()
+        guard let native else { return nil }
+        return channels(native, dark: dark, tint: tintPair(appTint)?[dark ? 1 : 0], fallback: nil)
+    }
+
     /// Whether Increased Contrast is on, as `prefers-contrast` reads it (an
     /// agent's `prefer contrast more` pins it, LLP 1095 D7).
     static var highContrast: Bool { DisplayPreferences.contrast == "more" }

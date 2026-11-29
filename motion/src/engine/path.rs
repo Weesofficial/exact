@@ -319,6 +319,9 @@ impl Engine {
     /// The value a host draws for `node` now: the one between a running
     /// transition's ends, or `None` while nothing runs (the row shows).
     fn presented_track<T: Tracked>(&self, node: u64) -> Option<T> {
+        if self.picture_hold {
+            return None;
+        }
         let slot = self.slots.get(&(node, T::PROPERTY))?;
         slot.running()?;
         let track = T::tracks(self).get(&node)?;

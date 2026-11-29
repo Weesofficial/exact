@@ -43,6 +43,7 @@ mod render;
 mod request_sets;
 mod secret_storage_order;
 mod secrets;
+mod share_ack;
 mod shim;
 mod snapshot;
 mod socket;

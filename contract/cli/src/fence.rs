@@ -254,6 +254,7 @@ const PERSON_EVENTS: &[&str] = &[
     "paste",
     "drop",
     "dragenter",
+    "dragover",
     "dragleave",
     "dragstart",
     "dragend",

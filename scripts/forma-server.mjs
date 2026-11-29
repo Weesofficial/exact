@@ -133,7 +133,7 @@ const notFound = res => json(res, 404, { message: 'Not found.' });
  * the compiler, in a process group of its own so stopping it stops the
  * compiler cargo starts. */
 function spawnContract(appDir, waitLock) {
-  return spawn('cargo', ['run', '-q', '-p', 'contract', '--', 'forma', 'serve', '--stdio', ...(waitLock ? ['--wait-lock'] : []), appDir], { cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+  return spawn('cargo', ['run', '-q', '-p', 'contract', '--', 'forma', 'serve', '--stdio', ...(waitLock ? ['--wait-lock'] : []), appDir], { cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true });
 }
 
 /** The wire for one app: `handle(req, res, url, access)` answers the

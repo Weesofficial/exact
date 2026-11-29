@@ -136,6 +136,9 @@ final class CollectionFillIOSTests: XCTestCase {
             }
             p.scrollPump.clock = { time }
             session.onLandForTests = { kind, _ in if case .fill = kind { landings += 1 } }
+            var rescues = 0
+            let rescue = p.listHost.rescued
+            p.listHost.rescued = { rescues += 1; rescue?() }
             let encoded = CollectionFacts.encodedReports, flushes = p.listHost.flushes
             let posts = Owner.shared.postedJobsForTests
             let entries = Owner.shared.sync { session.runtime.collectionFeedbackEntries }
@@ -165,8 +168,8 @@ final class CollectionFillIOSTests: XCTestCase {
             let owner = Owner.shared.sync { session.runtime.collectionFeedbackEntries } - entries
             let flushed = p.listHost.flushes - flushes
             let posted = Owner.shared.postedJobsForTests - posts
-            XCTContext.runActivity(named: "T shop async=\(asynchronous) reports=\(reports) owner_entries=\(owner) owner_posts=\(posted) retirements=\(retirements) flushes=\(flushed) landings=\(landings)") { _ in }
-            print("T shop async=\(asynchronous) flings=40 reports=\(reports) owner_entries=\(owner) owner_posts=\(posted) retirements=\(retirements) flushes=\(flushed) landings=\(landings) rests=\(settledRows)")
+            XCTContext.runActivity(named: "T shop async=\(asynchronous) reports=\(reports) owner_entries=\(owner) owner_posts=\(posted) retirements=\(retirements) flushes=\(flushed) landings=\(landings) rescues=\(rescues)") { _ in }
+            print("T shop async=\(asynchronous) flings=40 reports=\(reports) owner_entries=\(owner) owner_posts=\(posted) retirements=\(retirements) flushes=\(flushed) landings=\(landings) rescues=\(rescues) rests=\(settledRows)")
             rests.append(settledRows)
             let base = [[2, 3, 4, 5, 6, 7, 8], [6, 7, 8, 9, 10, 11, 12], [10, 11, 12, 13, 14, 15, 16],
                 [15, 16, 17, 18, 19, 20], [19, 20, 21, 22, 23, 24, 25], [15, 16, 17, 18, 19, 20],
@@ -174,6 +177,7 @@ final class CollectionFillIOSTests: XCTestCase {
             XCTAssertEqual(settledRows, Array(repeating: base, count: 4).flatMap { $0 }, "rest windows recorded on T2")
             XCTAssertEqual(owner, reports, "each encoded report reaches the runner once")
             XCTAssertEqual(retirements, 0, "these flings stay inside the retirement band")
+            XCTAssertEqual(rescues, 0, "the pump builds ahead of every frame")
             XCTAssertEqual(landings > 0, asynchronous)
             XCTAssertLessThanOrEqual(landings, asynchronous ? 100 : 0)
             // Acknowledging row measurements needs no second report with the same viewport and pins.
@@ -472,6 +476,45 @@ final class CollectionFillIOSTests: XCTestCase {
         settleAnimated(session)
         let node = try XCTUnwrap(p.views.values.first { $0.props["testId"] == target })
         return (session, window, node, try XCTUnwrap(node.scrollView))
+    }
+
+    /// A drag at a thumb's 1,000 points a second, from the top of a list under
+    /// a bar's inset and over a home indicator's, which the list does not draw
+    /// through, finds its rows built: the runner's port ends at the insets, but
+    /// rows show under them, so the lead runs past the scroll view's bounds and
+    /// the pump builds a row ahead at a time; while the bar's inset keeps the
+    /// first row's top in view, the rows built at rest cover the travel.
+    func testASlowDragUnderInsetsFindsItsRowsBuilt() throws {
+        let (session, window, node, scroll) = try listFixture(plan: "PADDED_ROWS", target: "rows")
+        let p = session.presenter
+        defer { session.destroy(); window.isHidden = true }
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.contentInset = UIEdgeInsets(top: 100, left: 0, bottom: 34, right: 0)
+        scroll.contentOffset.y = -100
+        settleAnimated(session)
+        XCTAssertEqual(scroll.adjustedContentInset, UIEdgeInsets(top: 100, left: 0, bottom: 34, right: 0))
+        var time = CACurrentMediaTime(), rescues = 0, reports = 0, reportsUnderBar = 0
+        p.scrollPump.clock = { time }
+        p.listHost.motion = { _ in 1000 }
+        let rescue = p.listHost.rescued, feedback = p.listHost.onFeedback, fill = p.listHost.onFill
+        p.listHost.rescued = { rescues += 1; rescue?() }
+        p.listHost.onFeedback = { reports += 1; feedback?($0) }
+        if let fill { p.listHost.onFill = { reports += 1; fill($0, $1) } }
+        let entry = try XCTUnwrap(p.listHost.entries[node.id]), start = entry.rowsAdded
+        for frame in 1...180 {
+            time += 1.0 / 60
+            scroll.contentOffset.y += 1000.0 / 60
+            p.scrollPump.pump()
+            session.drainFill()
+            FrameClock.shared.drop(p.scrollPump)
+            waitForMainQueue("frame \(frame)'s slice and its landing")
+            if scroll.bounds.minY < 0 { reportsUnderBar = reports }
+        }
+        let rows = Int(entry.rowsAdded - start)
+        XCTContext.runActivity(named: "T slow drag rows=\(rows) reports=\(reports) under_bar=\(reportsUnderBar) rescues=\(rescues)") { _ in }
+        XCTAssertEqual(rescues, 0, "no scroll callback built what shows")
+        XCTAssertGreaterThan(rows, 10, "the drag built the rows it passed")
+        XCTAssertLessThanOrEqual(reportsUnderBar, 1)
     }
 
     func testQuietTravelReportsWhenAPrefetchedAnimationFirstShows() throws {

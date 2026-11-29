@@ -187,8 +187,12 @@ object Native {
      * the scroller's travel, and drops one sent under a revision the app's own scroll has moved on from. */
     @JvmStatic external fun scrolled(id: Int, dx: Float, dy: Float, rev: Int)
     /** A drag is at ([x], [y]) px (LLP 1094.001 D5): exact2 sends the nodes under it their `dragenter` and
-     * `dragleave`. */
-    @JvmStatic external fun dragOver(x: Float, y: Float)
+     * `dragleave`, and their `dragover` at the next frame (LLP 1094.000 D18); [files] says whether its description
+     * names a file type. */
+    @JvmStatic external fun dragOver(x: Float, y: Float, files: Boolean)
+    /** The drag's exit from the page view was reported, which [dragLeft] ends on a later turn unless the drag comes
+     * over a hosted field: exact2 sends no `dragover` until the drag is reported again (LLP 1094.000 D18). */
+    @JvmStatic external fun dragPaused()
     /** The drag left the window or was cancelled: the nodes under it hear their leave. */
     @JvmStatic external fun dragLeft()
     /** A field took the drop at ([x], [y]) px: the nodes under the drag there hear the enters it waited for, then

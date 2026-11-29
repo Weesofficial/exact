@@ -29,7 +29,7 @@ function contract(args) {
   const cmd = resolve(process.env.CARGO_TARGET_DIR ?? resolve(ROOT, 'target'), 'debug', 'contract'), argv = args;
   if (!existsSync(cmd)) return null;
   // (a process group of its own, so a kill stops whatever it started)
-  if (process.platform !== 'linux') return spawn(cmd, argv, { cwd: ROOT, env: toolEnv(), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+  if (process.platform !== 'linux') return spawn(cmd, argv, { cwd: ROOT, env: toolEnv(), stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true });
   // Linux enforces an address-space limit, set too (soft and hard at once:
   // lowering the hard one first fails under an unlimited soft one). Address space is not
   // resident memory (an allocator reserves ahead), so it is generous: the

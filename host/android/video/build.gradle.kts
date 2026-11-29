@@ -12,6 +12,7 @@ android {
 }
 dependencies {
     implementation(project(":canvas"))
+    implementation(libs.media3.datasource)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.ui)
@@ -21,6 +22,7 @@ dependencies {
         listOf("common", "container", "muxer", "datasource", "decoder", "extractor", "database", "exoplayer", "exoplayer-hls", "ui")
             .forEach { implementation("androidx.media3:media3-$it") { version { strictly(libs.versions.media3.get()) } } }
     }
+    testImplementation(libs.media3.session)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
 }

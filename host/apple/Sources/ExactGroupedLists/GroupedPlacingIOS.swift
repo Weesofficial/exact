@@ -18,7 +18,7 @@ extension GroupedListHost {
             guard let session = self?.presenter.session else { return }
             session.whenIdle { [weak self] in
                 guard let self else { return }
-                var changes: [(UInt32, [CGFloat]?)] = []
+                var changes: [(UInt32, GroupedCellMargins?)] = []
                 for (id, list) in lists where list.carriesCustomRows || list.model.sections.contains(where: { $0.headerView != nil }) {
                     guard let margins = list.margins(), told[id] != margins else { continue }
                     told[id] = margins
@@ -56,27 +56,20 @@ extension GroupedListView {
     /// in the card margins would subtract it from a custom row's width twice.
     /// None outside a window: UIKit gives a list's cells their margins as
     /// it shows them, and a cell laid out before that has a bare view's 8.
-    func margins() -> [CGFloat]? {
-        guard collection.window != nil, let cell = collection.visibleCells.first as? UICollectionViewListCell,
+    func margins() -> GroupedCellMargins? {
+        guard collection.window != nil else { return nil }
+        collection.layoutIfNeeded()
+        guard let cell = collection.visibleCells.first as? UICollectionViewListCell,
               let path = collection.indexPath(for: cell),
               let frame = collection.layoutAttributesForItem(at: path)?.frame else { return nil }
         let m = cell.directionalLayoutMargins
         let rtl = cell.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        return [max(0, frame.minX - reach.left - horizontalPadding.left),
-                max(0, collection.bounds.width - frame.maxX - reach.right - horizontalPadding.right),
-                rtl ? m.trailing : m.leading, rtl ? m.leading : m.trailing]
+        return GroupedCellMargins(cardLeft: max(0, frame.minX - reach.left - horizontalPadding.left),
+                                  cellLeft: rtl ? m.trailing : m.leading, cellRight: rtl ? m.leading : m.trailing, width: frame.width)
     }
 
-    /// Before a batch: the carried rows it must read at home go back. A
-    /// carried row's own box (a `frame` op) and the order of the nodes it
-    /// was carried from (a `children` op, which `placing` follows) are kept
-    /// in its cell, as are those nodes' boxes and their props other than
-    /// `inert`: the shown rows of a list two rows are inserted into, or
-    /// whose `refreshing` changes, stay in their cells, as a collection
-    /// view's cells do under an insert. Any other op on a row takes it home
-    /// alone; any other op on a node it was carried from (a style its rows
-    /// inherit, an `inert`) takes every row home. Carried home and back,
-    /// each shown row's subtree took UIKit's move and trait passes twice.
+    /// Geometry and child order changes preserve carried rows. A style or
+    /// inertness change on an ancestor brings its carried rows home.
     func prepare(_ ops: [BatchOp]) {
         guard !carried.isEmpty else { return }
         var above = Set<UInt32>(), walked = Set<ObjectIdentifier>()
@@ -91,12 +84,12 @@ extension GroupedListView {
         for op in ops {
             if [.roots, .flight, .land, .exit].contains(op.op) { return restore() }
             if carried[op.id] != nil {
-                if op.op != .frame, let row = host.presenter.views[op.id] { alone.append(row) }
+                if !op.isGeometry, let row = host.presenter.views[op.id] { alone.append(row) }
                 continue
             }
-            guard above.contains(op.id) else { continue }
+            guard above.contains(op.id), !op.isGeometry else { continue }
             switch op.op {
-            case .frame, .content, .children: continue
+            case .children: continue
             case .props where op.props["inert"] == nil && !op.clear.contains("inert"): continue
             default: return restore()
             }

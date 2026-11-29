@@ -50,6 +50,8 @@ final class ListRowsIOSTests: XCTestCase {
             ["op": "children", "id": 20, "ids": [21]], ["op": "children", "id": 1, "ids": [10, 20]],
             ["op": "frame", "id": 20, "x": 0.0, "y": 40.0, "w": 300.0, "h": 40.0],
             ["op": "frame", "id": 21, "x": 0.0, "y": 0.0, "w": 300.0, "h": 40.0],
+            // A padded row's content box, which layout sends every box with padding or a border
+            ["op": "fieldContent", "id": 20, "rect": [16.0, 12.0, 268.0, 28.0], "padding": [12.0, 16.0, 0.0, 16.0]],
             ["op": "content", "id": 1, "w": 300.0, "h": 2000.0],
             ["op": "style", "id": 11, "style": ["opacity": 0.5]],
             ["op": "present", "id": 11, "property": "opacity", "x": 0.5],
@@ -71,6 +73,8 @@ final class ListRowsIOSTests: XCTestCase {
             [["op": "style", "id": 30, "style": ["opacity": 0.5]]],                // outside any list
             [["op": "children", "id": 30, "ids": [1, 50]]],                        // reorders a header
             [["op": "frame", "id": 30, "x": 0.0, "y": 0.0, "w": 300.0, "h": 300.0]],
+            [["op": "fieldContent", "id": 30, "rect": [8.0, 8.0, 284.0, 284.0]]],  // outside any list
+            [["op": "fieldContent", "id": 42, "rect": [8.0, 8.0, 284.0, 24.0]]],   // a row under a header
             [["op": "present", "id": 71, "property": "opacity", "x": 0.0]],        // a tab's badge fading
             [["op": "style", "id": 42, "style": ["opacity": 0.5]]],                // a row under a header
             [["op": "children", "id": 4, "ids": [40]]],                             // a header's list
@@ -336,9 +340,14 @@ final class ListRowsIOSTests: XCTestCase {
             ["op": "children", "id": 1, "ids": [10, 200]],
             ["op": "layoutHits", "id": 200, "boxes": [[NSNull(), [0, 0, 300, 40], 1200]]],
             ["op": "frame", "id": 200, "x": 0, "y": 40, "w": 300, "h": 40],
+            ["op": "fieldContent", "id": 200, "rect": [12, 8, 276, 24], "padding": [8, 12, 8, 12]],
         ])
         XCTAssertTrue(p.onlyListRows(fill))
-        XCTAssertTrue(p.onlyRowFill(fill))
+        XCTAssertTrue(p.onlyRowFill(fill), "a padded row is a row fill")
+        // The list's own content box reaches no projection input, but the page passes read the port
+        let port = wireBatch([["op": "fieldContent", "id": 1, "rect": [0, 8, 300, 284], "padding": [8, 0, 8, 0]]])
+        XCTAssertTrue(p.onlyListRows(port))
+        XCTAssertFalse(p.onlyRowFill(port))
         let before = p.navigationHost.syncCalls
         p.apply(fill)
         XCTAssertEqual(scroll.contentOffset.y, 200, accuracy: 0.5)
@@ -432,6 +441,46 @@ final class ListRowsIOSTests: XCTestCase {
         XCTAssertGreaterThan(hits, 0, "the scroll builds rows with omitted wrappers")
         XCTAssertEqual(owed, 0)
         XCTAssertEqual(syncs, 0)
+    }
+
+    /// Duo Lab's Images in small: a route's header over the list it names as
+    /// its scroller, of padded rows holding a picture and a caption. Every batch
+    /// the list's travel makes is rows-only, so the scroll runs no navigation
+    /// sync. The batches are layout's own, not listed ops, so an op layout comes
+    /// to send such rows (a padded box's `fieldContent` was one) shows here.
+    func testImageRowsUnderARouteHeaderDoNotSyncNavigationWhileScrolling() throws {
+        let session = ExactApp.shared.makeSession(label: "image-rows-navigation")
+        session.clock = 0
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 700))
+        let host = UIViewController(), view = ExactView(session: session)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.addSubview(view)
+        view.frame = window.bounds
+        defer { session.destroy(); window.isHidden = true }
+        XCTAssertNil(session.boot(plan: try fixturePlan("IMAGE_ROWS_ROUTE"), size: window.bounds.size).error)
+        view.layoutIfNeeded()
+        let p = session.presenter
+        p.listHost.settle()
+        session.drainFill()
+        let list = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "image-rows" })
+        let scroll = try XCTUnwrap(list.scroll)
+        let entry = try XCTUnwrap(p.listHost.entries[list.id])
+        XCTAssertNotNil(p.navigationHost.primaryNavigation, "the route is UIKit's")
+        XCTAssertTrue(p.navigationHost.scrollsToTopSelection === scroll, "the route names the list as its scroller")
+        let syncs = p.navigationHost.syncCalls, rows = entry.rowsAdded
+        var kinds = Set<String>()
+        session.onApplyForTests = { batch in kinds.formUnion(batch.ops.map { "\($0.op)" }) }
+        for y in stride(from: 300, through: 6000, by: 300) {
+            scroll.contentOffset.y = CGFloat(y)
+            p.listHost.settle()
+            session.drainFill()
+        }
+        session.onApplyForTests = nil
+        XCTAssertGreaterThan(entry.rowsAdded - rows, 10, "the scroll built the rows it passed")
+        XCTAssertTrue(kinds.contains("fieldContent"), "padded rows carry their content boxes")
+        XCTAssertEqual(p.navigationHost.syncCalls - syncs, 0, "the scroll's batches carried \(kinds.sorted())")
+        XCTAssertFalse(p.navigationHost.syncScheduled, "nor is one left for a later turn")
     }
 
     /// A batch that changes a list's rows configures the controls of the

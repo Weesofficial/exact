@@ -74,7 +74,7 @@ extension CollectionHost {
         var starts: [UInt32: CGFloat] = [:], shown = Set<UInt32>(), parent: UIView?
         func take(_ row: UInt32, _ view: UIView) {
             starts[row] = start(of: view, in: scroll, horizontal: horizontal) - offset
-            let frame = view.superview === scroll ? view.frame : view.convert(view.bounds, to: scroll)
+            let frame = view.superview === (scroll as? ScrollView)?.content ? view.frame : view.convert(view.bounds, to: scroll)
             let overlaps = horizontal ? frame.maxX > visible.minX && frame.minX < visible.maxX : frame.maxY > visible.minY && frame.minY < visible.maxY
             // Shown only in a window, it and every view above it unhidden and not clear, as the port's own check reads
             let drawn = view.window != nil && sequence(first: view, next: \.superview).allSatisfy { !$0.isHidden && $0.alpha > 0.01 }
@@ -93,7 +93,7 @@ extension CollectionHost {
     /// A row's start in the scroll view along the list's axis, where its
     /// layout put it (its layer's model, not a ride under way).
     private func start(of view: UIView, in scroll: UIScrollView, horizontal: Bool) -> CGFloat {
-        let frame = view.superview === scroll ? view.frame : view.convert(view.bounds, to: scroll)
+        let frame = view.superview === (scroll as? ScrollView)?.content ? view.frame : view.convert(view.bounds, to: scroll)
         return horizontal ? frame.minX : frame.minY
     }
 }

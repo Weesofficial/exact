@@ -600,19 +600,17 @@ export function createFileSystem(appId, grants, timers = ownTimers) {
   // `compressImage(from, to, {maxDimension, maxBytes, quality, type, rotate,
   // flip, crop})` (LLP 1069.002 A1, A1.12; LLP 1133.019 D15): both grants are checked and the
   // options too before anything is read; the codec runs outside the mutation
-  // lock, and only the write takes it.
-  fs.compressImage = async (from, to, options) => {
-    if (typeof from !== 'string' || typeof to !== 'string' || !from.startsWith('app:/') || !to.startsWith('app:/'))
-      throw failure('compressImage: needs app:/ paths', 'failed');
+  // lock, and only the write takes it. A `doc:` source comes with `open`, which
+  // gives its File once `to` is admitted (documents-glue.js `image`, A1.13).
+  fs.compressImage = async (from, to, options, open) => {
+    if (!imagePaths(from, to, open)) throw failure('compressImage: needs an app:/ destination and an app:/ or doc: source', 'failed');
     const image = await import('./storage-image.js');
     const { type, ...budget } = image.limits(options);
     const edit = image.editOptions('storage.fs.compressImage()', options, false);
-    from = authorize(grants, 'fs.read', from);
+    if (!open) from = authorize(grants, 'fs.read', from);
     to = authorize(grants, 'fs.write', to);
     requireBelowRoot(to);
-    // An entry is one IndexedDB record, read whole by any operation (`stat`
-    // too); its size is checked before it becomes a Blob or is decoded.
-    const { blob } = await store.blob(from, undefined, image.MAX_BYTES);
+    const blob = await imageSource(from, open, image.MAX_BYTES, 'compressImage');
     const out = await image.compress(blob, budget, undefined, type, edit);
     const size = out.bytes.byteLength;
     await mutate([to], () => store.atomicWriteOwnedFile(to, out.bytes));
@@ -620,23 +618,37 @@ export function createFileSystem(appId, grants, timers = ownTimers) {
   };
   // `transformImage(from, to, options)` (LLP 1133.019 D14), as `compressImage`
   // is run; a `to` with no extension gains the written type's, under its grant.
-  fs.transformImage = async (from, to, options) => {
-    if (typeof from !== 'string' || typeof to !== 'string' || !from.startsWith('app:/') || !to.startsWith('app:/'))
-      throw failure('transformImage: needs app:/ paths', 'failed');
+  fs.transformImage = async (from, to, options, open) => {
+    if (!imagePaths(from, to, open)) throw failure('transformImage: needs an app:/ destination and an app:/ or doc: source', 'failed');
     const image = await import('./storage-image.js');
     const checked = image.editOptions('storage.fs.transformImage()', options, true);
-    from = authorize(grants, 'fs.read', from);
+    if (!open) from = authorize(grants, 'fs.read', from);
     to = authorize(grants, 'fs.write', to);
     requireBelowRoot(to);
-    const { blob } = await store.blob(from, undefined, image.MAX_BYTES, 'transformImage');
+    const blob = await imageSource(from, open, image.MAX_BYTES, 'transformImage');
     const out = await image.transform(blob, checked);
     const path = /\.[^/]*$/.test(to) ? to : authorize(grants, 'fs.write', `${to}.${image.extension(out.type)}`);
     const { bytes, ...facts } = out, size = bytes.byteLength; // the write detaches the bytes
     await mutate([path], () => store.atomicWriteOwnedFile(path, bytes));
     return { path, size, ...facts };
   };
+  // An image's source: an app file, or, with `open`, a document's File.
+  // An entry is one IndexedDB record, read whole by any operation (`stat`
+  // too); either's size is checked before it becomes a Blob or is decoded.
+  const imageSource = async (from, open, maxBytes, label) => {
+    if (!open) return (await store.blob(from, undefined, maxBytes, label)).blob;
+    const file = await open();
+    if (file.size > maxBytes) throw failure(`${label}: too-large: ${file.size} bytes is over ${maxBytes}`, 'too-large');
+    return file;
+  };
   return Object.freeze(fs);
 }
+
+/** Whether an image call takes `from` and `to` (LLP 1069.002 A1.1, A1.13):
+ * an app file or, with `open`, a document as the source, an app file as the
+ * destination. */
+const imagePaths = (from, to, open) => typeof from === 'string' && typeof to === 'string' && to.startsWith('app:/')
+  && (open ? from.startsWith('doc:/') : from.startsWith('app:/'));
 
 /** `fetch(url, {exactBodyFrom})` (LLP 1108 D6 R2): the app file at `path` as
  * a request body, read by the host that sends it, under `fs.read`. A Blob,

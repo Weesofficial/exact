@@ -4,7 +4,7 @@
 // Safari's page details (D4): asked for when the app maps `url`.
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { androidShareActivity, appleActivationRule, applePresentation, appleSharePage, shareTargetProblems, webShareLocation } from './share-target.mjs';
+import { androidShareActivity, appleActivationRule, applePresentation, appleSharePage, shareTargetProblems, webShareLocation, webShareTarget } from './share-target.mjs';
 
 const fieldnotes = {
   action: '/share', method: 'POST', enctype: 'multipart/form-data',
@@ -100,4 +100,63 @@ test("an app's own activation rule stands: a dictionary gains the web page when 
     assert.equal(appleActivationRule(owned(params, predicate(type))), predicate(type));
     assert.equal(problems(owned(params, predicate(type))), '', `${type} ${JSON.stringify(params)}`);
   }
+});
+
+test('share_target.claim: acknowledged validation, reserved _exact_share, web note, and Android refusal', async () => {
+  const { validate } = await import('./app.mjs');
+  const schema = await Bun.file(new URL('./app.schema.json', import.meta.url)).json();
+  const member = schema.properties.share_target;
+  for (const claim of ['delivered', 'acknowledged'])
+    assert.deepEqual(validate({ ...fieldnotes, claim }, member, 'share_target', schema), []);
+  assert.ok(validate({ ...fieldnotes, claim: 'manual' }, member, 'share_target', schema).length);
+
+  // `claim: "acknowledged"` conflicts with headless `handle`.
+  assert.deepEqual(shareTargetProblems({ share_target: { ...fieldnotes, claim: 'acknowledged' } }), []);
+  assert.match(
+    shareTargetProblems({ share_target: { ...fieldnotes, claim: 'acknowledged', handle: 'saveShare' } }).join('\n'),
+    /claim.*handle/i,
+  );
+  // `_exact_share` is reserved in `params` (text fields or files members).
+  for (const badParams of [
+    { text: '_exact_share' },
+    { title: '_exact_share' },
+    { url: '_exact_share' },
+    { files: [{ name: '_exact_share', accept: ['text/plain'] }] },
+  ]) {
+    assert.match(
+      shareTargetProblems({ share_target: { action: '/share', method: 'POST', enctype: 'multipart/form-data', params: badParams } }).join('\n'),
+      /_exact_share.*reserved/i,
+    );
+  }
+  // Web strips `claim` and records a build note.
+  const notes = [];
+  const web = webShareTarget({ action: '/share', claim: 'acknowledged', params: { text: 'text' } }, notes);
+  assert.equal(web.claim, undefined);
+  assert.match(notes.join('\n'), /no durable share inbox/);
+  // Android refuses `claim: "acknowledged"` loudly.
+  assert.throws(() => androidShareActivity({ ...fieldnotes, claim: 'acknowledged' }), /not yet supported on Android/);
+});
+
+test('web-js exact-share-ack: returns 501 for valid UUID and 400 for invalid UUID without net grants', async () => {
+  const { createRequestExecutor } = await import('../host/web-js/admission.js');
+  const run = createRequestExecutor('dev.exact.test', { entries: [] });
+  const okRes = await run({
+    method: 'POST',
+    url: 'exact-share-ack:',
+    body: JSON.stringify({ id: '550e8400-e29b-41d4-a716-446655440000' }),
+    raw: new TextEncoder().encode(JSON.stringify({ id: '550e8400-e29b-41d4-a716-446655440000' })),
+    scope: null,
+  });
+  assert.equal(okRes.status, 501);
+  assert.match(new TextDecoder().decode(okRes.body), /no durable share inbox/);
+
+  const badRes = await run({
+    method: 'POST',
+    url: 'exact-share-ack:',
+    body: JSON.stringify({ id: 'not-a-uuid' }),
+    raw: new TextEncoder().encode(JSON.stringify({ id: 'not-a-uuid' })),
+    scope: null,
+  });
+  assert.equal(badRes.status, 400);
+  assert.match(new TextDecoder().decode(badRes.body), /canonical UUID/);
 });

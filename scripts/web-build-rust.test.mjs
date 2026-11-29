@@ -342,7 +342,7 @@ test('a mixed app’s Rust module is refused an app id other than app.ts’s', a
     const string = s => { const b = new TextEncoder().encode(s); u32(b.length); bytes.push(...b); };
     u32(12); bytes.push(kind); string(appId ?? ''); string('');
     new Uint8Array(memory.buffer, out, bytes.length).set(bytes);
-    return { memory, exact_logic_abi: () => 12, exact_logic_create: () => 1, exact_logic_alloc: () => 0, exact_logic_call: () => appId === null ? 1 : 0, exact_logic_output: () => out, exact_logic_output_len: () => bytes.length };
+    return { memory, exact_logic_abi: () => 12, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_call: () => appId === null ? 1 : 0, exact_logic_output: () => out, exact_logic_output_len: () => bytes.length };
   };
   const instantiate = WebAssembly.instantiate;
   const sources = (appId, manifest, kind) => {

@@ -166,6 +166,13 @@ extension UINavigationBar {
 #endif
 
 extension Agent {
+    /// A route's navigation bar, which draws its header (LLP 1115.000 D5.2): whether it shows, and where
+    func navigationBarObservation(of host: NodeView) -> [String: Any]? {
+        guard let route = presenter.navigation.routeSurfaces[host.id], route.node === host, let nav = route.navigationController else { return nil }
+        let shown = !nav.isNavigationBarHidden && nav.navigationBar.window != nil
+        return shown ? ["visible": true, "frame": AgreementReport.rect(box(nav.navigationBar))] : ["visible": false]
+    }
+
     func drawnBarBoxes() -> [UInt32: BarLayoutBox] {
         let nav = presenter.navigation
         var boxes = nav.headerLayout { node in
@@ -428,6 +435,7 @@ extension Presenter {
             if sub === o.metal || sub === o.overlay { return ("canvas", id) }
             if sub === o.field || sub === o.textArea { return ("editor", id) }
             if sub === o.scroll { return ("scroll", id) }
+            if sub === o.scroll?.content { return ("scroll content", id) }
             if sub === o.video || sub === o.web { return ("heavy", id) }
             if sub === controls.controls[id] { return ("control", id) }
             if segments.inspectionOwns(sub) { return ("segment", id) }
@@ -682,7 +690,7 @@ extension Presenter {
             if let parent = f.parent {
                 guard let pv = views[parent] else { report.skip("reparented"); continue }
                 if sv === pv {
-                } else if sv === pv.scroll || sv === pv.overlay {
+                } else if sv === pv.scroll?.content || sv === pv.overlay {
                     sizeOnly = true
                 } else if let sv, [pv.clipBox, pv.materialView?.contentView, pv.glassGroupView?.contentView, pv.glassSlot?.contentView].contains(where: { $0 === sv }) {
                     sizeOnly = !(sv.frame == pv.bounds && sv.bounds.origin == .zero)
@@ -692,6 +700,74 @@ extension Presenter {
             } else if sv !== root { report.skip("reparented"); continue }
             report.compare(id, kernel: f.rect, native: v.frame, sizeOnly: sizeOnly)
         }
+    }
+}
+extension Agent {
+    /// Native transitions, keyboard work and an agent-issued caret reveal
+    /// must finish before `clock settle` returns (LLP 1035.003 D5).
+    func nativeInFlight() -> Bool {
+        if hostsInTransition || nativeGeometryInFlight() { return true }
+        // A smooth correction (a list following its end, a smooth
+        // `scrollIntoView`) and an element reveal are UIKit's scroll
+        // animation under platform timing (LLP 1070.000 §11, §14): the fixed
+        // point is where it lands, within settle's bound (LLP 1035.003 D5).
+        if !presenter.collections.animating.isEmpty || presenter.elementScrolls.revealsInFlight || session.activationInFlight || presenter.launchAutofocusPending { return true }
+        guard let editor = pendingTextReveal else { return false }
+        guard let node = editor.owner, presenter.views[node.id] === node,
+              node.textArea === editor, !presenter.navigation.isInactiveRoute(containing: node),
+              editor.window != nil, editor.isFirstResponder,
+              !editor.isTracking, !editor.isDragging, !editor.isDecelerating,
+              let selection = editor.selectedTextRange else {
+            pendingTextReveal = nil
+            return false
+        }
+        // TextKit's caret can exceed the authored line box. Clamp both
+        // alignments to UIKit's scrollable range; require only reachable
+        // visibility, with one physical pixel for native quantization.
+        let caret = editor.caretRect(for: selection.end)
+        let inset = editor.adjustedContentInset
+        let minimum = -inset.top
+        let maximum = max(minimum, editor.contentSize.height + inset.bottom - editor.bounds.height)
+        let top = min(max(caret.minY - inset.top, minimum), maximum)
+        let bottom = min(max(caret.maxY + inset.bottom - editor.bounds.height, minimum), maximum)
+        let tolerance = 1 / max(editor.traitCollection.displayScale, 1)
+        let offset = editor.contentOffset.y
+        if editor.bounds.height <= 0 || (offset >= min(top, bottom) - tolerance && offset <= max(top, bottom) + tolerance) {
+            pendingTextReveal = nil
+            return false
+        }
+        return true
+    }
+
+    /// UIKit can animate keyboard-driven geometry even when the agent applies
+    /// its own resize synchronously. Observe only this session's mounted views;
+    /// inspecting geometry animations avoids waiting for a caret's opacity blink.
+    func nativeGeometryInFlight() -> Bool {
+        guard presenter.viewport.window != nil else { return false }
+        func movesGeometry(_ animation: CAAnimation) -> Bool {
+            if let group = animation as? CAAnimationGroup {
+                return group.animations?.contains(where: movesGeometry) == true
+            }
+            guard let path = (animation as? CAPropertyAnimation)?.keyPath,
+                  let property = path.split(separator: ".").first else { return false }
+            return ["bounds", "position", "transform", "sublayerTransform", "anchorPoint", "zPosition"].contains(String(property))
+        }
+        var pending = [presenter.viewport] + presenter.presentations(includingRetiring: true)
+        let now = CACurrentMediaTime()
+        var moving = false
+        LayerMotion.pruneUnbegun(now: now)
+        while let view = pending.popLast() {
+            guard !view.isHidden, view.alpha > 0, (view as? NodeView)?.drawnBySurface != true else { continue }
+            // Only one still running (`inFlight`): not one held at speed 0
+            // for the agent's clock (a lowered `@keyframes`), repeating for
+            // ever, or kept on the layer past its end. Every one is looked
+            // at, so ones with no begin time are first seen together.
+            for key in view.layer.animationKeys() ?? [] {
+                if let a = view.layer.animation(forKey: key), movesGeometry(a), LayerMotion.inFlight(a, on: view.layer, key: key, now: now) { moving = true }
+            }
+            pending.append(contentsOf: view.subviews)
+        }
+        return moving
     }
 }
 #endif

@@ -195,9 +195,11 @@ extension ExactSession {
 
     /// The scene became active (iOS): the canvases follow, and a background
     /// task the system took back is begun again while there is work to finish.
+    /// It is the person's act, with no sample to wait for (LLP 1123 D6).
     public func becameActive() {
         frames.run(frames.hasWork)
         finishHold.becameActive()
+        personAct {}
     }
 
     /// How many module events the session holds before its runner can (the

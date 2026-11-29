@@ -325,6 +325,21 @@ async function work(_source:string, args:unknown[], store:Store, storage:Storage
     }
     return {text: out.join(" ")};
   }
+  // `fs.compressImage` from a chosen document (LLP 1069.002 A1.13): the
+  // record's path, type, width and height, then each refusal's name and code.
+  if (op === "doc-compress") {
+    const out: string[] = [], folder = value.slice(0, value.lastIndexOf("/"));
+    const steps: (() => Promise<unknown>)[] = [
+      () => storage.fs.compressImage(value, "app:/data/from-doc.jpg", { maxDimension: 32, maxBytes: 2_000_000 })
+        .then((r) => [r.path, r.type, r.width, r.height].join(" ")),
+      () => storage.fs.compressImage(value, "app:/cache/ungranted.jpg", { maxDimension: 32, maxBytes: 2_000_000 }),
+      () => storage.fs.compressImage("app:/data/from-doc.jpg", folder + "/copy.jpg", { maxDimension: 32, maxBytes: 2_000_000 }),
+    ];
+    for (const step of steps) {
+      try { const r = await step(); out.push(typeof r === "string" ? r : "ok"); } catch (e: any) { out.push(e.name + " " + e.code); }
+    }
+    return {text: out.join("\n")};
+  }
   // Ledger's shape (ledger F12): every answer queued on one chain, a listing
   // that reads, and a save that refuses bad input before touching storage.
   if (op === "count" || op === "invalid") {

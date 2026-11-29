@@ -42,7 +42,11 @@ extension NavigationHost {
     }
 
     private func inFlight(_ route: RouteController) -> Bool {
-        route.held && !route.inStack && route.lastStack.map { stacks[ObjectIdentifier($0)] != nil } == true
+        guard let last = route.lastStack else { return false }
+        // A paired split's pops are followed by its own projection (`observeSplitPop`)
+        if let split, split.paired, split.holds(last) { return false }
+        if tabSplits.values.contains(where: { $0.paired && $0.holds(last) }) { return false }
+        return route.held && !route.inStack && stacks[ObjectIdentifier(last)] != nil
     }
 
     /// Whether `route` is in flight from a pop UIKit committed: any but a
@@ -72,15 +76,26 @@ extension NavigationHost {
     /// the app pushed meanwhile, or on a tab the router has left and UIKit
     /// does not select) is not followed, and the router's stack is written
     /// back.
+    /// While UIKit moves a split, the pops are recorded instead, and the pass
+    /// after the move follows them in order, each record on its own
+    /// (`recorded`, LLP 1127 D23).
     @discardableResult
-    func followPops() -> Bool {
+    func followPops(recorded: [RouteController]? = nil, withDetail: Bool = false) -> Bool {
         guard !syncing else { return false }
-        let popped = poppedByUIKit()
+        if splitsAdapting || recorded == nil && splitRecordsPending {
+            recordPops()
+            return false
+        }
+        // Inside the pass a transition's end follows none of UIKit's pops: the records after it hold theirs, and the
+        // pass follows what is left once they are done (`reconcileSplits`)
+        if recorded == nil, splitRest.replaying { return false }
+        let popped = recorded?.filter { $0.held && (withDetail || !$0.inStack) } ?? poppedByUIKit()
         guard !popped.isEmpty else { return false }
-        for route in popped where route.search?.endEditing(completion: { [weak self] in self?.followPops() }) == true { return false }
+        for route in popped where route.search?.endEditing(completion: { [weak self] in self?.followPops(recorded: recorded, withDetail: withDetail) }) == true { return false }
         for shown in popped.compactMap({ $0.lastStack?.topViewController }) { followSelection(showing: shown) }
         for route in popped { route.held = false }
-        guard let top = selectedKey, let target = NavigationRules.backTarget(shownKeys: shownKeys, popped: Set(popped.map(\.key)), selected: top) else {
+        guard let top = selectedKey,
+              let target = NavigationRules.backTarget(shownKeys: shownKeys, popped: NavigationRules.poppedKeys(Set(popped.map(\.key)), selected: top, inspecting: poppingInspectorKey, shownKeys: shownKeys), selected: top) else {
             presenter.session?.log("navigation: UIKit popped \(popped.map(\.key).joined(separator: ", ")), which leaves the router's selected route \(selectedKey ?? "none") in place; the router's stacks are written back")
             return false
         }
@@ -105,7 +120,16 @@ extension NavigationHost {
                   (holder as? UINavigationController)?.transitionCoordinator == nil, !routesInFlight(wanted) else { continue }
             // A split shows its columns' routes as one stack (`SplitIOS.shown`)
             let columns = tabPanels.isEmpty ? split : tabSplits[tabPanels[index]]
-            let held = columns?.shown ?? holder.stackRoutes
+            #if os(iOS)
+            if let columns, columns.pairedSearch?.placesResultsInDetail == true {
+                if !columns.matchesResultsProjection(wanted) || !columns.list.stackRoutes.prefix(1).elementsEqual(wanted.prefix(1), by: { $0 === $1 }) {
+                    return "the split's search projection differs from its committed columns"
+                }
+                continue
+            }
+            #endif
+            // The columns' routes, those UIKit keeps behind the folded list among them (LLP 1127 D12)
+            let held: [UIViewController] = columns?.held ?? holder.stackRoutes
             if !held.elementsEqual(wanted, by: ===) {
                 return (tabPanels.isEmpty ? "the stack" : "tab \(index)") + Self.routerStackDifference(held: held, wanted: wanted)
             }
@@ -165,6 +189,9 @@ extension NavigationHost {
     }
 
     func prepare(_ batch: Batch) {
+        #if os(iOS)
+        split?.pairedSearch?.results?.prepare(batch)
+        #endif
         checkOwned()
         presenter.elements.checkOwned()
         // Update known child lists before UIKit can react to the batch
@@ -221,7 +248,8 @@ extension NavigationHost {
         // Leave each hold for its own release while a projection is running, or for the sync owed in the next turn: UIKit
         // reports its own move of a tab's routes as a transition's end, from within the move, where a layout of the tab
         // container can leave it a More that UIKit let go, as a tab
-        guard !syncing, !resyncOwed else { return }
+        // While UIKit moves a split, the pass after the move runs it (`reconcileSplits`)
+        guard !syncing, !resyncOwed, !splitsAdapting else { return }
         guard pendingSync || tabsHeld || stackWritesOwed else {
             settleScrollEdges()
             return
@@ -243,6 +271,9 @@ extension NavigationHost {
             exhaustedStackWrites.removeValue(forKey: id)
             return true
         }
+        #if os(iOS)
+        reconcileBackHistory(in: nav)
+        #endif
         let exhausted = exhaustedStackWrites[id]?.matches(held: held, wanted: routes) == true
         let label = stacks[id]?.label ?? String(describing: id)
         let difference = "stack \(label) holds \(Self.stackKeys(held)) in UIKit and was asked for \(Self.stackKeys(routes))"
@@ -314,8 +345,11 @@ extension NavigationHost {
 
     /// The child lists `batch` sets on the root and the tab panels.
     func foldChildren(_ batch: Batch) {
-        for op in batch.ops where op.op == .children && logicalChildren[op.id] != nil {
-            logicalChildren[op.id] = op.ids
+        for op in batch.ops where op.op == .children {
+            if logicalChildren[op.id] != nil { logicalChildren[op.id] = op.ids }
+            #if os(iOS)
+            if let split, split.searchOwner?.node.id == op.id { split.searchState.children = op.ids }
+            #endif
         }
     }
 
@@ -332,12 +366,18 @@ extension RouteController {
     /// tab tapped in the turn of the pop leaves it a child for good (LLP
     /// 1075.003 §9.16), so the stack is read, not the parent.
     /// A split's detail column keeps its routes as UIKit takes it off the
-    /// list's column for a person's Back collapsed: they are in no stack the
-    /// person sees until UIKit nests the column again or expands the split
-    /// (`SplitIOS.showsDetail`, LLP 1127 D5).
+    /// list's column for a person's Back collapsed, and so does the router
+    /// where that Back only shows the list, as N0's pop decided once
+    /// (`SplitIOS.listPop`, LLP 1127 D12); where it was the detail's own
+    /// Back, they are in no stack the person sees until UIKit nests the
+    /// column again or expands the split. A list on top with no pop, as
+    /// after a fold UIKit answered with the list, holds them.
     var inStack: Bool {
         guard let stack, stack.stackRoutes.contains(where: { $0 === self }) else { return false }
-        return host?.split.map { $0.detail !== stack || $0.showsDetail } ?? true
+        guard let host, let split = host.split, split.detail === stack else { return true }
+        // Every read takes the decision's step, while N1 is nested too, so a nest is seen in the turn it happens
+        let pop = split.listPop()
+        return split.showsDetail || pop != .closes
     }
 
     /// The stack it is in: its plain tab, checked first because under More

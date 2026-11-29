@@ -11,6 +11,8 @@ fn types(text: &str, url: &str) -> Vec<&'static str> {
         text: text.into(),
         url: url.into(),
         files: Vec::new(),
+        html: String::new(),
+        pictures: Vec::new(),
         assets: exact_painted::image::Assets::embedded(PathBuf::new()),
         app: None,
         picture: None,
@@ -79,6 +81,8 @@ fn a_lift_with_no_left_press_held_is_declined() {
         text: "Fuji".into(),
         url: String::new(),
         files: Vec::new(),
+        html: String::new(),
+        pictures: Vec::new(),
         assets: exact_painted::image::Assets::embedded(PathBuf::new()),
         app: None,
         picture: None,
@@ -86,6 +90,66 @@ fn a_lift_with_no_left_press_held_is_declined() {
     };
     assert!(!(lifts.lifter().lift)(lift));
     assert!(lifts.take().is_none());
+}
+
+/// LLP 1094.000 D19: formatted text with no picture is ready at the lift
+/// as `text/html`, every character outside ASCII a numeric reference; with
+/// pictures it waits for their copies, which no URI list names.
+#[test]
+fn a_lifts_formatted_text_is_html_ready_or_waiting_for_its_pictures() {
+    let lift = |pictures: Vec<String>| {
+        let lifts = Lifts::default();
+        lifts.held.set(Some(Press { seat: 1, serial: 2 }));
+        let lift = Lift {
+            id: 7,
+            text: "Fuji".into(),
+            url: "https://example.com/fuji".into(),
+            files: Vec::new(),
+            html: "<p>富士 &amp; <b>Fuji</b></p><div><img src=\"assets/fuji.jpg\"></div>".into(),
+            pictures,
+            assets: exact_painted::image::Assets::embedded(PathBuf::new()),
+            app: None,
+            picture: None,
+            hotspot: (0., 0.),
+        };
+        assert!((lifts.lifter().lift)(lift));
+        let Some(Command::Lift { offers, files, .. }) = lifts.take() else {
+            panic!("the lift waits to go");
+        };
+        (offers, files)
+    };
+    let (offers, files) = lift(Vec::new());
+    assert!(files.is_none());
+    let html = offers
+        .iter()
+        .find(|(mime, _)| *mime == HTML)
+        .expect("text/html, ready");
+    assert_eq!(
+        &*html.1,
+        b"<p>&#23500;&#22763; &amp; <b>Fuji</b></p><div><img src=\"assets/fuji.jpg\"></div>"
+    );
+    assert!(
+        offers.iter().any(|(mime, _)| *mime == URI_LIST),
+        "the link's URI list, with no file to wait for"
+    );
+    let (offers, files) = lift(vec!["assets/fuji.jpg".into()]);
+    assert!(
+        !offers.iter().any(|(mime, _)| *mime == HTML),
+        "the HTML waits for its picture's copy"
+    );
+    let files = files.expect("the picture's copies");
+    assert!(
+        !files.listed && files.html.is_some(),
+        "a picture alone is no file of the URI list"
+    );
+    // A picture whose copy was not made is left out
+    assert_eq!(
+        linked_html(
+            "<div><img src=\"assets/fuji.jpg\" alt=\"é\"></div>",
+            &super::super::staging::Copies::default()
+        ),
+        "<div></div>"
+    );
 }
 
 /// Each URL D1 admits, a non-breaking space or U+0085 in it among them,

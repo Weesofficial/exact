@@ -63,7 +63,8 @@ extension Presenter {
     private func contextContent(_ source: NodeView) -> (content: NodeView, scroll: NodeView)? {
         var child: UIView = source
         while let parent = child.superview {
-            if let scroll = parent as? ScrollView, scroll.scrollsY,
+            // A node's scroller holds its children in its content view (`ScrollContent`)
+            if let scroll = (parent as? ScrollContent)?.scroll ?? parent as? ScrollView, scroll.scrollsY,
                let content = child as? NodeView, let owner = scroll.superview as? NodeView {
                 return (content, owner)
             }

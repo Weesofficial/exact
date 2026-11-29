@@ -13,7 +13,7 @@ use super::{err, infer, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, Span};
 use std::collections::BTreeSet;
 
-const USAGE: &str = "`dataTransfer=DataTransfer(files=[\"assets/photo.jpg\"])`, with `text=`, `url=`, `files=` or `names=` by name";
+const USAGE: &str = "`dataTransfer=DataTransfer(files=[\"assets/photo.jpg\"])`, with `text=`, `url=`, `files=`, `names=`, `html=` or `pictures=` by name";
 
 /// The attribute's value: a literal `DataTransfer(…)` and its arguments.
 pub(super) fn check(value: &Expr, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError> {
@@ -35,9 +35,9 @@ pub(super) fn check(value: &Expr, scope: &Scope, shapes: &Shapes) -> Result<(), 
 }
 
 fn arguments(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Result<(), TypeError> {
-    const NAMES: [&str; 4] = ["text", "url", "files", "names"];
+    const NAMES: [&str; 6] = ["text", "url", "files", "names", "html", "pictures"];
     let mut seen = BTreeSet::new();
-    let (mut files_given, mut names_given) = (None, None);
+    let (mut files_given, mut names_given, mut pictures_given) = (None, None, None);
     for arg in args {
         let Expr::NamedArg(name, value, at) = arg else {
             return err(
@@ -49,7 +49,7 @@ fn arguments(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Resul
         if !NAMES.contains(&name.as_str()) {
             return err(
                 "type-data-transfer",
-                format!("`DataTransfer` has no argument `{name}`; it takes `text=`, `url=`, `files=` and `names=`"),
+                format!("`DataTransfer` has no argument `{name}`; it takes `text=`, `url=`, `files=`, `names=`, `html=` and `pictures=`"),
                 *at,
             );
         }
@@ -70,6 +70,13 @@ fn arguments(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Resul
                 names(value, &t)?;
                 names_given = Some((value, *at));
             }
+            "pictures" => {
+                files(value, &t).map_err(|e| TypeError {
+                    message: e.message.replace("`files=`", "`pictures=`"),
+                    ..e
+                })?;
+                pictures_given = Some((value, *at));
+            }
             _ if Ty::String.unify(&t).is_none() => {
                 return err(
                     "type-data-transfer",
@@ -78,7 +85,33 @@ fn arguments(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Resul
                 )
             }
             "url" => url(value)?,
+            "html" => super::drag_html::check(value, scope, shapes)?,
             _ => {}
+        }
+    }
+    let at = |name: &str| {
+        args.iter()
+            .find_map(|a| matches!(a, Expr::NamedArg(n, _, _) if n == name).then(|| a.span()))
+    };
+    if let Some(html) = at("html") {
+        if !seen.contains("text") {
+            return err(
+                "type-data-transfer",
+                "`html=` needs `text=` beside it, the plain form a plain destination reads",
+                html,
+            );
+        }
+    }
+    if let Some((pictures, at_pictures)) = pictures_given {
+        if !seen.contains("html") {
+            return err("type-data-transfer", "`pictures=` are the pictures `html=` shows, and this `DataTransfer` has no `html=`", at_pictures);
+        }
+        if let (Some(Expr::List(files, _)), Expr::List(shown, _)) =
+            (files_given.map(|f| &**f), &**pictures)
+        {
+            if !files.is_empty() && !shown.is_empty() {
+                return err("type-data-transfer", "`pictures=` are the pictures of a drag with no `files=`; this one has files, whose pictures `html=` shows", at_pictures);
+            }
         }
     }
     if let Some((names, at)) = names_given {

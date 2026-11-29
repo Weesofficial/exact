@@ -40,7 +40,14 @@ impl<D: DataSource> Host<D> {
             // whatever its method. A batch that ends in an error answers
             // none: they stay queued, uncancelled, for the next batch.
             self.runner.collect_aborts();
+            let mut ack_tickets = Vec::new();
             if error.is_none() {
+                while let Some(settled) =
+                    exact_runner::share_ack::take_any_settled(&mut self.runner)
+                {
+                    ack_tickets.push(settled.0);
+                    immediate.push(settled);
+                }
                 while let Some(aborted) = self.runner.take_aborted_answer() {
                     immediate.push(aborted);
                 }
@@ -50,12 +57,18 @@ impl<D: DataSource> Host<D> {
             }
             let mut receipts = Vec::new();
             let mut unapplied = Vec::new();
+            let mut unapplied_acks = Vec::new();
             for (ticket, outcome) in immediate {
+                let is_ack = ack_tickets.contains(&ticket);
                 if error.is_some() {
-                    unapplied.push(ticket);
+                    if is_ack {
+                        unapplied_acks.push((ticket, outcome));
+                    } else {
+                        unapplied.push(ticket);
+                    }
                     continue;
                 }
-                match self.runner.fulfill(ticket, outcome) {
+                match self.runner.fulfill(ticket, outcome.clone()) {
                     Ok(Some(receipt)) => receipts.push(Timed {
                         at_ms: self.now_ms,
                         receipt,
@@ -63,12 +76,17 @@ impl<D: DataSource> Host<D> {
                     Ok(None) => {}
                     Err(e) => {
                         error = Some(format!("{e:?}"));
-                        unapplied.push(ticket);
+                        if is_ack {
+                            unapplied_acks.push((ticket, outcome));
+                        } else {
+                            unapplied.push(ticket);
+                        }
                     }
                 }
             }
             // A refused commit rolls its answer back, and those after it
             // were never given: only an applied answer's request is cancelled.
+            exact_runner::share_ack::requeue_settled(&mut self.runner, unapplied_acks);
             self.runner.requeue_aborted_answers(&unapplied);
             self.emit_receipts(&receipts, &mut batch);
         }
@@ -116,6 +134,10 @@ impl<D: DataSource> Host<D> {
             .or(crate::batch::request_refusal(&r.request))
         {
             batch.refuse(r.ticket, message);
+            return;
+        }
+        if r.request.is_share_ack() {
+            let _ = exact_runner::share_ack::arm(&mut self.runner, &r, false);
             return;
         }
         if r.request.is_auth() {

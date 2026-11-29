@@ -28,13 +28,14 @@ class GroupedListFixture: XCTestCase {
     }
 
     func presenter(height: Double = 874, handlers: [String] = [], props: [String: String] = [:], style: [String: Any] = [:],
-                           nativeButtonRow: Bool = false, on given: Presenter? = nil, _ m: @escaping () -> GroupedListModel?) -> Presenter {
+                           nativeButtonRow: Bool = false, inController: Bool = false, on given: Presenter? = nil, _ m: @escaping () -> GroupedListModel?) -> Presenter {
         ExactGroupedLists.install()
         let p = given ?? Presenter()
         host(p).model = { $0 == 1 ? m() : nil }
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         p.viewport.frame = window.bounds
-        window.addSubview(p.viewport)
+        if inController { window.rootViewController = UIViewController() }
+        (window.rootViewController?.view ?? window).addSubview(p.viewport)
         window.makeKeyAndVisible()
         let view = { (id: Int, kind: String, props: [String: String]) -> [String: Any] in
             ["op": "create", "id": id, "kind": kind, "props": props, "handlers": kind == "button" ? ["press"] : [],
@@ -68,7 +69,6 @@ class GroupedListFixture: XCTestCase {
         l.collection.layoutIfNeeded()
         return try XCTUnwrap(l.cell(id) as? UICollectionViewListCell, "row \(id) has a cell")
     }
-
 }
 
 final class GroupedListIOSTests: GroupedListFixture {

@@ -64,6 +64,21 @@ fn untyped(expr: &Expr, keep_enums: bool) -> Expr {
     expr
 }
 
+/// Lowering's evaluator of a constant expression: its text, `None` where it is not constant. The flag asks for a
+/// string only.
+pub(crate) type Constant<'a> = &'a dyn Fn(&Expr, bool) -> Option<String>;
+
+/// A swipe's name (`swipeContent`, or the `id` it names) as the kernel compares them at run time: the attribute's
+/// value folded as lowering folds it, by `constant`, otherwise as written, its types and spans aside. The row
+/// disclosure walk reads it; `written` styles a hand-written swipe only where both names are written alike.
+pub(crate) fn swipe_name(a: &Attr, constant: Constant<'_>) -> Expr {
+    let mut folded = Cow::Borrowed(std::slice::from_ref(a));
+    crate::values::fold_attr_templates(&mut folded, &constant);
+    let mut e = untyped(&folded[0].value, false);
+    e.visit_spans(&mut |s| *s = Span::default());
+    e
+}
+
 fn implied(name: &str, value: Expr, span: Span) -> Attr {
     Attr {
         name: name.into(),

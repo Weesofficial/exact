@@ -4,14 +4,16 @@
 // both.
 //
 // - The list: each slot's `GCController`, `mapping` `standard` when it has
-//   the extended profile. `family` is by `productCategory`; `labels` are
+//   the extended profile, or without it the face buttons and a direction pad
+//   through `GCController.input` (a pad with no sticks; the canvas's pads read
+//   it alike, CanvasPads.swift). `family` is by `productCategory`; `labels` are
 //   each element's `localizedName`, which follows a person's remapping in
 //   Settings, the family's word where an element has none; `apple.symbols`
 //   each element's `sfSymbolsName`. `current` is `GCController.current`.
 // - A reader with `interval` also reads buttons and axes, polled at that
 //   interval and announced only when they changed. The profile's
-//   `valueChangedHandler` is the canvas's (one closure per profile), never
-//   this module's.
+//   `valueChangedHandler` (and `inputStateAvailableHandler` on a pad without
+//   it) is the canvas's, never this module's.
 // - Effects and lights are claims the process keeps, whichever session made
 //   them (D4): a new effect on a pad preempts the one playing there; a
 //   disconnect ends every claim on the pad; a session's `destroy`, or its
@@ -146,6 +148,93 @@ private func familyOf(category: String, vendor: String) -> String {
 /// `%g`: 1 and 0.5, as the other hosts' recorders write them.
 private func number(_ x: Double) -> String { String(format: "%g", x) }
 
+/// A standard element as the list reports it.
+struct GamepadElementReading {
+    let label: String?, symbol: String?
+    let pressed: Bool, touched: Bool, value: Float
+}
+
+/// Deterministic value-comparable button and axis snapshot used by poll ticks.
+struct GamepadButtonSample: Equatable {
+    let pressed: Bool, touched: Bool, value: Double
+}
+
+struct GamepadSample: Equatable {
+    let buttons: [GamepadButtonSample]
+    let axes: [Double]
+}
+
+/// Maps named `GCController.input` elements onto the 17 standard buttons and 4 axes,
+/// returning nil for controllers lacking A, B, or a direction pad (such as the Siri Remote).
+func gamepadStandardInput(
+    button: (GCButtonElementName) -> GamepadElementReading?,
+    dpad: (GCDirectionPadElementName) -> (up: (Bool, Float), down: (Bool, Float), left: (Bool, Float), right: (Bool, Float), x: Float, y: Float)?
+) -> (elements: [GamepadElementReading?], axes: [Float])? {
+    guard button(.a) != nil, button(.b) != nil, let pad = dpad(.directionPad) else { return nil }
+    func way(_ state: (Bool, Float), symbol: String) -> GamepadElementReading? {
+        GamepadElementReading(label: nil, symbol: symbol, pressed: state.0, touched: state.0 || state.1 > 0, value: state.1)
+    }
+    let names: [GCButtonElementName] = [
+        .a, .b, .x, .y, .leftShoulder, .rightShoulder, .leftTrigger, .rightTrigger,
+        .options, .menu, .leftThumbstickButton, .rightThumbstickButton,
+    ]
+    let ways = [
+        way(pad.up, symbol: "dpad.up.fill"),
+        way(pad.down, symbol: "dpad.down.fill"),
+        way(pad.left, symbol: "dpad.left.fill"),
+        way(pad.right, symbol: "dpad.right.fill"),
+    ]
+    let left = dpad(.leftThumbstick), right = dpad(.rightThumbstick)
+    return (
+        names.map(button) + ways + [button(.home)],
+        [left?.x ?? 0, -(left?.y ?? 0), right?.x ?? 0, -(right?.y ?? 0)]
+    )
+}
+
+func gamepadSample(for standard: (elements: [GamepadElementReading?], axes: [Float])?) -> GamepadSample? {
+    guard let standard else { return nil }
+    return GamepadSample(
+        buttons: standard.elements.map {
+            GamepadButtonSample(pressed: $0?.pressed ?? false, touched: $0?.touched ?? false, value: Double($0?.value ?? 0) + 0)
+        },
+        axes: standard.axes.map { Double($0) + 0 }
+    )
+}
+
+func gamepadShape(
+    index: Int,
+    name: String,
+    category: String,
+    family: String,
+    standard: (elements: [GamepadElementReading?], axes: [Float])?,
+    effects: [String],
+    light: Bool,
+    injected: Bool,
+    values: Bool,
+    now: Double
+) -> [String: Any] {
+    let table = familyLabels[family] ?? familyLabels["generic"]!
+    let elements = standard?.elements ?? Array(repeating: nil, count: 17)
+    // A drive's pad says the family's words: a snapshot controller has none of a pad's own.
+    let labels = elements.enumerated().map { i, e in !injected ? e?.label ?? table[i] : table[i] }
+    var out: [String: Any] = [
+        "index": index, "id": name, "mapping": standard == nil ? "" : "standard", "family": family,
+        "labels": labels, "effects": effects, "light": light,
+        "buttons": NSNull(), "axes": NSNull(), "timestamp": NSNull(),
+        "apple": ["symbols": !injected ? elements.map { $0?.symbol ?? "" } : familySymbols[family] ?? familySymbols["generic"]!,
+                  "productCategory": category, "vendorName": name],
+        "android": NSNull(), "windows": NSNull(), "linux": NSNull(),
+    ]
+    if values, let standard {
+        out["buttons"] = elements.map { b -> [String: Any] in
+            ["pressed": b?.pressed ?? false, "touched": b?.touched ?? false, "value": Double(b?.value ?? 0) + 0]
+        }
+        out["axes"] = standard.axes.map { Double($0) + 0 }
+        out["timestamp"] = now
+    }
+    return out
+}
+
 /// One pad in a slot.
 fileprivate final class Pad {
     let controller: GCController
@@ -184,28 +273,47 @@ fileprivate final class Pad {
                 p.dpad.up, p.dpad.down, p.dpad.left, p.dpad.right, p.buttonHome]
     }
 
-    func shape(_ index: Int, values: Bool, now: Double) -> [String: Any] {
-        let table = familyLabels[family] ?? familyLabels["generic"]!, elements = self.elements
-        // A drive's pad says the family's words: a snapshot controller has none of a pad's own.
-        let labels = elements.enumerated().map { i, e in injected == nil ? e?.localizedName ?? table[i] : table[i] }
-        let name = injected?["id"] as? String ?? controller.vendorName ?? category
-        var out: [String: Any] = [
-            "index": index, "id": name, "mapping": profile == nil ? "" : "standard", "family": family,
-            "labels": labels, "effects": effects, "light": light,
-            "buttons": NSNull(), "axes": NSNull(), "timestamp": NSNull(),
-            "apple": ["symbols": injected == nil ? elements.map { $0?.sfSymbolsName ?? "" } : familySymbols[family] ?? familySymbols["generic"]!,
-                      "productCategory": category, "vendorName": name],
-            "android": NSNull(), "windows": NSNull(), "linux": NSNull(),
-        ]
-        if values, let p = profile {
-            out["buttons"] = elements.map { b -> [String: Any] in
-                ["pressed": b?.isPressed ?? false, "touched": b?.isTouched ?? false, "value": Double(b?.value ?? 0)]
+    /// The 17 standard elements by index and the four axes, as the list reports
+    /// them; nil for a controller that is no game pad (the Siri Remote).
+    var standard: (elements: [GamepadElementReading?], axes: [Float])? {
+        if let p = profile {
+            let read = elements.map { e in
+                e.map { GamepadElementReading(label: $0.localizedName, symbol: $0.sfSymbolsName, pressed: $0.isPressed, touched: $0.isTouched, value: $0.value) }
             }
-            out["axes"] = [p.leftThumbstick.xAxis.value, -p.leftThumbstick.yAxis.value,
-                           p.rightThumbstick.xAxis.value, -p.rightThumbstick.yAxis.value].map { Double($0) + 0 }
-            out["timestamp"] = now
+            return (read, [p.leftThumbstick.xAxis.value, -p.leftThumbstick.yAxis.value,
+                           p.rightThumbstick.xAxis.value, -p.rightThumbstick.yAxis.value])
         }
-        return out
+        // Read one atomic snapshot so `isPressed`, `value`, D-pad ways, and axes agree.
+        let state = controller.input.capture(), b = state.buttons, d = state.dpads
+        return gamepadStandardInput(
+            button: { name in
+                guard let e = b[name] else { return nil }
+                let pressed = e.pressedInput.isPressed, value = e.pressedInput.value
+                let touched = e.touchedInput?.isTouched ?? (pressed || value > 0)
+                return GamepadElementReading(
+                    label: e.localizedName, symbol: e.sfSymbolsName,
+                    pressed: pressed, touched: touched, value: value
+                )
+            },
+            dpad: { name in
+                d[name].map {
+                    (($0.up.isPressed, $0.up.value), ($0.down.isPressed, $0.down.value),
+                     ($0.left.isPressed, $0.left.value), ($0.right.isPressed, $0.right.value),
+                     $0.xAxis.value, $0.yAxis.value)
+                }
+            }
+        )
+    }
+
+    func sample() -> GamepadSample? { gamepadSample(for: standard) }
+
+    func shape(_ index: Int, values: Bool, now: Double) -> [String: Any] {
+        let name = injected?["id"] as? String ?? controller.vendorName ?? category
+        return gamepadShape(
+            index: index, name: name, category: category, family: family,
+            standard: standard, effects: effects, light: light,
+            injected: injected != nil, values: values, now: now
+        )
     }
 
     /// The engine for `locality`, started; nil where the pad has none.
@@ -260,7 +368,8 @@ fileprivate final class Registry {
     private var connections = 0, order = 0
     private var hidden = false
     private var timer: Timer?
-    private var lastValues: [String: String] = [:]
+    private var pollInterval: Double?
+    private var lastValues: [Int: GamepadSample?] = [:]
 
     /// The process's registry, made by its first session; `after` is that
     /// session's clock, on which a drive's pad leaves.
@@ -354,20 +463,19 @@ fileprivate final class Registry {
     /// The poll for readers with `interval`: the shortest any asks for.
     func poll() {
         let shortest = modules.compactMap(\.interval).min()
+        guard shortest != pollInterval else { return }
+        pollInterval = shortest
         timer?.invalidate()
         timer = nil
-        lastValues = [:]
-        guard let ms = shortest else { return }
+        guard let ms = shortest else { lastValues = [:]; return }
+        lastValues = pads.mapValues { $0.sample() }
         timer = Timer.scheduledTimer(withTimeInterval: ms / 1000, repeats: true) { [weak self] _ in self?.tick() }
     }
 
     private func tick() {
         let readers = modules.filter { $0.interval != nil && $0.shown }
         guard !readers.isEmpty else { return }
-        let seen = Dictionary(uniqueKeysWithValues: pads.map { i, p in
-            let s = p.shape(i, values: true, now: 0)
-            return (String(i), "\(s["buttons"] ?? "") \(s["axes"] ?? "")")
-        })
+        let seen = pads.mapValues { $0.sample() }
         guard seen != lastValues else { return }
         lastValues = seen
         for m in readers { m.context.changed("gamepad.getGamepads") }

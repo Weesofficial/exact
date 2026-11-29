@@ -8,6 +8,9 @@ export const x_max = Math.max, x_min = Math.min;
 export const x_toString = v => String(v);
 export const x_startsWith = (a, b) => a.startsWith(b), x_endsWith = (a, b) => a.endsWith(b);
 export const x_trim = s => s.trim();
+/** `cssValue` (LLP 1094.000 D19; `css_value` in plan/src/drag_html/css.rs): ASCII letters and digits, U+0020,
+ * `# . , % - / ( )` and every character from U+00A0 up but a lone surrogate, which the `u` flag reads as its own. */
+export const x_cssValue = s => s.replace(/[^A-Za-z0-9 #.,%\-/()\u{a0}-\u{d7ff}\u{e000}-\u{10ffff}]/gu, "");
 export const x_first = l => l.length ? l[0] : null;
 /** `Array.prototype.at`, `none` where JavaScript answers undefined (`Stdlib::At`). */
 export const x_at = (l, i) => { const v = l.at(i); return v === undefined ? null : v; };

@@ -931,7 +931,8 @@ internal object Exact {
 
     /** A drag is at ([x], [y]) px, left, or a field took its drop ([DragIn], LLP 1094.001 D5): on exact2's thread,
      * which sends the nodes under it their enters and leaves and publishes what they changed. */
-    fun dragOver(x: Float, y: Float) = dragged { Native.dragOver(x, y) }
+    fun dragOver(x: Float, y: Float, files: Boolean) = dragged { Native.dragOver(x, y, files) }
+    fun dragPaused() = dragged { Native.dragPaused() }
     fun dragLeft() = dragged { Native.dragLeft() }
     fun dragDropped(x: Float, y: Float) = dragged { Native.dragDropped(x, y) }
 

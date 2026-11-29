@@ -91,6 +91,7 @@ impl<D: DataSource> Runner<D> {
         if let Some(ticket) = standing.map(|p| p.ticket).filter(|_| !forced) {
             // It reads what this commit changed too (LLP 1133.023 D7a).
             self.note_kept(target, ticket);
+            self.finish_activation_wait(i);
             return;
         }
         let after = REASK_MS[reasks];
@@ -135,6 +136,7 @@ impl<D: DataSource> Runner<D> {
             replay_unsafe: false,
         });
         self.said_reask(i, why, after, reasks);
+        self.finish_activation_wait(i);
     }
 
     /// When a turn over its budget refused the ask, for its re-ask's delay: a

@@ -1,0 +1,18 @@
+// `ScrollClockIOSTests`: a plain scroller and a virtualized list of 200 rows each, which a fling carries past text
+// still without pixels and past rows not yet built.
+fn word(i: number): string = match ["Almonds", "Bagel", "Kiwi", "Broccoli", "Salmon", "Rice", "Green Peas", "Oatmeal", "Greek Yogurt", "Blueberries", "Chicken Breast", "Avocado", "Sourdough", "Lentils", "Cottage Cheese", "Raw Carrots", "Banana", "Peanut Butter", "Spinach", "Turkey", "Quinoa", "Apple", "Hummus"].at(i % 23) { case some(w) => w, case none => "" }
+fn label(n: number): string = n % 3 == 0 ? `${word(n * 7 + 3)} with ${word(n * 13 + 5)}` : n % 3 == 1 ? word(n * 7 + 3) : `${word(n * 7 + 3)}, ${word(n * 3 + 11)} and ${word(n * 13 + 5)}`
+fn share(n: number): number = ((n * 7) % 5 + 1) * 6
+
+component ScrollClock
+  view
+    column height="100%" display="flex" flex-direction="column"
+      scroll testId="text-scroll" flex=1 min-height=0
+        for n in range(200) key=n
+          row align-items="center" column-gap="12px" padding="10px 16px" testId=`text-${n}`
+            view width="26px" height="26px" border-radius="13px" background-image=`conic-gradient(#e32424 0% ${share(n)}%, #2070ef ${share(n)}% 100%)`
+            text `${n + 1}. ${label(n)}` font-size="17px" flex=1 min-width=0
+      list testId="list" virtualized=true appearance="none" flex=1 min-height=0 estimated-item-height=44
+        for n in range(200) key=n
+          row padding="12px 16px" testId=`list-${n}`
+            text `${n + 1}. ${label(n)}` font-size="17px"

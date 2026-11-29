@@ -5,7 +5,7 @@
 // marked `"launch": true` keeps the build's value as the one a launch's replaces (LLP 1153.002). The
 // native bake writes this file into its stage beside `__exact_config.mjs`, which imports it
 // (js/bake/src/resident.rs `ENV`); the web build and the scripts import it from here.
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, extname, isAbsolute, normalize, relative, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
@@ -167,21 +167,45 @@ export function settingInputs(app, env = process.env, { modules = new Map(), res
   return Object.fromEntries(names.map(name => [`import.meta.env.${name}`, record[name] ? JSON.stringify(record[name]) : null]));
 }
 
+const capturedStageMaps = new Map();
+/** Drop the cached stage package-origin record for `path`. */
+export function invalidatePackageOriginCache(path) {
+  capturedStageMaps.delete(path);
+}
+function readCapturedMap(path, parse) {
+  let stat;
+  try { stat = statSync(path, { bigint: true }); }
+  catch { capturedStageMaps.delete(path); return null; }
+  const cached = capturedStageMaps.get(path);
+  if (cached && cached.mtimeNs === stat.mtimeNs && cached.ctimeNs === stat.ctimeNs && cached.size === stat.size && cached.ino === stat.ino) {
+    return cached.value;
+  }
+  try {
+    const value = parse(JSON.parse(fs.readFileSync(path, 'utf8')));
+    if (capturedStageMaps.size >= 64) capturedStageMaps.delete(capturedStageMaps.keys().next().value);
+    capturedStageMaps.set(path, { mtimeNs: stat.mtimeNs, ctimeNs: stat.ctimeNs, size: stat.size, ino: stat.ino, value });
+    return value;
+  } catch {
+    capturedStageMaps.delete(path);
+    return null;
+  }
+}
+
 /** The source of a captured package file or a probe beneath it, including checker-only declarations. */
 export function packageOrigin(stage, file) {
+  const validRoots = pairs => pairs.every(([at, from]) => typeof at === 'string' && typeof from === 'string') ? pairs.sort((a, b) => b[0].length - a[0].length) : null;
   for (const [name, rootsOf] of [
-    ['__exact_declarations.json', record => record.packages.map(([at,from]) => [resolve(stage,at),from])],
-    ['__exact_packages.json', record => record.packages.map(([key,from]) => [resolve(stage,'node_modules/.packages',key),from])],
+    ['__exact_declarations.json', record => validRoots(record.packages.map(([at, from]) => [resolve(stage, at), from]))],
+    ['__exact_packages.json', record => validRoots(record.packages.map(([key, from]) => [resolve(stage, 'node_modules/.packages', key), from]))],
   ]) {
-    try {
-      const roots = rootsOf(JSON.parse(readFileSync(resolve(stage,name),'utf8'))).sort((a,b)=>b[0].length-a[0].length);
-      const match = roots.find(([at])=>file===at || file.startsWith(at+sep));
-      if (match) return resolve(match[1],relative(match[0],file));
-    } catch { /* This capture has no packages of that kind. */ }
+    const roots = readCapturedMap(resolve(stage, name), rootsOf);
+    if (!roots) continue;
+    const match = roots.find(([at]) => file === at || file.startsWith(at + sep));
+    if (match) return resolve(match[1], relative(match[0], file));
   }
-  if (file.startsWith(stage+sep) && relative(stage,file).split(sep).includes('node_modules')) {
-    try { return resolve(JSON.parse(readFileSync(resolve(stage,'__exact_paths.json'),'utf8')).app,relative(stage,file)); }
-    catch { /* An unstaged fixture already names its source. */ }
+  if (file.startsWith(stage + sep) && relative(stage, file).split(sep).includes('node_modules')) {
+    const app = readCapturedMap(resolve(stage, '__exact_paths.json'), record => typeof record.app === 'string' ? record.app : null);
+    if (app) return resolve(app, relative(stage, file));
   }
   return file;
 }

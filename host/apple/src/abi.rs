@@ -208,13 +208,6 @@ impl<D: DataSource> Bridge<D> {
         &self.output[..len.min(self.output.len())]
     }
 
-    /// Copy the immutable binary bake receipt to the output buffer.
-    pub fn baked_compat(&mut self, compat: &str) -> u32 {
-        self.output.clear();
-        self.output.extend_from_slice(compat.as_bytes());
-        self.output.len() as u32
-    }
-
     /// This binary's `compat.json` (LLP 1030 D3a), for the delivery facts
     /// every subsequent boot hands the runner before its first frame. The
     /// `host!` macro passes the app's `COMPAT` const; nothing crosses the C ABI for it.
@@ -314,8 +307,7 @@ impl<D: DataSource> Bridge<D> {
                 if Self::presenter_work(h, &mut presenter, &r) {
                     continue;
                 }
-                if r.request.is_auth() {
-                    Self::auth_arm(h, x, &mut presenter, &r);
+                if Self::host_request_arm(h, x, &mut presenter, &r) {
                     continue;
                 }
                 let dispatch = match r.request.continuation {
@@ -945,6 +937,7 @@ impl<D: DataSource> Bridge<D> {
     /// bytes, UTF-8).
     /// Event kinds and payloads are declared in `include/exact.h`.
     pub fn dispatch(&mut self, view: u32, kind: u32, len: usize, now_ms: f64) -> u32 {
+        let (kind, act) = Event::unmark_kind(kind);
         let payload =
             String::from_utf8_lossy(&self.input[..len.min(self.input.len())]).into_owned();
         if kind == 64 {
@@ -1005,9 +998,9 @@ impl<D: DataSource> Bridge<D> {
             // a file drag's enter (55) and leave (56), a paste with files (57), an iframe's record (58), an atom's press (59),
             // the history swipe the Mac tracks (60), swipeleft (61), a scroll
             // drag's start (62) and release (63), pointercancel (65), swipe (66),
-            // pinch (67) and pinchrelease (68), and a drag source's start (69)
-            // and end (70) (`Event::of_host_kind`).
-            6 | 10 | 13 | 19 | 20 | 21 | 28..=38 | 40..=44 | 46..=48 | 50..=63 | 65..=70 => {
+            // pinch (67) and pinchrelease (68), a drag source's start (69)
+            // and end (70), and a drag's `dragover` (71) (`Event::of_host_kind`).
+            6 | 10 | 13 | 19 | 20 | 21 | 28..=38 | 40..=44 | 46..=48 | 50..=63 | 65..=71 => {
                 match Event::of_host_kind(kind, &payload) {
                     Ok(event) => event,
                     Err(error) => return self.refuse(error),
@@ -1047,10 +1040,11 @@ impl<D: DataSource> Bridge<D> {
                 };
                 event
             }
+            Event::ACT_END_KIND if act && len == 0 => Event::ActEnd,
             _ => return self.refuse(&format!("unknown event kind {kind}")),
         };
         let out = match self.host.as_mut() {
-            Some(h) => h.dispatch_at(view, event, now_ms),
+            Some(h) => h.dispatch_at(view, event.acted(act), now_ms),
             None => not_booted(),
         };
         self.emit(out)
@@ -1415,7 +1409,7 @@ impl<D: DataSource> Bridge<D> {
             {
                 h.take_ended_actions()
             }
-            Some(h) => match h.drop_stream(&request) {
+            Some(h) => match h.agent_batch(&request) {
                 Some(Ok(batch)) => batch,
                 Some(Err(e)) => return self.refuse(&e),
                 None => h.answer_hold(&request).unwrap_or_else(|| h.agent(&request)),

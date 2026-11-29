@@ -1,0 +1,20 @@
+// AgentCheckAppearanceIOSTests: dynamic text colours with CSS transitions
+// across light/dark `prefer` switches under `check` (LLP 1116.003 D8).
+component App
+  state dynamicTint = "light-dark(#1c1c1e, #f2f2f7)"
+  view
+    column padding=16 gap=12 background-color="light-dark(#ffffff, #000000)" color="light-dark(#1c1c1e, #f2f2f7)" transition="color 0.2s"
+      text "Pair" testId="pair" color="light-dark(#1c1c1e, #f2f2f7)" transition="color 0.2s"
+      text "Dynamic" testId="dynamic" color=dynamicTint transition="color 0.2s"
+      text "Label" testId="label" color="-exact-label" transition="color 0.2s"
+      text "Secondary" testId="secondary" color="-exact-secondary-label" transition="color 0.2s"
+      text "Inherited" testId="inherited"
+      text testId="inline-span" color="-exact-label"
+        text "Lead "
+        text "DimDark" color="light-dark(#1c1c1e, #101012)"
+      text testId="inline-pill" color="-exact-label"
+        text "Before "
+        text "WhitePill" color="#ffffff" background-color="#ffffff"
+      text testId="clamped-runs" width=80 line-clamp=1 color="-exact-label"
+        text "VisibleFirstLineTextThatFillsWidth "
+        text "TruncatedHiddenRun" color="#101012"

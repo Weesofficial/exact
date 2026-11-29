@@ -82,6 +82,16 @@ fn facts(snapshot: &CollectionSnapshot, top: f64) -> CollectionFeedback {
     }
 }
 
+/// Whether `snapshot` mounts the row at the top of a port a report put at
+/// `top`, moved by the correction the commit's measurements made, if any.
+fn shows(snapshot: &CollectionSnapshot, top: f64) -> bool {
+    let top = snapshot.correction.as_ref().map_or(top, |c| c.offset);
+    snapshot
+        .rows
+        .iter()
+        .any(|row| row.start <= top && top < row.start + row.size)
+}
+
 fn send(bridge: &mut Bridge<Rows>, facts: &CollectionFeedback, now_ms: f64) -> String {
     let bytes = facts.encode().unwrap();
     bridge.input_write(&bytes);
@@ -232,7 +242,10 @@ fn collection_scroll_and_measurements_commit_without_requerying_resources() {
         );
     }
     let after = snapshot(&bridge);
-    assert!(after.rows.iter().any(|row| row.index == 500));
+    assert!(
+        shows(&after, 16_000.),
+        "the window is where the report put the port"
+    );
     assert!(after.rows.iter().all(|row| row.index > 0));
     assert!(after.rows.len() < 64);
     let host = bridge.host.as_ref().unwrap();
@@ -247,10 +260,25 @@ fn collection_scroll_and_measurements_commit_without_requerying_resources() {
     });
     let batch = send(&mut bridge, &measurement, 20.);
     assert!(batch.contains("\"error\":null"), "{batch}");
-    assert!(snapshot(&bridge)
+    // The report is taken, and the commit after it measures the row again at the size it is laid out at
+    let measured = snapshot(&bridge);
+    assert_eq!(measured.scroll_sequence, measurement.scroll_sequence);
+    let laid_out = bridge
+        .host
+        .as_ref()
+        .unwrap()
+        .runner()
+        .kernel()
+        .node(after.rows[0].view)
+        .unwrap()
+        .frame
+        .height;
+    assert!(measured
         .rows
         .iter()
-        .any(|row| row.size == 43. && row.measured));
+        .any(|row| row.view == after.rows[0].view
+            && row.measured
+            && row.size == f64::from(laid_out)));
     assert_eq!(queries.get(), queries_before);
 }
 
@@ -409,13 +437,15 @@ fn a_list_rides_only_once_its_first_rows_have_settled() {
             !rides(&press(&mut bridge, "grow", 0.1)),
             "end {end}: before any report"
         );
-        // A report that measured nothing has not settled its rows
+        // The commit after the first report measures the rows it laid out (LLP 1010 §6.5): at the top they show
+        // settled, and the next edit rides; a list that opens at its end owes the correction to its measured end first
         let before = snapshot(&bridge);
         let top = before.correction.as_ref().map_or(0., |c| c.offset);
         send(&mut bridge, &facts(&before, top), 0.2);
-        assert!(
-            !rides(&press(&mut bridge, "shrink", 0.3)),
-            "end {end}: rows not yet measured"
+        assert_eq!(
+            rides(&press(&mut bridge, "shrink", 0.3)),
+            !end,
+            "end {end}: the first report's commit"
         );
         // Reports measuring the rows, at the corrections they ask for, until they rest
         for now in 4..=16 {
@@ -435,48 +465,25 @@ fn a_list_rides_only_once_its_first_rows_have_settled() {
 }
 
 #[test]
-fn a_list_settles_on_the_report_whose_measurements_grew_it() {
-    // A list at its top whose rows measure 24 points, not the estimate: each
-    // report measures the rows it has not measured yet, as a host's does. A
-    // host sends nothing more for a port that has not moved once every row is
-    // measured, so the list must be live by the report that measured its last
-    // row, not wait for one more
+fn a_list_settles_in_the_commit_that_measures_its_rows() {
+    // A list at its top whose rows lay out at 20 points, not the estimate. A
+    // host sends nothing more for a port that has not moved, so the commit
+    // that lays the rows out and measures them (LLP 1010 §6.5) settles the
+    // list, with no report after it
     let (mut bridge, _, _) = fixture(SOURCE);
-    // (The first report sets the list's width, and takes no measurement.)
+    // (The first report sets the list's width.)
     let width = facts(&snapshot(&bridge), 0.);
     send(&mut bridge, &width, 0.05);
-    let extent = snapshot(&bridge).total_extent;
-    for now in 1..=8 {
-        let before = snapshot(&bridge);
-        let mut report = facts(&before, 0.);
-        report.measurements = before
-            .rows
-            .iter()
-            .filter(|row| !row.measured)
-            .map(|row| RowMeasurement {
-                view: row.view,
-                epoch: row.epoch,
-                size: 24.,
-            })
-            .collect();
-        assert!(
-            !report.measurements.is_empty(),
-            "every row measured, and still not live"
-        );
-        send(&mut bridge, &report, f64::from(now) / 10.);
-        if snapshot(&bridge).live {
-            break;
-        }
-    }
     let after = snapshot(&bridge);
     assert!(
-        (after.total_extent - extent).abs() > 0.5,
-        "the measurements changed the extent"
+        after.rows.iter().all(|row| row.measured),
+        "every row it laid out measured"
     );
     assert!(
-        after.live,
-        "settled on the report that measured the last row"
+        (after.total_extent - 1000. * 32.).abs() > 0.5,
+        "the measurements changed the extent"
     );
+    assert!(after.live, "settled in that commit");
 }
 
 #[test]
@@ -486,10 +493,8 @@ fn a_list_settles_only_on_a_report_of_its_port_at_rest() {
     // not where it shows, so rows measured then have not shown settled. The
     // report at rest settles the list though it measures nothing new: it
     // only changes the host's motion, a report the runner takes by its
-    // travel alone
+    // travel alone. (The first report, its port moving, sets the list's width.)
     let (mut bridge, _, _) = fixture(SOURCE);
-    let width = facts(&snapshot(&bridge), 0.);
-    send(&mut bridge, &width, 0.05);
     let moving = |bridge: &mut Bridge<Rows>, report: &CollectionFeedback, now: f64| {
         let fill = CollectionFill {
             animating: true,
@@ -891,7 +896,10 @@ fn a_rebound_row_is_renewed_before_its_props_and_never_created() {
         }
         let kernel = bridge.host.as_ref().unwrap().runner().kernel();
         assert!(kernel.find_by_test_id("row-0").is_empty());
-        assert!(snapshot(&bridge).rows.iter().any(|row| row.index == 125));
+        assert!(
+            shows(&snapshot(&bridge), 4_000.),
+            "the window is where the report put the port"
+        );
     }
 }
 
@@ -993,7 +1001,7 @@ fn fixed_collection_geometry_reports_the_shared_flow_extents() {
 }
 
 #[test]
-fn a_build_waits_for_validated_host_measurements_without_retirement() {
+fn a_build_measures_its_rows_in_its_commit_without_retirement() {
     use exact_runner::CollectionFill;
     let (mut bridge, _, _) = fixture(SOURCE);
     let first = snapshot(&bridge);
@@ -1019,8 +1027,14 @@ fn a_build_waits_for_validated_host_measurements_without_retirement() {
         .filter(|row| !before.contains(&row.view))
         .collect();
     assert!(!added.is_empty());
-    assert!(added.iter().all(|row| !row.measured));
-    assert!(built.window.is_none(), "host measurement is still owed");
+    assert!(
+        added.iter().all(|row| row.measured),
+        "the commit measured the rows it built"
+    );
+    assert!(
+        built.pending,
+        "the host's report that settles the build is still owed"
+    );
     assert!(
         before
             .iter()
@@ -1065,10 +1079,11 @@ fn a_build_waits_for_validated_host_measurements_without_retirement() {
     );
     let reply = send(&mut bridge, &measurement, 0.);
     assert!(reply.contains("\"error\":null"), "{reply}");
-    assert!(snapshot(&bridge)
-        .rows
-        .iter()
-        .any(|r| r.view == row.view && r.measured && r.size == 43.));
+    assert_eq!(
+        snapshot(&bridge).scroll_sequence,
+        measurement.scroll_sequence,
+        "the current report is taken"
+    );
 }
 
 #[test]
@@ -1292,25 +1307,15 @@ fn backward_build_waits_for_intrinsic(item: &str, horizontal: bool) {
     let sizes: Vec<_> = added.iter().map(|r| (r.root, Some((80., 80.)))).collect();
     let reply = host.set_intrinsics(&sizes);
     assert!(reply.contains("\"error\":null"), "{reply}");
-    let sized = snapshot(&bridge);
+    // The reported sizes settle the rows, and the commit that lays them out measures them (LLP 1010 §6.5)
+    let after = snapshot(&bridge);
     for row in &added {
-        let current = sized.rows.iter().find(|r| r.view == row.view).unwrap();
-        assert!(!current.measured);
-        assert_eq!(
-            current.size, row.size,
-            "layout cannot acknowledge a row size"
+        let current = after.rows.iter().find(|r| r.view == row.view).unwrap();
+        assert!(
+            current.measured,
+            "{item}, horizontal={horizontal}: a settled row is measured"
         );
     }
-    let mut measured = build;
-    measured.revision = built.revision;
-    measured.scroll_sequence = built.scroll_sequence + 1;
-    measured.measurements = added
-        .iter()
-        .map(|r| measurement(bridge.host.as_ref().unwrap(), r))
-        .collect();
-    let reply = send(&mut bridge, &measured, 0.);
-    assert!(reply.contains("\"error\":null"), "{reply}");
-    let after = snapshot(&bridge);
     let host = bridge.host.as_ref().unwrap();
     let end = main(host.runner().kernel().node(anchor).unwrap().frame);
     let corrected = after.correction.as_ref().map_or(offset, |c| c.offset);

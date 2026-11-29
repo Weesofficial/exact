@@ -69,7 +69,7 @@ function backdrop(pixel, it, above = []) {
  *  a pale fill of itself (the Clock's green Start, 1.9:1 in light; `RoundButton`'s, LLP 1116.019 D3), and Increase Contrast darkens it. */
 function floor(it, scheme, palette) {
   if (it.inactive) return null;
-  const r = role(it.fgRole) ?? drawnRole(it.fg, scheme, palette);
+  const r = role(it.fgRole) ?? (it.fgFixed ? null : drawnRole(it.fg, scheme, palette));
   if (r && /^(tertiary|quaternary)-label$|^placeholder$|^GrayText$/.test(r)) return null;
   if (it.tinted && r && /^system-/.test(r)) return null;
   if (it.size >= 24 || (it.size >= 18.66 && it.weight >= 700) || it.label || it.platformInk || it.onAccentFill || (r && /^secondary-label$|^system-|^link$|^LinkText$|^AccentColor$|^ButtonText$/.test(r))) return 3;
@@ -190,13 +190,41 @@ export function judge(obs, png, { host = 'web', nodes = new Map(), capture = obs
     }
     // Contrast against what it stands on: the fill the host found painted under it (LLP 1116.006 D5), else what the
     // pixels show behind it, read where it is presented (a bar's glass over it is not what it stands on, LLP 1116.007 D3.8).
-    if (it.text && it.fg && (it.bg || pixel) && !covers(it, obs.keyboard)) {
-      const need = floor(it, obs.scheme, palette), bg = need && (it.bg ?? backdrop(pixel, shown(it, obs.keyboard), staying(it)));
-      if (bg) {
-        const ink = over(it.fg, bg), got = ratio(ink, bg);
-        if (got < need - 0.005) add('contrast', it, { got: Math.floor(got * 10) / 10, need, fg: hex(ink), bg: hex(bg), ...(it.bg ? { on: it.on ?? 'page' } : {}) },
-          it.onAccent || it.onAccentFill ? 'the platform draws a filled button\'s label white on the accent: leave the accent unsaid (the platform\'s blue; a brand is an `app.forma`)'
-            : it.label ? 'name a `color` for the label, or a fill it reads on in this scheme' : role(it.fgRole) ? `-exact-${role(it.fgRole)} is too light for text on this: use -exact-label or -exact-secondary-label, or keep the colour for a fill or a symbol` : 'use a role (`-exact-label`, `-exact-secondary-label`) or a colour that changes with the scheme');
+    if (it.text && (it.fg || it.fgRuns?.length) && (it.bg || pixel || it.fgRuns?.some(r => r?.bg && (r.bg[3] ?? 1) * (r.groupAlpha ?? 1) >= 0.995)) && !covers(it, obs.keyboard)) {
+      const candidates = Array.isArray(it.fgRuns) && it.fgRuns.length
+        ? it.fgRuns.filter(r => r?.fg && (r.fg[3] ?? 1) * (r.groupAlpha ?? 1) > 0.005).map(r => ({
+            fg: r.fg, size: r.size ?? it.size, weight: r.weight ?? it.weight, text: r.text ?? it.text,
+            role: r.role ?? null, fixed: r.fixed === true, bg: r.bg ?? null, groupAlpha: r.groupAlpha ?? 1,
+          }))
+        : (it.fg && (it.fg[3] ?? 1) > 0.005 ? [{ fg: it.fg, size: it.size, weight: it.weight, text: it.text, role: it.fgRole ?? null, fixed: it.fgFixed === true, bg: null, groupAlpha: 1 }] : []);
+      const baseBg = candidates.length ? (it.bg ?? (pixel ? backdrop(pixel, shown(it, obs.keyboard), staying(it)) : null)) : null;
+      if (candidates.length) {
+        let worst = null;
+        for (const c of candidates) {
+          let runBg, ink;
+          if (c.bg) {
+            const ba = c.bg[3] ?? 1, fa = c.fg[3] ?? 1, ga = c.groupAlpha;
+            const fillA = ba * ga;
+            runBg = fillA >= 0.995 ? c.bg.slice(0, 3) : (baseBg ? over([c.bg[0], c.bg[1], c.bg[2], fillA], baseBg) : null);
+            if (!runBg) continue;
+            const outA = fa + ba * (1 - fa);
+            const grpRgb = outA > 0.0001 ? [0, 1, 2].map(i => (c.fg[i] * fa + c.bg[i] * ba * (1 - fa)) / outA) : [0, 0, 0];
+            const inkA = outA * ga;
+            ink = inkA >= 0.995 ? grpRgb : (baseBg ? over([grpRgb[0], grpRgb[1], grpRgb[2], inkA], baseBg) : null);
+            if (!ink) continue;
+          } else {
+            if (!baseBg) continue;
+            runBg = baseBg;
+            ink = over(c.fg, runBg);
+          }
+          const need = floor({ ...it, fg: c.fg, fgRole: c.role, fgFixed: c.fixed, bg: runBg, ...(c.bg ? { onAccentFill: false } : {}), size: c.size, weight: c.weight }, obs.scheme, palette);
+          if (!need) continue;
+          const got = ratio(ink, runBg);
+          if (got < need - 0.005 && (!worst || got < worst.got)) worst = { got, need, ink, bg: runBg, text: c.text, role: c.role, ownBg: !!c.bg };
+        }
+        if (worst) add('contrast', { ...it, text: worst.text }, { got: Math.floor(worst.got * 10) / 10, need: worst.need, fg: hex(worst.ink), bg: hex(worst.bg), ...(worst.ownBg ? { on: 'own' } : it.bg ? { on: it.on ?? 'page' } : {}) },
+          !worst.ownBg && (it.onAccent || it.onAccentFill) ? 'the platform draws a filled button\'s label white on the accent: leave the accent unsaid (the platform\'s blue; a brand is an `app.forma`)'
+            : it.label ? 'name a `color` for the label, or a fill it reads on in this scheme' : role(worst.role) ? `-exact-${role(worst.role)} is too light for text on this: use -exact-label or -exact-secondary-label, or keep the colour for a fill or a symbol` : 'use a role (`-exact-label`, `-exact-secondary-label`) or a colour that changes with the scheme');
       }
     }
     // A card (a filled box holding a text or a control; the hosts report no other fill) whose fill is what lies behind
@@ -330,7 +358,7 @@ function partAfterScroller(it, nodes, items) {
 }
 
 /** A node as a builder names it: its testId, else its type and an excerpt of its text, else its id (`tree`'s nodes by id). */
-function named(id, nodes, fallback) {
+export function named(id, nodes, fallback) {
   const n = id == null ? null : nodes.get(id);
   if (!n) return fallback ?? (id == null ? 'a view' : `#${id}`);
   if (n.props?.testId != null) return /\s/.test(n.props.testId) ? JSON.stringify(n.props.testId) : n.props.testId;
@@ -455,13 +483,14 @@ async function checkPicture(s, obs, pathFor) {
   try {
     if (held) obs = await s.op({ op: 'check', capture: true });
     path = pathFor(obs.viewport);
-    taken = await s.carrier.screenshot(path, obs.capture?.window === true);
+    taken = await s.carrier.screenshot(path, obs.capture?.window === true, false, held ? { checkCapture: true } : {});
   } finally {
     if (held) await s.op({ op: 'check', release: true }).catch(error => {
-      if (taken?.captureSpace !== 'screen') throw error;
+      if (taken?.captureSpace !== 'screen' && !taken?.stale) throw error;
       releaseFailed = true;
     });
   }
+  if (taken?.stale) return { obs, incomplete: 'session reloaded between observation and capture' };
   const display = taken?.captureSpace === 'screen';
   if (!display) return { obs, path, taken, display, capture: obs.capture };
   if (taken.front !== true || releaseFailed) return { obs, incomplete: 'app focus could not be confirmed during display capture' };

@@ -247,8 +247,36 @@ fn without_box(
     fallback
 }
 
-/// A subtitle-shaped column keeps its text spacing, and takes the cell's
-/// block padding unless it or its row is known to write a box.
+/// A row's block padding, the cell's content margins (`row-padding-block`),
+/// unless the row, or the subtitle-shaped column it holds (`subtitle`, its
+/// attributes), is known to write a box: a literal 300-point tile is the row's
+/// border box (`without_box`).
+pub(super) fn row_padding(
+    row: &[contract_syntax::Attr],
+    subtitle: Option<&[contract_syntax::Attr]>,
+    class: super::ClassRows<'_>,
+    span: contract_syntax::Span,
+) -> Expr {
+    let padding = without_box(
+        row,
+        class,
+        |w| exact_kernel::grouped::authored_row_box(w, false),
+        super::mv("row-padding-block", span),
+    );
+    match subtitle {
+        Some(attrs) => without_box(
+            attrs,
+            class,
+            exact_kernel::grouped::authored_subtitle_box,
+            padding,
+        ),
+        None => padding,
+    }
+}
+
+/// A subtitle-shaped column keeps its text spacing, and takes the stack's
+/// block padding (`lines-padding-block`) unless it or its row is known to
+/// write a box.
 pub(super) fn column(
     node: &Node,
     row: &[contract_syntax::Attr],

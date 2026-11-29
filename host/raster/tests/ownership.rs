@@ -665,6 +665,40 @@ fn a_decode_short_of_budget_evicts_only_the_oldest_cold_bytes_it_needs() {
 }
 
 #[test]
+fn a_decode_all_cold_bytes_cannot_make_room_for_evicts_none() {
+    let gate = Gate::new();
+    let session = gate.session_with_budget(64 * MIB);
+    let drops = Arc::new(AtomicUsize::new(0));
+    // 8 MiB cold, 40 MiB shown: 16 MiB free of 64.
+    let cold = session.request(demand(1, 1, 8, 0)).unwrap();
+    complete(gate.next_decode().unwrap(), &drops);
+    drop(session.take_ready(cold).unwrap());
+    assert!(session.cancel(cold));
+    let shown = session.request(demand(2, 2, 40, 0)).unwrap();
+    complete(gate.next_decode().unwrap(), &drops);
+    let displayed = session.take_ready(shown).unwrap();
+    assert_eq!(session.stats().cold_bytes, 8 * MIB);
+    // 30 MiB is 14 short: evicting every cold picture still leaves it short.
+    let waiting = session.request(demand(3, 3, 30, 0)).unwrap();
+    assert!(gate.next_decode().is_none());
+    assert_eq!(session.status(waiting), Some(RequestStatus::WaitingBudget));
+    assert_eq!(
+        session.stats().evicted,
+        0,
+        "an eviction that admits nothing"
+    );
+    assert_eq!(session.stats().cold_bytes, 8 * MIB);
+    assert_eq!(drops.load(Ordering::SeqCst), 0);
+    // The cold picture is still cached: asking again decodes nothing.
+    let again = session.request(demand(4, 1, 8, 0)).unwrap();
+    assert_eq!(session.status(again), Some(RequestStatus::Ready));
+    session.cancel(again);
+    session.cancel(waiting);
+    session.cancel(shown);
+    drop(displayed);
+}
+
+#[test]
 fn retained_cold_backing_allows_fitting_overscan_without_spinning() {
     let gate = Gate::new();
     let session = gate.session();

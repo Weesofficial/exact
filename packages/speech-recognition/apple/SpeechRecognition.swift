@@ -530,6 +530,17 @@ final class AnalyzerEngine: RecognitionEngine {
     private var setup: Task<Void, Never>?
     private let queue = DispatchQueue(label: "exact.speech-recognition.convert")
 
+    /// Reporting options for `SpeechTranscriber`: enable `.fastResults` alongside
+    /// `.volatileResults` when interim results are requested, matching Apple's
+    /// progressive transcription presets so short utterances emit interim results
+    /// without waiting ~4 s for the first volatile update.
+    static func transcriberReportingOptions(interim: Bool, alternatives: Bool) -> Set<SpeechTranscriber.ReportingOption> {
+        var reporting: Set<SpeechTranscriber.ReportingOption> = []
+        if interim { reporting.formUnion([.volatileResults, .fastResults]) }
+        if alternatives { reporting.insert(.alternativeTranscriptions) }
+        return reporting
+    }
+
     /// The transcriber `word` names for `locale`, or nil when it supports no equivalent locale.
     static func module(_ word: String, _ locale: Locale, interim: Bool, alternatives: Bool) async -> (any SpeechModule)? {
         if word == "dictationTranscriber" {
@@ -541,9 +552,7 @@ final class AnalyzerEngine: RecognitionEngine {
                                         attributeOptions: [.audioTimeRange, .transcriptionConfidence])
         }
         guard let l = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else { return nil }
-        var reporting: Set<SpeechTranscriber.ReportingOption> = []
-        if interim { reporting.insert(.volatileResults) }
-        if alternatives { reporting.insert(.alternativeTranscriptions) }
+        let reporting = transcriberReportingOptions(interim: interim, alternatives: alternatives)
         return SpeechTranscriber(locale: l, transcriptionOptions: [], reportingOptions: reporting, attributeOptions: [.audioTimeRange, .transcriptionConfidence])
     }
 

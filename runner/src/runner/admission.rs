@@ -92,6 +92,7 @@ impl<D: DataSource> Runner<D> {
             self.resources[i].failed_why = Some(failure);
             self.resources[i].awaiting = false;
             self.refresh_next.retain(|r| *r != i);
+            self.forget_untraced(i);
             // An older ask still in flight would answer over the failure
             self.forget_ticket(Target::Resource(i));
         }
@@ -267,9 +268,11 @@ impl<D: DataSource> Runner<D> {
     /// it cannot take ends the request without automatically asking again:
     /// earlier source turns may already have executed effects (LLP 1041 D2).
     pub fn take_request_refusal(&mut self, allow_ordered: bool) -> Option<(u64, Outcome)> {
-        // An auth session's answer (LLP 1069.006), settled by the runner or
-        // reported by the host, rides the same path.
+        // An auth session's or share acknowledgement's answer rides the same path.
         if let Some(settled) = crate::auth::take_any_settled(self) {
+            return Some(settled);
+        }
+        if let Some(settled) = crate::share_ack::take_any_settled(self) {
             return Some(settled);
         }
         if let Some(aborted) = self.take_aborted_answer() {
@@ -383,6 +386,9 @@ impl<D: DataSource> Runner<D> {
                 // Unless a watched topic changed while it was in flight: the
                 // answer may differ now, so it is asked once more, forced
                 // (LLP 1016.002 D4).
+                if ask_again.untraced {
+                    self.note_untraced_ask(i);
+                }
                 if ask_again.context {
                     self.resources[i].landing_read = true;
                 } else if ask_again.refresh {
@@ -438,6 +444,9 @@ impl<D: DataSource> Runner<D> {
             &self.target_name(target),
             true,
         ));
+        if again.untraced {
+            self.note_untraced_ask(i);
+        }
         match self.commit_asks(vec![i], "a kept read", Some((i, again.refresh))) {
             Ok(next) => Ok(super::owned::merged(landed, next)),
             // Even publication of the follow-up's failure can be refused. Its
@@ -466,6 +475,7 @@ impl<D: DataSource> Runner<D> {
     pub fn has_request_refusals(&self, allow_ordered: bool) -> bool {
         !self.module_aborts.is_empty()
             || self.auth.has_settled_for(|t| self.holds(t))
+            || self.share_ack.has_settled_for(|t| self.holds(t))
             || self.has_module_work_refusal(allow_ordered)
             || self.has_tool_refusal(allow_ordered)
             || self.background_refusal(allow_ordered).is_some()

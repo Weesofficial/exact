@@ -168,6 +168,7 @@ impl Engine {
             paths: Default::default(),
             filters: Default::default(),
             clips: Default::default(),
+            picture_hold: false,
             links,
         }
     }

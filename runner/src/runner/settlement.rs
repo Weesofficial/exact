@@ -443,7 +443,8 @@ impl<D: DataSource> Runner<D> {
                             });
                             settled_res[i] = true;
                             // A family is current when every listed member is (LLP 1161.001).
-                            current_res[i] = order.iter().all(|&m| current_res[m]);
+                            let all = order.iter().all(|&m| current_res[m]);
+                            current_res[i] = self.settle_list_current(i, &order, all);
                             progress = true;
                             continue;
                         }
@@ -612,7 +613,6 @@ impl<D: DataSource> Runner<D> {
                         pending_res[i] = upload;
                         self.resources[i].failed_args = None;
                         awaiting[i] = false;
-                        self.forget_deferred(i);
                         if let Some(waiting) = &mut self.resources[i].waiting {
                             waiting.slept = true;
                         }
@@ -624,6 +624,7 @@ impl<D: DataSource> Runner<D> {
                         let paged = (want.as_ref())
                             .filter(|_| states[i].is_none())
                             .and_then(|w| self.seed_member(i, &w.args, &mut Vec::new()));
+                        self.forget_deferred(i);
                         let state = match states[i].take().or(paged) {
                             Some(s) => s.sleeping(),
                             None => {
@@ -809,10 +810,7 @@ impl<D: DataSource> Runner<D> {
                         .is_some_and(failed_for);
                     // A ticket kept for other arguments (LLP 1054.000.000 D3) takes these, joined.
                     if let Some(super::UploadEnd::Sent(t)) = &mark {
-                        if let Some(p) = self.pending.iter_mut().find(|p| p.ticket == *t) {
-                            p.args.clone_from(&args);
-                            self.note_kept(Target::Resource(i), *t);
-                        }
+                        self.keep_upload_context(i, *t, &args);
                     }
                     // @ref LLP 1027.005 D3/D4 — only a persisted boot seed, or an entry waiting
                     // for its identity, ignores context, and only for known, equal identifying
@@ -914,7 +912,7 @@ impl<D: DataSource> Runner<D> {
                         None if valid_args
                             && (launch || !ready && self.owned_row(i).is_none())
                             && !(hold && ready && states[i].is_some())
-                            && !exact_plan::runner_owned_source(self.plan.str(row.source))
+                            && !self.answers_unready(self.plan.str(row.source))
                             && row.initial.len > 0
                             && !self.secrets_unseen(i, &row, &resources)
                             && (!ready
@@ -967,7 +965,7 @@ impl<D: DataSource> Runner<D> {
                         // `data_ready` asks.
                         None if valid_args
                             && !ready
-                            && !exact_plan::runner_owned_source(self.plan.str(row.source))
+                            && !self.answers_unready(self.plan.str(row.source))
                             && self.placeholder(i, &row, &resources).is_some() =>
                         {
                             self.resources[i].stale = true;
@@ -1001,6 +999,7 @@ impl<D: DataSource> Runner<D> {
                             self.inspect_request(i);
                             // An upload's arguments answer as it ended (D10).
                             let ledger = self.ledger_answer(i, mark.as_ref());
+                            self.note_activation_ask(i, &args);
                             let asked = match ledger.unwrap_or_else(|| self.query_caused(i, &args))
                             {
                                 Ok(Answer::Now(v)) => {
@@ -1433,35 +1432,6 @@ impl<D: DataSource> Runner<D> {
                 &args,
                 state.value.get(&self.plan),
             );
-        }
-    }
-}
-
-impl<D: DataSource> Runner<D> {
-    /// Release each compiled resource value that nothing outside the
-    /// runner holds any more (`crate::held`): a live answer replaced it on
-    /// screen, or a source adopted it and answers its edits another way.
-    /// The plan's bytes stay; a later read decodes them again. After an
-    /// update, when what the tree shows is what it last saw.
-    pub(super) fn release_compiled(&mut self) {
-        for i in 0..self.resources.len() {
-            let row = &mut self.resources[i];
-            let (Some(state), Some(read)) = (row.state.as_mut(), row.value.as_mut()) else {
-                continue;
-            };
-            let Some(released) = state.value.released() else {
-                continue;
-            };
-            // Every copy must go, or the value stays: the settled state and
-            // what expressions read share one cell (settle_pass).
-            if !Held::same(read, &state.value) {
-                continue;
-            }
-            state.value = released.clone();
-            *read = released.clone();
-            if let Some(tree) = self.tree.as_mut() {
-                tree.release_resource(i, &released);
-            }
         }
     }
 }

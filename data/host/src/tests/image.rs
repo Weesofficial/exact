@@ -85,7 +85,7 @@ fn compress_image_answers_a_rust_source_as_typescripts() {
         ),
         (
             compress("doc:/1/out.jpg", json!(32), json!(100)),
-            "compressImage: needs app:/ paths",
+            "compressImage: needs an app:/ destination and an app:/ or doc: source",
         ),
         (
             compress("app:/data/x.jpg", json!(0), json!(100)),
@@ -185,7 +185,7 @@ fn transform_image_answers_a_rust_source_as_typescripts() {
         ),
         (
             transform("doc:/1/out.jpg", json!({})),
-            "transformImage: needs app:/ paths",
+            "transformImage: needs an app:/ destination and an app:/ or doc: source",
         ),
     ] {
         let err = run(&mut host, request).unwrap_err();

@@ -1,6 +1,6 @@
 // The browser's geometry events, loaded after first paint only where used.
 // @ref LLP 1005 intersection visibility; the resize event's contentRect.
-import { onEnd, onMount, inflight, say, geoLoading } from "./rt.js";
+import { onEnd, onMount, inflight, say, geoLoading, Reporting } from "./rt.js";
 import { loadOnce } from '../web/load-once.js';
 
 const loads = {};
@@ -17,13 +17,17 @@ export function onResize(e, f) {
     let gone = false, stop, first = true, bound = null;
     const landed = () => { if (first) { first = false; clearTimeout(bound); inflight.n--; } };
     // An exit ghost stays connected after its scope ends.
-    onEnd(() => { gone = true; stop?.(); landed(); });
+    onEnd(() => { gone = true; stop?.(); Reporting.watched.delete(e); landed(); });
     // (After the page's geometry, where it reads any: an action a first size runs reads frames, which answer
     // unavailable until it has loaded. Both load after first paint; neither is waited on before it.)
     (loadOnce(loads, "Resizes", () => new Promise(r => requestAnimationFrame(() => r())).then(() => Promise.all([import("./resize-glue.js"), geoLoading()?.catch(() => {})])).then(([m]) => m)))
       .then(m => {
         if (gone || !e.isConnected) { landed(); return; }
-        stop = m.observeResize(e, r => { try { if (!gone && e.isConnected) f(r.width, r.height, [r.x, r.y, r.width, r.height, r.top, r.right, r.bottom, r.left]); } finally { landed(); } });
+        stop = m.observeResize(e, r => {
+          Reporting.now = e;
+          try { if (!gone && e.isConnected) f(r.width, r.height, [r.x, r.y, r.width, r.height, r.top, r.right, r.bottom, r.left]); } finally { Reporting.now = null; landed(); }
+        });
+        Reporting.watched.add(e);
         if (!e.isConnected || !e.getClientRects().length) landed();
         // (`__exactFirstSizeBound`: a test's, to see a release that is no bound's.)
         else if (first) bound = setTimeout(landed, globalThis.__exactFirstSizeBound ?? FIRST_MS);

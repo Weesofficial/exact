@@ -167,3 +167,100 @@ fn missing_snapshot_roots_and_files_report_enoent_without_creating_directories()
         }
     }
 }
+
+/// A Rust app compresses a document the person chose into an app file through
+/// the host's image job, with the documents the embedder provides, and cannot
+/// write the document itself (Exact's LLP 1069.002 A1.13).
+#[cfg(unix)]
+#[test]
+fn a_rust_app_compresses_a_chosen_document_into_an_app_file() {
+    use ibex2::boundary::HostError;
+    use ibex2::stdlib::documents::{DocumentAccess, DocumentLease};
+    use ibex2::stdlib::fs_image::{
+        CodecLimits, CompressedImage, ImageCodec, ImageFile, ImageRequest, WorkControl, WorkLimits,
+    };
+    struct Echo;
+    impl ImageCodec for Echo {
+        fn limits(&self) -> CodecLimits {
+            CodecLimits {
+                max_pixels: 1024,
+                max_scratch_bytes: 1024,
+            }
+        }
+        fn encode(
+            &self,
+            source: &[u8],
+            _: ImageRequest,
+            _: &WorkControl,
+        ) -> Result<CompressedImage, HostError> {
+            Ok(CompressedImage {
+                bytes: source.to_vec(),
+                width: 2,
+                height: 1,
+                ..Default::default()
+            })
+        }
+    }
+    let project = Project::new("image-document");
+    std::fs::create_dir(project.0.join("chosen")).unwrap();
+    std::fs::write(project.0.join("chosen/photo"), b"photo").unwrap();
+    let chosen = Arc::new(std::fs::File::open(project.0.join("chosen")).unwrap());
+    let host = Host::new()
+        .with_app_directories(directories(&project))
+        .with_documents(Arc::new(move |_: &str, access: DocumentAccess| {
+            // Every handle leases the one chosen file, whose name is `photo`
+            assert_eq!(access, DocumentAccess::Read);
+            DocumentLease::selected_file(chosen.clone(), "photo".into(), Arc::new(()))
+        }))
+        .with_image_codec(Arc::new(Echo), WorkLimits::default())
+        .unwrap();
+    let bindings = host.endow(
+        GrantSet::parse("fs.read app:/\nfs.read doc:/1\nfs.write app:/\nfs.write doc:/1").unwrap(),
+    );
+    let request = ImageRequest {
+        max_dimension: 16,
+        max_bytes: Some(32),
+        ..Default::default()
+    };
+    let job = bindings
+        .fs
+        .prepare_image("doc:/1/photo", "app:/data/photo", request.clone())
+        .unwrap();
+    assert_eq!(
+        job.execute(),
+        Ok(ImageFile {
+            width: 2,
+            height: 1,
+            size: 5,
+            ..Default::default()
+        })
+    );
+    assert_eq!(
+        std::fs::read(project.0.join("data/photo")).unwrap(),
+        b"photo"
+    );
+    // A handle whose name is not the chosen file's reads nothing
+    let other = bindings
+        .fs
+        .prepare_image("doc:/1/other", "app:/data/other", request.clone())
+        .unwrap();
+    assert_eq!(
+        other.execute(),
+        Err(HostError::Failed("document EACCES: doc:/1/other".into()))
+    );
+    assert!(!project.0.join("data/other").exists());
+    // With every grant, the document is still never the destination
+    assert_eq!(
+        bindings
+            .fs
+            .prepare_image("app:/data/photo", "doc:/1/photo", request.clone())
+            .err(),
+        Some(HostError::Failed(
+            "compressImage: needs an app:/ destination and an app:/ or doc: source".into()
+        ))
+    );
+    assert_eq!(
+        std::fs::read(project.0.join("chosen/photo")).unwrap(),
+        b"photo"
+    );
+}

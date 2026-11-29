@@ -275,6 +275,19 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidBecomeActive(_ scene: UIScene) {
         for (_, session) in sessions { session.becameActive() }
     }
+    #if os(iOS)
+    /// The person rotated or resized the scene (LLP 1123 D6).
+    @available(iOS 26, *)
+    func windowScene(_ windowScene: UIWindowScene, didUpdateEffectiveGeometry previous: UIWindowScene.Geometry) {
+        ExactApp.shared.sceneGeometryChanged(windowScene, from: previous.coordinateSpace.bounds.size, previous.interfaceOrientation)
+    }
+    /// Before iOS 26, the same as the coordinate space's update.
+    func windowScene(_ windowScene: UIWindowScene, didUpdate previousCoordinateSpace: UICoordinateSpace,
+                     interfaceOrientation previousInterfaceOrientation: UIInterfaceOrientation, traitCollection previousTraitCollection: UITraitCollection) {
+        if #available(iOS 26, *) { return }
+        ExactApp.shared.sceneGeometryChanged(windowScene, from: previousCoordinateSpace.bounds.size, previousInterfaceOrientation)
+    }
+    #endif
 }
 
 UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(AppDelegate.self))

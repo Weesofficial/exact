@@ -1377,10 +1377,14 @@ final class NavigationBasicsIOSTests: XCTestCase {
         pop.interaction.update(0.4)
         spin(0.1)
         XCTAssertFalse(nav.isNavigationBarHidden, "the bar comes in with Chat, mid-pop")
+        try setCoveredBackHistoryTitle(session, route: chat)
         pop.interaction.cancel()
         until("the cancelled pop returns") { nav.transitionCoordinator == nil && nav.viewControllers.count == 3 }
         spin(0.2)
         XCTAssertTrue(nav.isNavigationBarHidden, "and leaves with the cancel")
+        XCTAssertEqual(chat.navigationItem.title, "")
+        XCTAssertEqual(chat.navigationItem.backButtonTitle, "Conversation")
+        XCTAssertEqual(chat.navigationItem.backButtonDisplayMode, .generic)
         pop.interactive = false
         nav.popViewController(animated: true)
         until("the pop lands") { nav.transitionCoordinator == nil && nav.viewControllers.count == 2 }
@@ -1399,7 +1403,7 @@ final class NavigationBasicsIOSTests: XCTestCase {
 
 /// A pop the test drives: a cross-fade animator under a percent-driven
 /// interaction, as NavigationBarIOSTests' forwarded delegate does.
-final class InteractivePop: NSObject, UINavigationControllerDelegate, UIViewControllerAnimatedTransitioning {
+class InteractivePop: NSObject, UINavigationControllerDelegate, UIViewControllerAnimatedTransitioning {
     var interactive = false
     let interaction = UIPercentDrivenInteractiveTransition()
     func navigationController(_ nav: UINavigationController, animationControllerFor operation: UINavigationController.Operation,

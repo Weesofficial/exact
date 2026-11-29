@@ -46,7 +46,7 @@ test('held document and export validators accept fully qualified Windows paths',
 });
 
 test('the web pickers ignore the Mac message and keep the shared options', () => {
-  const el = { closest: () => null, getAttribute: () => null, isConnected: true };
+  const el = { closest: () => null, getAttribute: () => null, hasAttribute: () => false, isConnected: true };
   const previous = globalThis.document;
   globalThis.document = { getElementById: () => el, contains: n => n === el };
   try {
@@ -257,7 +257,7 @@ test('a pieces editor retries its load and retains the installed module', async 
     loadOnce: (...args) => { const p = loadOnce(...args); pending.push(p); return p; },
     load: () => ++attempts === 1 ? Promise.reject(new TypeError('network')) : Promise.resolve(),
     requestAnimationFrame() {}, globalThis: { exact: { installMarkupEditor: () => installed++ } },
-    Owner: null, onEnd() {}, inflight, Hosts: {}, say: line => lines.push(line), viewId: () => 1,
+    Owner: null, onEnd() {}, onMount: f => f(), inflight, Hosts: {}, say: line => lines.push(line), viewId: () => 1,
   };
   const mde = new Function(...Object.keys(bindings), glueDeclarations(source, [source.includes('const loads =') ? 'loads' : 'Editor', 'mde'])
     .replace("import('./markup-editor.js')", 'load()') + '; return mde;')(...Object.values(bindings));

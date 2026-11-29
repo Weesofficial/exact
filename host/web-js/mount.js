@@ -1,5 +1,6 @@
 // Mounting the view: its regions (`when`, `match`, `each`), the adoption of a rendered page, in slices once its budget
 // runs out, the boot, and the page's checkpoint.
+import { rt as Link } from './rt-link.js';
 import { inOrder, rowKey } from './rows.js';
 import { reloadOnGone } from './generation-reload.js';
 import { viewChildren, listRow, listOwner, unwrapListItem, sheetLeaves } from './navigation.js';
@@ -167,7 +168,11 @@ function preparedView(view, own, parent) {
   const s = view ? scope(() => view(frag), own, true) : null;
   return { frag, s, used: false };
 }
-function armRegion(p, subject, a0, a1, matched) {
+// Set by compiled plans that declare `sharedElement` (motion.rs): an omitted `sh`
+// argument then means the arm or row holds no `sharedElement` node. Without it
+// (direct runtime tests), omitted `sh` stays conservative (`1`, any name).
+export function sharedRegions() { Link.sharedRegions = true; }
+function armRegion(p, subject, a0, a1, matched, sh) {
   let [a, b] = range(p), own = Owner, arm = -1, s = null;
   const bound = matched ? sig(null) : null;
   const choose = () => {
@@ -221,12 +226,12 @@ function armRegion(p, subject, a0, a1, matched) {
       }
       currentScope();
     });
-  }).$r = () => [a, b];
+  }).$r = () => ({ a, b, arm, s, matched, bound, a0, a1, subject, ready, sh });
 }
 /** `when`: arm 0 while the subject holds, else arm 1 (or nothing). */
-export function when(p, subject, a0, a1) { armRegion(p, subject, a0, a1, false); }
+export function when(p, subject, a0, a1, sh) { armRegion(p, subject, a0, a1, false, sh); }
 /** `match`: arm 0 with the bound value while the subject is `some`, else arm 1. */
-export function match(p, subject, a0, a1) { armRegion(p, subject, a0, a1, true); }
+export function match(p, subject, a0, a1, sh) { armRegion(p, subject, a0, a1, true, sh); }
 function markRow(r) {
   r.start.$rowKey = r.k;
   if (r.start !== r.end) r.start.$rowEnd = r.end;
@@ -247,7 +252,7 @@ export function replaceRowNode(from, to) {
 }
 /** `each`: rows by key in item order; a kept row keeps its elements, its
  * item and position are signals its bindings read. */
-export function each(p, list, key, row, pure) {
+export function each(p, list, key, row, pure, _region, sh) {
   row = presentRows(row, list, key);
   let [a, b] = range(p),
     own = Owner;
@@ -456,7 +461,7 @@ export function each(p, list, key, row, pure) {
       Paint?.list(parent);
       b ??= mark(p);
     });
-  }).$r = () => [a, b]; // the region's range, for shared.js
+  }).$r = () => ({ a, b, rows, order, pure, list, key, prepared: prepared !== prepare ? prepared : null, sh, lazy: LazyAt < Lazy.length }); // for shared.js
 }
 // Adoption in slices (LLP 1048.001): a keyed list's rows adopt in the
 // adoption's own task until its budget runs out, then in tasks of a few

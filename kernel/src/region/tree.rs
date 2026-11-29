@@ -246,6 +246,7 @@ impl Derived {
                     node: arena.key(s),
                     frame,
                     content,
+                    reversed: [o.is_reversed().x, o.is_reversed().y],
                     height_measured: self.tree.height_measured(node),
                 });
                 index as u16
@@ -361,6 +362,7 @@ pub(super) fn shell(
             node: arena.key(s),
             frame,
             content,
+            reversed: [o.is_reversed().x, o.is_reversed().y],
             height_measured: tree.height_measured(n),
         });
         if s != cut {

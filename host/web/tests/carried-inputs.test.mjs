@@ -51,8 +51,8 @@ let server;
 beforeAll(() => {
   server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch(request) {
     const path = new URL(request.url).pathname;
-    if (path === '/glue/motion-glue.js') {
-      return new Response(Bun.file(resolve(import.meta.dir, '../motion-glue.js')), { headers: { 'content-type': 'text/javascript' } });
+    if (['/glue/motion-glue.js', '/glue/touch-action.js'].includes(path)) {
+      return new Response(Bun.file(resolve(import.meta.dir, '..', path.slice('/glue/'.length))), { headers: { 'content-type': 'text/javascript' } });
     }
     // The web host's navigation modules, the executor among them, as the page imports them
     if (/^\/[\w-]+\.js$/.test(path)) {

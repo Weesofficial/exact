@@ -10,6 +10,7 @@ import { spawn, spawnSync, swiftOptimization } from './toolchain.mjs';
 import { evictArms, isPathSensitive, packageKeyArgs, probeDigest } from './arms.mjs';
 import { staleModuleCache } from './extensions.mjs';
 import { swiftPackagesProblems } from '../../scripts/app.mjs';
+import { baseManifest } from '../../scripts/variants.mjs';
 import { appleImplementations, moduleInterfaces } from '../../js/bake/src/typescript.mjs';
 import { packageConfig, sourceString } from '../../js/bake/src/package-config.mjs';
 import { machOType } from './assets.mjs';
@@ -824,31 +825,63 @@ export function swiftPackageGraph(app, bound = [], cache = { snapshots: new Map(
   return [...graph.values()].sort((a, b) => a.identity.localeCompare(b.identity));
 }
 
+/** Apple targets the app ships: explicit manifest platforms win (`ios` covers tvOS); authored crates infer only when the manifest declares none. */
+function appleTargets(app) {
+  const base = app?.manifest?.[baseManifest] ?? app?.manifest;
+  const keys = [base?.host, base?.deploy?.store, base?.deploy?.binaries].flatMap(table => Object.keys(table ?? {}));
+  if (keys.length) return [...(keys.includes('ios') ? ['ios', 'tvos'] : []), ...(keys.includes('macos') ? ['macos'] : [])];
+  const authored = kinds => Boolean(app?.dir) && kinds.some(k => existsSync(resolve(app.dir, k, 'Cargo.toml')));
+  return [...(authored(['apple', 'ios', 'tvos']) ? ['ios', 'tvos'] : []), ...(authored(['apple', 'macos']) ? ['macos'] : [])];
+}
+
 /** Bind only interfaces in the compiled plan, including views reached through Contract libraries. */
 export function appSwiftPackageGraph(app, bound = [], extensions, cache = { snapshots: new Map(), manifests: new Map() }) {
   if (extensions && !swiftPackageGraph(app, bound, cache).length) return [];
-  extensions ??= swiftLockExtensions(app);
-  return swiftPackageGraph(app, [...bound, ...['ios', 'macos', 'tvos'].flatMap(os => appleImplementations(app.dir, os, extensions))], cache);
+  const targets = appleTargets(app);
+  if (!extensions) {
+    if (!targets.length) return swiftPackageGraph(app, bound, cache);
+    extensions = swiftLockExtensions(app);
+  }
+  return swiftPackageGraph(app, [...bound, ...targets.flatMap(os => appleImplementations(app.dir, os, extensions))], cache);
+}
+
+/** Build host binaries of this checkout under an explicit target directory and host target, returning their paths from
+ * Cargo's JSON artifact messages so an ancestor `.cargo/config.toml`, `CARGO_BUILD_TARGET`, or `.exe` suffix cannot misplace them. */
+export function buildCheckoutBins(packages, { target = resolve(process.env.CARGO_TARGET_DIR || resolve(exactRoot, 'target')), env = process.env, label = 'Host tool build', targetTriple = 'host-tuple', exec = spawnSync } = {}) {
+  const buildEnv = { ...env, EXACT_ROOT: exactRoot };
+  delete buildEnv.CARGO_BUILD_TARGET;
+  const args = ['build', '-q', '--target-dir', target, '--target', targetTriple, ...packages.flatMap(p => ['-p', p]), '--bins', '--message-format=json'];
+  const result = exec('cargo', args, { cwd: exactRoot, env: buildEnv, encoding: 'utf8', maxBuffer: 1 << 26 });
+  if (result.status !== 0) throw new Error(`${label} failed:\n${result.stderr ?? result.error?.message ?? ''}\n${result.stdout ?? ''}`);
+  const bins = new Map();
+  for (const line of (result.stdout ?? '').split('\n')) {
+    if (!line.startsWith('{')) continue;
+    let message;
+    try { message = JSON.parse(line); } catch { continue; }
+    if (message.reason === 'compiler-artifact' && message.target?.kind?.includes('bin') && typeof message.executable === 'string') {
+      bins.set(message.target.name, message.executable);
+    }
+  }
+  return { bins, env: buildEnv };
 }
 
 function swiftLockExtensions(app) {
   if (!app.manifest?.app?.id) return {};
   const dependencies = new Set(directDependencies(app.dir).map(p => p.name));
   if (!moduleInterfaces(app.dir).some(i => dependencies.has(i.name))) return {};
-  const root = fileURLToPath(new URL('../..', import.meta.url));
-  const target = resolve(process.env.CARGO_TARGET_DIR ?? resolve(root, 'target'));
   const dir = resolve(swiftRoot(app), 'plan');
   mkdirSync(dir, { recursive: true });
+  const { bins, env } = buildCheckoutBins(['contract', 'exact-bake'], { label: 'Swift package discovery' });
   const run = (command, args) => {
-    const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26 });
+    const result = spawnSync(command, args, { cwd: exactRoot, env, encoding: 'utf8', maxBuffer: 1 << 26 });
     if (result.status !== 0) throw new Error(`Swift package discovery failed:\n${result.stderr ?? result.error?.message ?? ''}\n${result.stdout ?? ''}`);
     return result.stdout;
   };
-  run('cargo', ['build', '-q', '-p', 'contract', '-p', 'exact-bake', '--bins']);
+  const tool = name => bins.get(name) ?? (() => { throw new Error(`Swift package discovery failed: Cargo reported no ${name} executable`); })();
   const plan = resolve(dir, 'app.plan'), compat = resolve(dir, 'compat.json');
-  run(resolve(target, 'debug/contract'), ['build', resolve(app.dir, 'app.contract'), '-o', plan]);
+  run(tool('contract'), ['build', resolve(app.dir, 'app.contract'), '-o', plan]);
   writeFileSync(compat, '{"inputs":{}}');
-  return JSON.parse(run(resolve(target, 'debug/exact-bake'), ['graph', plan, compat, 'aarch64-apple-darwin', app.dir])).extensions;
+  return JSON.parse(run(tool('exact-bake'), ['graph', plan, compat, 'aarch64-apple-darwin', app.dir])).extensions;
 }
 const lockAdvice = app => `${resolve(app.dir, 'Package.resolved')}: run bun exact.mjs lock in ${app.dir}, then review and commit Package.resolved`;
 export function assertSwiftLock(app, graph) {

@@ -67,6 +67,9 @@ final class KeysCoverIOSTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["EXACT_TOUCH_PORT"] != nil else {
             throw missing("touch", "a real touch reaches the app's window over clear keys")
         }
+        guard !TestKeys.shown else {
+            throw missing("process", "the keys have already shown in this process: a real touch on their picture reaches a window made before them, as an app's is")
+        }
         let touch = try TouchRunner(self)
         defer { touch.connection.cancel() }
         try withKeysUp("cover-keys-touch", glass: true, in: scene) { p, window, field, sampler in
@@ -312,7 +315,6 @@ final class KeysCoverIOSTests: XCTestCase {
         _ body: (Presenter, UIWindow, UITextField, KeyboardSampleIOS) throws -> Void
     ) throws {
         let session = ExactApp.shared.makeSession(label: label)
-        KeyboardWindow.watch() // as a session view starts it, before the keys show
         let window = UIWindow(windowScene: scene), host = UIViewController()
         window.frame = scene.coordinateSpace.bounds // as an app's: the scene's whole
         window.rootViewController = host
