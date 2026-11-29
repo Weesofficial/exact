@@ -72,6 +72,9 @@ pub struct Decoder {
     /// A lone ESC ended the last read: when it becomes the Escape key, in
     /// milliseconds on the caller's clock.
     escape: Option<f64>,
+    /// The held ESC was followed by `O`: the start of an SS3 key split
+    /// across reads, or Alt+O once nothing follows.
+    escape_o: bool,
 }
 
 impl Decoder {
@@ -322,9 +325,11 @@ fn ss3(byte: u8) -> Option<Key> {
 /// reads.
 pub fn decode(parser: &mut Parser, decoder: &mut Decoder, bytes: &[u8], now: f64) -> Vec<Input> {
     let held = decoder.escape.take().is_some();
+    let o = std::mem::take(&mut decoder.escape_o);
     let joined;
     let bytes = if held {
-        joined = [&[0x1b][..], bytes].concat();
+        let prefix: &[u8] = if o { b"\x1bO" } else { b"\x1b" };
+        joined = [prefix, bytes].concat();
         &joined[..]
     } else {
         bytes
@@ -364,6 +369,11 @@ pub fn decode(parser: &mut Parser, decoder: &mut Decoder, bytes: &[u8], now: f64
     if rest.last() == Some(&0x1b) && decoder.paste.is_none() {
         parser.advance(decoder, &rest[..rest.len() - 1]);
         decoder.escape = Some(now + ESC_WAIT_MS);
+    } else if rest.ends_with(b"\x1bO") && decoder.paste.is_none() {
+        // An SS3 key split after its `ESC O` waits for its final byte too.
+        parser.advance(decoder, &rest[..rest.len() - 2]);
+        decoder.escape = Some(now + ESC_WAIT_MS);
+        decoder.escape_o = true;
     } else {
         parser.advance(decoder, rest);
     }
@@ -381,6 +391,9 @@ pub fn flush_escape(decoder: &mut Decoder, now: f64) -> Vec<Input> {
     match decoder.escape {
         Some(due) if now >= due => {
             decoder.escape = None;
+            if std::mem::take(&mut decoder.escape_o) {
+                return vec![Input::Key(Key::Chord("Alt+O".into()))];
+            }
             vec![Input::Key(Key::Named("Escape"))]
         }
         _ => Vec::new(),
@@ -979,6 +992,28 @@ mod tests {
         assert_eq!(
             keys(b"\x1b[200~x\x1bOPy\x1b[201~"),
             vec![Input::Paste("xPy".into())]
+        );
+        // Split after its `ESC O`, an SS3 key waits for its final byte; with
+        // nothing after it, it is Alt+O once ESC_WAIT_MS passed.
+        let (mut p, mut d) = (Parser::new(), Decoder::default());
+        assert_eq!(
+            decode(&mut p, &mut d, b"x\x1bO", 100.0),
+            vec![Input::Key(Key::Char('x'))]
+        );
+        assert_eq!(flush_escape(&mut d, 110.0), vec![]);
+        assert_eq!(
+            decode(&mut p, &mut d, b"A", 115.0),
+            vec![Input::Key(Key::Named("ArrowUp"))]
+        );
+        assert_eq!(d.escape_due(), None);
+        assert_eq!(decode(&mut p, &mut d, b"\x1bO", 200.0), vec![]);
+        assert_eq!(
+            flush_escape(&mut d, 200.0 + ESC_WAIT_MS),
+            vec![Input::Key(Key::Chord("Alt+O".into()))]
+        );
+        assert_eq!(
+            decode(&mut p, &mut d, b"A", 300.0),
+            vec![Input::Key(Key::Char('A'))]
         );
     }
 
