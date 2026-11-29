@@ -133,6 +133,29 @@ fn peer_timeout_overflow_and_the_connection_bound() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// A line of `max_line` bytes ended `\r\n` fits however the two terminator
+/// bytes arrive: the `\r` waiting for its `\n` is not counted as the line's.
+#[test]
+#[ignore = "async lane: binds real unix sockets"]
+fn a_full_line_whose_crlf_arrives_split_is_not_overflow() {
+    let d = dir("crlf");
+    let path = d.join("a.sock");
+    let mut c = config(&path, false);
+    c.max_line = 8;
+    let (listener, rx) = open(c);
+    assert_eq!(next(&rx), Seen::Listening);
+    let mut client = UnixStream::connect(&path).unwrap();
+    assert_eq!(next(&rx), Seen::Connection(1));
+    // One write, so the line before it and the `\r` are read together.
+    client.write_all(b"a\r\n12345678\r").unwrap();
+    assert_eq!(next(&rx), Seen::Line(1, "a".into()));
+    // Already closed if the `\r` was counted: the event says so.
+    let _ = client.write_all(b"\n");
+    assert_eq!(next(&rx), Seen::Line(1, "12345678".into()));
+    listener.close();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 #[test]
 #[ignore = "async lane: binds real unix sockets"]
 fn within_the_process_a_newcomer_waits_or_takes_over() {
