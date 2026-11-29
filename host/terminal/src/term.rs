@@ -295,7 +295,25 @@ fn alt_of(byte: u8) -> Option<Key> {
     })
 }
 
-/// Decode a read: DEL, and ESC before DEL or a C0 key, by hand, everything
+/// The key an SS3 sequence (ESC O and a final byte) names, or `None` for one
+/// that types nothing here. xterm sends F1 to F4 as SS3 P to S, and the
+/// cursor keys, Home and End as SS3 in application cursor mode (ctlseqs,
+/// "PC-Style Function Keys",
+/// <https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-PC-Style-Function-Keys>).
+/// vte has no SS3, so it would read these as Alt+O and a typed letter.
+fn ss3(byte: u8) -> Option<Key> {
+    Some(Key::Named(match byte {
+        b'A' => "ArrowUp",
+        b'B' => "ArrowDown",
+        b'C' => "ArrowRight",
+        b'D' => "ArrowLeft",
+        b'H' => "Home",
+        b'F' => "End",
+        _ => return None,
+    }))
+}
+
+/// Decode a read: DEL, ESC before DEL or a C0 key, and SS3, by hand, everything
 /// else through vte. vte ignores DEL, and it executes a C0 byte inside an
 /// escape sequence without leaving it, which would make the key after it
 /// Alt+key. A read ending in a lone ESC is held: it is the Escape key only
@@ -315,10 +333,11 @@ pub fn decode(parser: &mut Parser, decoder: &mut Decoder, bytes: &[u8], now: f64
     let mut i = 0;
     while i < bytes.len() {
         let (key, len) = match bytes[i] {
-            0x7f => (Some(Key::Named("Backspace")), 1),
-            0x1b => match bytes.get(i + 1).and_then(|b| alt_of(*b)) {
-                Some(k) => (Some(k), 2),
-                None => (None, 1),
+            0x7f => (Some(Some(Key::Named("Backspace"))), 1),
+            0x1b => match (bytes.get(i + 1), bytes.get(i + 2)) {
+                (Some(b'O'), Some(&b @ 0x40..=0x7e)) => (Some(ss3(b)), 3),
+                (Some(b), _) => (alt_of(*b).map(Some), 2),
+                (None, _) => (None, 1),
             },
             _ => (None, 1),
         };
@@ -328,7 +347,9 @@ pub fn decode(parser: &mut Parser, decoder: &mut Decoder, bytes: &[u8], now: f64
         };
         parser.advance(decoder, &bytes[start..i]);
         if decoder.paste.is_none() {
-            decoder.key(key);
+            if let Some(key) = key {
+                decoder.key(key);
+            }
             start = i + len;
         } else if len == 1 {
             // A paste keeps no DEL.
@@ -928,6 +949,36 @@ mod tests {
         assert_eq!(
             decode(&mut p, &mut d, b"\x7fa", 0.0),
             vec![chord("Alt+Backspace"), Input::Key(Key::Char('a'))]
+        );
+    }
+
+    #[test]
+    fn ss3_keys_are_the_keys_they_are_not_alt_and_a_letter() {
+        // xterm sends F1 to F4 as SS3 P to S, and the cursor keys and Home
+        // and End as SS3 in application cursor mode (ctlseqs, "PC-Style
+        // Function Keys").
+        for (bytes, expected) in [
+            (&b"\x1bOP"[..], vec![]),
+            (b"\x1bOQ", vec![]),
+            (b"\x1bOR", vec![]),
+            (b"\x1bOS", vec![]),
+            (b"\x1bOA", vec![Input::Key(Key::Named("ArrowUp"))]),
+            (b"\x1bOB", vec![Input::Key(Key::Named("ArrowDown"))]),
+            (b"\x1bOC", vec![Input::Key(Key::Named("ArrowRight"))]),
+            (b"\x1bOD", vec![Input::Key(Key::Named("ArrowLeft"))]),
+            (b"\x1bOH", vec![Input::Key(Key::Named("Home"))]),
+            (b"\x1bOF", vec![Input::Key(Key::Named("End"))]),
+            (
+                b"a\x1bOPb",
+                vec![Input::Key(Key::Char('a')), Input::Key(Key::Char('b'))],
+            ),
+        ] {
+            assert_eq!(keys(bytes), expected, "{bytes:?}");
+        }
+        // Inside a paste the bytes stay text, as before.
+        assert_eq!(
+            keys(b"\x1b[200~x\x1bOPy\x1b[201~"),
+            vec![Input::Paste("xPy".into())]
         );
     }
 
