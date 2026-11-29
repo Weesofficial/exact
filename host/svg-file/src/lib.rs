@@ -454,6 +454,23 @@ mod tests {
         }
     }
 
+    /// SVG 2 (the `href` attribute): with `href` and `xlink:href` both, the plain
+    /// `href` is used and the XLink one ignored, in either order.
+    #[test]
+    fn href_takes_precedence_over_xlink_href() {
+        for attrs in [
+            r##"href="#wide" xlink:href="#narrow""##,
+            r##"xlink:href="#narrow" href="#wide""##,
+        ] {
+            let text = format!(
+                r##"<svg xmlns:xlink="http://www.w3.org/1999/xlink"><defs>
+                <rect id="wide" width="10" height="10"/><rect id="narrow" width="5" height="10"/>
+                </defs><use {attrs}/></svg>"##
+            );
+            assert_eq!(shape_widths(&text), [10.0], "{text}");
+        }
+    }
+
     #[test]
     fn gradients_ignore_conditional_attributes() {
         for gradient in ["linearGradient", "radialGradient"] {
