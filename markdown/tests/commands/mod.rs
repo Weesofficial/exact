@@ -151,6 +151,8 @@ fn return_replaces_a_selection_through_an_inline_edge() {
         // A selection inside a delimiter breaks beside the whole delimiter.
         ("- *|*|bold**", "- \n- |**bold**"),
         ("- **bold|*|*", "- **bold**\n- |"),
+        ("- **bol|d*|*", "- **bol**\n- |"),
+        ("- *|*b|old**", "- \n- **|old**"),
     ] {
         assert_eq!(run(before, Command::Newline), after, "{before}");
     }
