@@ -450,6 +450,41 @@ fn an_ungranted_value_stands_until_the_permission_is_granted() {
     assert_eq!(read(&r), token);
 }
 
+/// A drive's numeric shorthand spells the record its `short` paths name:
+/// `prefer extension test.point=2` on a source answering `{x:number}`
+/// declared `short:["x"]` sets, and a read answers, `{x:2}`, not `2`.
+#[test]
+fn a_drives_numeric_shorthand_sets_the_record_it_spells() {
+    use super::Decision;
+    use serde_json::json;
+    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let number = b.primitive(TypeKind::Number);
+    let point = b.record("Point", &[("x", number)]);
+    let source = b.source("point", &[], point);
+    b.module(
+        source,
+        ("test", "@fixture/test"),
+        "point",
+        false,
+        false,
+        "never",
+        "",
+        r#"{"short":["x"]}"#,
+    );
+    b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+    let mut r = boot(b.finish().unwrap());
+    let row = r.plan.modules[0].clone();
+    let (_, reply) = r
+        .extension_agent_linked(r#"{"op":"prefer","extension":{"test.point":2}}"#)
+        .unwrap();
+    reply.unwrap();
+    assert_eq!(r.extensions.preferred["test.point"], json!({"x": 2.0}));
+    match r.decide(&row, false, &json!({})) {
+        Decision::Now(value) => assert_eq!(value, json!({"x": 2.0})),
+        _ => panic!("a read answers now"),
+    }
+}
+
 #[test]
 fn member_only_routing_preserves_options_and_uses_the_members_binding() {
     use serde_json::{json, Value as Json};
