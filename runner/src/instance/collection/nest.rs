@@ -377,7 +377,7 @@ impl Collection {
         let offset = start + position.within;
         self.start_reading(position, offset);
         self.realize_window(u, frames, false, CollectionFill::default())?;
-        advance(&mut self.revision)?;
+        self.bump_revision()?;
         Ok(())
     }
     pub(super) fn start_reading(&mut self, position: ReadingPosition, offset: f64) {

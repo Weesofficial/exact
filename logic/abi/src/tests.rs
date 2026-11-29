@@ -1272,6 +1272,29 @@ fn a_listener_and_a_byte_stream_are_refused_at_the_module_seam() {
     );
 }
 
+/// Protocols on work other than a WebSocket stream are refused at the seam
+/// (LLP 1016.000), as the host refuses them in process, never dropped so the
+/// host admits the request without them.
+#[test]
+fn protocols_off_a_websocket_stream_are_refused_at_the_module_seam() {
+    let why = "exactProtocols: only a WebSocket stream takes protocols";
+    let socket = Request::get("wss://example.test")
+        .protocols(["chat"])
+        .unwrap();
+    for request in [socket.clone(), socket.independent_http(4096)] {
+        assert_eq!(request.protocols_refusal(), Some(why));
+        let mut encoded = Writer::default();
+        encode_result(&mut encoded, Ok(Answer::Later(request)));
+        let bytes = encoded.into_vec();
+        let mut reader = Reader::new(&bytes);
+        assert_eq!(
+            read_result(&mut reader).unwrap(),
+            Err(DataError::Unavailable(why.into()))
+        );
+        end(&reader).unwrap();
+    }
+}
+
 /// A stream still on the ordered lane (a `Later` that says `stream`, LLP
 /// 1016.000) has no encoding at the seam, whose streams are independent: it
 /// is refused before it crosses, never written as an ordered HTTP result

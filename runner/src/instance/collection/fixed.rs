@@ -134,7 +134,7 @@ impl Collection {
         ];
         if roots != fixed.roots {
             fixed.roots = roots;
-            advance(&mut self.revision)?;
+            self.bump_revision()?;
         }
         self.emit_children(u)
     }

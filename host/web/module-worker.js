@@ -7,6 +7,9 @@ import { bindAnswerStorage, createStorage, finishLetGo } from './storage.js';
 import { agentStream, keyStore, refuseCodeFromStrings } from './storage-environment.js';
 import { sameGrantDeclaration } from './grant-admission.js';
 
+// Taken before `init` evaluates the prelude, which wraps `Promise.prototype.then` for app code.
+const rawThen = Promise.prototype.then;
+const then = (p, ok, no) => rawThen.call(p, ok, no);
 const checkpoint = () => new Promise(resolve => {
   const channel = new MessageChannel();
   channel.port1.onmessage = () => { channel.port1.close(); channel.port2.close(); resolve(); };
@@ -313,18 +316,18 @@ self.onmessage = ({ data }) => {
   // Drop any entry already waiting in an active `resettle()` before it starts, then finish after queued turns.
   if (data.op === 'forget') {
     if (resettling.length) resettling = dropParked(resettling, new Set(data.inFlight.map(key)));
-    tail = tail.then(() => forget(data.inFlight)).then(() => { if (parked.length || owed.size) return resettle(); }).catch(() => {});
+    tail = then(then(then(tail, () => forget(data.inFlight)), () => { if (parked.length || owed.size) return resettle(); }), undefined, () => {});
     return;
   }
   if (data.op !== 'turn') return;
   const done = deferred();
-  const run = tail.then(async () => {
+  const run = then(tail, async () => {
     pageBase = data.base;
     const before = deliveries;
     try { await turn(data.request, done); }
     catch (error) { storage?.retire(context?.owner); context = null; done.reject(error); }
-    if (deliveries !== before && (parked.length || owed.size)) { const again = tail.then(resettle); tail = again.catch(() => {}); }
+    if (deliveries !== before && (parked.length || owed.size)) { const again = then(tail, resettle); tail = then(again, undefined, () => {}); }
   });
-  tail = run.catch(() => {});
-  done.promise.then(result => postMessage({ token: data.token, result }), error => postMessage({ token: data.token, error: String(error?.message ?? error) }));
+  tail = then(run, undefined, () => {});
+  then(done.promise, result => postMessage({ token: data.token, result }), error => postMessage({ token: data.token, error: String(error?.message ?? error) }));
 };

@@ -1764,11 +1764,9 @@ sits on that list carries the trade it would take.
 - Compare SVG press routing inside a pressable column. Give a 21×24 SVG an 8×24 rectangle with its own handler. A web agent tap three pixels inside the rectangle increments only the column counter. An iOS platform tap in the rectangle fires its handler.
 - Check the half-point tolerance at the target minimum. A 43.6×44 pt iOS pressable with no slop clears the 44×44 check.
 
-- A drive's numeric `short` form can return a number for a record source. Give a source answering `{x:number}` the declaration `short:["x"]`, drive `prefer extension test.point=2`, then read it. The drive accepts the shorthand and the source answers `2`. Resolve the shorthand to the record it spells.
 - Run the full executor suite on macOS. Its nested async suite intermittently fails `a_forgotten_unsafe_waiter_is_sent_after_failure_drop_deadline_refusal_or_worker_panic` with “only 1 requests reached the server” on `ce68f8b91`.
 - Check whether a process ticket can be reused between completion and process cleanup. Pause the old worker after `complete`, admit a one-shot on that ticket, and check that its reservation survives the old worker’s cleanup.
 - A one-shot with room in its own budget can still hit the independent lane’s response-size check. At `a9aeb4f1a`, admit a stream with a 32 MiB response ceiling, then a one-shot with a 4 MiB response ceiling. The executor refuses it with 67,240,502 bytes held by open streams.
-- Run `cargo clippy -p exact-kernel --lib -- -D warnings`. The two `push_primitive` calls in `kernel/src/svg/scene/filter.rs` at lines 769 and 830 trigger `clippy::question_mark` on Rust 1.99.1.
 - A server-rendered declared source keeps the live reply at launch and reload under an HTTP fixture. Run `bun test ./scripts/agent-test.test.mjs -t 'declared rendered sources use HTTP fixtures'` in Chromium. The greeting reads “Live greeting” both times.
 - Run `bun test ./scripts/agent-test.test.mjs -t 'authored preferences use the drive parser'`. For `prefer unknown dark`, the drive suggests both `screen-reader unknown` and `prefers-color-scheme dark`; the test expects just the latter.
 
@@ -1780,7 +1778,6 @@ sits on that list carries the trade it would take.
 
 - An app-set window frame is saved like any other (#1412). Expand with `setBounds`, quit and relaunch: the window reopens expanded. To restore the saved compact frame after quitting during or after expansion, the host needs to distinguish a person’s move or resize (including through Accessibility) from AppKit correcting the app’s animation between vertically offset displays. Only the person’s change should replace the saved frame.
 - An embedder's plain `NSWindow` still freezes page layout during an animated `setFrame` inside `native.call`. Run the window-frame fixture's 300-by-200 resize in an embedder window and compare the root and viewport at each resize notification (#1412).
-- The viewport test in `host/web-js/facts.test.mjs` leaves `globalThis.matchMedia` installed. Run that file with a Bun `afterAll` hook comparing `matchMedia` with its value before the tests.
 - `tree --ax` action-list parity is deferred in LLP 1114.008 D5. Compare the quantity spinbutton’s Chromium CDP actions relation with the names in the Apple agent reply.
 - UIKit's painted swipe row still lists Delete when its button is disabled. Disable Delete before adopting the row in SwipeActionsIOSTests and inspect the row’s custom actions.
 - On macOS 27.0.1, restarting twice after focusing the second field restores launch autofocus. Run AccessibilityTests.testARestartThatLosesAChosenFocusConsumesTheLaunchAutofocus.

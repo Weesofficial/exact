@@ -13,11 +13,11 @@ const dir = mkdtempSync(resolve(tmpdir(), 'exact-js-hatches-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 stageHostHelpers(dir);
 writeFileSync(resolve(dir, 'hatches.js'), runtimeSource('hatches.js'));
-writeFileSync(resolve(dir, 'rt.js'), 'export const { onEnd, journal, clock, viewId, inflight, painted, time, paint, drive } = globalThis.rtStandIn;\n');
+writeFileSync(resolve(dir, 'rt.js'), 'export const { onEnd, onMount, journal, clock, viewId, inflight, painted, time, paint, drive } = globalThis.rtStandIn;\n');
 writeFileSync(resolve(dir, 'native.js'), 'export const pageTable = () => { globalThis.pageTables = (globalThis.pageTables ?? 0) + 1; return globalThis.pageModule; };\n');
 
 const ends = [], journal = [], clock = { now: 0, epoch: 1, timers: [], agent: true };
-const rt = globalThis.rtStandIn = { onEnd: f => ends.push(f), journal, clock, viewId: e => e.id, inflight: { n: 0 }, painted: () => Promise.resolve(), time() {}, paint() {}, drive() {} };
+const rt = globalThis.rtStandIn = { onEnd: f => ends.push(f), onMount: f => f(), journal, clock, viewId: e => e.id, inflight: { n: 0 }, painted: () => Promise.resolve(), time() {}, paint() {}, drive() {} };
 globalThis.requestAnimationFrame = f => setTimeout(f);
 // A development page: its plan's digest is there (web-js/build.mjs).
 globalThis.exact = { plan: 'digest' };

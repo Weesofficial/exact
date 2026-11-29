@@ -74,6 +74,8 @@ internal class FieldText(context: Context) : EditText(unadjusted(context)) {
      * what its author named it; null while that tree does not have it. The field reports itself, as any `EditText`
      * does: this only says where, and by what name. */
     var stand: Access.Stand? = null
+    /** Keyboard hint override for `EditorInfo.inputType` when `inputmode` asks for a keypad on a text field. */
+    var imeInputType: Int? = null
     override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
         if (stand?.node?.performCustom(action) == true) return true
         if (keyListener == null && action == android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT) return false
@@ -121,6 +123,7 @@ internal class FieldText(context: Context) : EditText(unadjusted(context)) {
         // shows that action instead, as a Compose text field with an `ImeAction` does.
         if ((info.imeOptions and EditorInfo.IME_MASK_ACTION) > EditorInfo.IME_ACTION_NONE)
             info.imeOptions = info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION.inv()
+        imeInputType?.let { info.inputType = it }
         val say = { what: String -> heard?.invoke(what) }
         val done = { did: Boolean -> asked?.invoke(); did }
         return object : InputConnectionWrapper(own, false) {
@@ -576,7 +579,17 @@ internal class Fields(context: Context) : FrameLayout(context) {
         f.multiline = what and MULTILINE != 0
         val fixed = what and READONLY != 0
         val wasNoKeyboard = f.noKeyboard
-        val type = inputType(what, keyboard, w[at + 2])
+        // `inputmode` on a text field is a keyboard hint only: installing a numeric or dialer
+        // KeyListener on the EditText strips locale decimal commas and pasted punctuation.
+        val keyboardHint = what and KEYBOARD_HINT != 0
+        val hint = if (keyboardHint) inputType(what, keyboard, w[at + 2]) else null
+        val hintChanged = text.imeInputType != hint
+        text.imeInputType = hint
+        val type = inputType(
+            if (keyboardHint) what or NO_SUGGEST else what,
+            if (keyboardHint) 0 else keyboard,
+            if (keyboardHint) 0 else w[at + 2],
+        )
         val typeChanged = f.rawInputType != type
         f.rawInputType = type
         // Read-only: it shows and selects, and takes no key and no keyboard. With no key listener its input type is
@@ -589,6 +602,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
             if (what and PASSWORD == 0 && text.transformationMethod is android.text.method.PasswordTransformationMethod)
                 text.transformationMethod = null
         }
+        var restarted = false
         if (fixed) {
             val wasFocused = text.isFocused
             val selStart = text.selectionStart; val selEnd = text.selectionEnd
@@ -614,6 +628,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
             text.setTextIsSelectable(false)
             clearPassword()
             text.inputType = type
+            restarted = true
             text.movementMethod = android.text.method.ArrowKeyMovementMethod.getInstance()
             text.isClickable = true
             text.isLongClickable = true
@@ -626,9 +641,14 @@ internal class Fields(context: Context) : FrameLayout(context) {
                 val n = text.length()
                 text.setSelection(selStart.coerceIn(0, n), selEnd.coerceIn(0, n))
             }
-        } else if (text.inputType != type) {
+        } else if (text.inputType != type || text.keyListener == null) {
             clearPassword()
             text.inputType = type
+            restarted = true
+        }
+        if (!fixed && hintChanged && !restarted && text.isFocused) {
+            imm.restartInput(text)
+            if (f.composing) later()
         }
         f.readonly = fixed
         f.noKeyboard = fixed || keyboard == NO_KEYBOARD
@@ -953,6 +973,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
         private const val SUBMITS = 128
         private const val FOLLOWED = 256
         private const val RTL = 512
+        private const val KEYBOARD_HINT = 1024
         /** Its keyboard: a search's, and none at all. */
         private const val SEARCHES = 6
         private const val NO_KEYBOARD = 7

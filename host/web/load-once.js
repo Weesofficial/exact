@@ -1,9 +1,9 @@
 // Failed loads leave the slot reusable; concurrent callers share the same promise.
-export function loadOnce(cache, key, load, refused) {
+export function loadOnce(cache, key, load, refused, rawThen = Promise.prototype.then) {
   if (cache[key] != null) return cache[key];
   let loaded;
   try { loaded = load(); } catch (error) { loaded = Promise.reject(error); }
-  const pending = Promise.resolve(loaded).catch(error => {
+  const pending = rawThen.call(Promise.resolve(loaded), undefined, error => {
     if (cache[key] === pending) cache[key] = null;
     if (refused) return refused(error);
     throw error;

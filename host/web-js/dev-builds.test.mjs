@@ -8,7 +8,7 @@ import { spawnOwned, stopAll } from '../../scripts/test-children.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix, relative, resolve, win32 } from 'node:path';
@@ -19,6 +19,7 @@ import { within } from '../../scripts/paths.mjs';
 import { runInNewContext } from 'node:vm';
 import { installLock } from '../../scripts/filesystem.mjs';
 import { besidePattern } from '../web/beside.mjs';
+import { findMovedInput } from '../web/dev-watch.mjs';
 import { appSources } from '../web/serve.mjs';
 import { loopWebDist } from '../../scripts/web-build.mjs';
 import { digest, lockClosure, workspaceManifest } from '../../scripts/kept.mjs';
@@ -1288,4 +1289,145 @@ test.each([posix.sep, win32.sep])('the JS watcher skips build outputs and keeps 
       expect(rebuilds, name).toBe(index + 1);
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('nameless watch overflow events ignore target/output churn, absent sources, and dangling links while catching edits and deletions (#2226)', async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'exact-nameless-watch-')));
+  const declared = realpathSync(mkdtempSync(join(tmpdir(), 'exact-nameless-declared-')));
+  const app = { dir, manifest: {} };
+  const source = readFileSync(new URL('./dev.mjs', import.meta.url), 'utf8');
+  const rules = source.slice(source.indexOf('const skipped = '), source.indexOf('/** The inputs that moved'));
+  const begin = source.indexOf('  const outputIsInput = (name)');
+  const end = source.indexOf('  // The resident loop', begin);
+  try {
+    for (const sub of ['src/nested', 'assets', 'target/web-js-dev-stage', 'node_modules/used', 'node_modules/ignored', 'node_modules/linked-crate/src', '.exact', 'frames']) {
+      mkdirSync(join(dir, sub), { recursive: true });
+    }
+    mkdirSync(join(declared, 'src'), { recursive: true });
+    const seed = (full, body = 'old') => { writeFileSync(full, body); return full; };
+    const contract = seed(join(dir, 'app.contract'), 'component App\n  view\n    text "hi"\n');
+    const untrackedNested = seed(join(dir, 'src/nested/untracked.ts'), 'export const x = 1;\n');
+    const asset = seed(join(dir, 'assets/logo.txt'), 'svg');
+    const usedPkg = seed(join(dir, 'node_modules/used/pkg.contract'), 'component Pkg\n  view\n    text "p"\n');
+    const envLocal = seed(join(dir, '.env.local'), 'FOO=1\n');
+    const singleFile = seed(join(dir, 'single.js'), 'export const s = 1;\n');
+    const frameFile = seed(join(dir, 'frames/card.contract'), 'component Card\n  view\n    text "c"\n');
+    const declaredRust = seed(join(declared, 'src/lib.rs'), 'pub const N: u32 = 1;\n');
+    const installedCrate = join(dir, 'node_modules/linked-crate');
+    symlinkSync(declaredRust, join(installedCrate, 'src/lib.rs'));
+    symlinkSync(join(dir, 'does-not-exist-target'), join(dir, 'dangling-link'));
+    seed(join(dir, 'app.forma'), '');
+    const absentOptional = join(dir, '.cargo/config.toml');
+
+    // Advance past every seeded file's ctime/mtime so `since` cleanly separates pre-build files from writes after it.
+    const markSince = async () => {
+      const floor = Date.now() + 20;
+      while (Date.now() < floor) await Bun.sleep(5);
+      return Date.now();
+    };
+    const startSince = await markSince();
+
+    let backendValue = 'http://127.0.0.1:4000';
+    let pending = null, rebuilds = 0;
+    const handlers = new Map();
+    const compilerSources = new Set([contract, usedPkg, absentOptional]);
+    const presentSources = new Set([contract, usedPkg, envLocal]);
+    const context = {
+      app, OUTPUT, INPUT_TREE, shaderWatchRoots, within, existsSync, dirname, relative, sep: posix.sep, besidePattern,
+      findMovedInput, lstatSync, statSync, resolve, compilerSources, presentSources,
+      fsWatch: (path, _options, listener) => { handlers.set(path, listener); },
+      stopping: false, skipCargoTarget: () => false,
+      compilerInput: path => compilerSources.has(path),
+      backendOf: () => backendValue, backendSeen: 'http://127.0.0.1:4000',
+      temporaryOfSource: path => path.endsWith('.tmp'),
+      since: startSince,
+      timer: null, saved: 0, edited: new Set(), residentChild: null,
+      starting: { failure: null }, inputs: 0, movedSinceBuild: new Set(), appeared: new Set(),
+      frames: { changed() {} },
+      stopYoungBuild() {}, clearTimeout() {}, setTimeout: cb => { pending = cb; return 1; },
+      rebuild() { rebuilds++; },
+    };
+    runInNewContext(
+      rules + source.slice(begin, end)
+      + '\nwatch(app.dir, { recursive: true }, changed(app.dir));'
+      + `\nwatch(${JSON.stringify(singleFile)}, {}, changed(app.dir, skipped, true, ${JSON.stringify(singleFile)}));`
+      + `\nwatch(${JSON.stringify(declared)}, { recursive: true }, changed(${JSON.stringify(installedCrate)}, skipped, true, null, ${JSON.stringify(declared)}));`
+      + `\nwatch('linked', { recursive: true }, changed(app.dir, skipped, false));`,
+      context,
+    );
+    const appNotify = handlers.get(dir), singleNotify = handlers.get(singleFile), declaredNotify = handlers.get(declared), linkedNotify = handlers.get('linked');
+
+    // Writes to build outputs, generated declarations, temp files, unused node_modules, and non-compiler frame files must not trigger on nameless overflow,
+    // even with an absent optional compilerSource and an old dangling symlink present in app.dir.
+    writeFileSync(join(dir, 'target/web-js-dev-stage/app.js'), 'built');
+    writeFileSync(join(dir, 'node_modules/ignored/noise.js'), 'noise');
+    writeFileSync(join(dir, 'app.contract.d.ts'), 'export type X = 1;\n');
+    writeFileSync(join(dir, '.exact/web-js-loop.json'), '{}');
+    writeFileSync(join(dir, 'macos.out'), 'log');
+    writeFileSync(join(dir, 'app.forma.tmp'), 'tmp');
+    writeFileSync(frameFile, 'component Card\n  view\n    text "c2"\n');
+    for (const empty of [null, undefined, '']) {
+      appNotify('change', empty);
+      expect(context.inputs).toBe(0);
+      expect(context.edited.size).toBe(0);
+      expect(pending).toBeNull();
+    }
+
+    // Single-file watcher ignores nameless event when unchanged, and catches it once modified.
+    singleNotify('change', null);
+    expect(context.inputs).toBe(0);
+    writeFileSync(singleFile, 'export const s = 2;\n');
+    singleNotify('change', null);
+    expect(context.edited.has(singleFile)).toBe(true);
+    pending(); pending = null; context.edited.clear(); context.since = await markSince();
+
+    // An in-place edit to an UNTRACKED nested file (exercising the recursive walk) IS caught with its real path.
+    writeFileSync(untrackedNested, 'export const x = 2;\n');
+    appNotify('change', null);
+    expect(context.edited.has(untrackedNested)).toBe(true);
+    expect(context.movedSinceBuild.has(untrackedNested)).toBe(true);
+    pending(); pending = null; context.edited.clear(); context.since = await markSince();
+
+    // Deleting an untracked file inside a non-skipped subdirectory (assets/) IS caught via the subdirectory's mtime.
+    rmSync(asset);
+    appNotify('change', null);
+    expect(context.edited.has(join(dir, 'assets'))).toBe(true);
+    pending(); pending = null; context.edited.clear(); context.since = await markSince();
+
+    // Deleting a tracked compiler source inside node_modules IS caught on nameless overflow.
+    rmSync(usedPkg);
+    appNotify('change', '');
+    expect(context.edited.has(usedPkg)).toBe(true);
+    pending(); pending = null; context.edited.clear(); presentSources.delete(usedPkg); context.since = await markSince();
+
+    // Deleting `.env.local` (in presentSources) IS caught on nameless overflow.
+    rmSync(envLocal);
+    appNotify('change', null);
+    expect(context.edited.has(envLocal)).toBe(true);
+    pending(); pending = null; context.edited.clear(); presentSources.delete(envLocal); context.since = await markSince();
+
+    // Declared `file:` crate watcher scans the declared directory on nameless overflow and reports the installed path.
+    writeFileSync(declaredRust, 'pub const N: u32 = 2;\n');
+    declaredNotify('change', null);
+    expect(context.edited.has(join(installedCrate, 'src/lib.rs'))).toBe(true);
+    pending(); pending = null; context.edited.clear(); context.since = await markSince();
+
+    // Changing `.exact/backend-origin` bytes IS caught on nameless overflow.
+    backendValue = 'http://127.0.0.1:4001';
+    appNotify('change', null);
+    expect(context.edited.has(join(dir, '.exact/backend-origin'))).toBe(true);
+    pending(); pending = null; context.edited.clear(); context.backendSeen = backendValue;
+
+    // A non-fresh watcher (linked packages / watchDirectoryInputs) still treats nameless events as edits.
+    linkedNotify('rename', '');
+    expect(pending).toBeFunction();
+    pending();
+    expect(rebuilds).toBe(8);
+
+    // Windows backslash paths normalize cleanly in `watch()` and `changed()`.
+    expect(win32.relative('C:\\app', 'C:\\app\\src\\nested\\a.ts').replaceAll(win32.sep, '/')).toBe('src/nested/a.ts');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(declared, { recursive: true, force: true });
+  }
 });

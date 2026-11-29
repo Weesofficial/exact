@@ -484,7 +484,7 @@ pub(super) fn symbol_face_exceptions_match_the_browser() {
           image "{sf}" -exact-tint-color="red"
       button "Open" press=openChooser testId="open"
       column id="chooser" popover="manual" role=(taps % 2 == 0 ? "alertdialog" : "group") testId="chooser"
-        button font-size=20 press=go testId="choice"
+        button font-size=20 press=go popovertarget="chooser" popovertargetaction="hide" testId="choice"
           image "{sf}" -exact-tint-color="red"
           text "MMMM"
       column navigationKey="route" navigationBar=(taps % 2 == 0 ? "automatic" : "none") width=400
@@ -638,23 +638,30 @@ pub(super) fn symbol_face_exceptions_match_the_browser() {
 }
 
 pub(super) fn chooser_symbols_exclude_text_and_inputs() {
+    // An alertdialog's other rows (a checkbox, a `textarea`, a laid-out
+    // `column`) are refused by the compiler, and a field needs its cancel.
+    let hide = "popovertarget=\"pop\" popovertargetaction=\"hide\"";
     for (content, chooser) in [
-        ("text \"Message\"", false),
-        ("input value=\"Name\"", false),
-        ("input type=\"checkbox\"", false),
-        ("column\n            input value=\"Name\"", false),
-        ("textarea value=\"Message\"", true),
+        ("text \"Message\"".to_owned(), false),
+        (
+            format!("input value=\"Name\"\n        button \"Cancel\" {hide}"),
+            false,
+        ),
+        (format!("button \"Magazine\" press=pick {hide}"), true),
     ] {
         let source = format!(
             r#"component App
   state chooserRole = "alertdialog"
+  state picked = false
   action open
     showPopover("pop", source="source")
+  action pick
+    picked = true
   view
     column
       button "Open" id="source" testId="open" press=open
       column id="pop" popover="manual" role=chooserRole
-        button font-size=20 testId="choice"
+        button font-size=20 testId="choice" press=pick popovertarget="pop" popovertargetaction="hide"
           image "symbol:book"
           text "Book"
         {content}

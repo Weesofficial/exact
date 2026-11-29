@@ -11,6 +11,8 @@
   // The prelude's hooks: `host` (the door) and `live(call)` (a call still answering).
   global.__exact_module_work = function (hooks) {
     var host = hooks.host;
+    // Only native executors drive `__exact_turn` and accept door 22 state updates.
+    var routing = hooks.route !== false;
     // The turn running now, by its call's id: an answer's, MODULE's, or null
     // (a let-go chain, a background delivery, module evaluation). An id, so
     // that no ended call's value is kept alive by it.
@@ -29,7 +31,7 @@
     }
     // What may still settle an answer waiting on module work, for the executor.
     function note() {
-      host(22, "state", JSON.stringify({ outstanding: adopted + waiting() }));
+      if (routing) host(22, "state", JSON.stringify({ outstanding: adopted + waiting() }));
     }
     function runDiscarded() {
       turn = null;
@@ -67,7 +69,7 @@
       // included. `step(key, arg)` is the helper's next step, bound only when
       // deferred: this runs before every step of every async function.
       shouldRoute: function (at) {
-        return !tearingDown && !!at && (turn === null || turn === MODULE.id) && hooks.live(at);
+        return routing && !tearingDown && !!at && (turn === null || turn === MODULE.id) && hooks.live(at);
       },
       defer: function (at, fn) {
         if (!ready.has(at)) ready.set(at, []);
@@ -75,7 +77,7 @@
         note();
       },
       route: function (at, step, key, arg) {
-        if (tearingDown || !at || (turn !== null && turn !== MODULE.id) || !hooks.live(at)) return false;
+        if (!routing || tearingDown || !at || (turn !== null && turn !== MODULE.id) || !hooks.live(at)) return false;
         if (!ready.has(at)) ready.set(at, []);
         ready.get(at).push(function () {
           step(key, arg);

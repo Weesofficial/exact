@@ -172,6 +172,12 @@ pub(crate) struct Collection {
     spacers: Vec<(ViewId, f64)>,
     children: Vec<ViewId>,
     revision: u64,
+    /// Earliest revision sharing the current scroll coordinate space. Pure
+    /// build-only fills (`create_only`, no measurements, no correction, same
+    /// extent) advance `revision` without advancing `offset_revision`, so
+    /// quiet mailbox travel emitted before main applies that fill still
+    /// updates `g.offset` ahead of an intervening data update.
+    offset_revision: u64,
     /// Moves only when the list's keys changed (an item put in, taken out or
     /// moved), never for its window, a measurement or a scroll: a host tells
     /// authored row moves from the list's own by it, with a row's own resize
@@ -377,6 +383,12 @@ impl Collection {
         })
     }
 
+    pub(super) fn bump_revision(&mut self) -> Result<(), InstanceError> {
+        advance(&mut self.revision)?;
+        self.offset_revision = self.revision;
+        Ok(())
+    }
+
     pub(super) fn follow_end(&mut self, enabled: bool) {
         self.follow_end = enabled;
     }
@@ -408,7 +420,7 @@ impl Collection {
         // and emit its spacers in this commit, even if no old rows were mounted;
         // otherwise the host has nothing to lay out and cannot measure again.
         self.realize_window(u, frames, false, CollectionFill::default())?;
-        advance(&mut self.revision)?;
+        self.bump_revision()?;
         Ok(())
     }
 
@@ -582,7 +594,7 @@ impl Collection {
         self.instant = false;
         realized?;
         if mounts {
-            advance(&mut self.revision)?;
+            self.bump_revision()?;
         }
         if changed {
             let unchanged = previous.is_some_and(|mut before| {
@@ -591,7 +603,7 @@ impl Collection {
                 before == now
             });
             if !unchanged {
-                advance(&mut self.revision)?;
+                self.bump_revision()?;
             }
         }
         Ok(())
@@ -1137,14 +1149,17 @@ impl Collection {
             .geometry
             .as_ref()
             .is_none_or(|g| g.cross != feedback.cross);
+        let port_changed = self.geometry.as_ref().is_none_or(|g| {
+            (g.port_cross, g.port_main, g.cross)
+                != (feedback.port_cross, feedback.port_main, feedback.cross)
+        });
+        let had_measurements = !feedback.measurements.is_empty();
+        let had_target = self.target.is_some();
         // A new port size or width retires every row that left and builds
         // the whole window: only travel is sliced. A list's first report
         // retires nothing, so a slice there builds what shows and leaves its
         // lead pending (a tap's response frame, LLP 1072 §5).
-        if self.geometry.as_ref().is_some_and(|g| {
-            (g.port_cross, g.port_main, g.cross)
-                != (feedback.port_cross, feedback.port_main, feedback.cross)
-        }) {
+        if self.geometry.is_some() && port_changed {
             fill.limit = None;
         }
         // A new pin retires every row that left too, but keeps the report's
@@ -1257,7 +1272,21 @@ impl Collection {
         now.scroll_sequence = previous.scroll_sequence;
         let changed = padding_changed || previous != now;
         if changed {
+            let same_coordinates = fill.create_only
+                && !had_measurements
+                && !changed_width
+                && !port_changed
+                && !padding_changed
+                && !had_target
+                && self.target.is_none()
+                && !waited
+                && self.correction.is_none()
+                && previous.correction.is_none()
+                && previous.total_extent.to_bits() == now.total_extent.to_bits();
             advance(&mut self.revision)?;
+            if !same_coordinates {
+                self.offset_revision = self.revision;
+            }
         }
         Ok((changed, self.edge_event(fill)?))
     }
@@ -1361,7 +1390,7 @@ impl Collection {
         self.realize_window(u, frames, false, CollectionFill::default())?;
         // Invalidate queued reports that still claim the former ownership,
         // even when its old pinned row happens to remain inside the window.
-        advance(&mut self.revision)?;
+        self.bump_revision()?;
         Ok(true)
     }
 }

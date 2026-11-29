@@ -3,7 +3,7 @@
 //! verified bytes, and those it removes as absent, though the embedded root
 //! still holds them.
 use super::*;
-use exact_painted::presenter::drag_out::{Lift, Lifter, Offers};
+use exact_painted::presenter::drag_out::{DragFile, Lift, Lifter, Offers};
 use exact_painted::presenter::PointerKind;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -70,7 +70,20 @@ fn a_drag_reads_shipped_files_as_the_selected_update_has_them() {
     };
     assert_eq!(
         lift.files,
-        ["assets/notes.txt", "assets/gone.txt", "assets/kept.txt"]
+        [
+            DragFile {
+                entry: "assets/notes.txt".into(),
+                name: "notes.txt".into(),
+            },
+            DragFile {
+                entry: "assets/gone.txt".into(),
+                name: "gone.txt".into(),
+            },
+            DragFile {
+                entry: "assets/kept.txt".into(),
+                name: "kept.txt".into(),
+            },
+        ]
     );
     let read = |name: &str| {
         lift.assets

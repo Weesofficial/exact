@@ -73,7 +73,7 @@ const content = (root) => `${authored}<div style="display:flex;flex-direction:co
 // Each runtime's painter, its module's other parts stood in for.
 const RUNTIMES = {
   'host/web/glue.js': ['const views = new Map([...document.querySelectorAll("#exact-root img")].entries()), log = () => {};', ['refreshSymbols'], 'refreshSymbols();'],
-  'host/web-js/symbols.js': ['const rolesReady = true, journal = [], clock = { now: 0 }, appSource = () => {}, Images = new Set(document.querySelectorAll("#exact-root img")), image = e => Images.add(e);', ['refresh'], 'refresh();'],
+  'host/web-js/symbols.js': ['const Table = {}, rolesReady = true, journal = [], clock = { now: 0 }, appSource = () => {}, Images = new Set(document.querySelectorAll("#exact-root img")), image = e => Images.add(e);', ['refresh'], 'refresh();'],
 };
 
 for (const [file, [stand, names, run]] of Object.entries(RUNTIMES)) engineTest.chromium(`symbol fitting reads geometry only for scale-down (${file})`, async () => {

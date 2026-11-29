@@ -72,6 +72,9 @@ pub struct Decoder {
     /// A lone ESC ended the last read: when it becomes the Escape key, in
     /// milliseconds on the caller's clock.
     escape: Option<f64>,
+    /// The held ESC was followed by `O`: the start of an SS3 key split
+    /// across reads, or Alt+O once nothing follows.
+    escape_o: bool,
 }
 
 impl Decoder {
@@ -245,7 +248,8 @@ impl Perform for Decoder {
                         self.out
                             .push(Input::Wheel(x, y, if b & 1 == 0 { -3 } else { 3 }));
                     }
-                } else if action == 'M' && b & 32 == 0 && b & 3 == 0 {
+                } else if action == 'M' && b & (32 | 128) == 0 && b & 3 == 0 {
+                    // Only button 1: not a drag (32), nor buttons 8 to 11 (128).
                     self.out.push(Input::Click(x, y));
                 }
             }
@@ -295,7 +299,25 @@ fn alt_of(byte: u8) -> Option<Key> {
     })
 }
 
-/// Decode a read: DEL, and ESC before DEL or a C0 key, by hand, everything
+/// The key an SS3 sequence (ESC O and a final byte) names, or `None` for one
+/// that types nothing here. xterm sends F1 to F4 as SS3 P to S, and the
+/// cursor keys, Home and End as SS3 in application cursor mode (ctlseqs,
+/// "PC-Style Function Keys",
+/// <https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-PC-Style-Function-Keys>).
+/// vte has no SS3, so it would read these as Alt+O and a typed letter.
+fn ss3(byte: u8) -> Option<Key> {
+    Some(Key::Named(match byte {
+        b'A' => "ArrowUp",
+        b'B' => "ArrowDown",
+        b'C' => "ArrowRight",
+        b'D' => "ArrowLeft",
+        b'H' => "Home",
+        b'F' => "End",
+        _ => return None,
+    }))
+}
+
+/// Decode a read: DEL, ESC before DEL or a C0 key, and SS3, by hand, everything
 /// else through vte. vte ignores DEL, and it executes a C0 byte inside an
 /// escape sequence without leaving it, which would make the key after it
 /// Alt+key. A read ending in a lone ESC is held: it is the Escape key only
@@ -304,9 +326,11 @@ fn alt_of(byte: u8) -> Option<Key> {
 /// reads.
 pub fn decode(parser: &mut Parser, decoder: &mut Decoder, bytes: &[u8], now: f64) -> Vec<Input> {
     let held = decoder.escape.take().is_some();
+    let o = std::mem::take(&mut decoder.escape_o);
     let joined;
     let bytes = if held {
-        joined = [&[0x1b][..], bytes].concat();
+        let prefix: &[u8] = if o { b"\x1bO" } else { b"\x1b" };
+        joined = [prefix, bytes].concat();
         &joined[..]
     } else {
         bytes
@@ -315,10 +339,11 @@ pub fn decode(parser: &mut Parser, decoder: &mut Decoder, bytes: &[u8], now: f64
     let mut i = 0;
     while i < bytes.len() {
         let (key, len) = match bytes[i] {
-            0x7f => (Some(Key::Named("Backspace")), 1),
-            0x1b => match bytes.get(i + 1).and_then(|b| alt_of(*b)) {
-                Some(k) => (Some(k), 2),
-                None => (None, 1),
+            0x7f => (Some(Some(Key::Named("Backspace"))), 1),
+            0x1b => match (bytes.get(i + 1), bytes.get(i + 2)) {
+                (Some(b'O'), Some(&b @ 0x40..=0x7e)) => (Some(ss3(b)), 3),
+                (Some(b), _) => (alt_of(*b).map(Some), 2),
+                (None, _) => (None, 1),
             },
             _ => (None, 1),
         };
@@ -328,7 +353,9 @@ pub fn decode(parser: &mut Parser, decoder: &mut Decoder, bytes: &[u8], now: f64
         };
         parser.advance(decoder, &bytes[start..i]);
         if decoder.paste.is_none() {
-            decoder.key(key);
+            if let Some(key) = key {
+                decoder.key(key);
+            }
             start = i + len;
         } else if len == 1 {
             // A paste keeps no DEL.
@@ -343,6 +370,11 @@ pub fn decode(parser: &mut Parser, decoder: &mut Decoder, bytes: &[u8], now: f64
     if rest.last() == Some(&0x1b) && decoder.paste.is_none() {
         parser.advance(decoder, &rest[..rest.len() - 1]);
         decoder.escape = Some(now + ESC_WAIT_MS);
+    } else if rest.ends_with(b"\x1bO") && decoder.paste.is_none() {
+        // An SS3 key split after its `ESC O` waits for its final byte too.
+        parser.advance(decoder, &rest[..rest.len() - 2]);
+        decoder.escape = Some(now + ESC_WAIT_MS);
+        decoder.escape_o = true;
     } else {
         parser.advance(decoder, rest);
     }
@@ -360,6 +392,9 @@ pub fn flush_escape(decoder: &mut Decoder, now: f64) -> Vec<Input> {
     match decoder.escape {
         Some(due) if now >= due => {
             decoder.escape = None;
+            if std::mem::take(&mut decoder.escape_o) {
+                return vec![Input::Key(Key::Chord("Alt+O".into()))];
+            }
             vec![Input::Key(Key::Named("Escape"))]
         }
         _ => Vec::new(),
@@ -846,6 +881,17 @@ mod tests {
     }
 
     #[test]
+    fn extra_mouse_buttons_do_not_click() {
+        // Buttons 8 to 11 (back, forward and the rest) add 128 to the
+        // button number (ctlseqs, "Mouse Tracking"); only button 1 clicks.
+        for button in [128, 129, 130, 131, 128 + 4, 128 + 8, 128 + 16] {
+            let report = format!("\x1b[<{button};3;2M");
+            assert_eq!(keys(report.as_bytes()), vec![], "button code {button}");
+        }
+        assert_eq!(keys(b"\x1b[<0;3;2M"), vec![Input::Click(2, 1)]);
+    }
+
+    #[test]
     fn kitty_lock_modifiers_and_keypad_keys_decode_as_the_keys_they_are() {
         let key = |bytes: &[u8]| match &keys(bytes)[..] {
             [Input::Key(k)] => Some(k.clone()),
@@ -928,6 +974,58 @@ mod tests {
         assert_eq!(
             decode(&mut p, &mut d, b"\x7fa", 0.0),
             vec![chord("Alt+Backspace"), Input::Key(Key::Char('a'))]
+        );
+    }
+
+    #[test]
+    fn ss3_keys_are_the_keys_they_are_not_alt_and_a_letter() {
+        // xterm sends F1 to F4 as SS3 P to S, and the cursor keys and Home
+        // and End as SS3 in application cursor mode (ctlseqs, "PC-Style
+        // Function Keys").
+        for (bytes, expected) in [
+            (&b"\x1bOP"[..], vec![]),
+            (b"\x1bOQ", vec![]),
+            (b"\x1bOR", vec![]),
+            (b"\x1bOS", vec![]),
+            (b"\x1bOA", vec![Input::Key(Key::Named("ArrowUp"))]),
+            (b"\x1bOB", vec![Input::Key(Key::Named("ArrowDown"))]),
+            (b"\x1bOC", vec![Input::Key(Key::Named("ArrowRight"))]),
+            (b"\x1bOD", vec![Input::Key(Key::Named("ArrowLeft"))]),
+            (b"\x1bOH", vec![Input::Key(Key::Named("Home"))]),
+            (b"\x1bOF", vec![Input::Key(Key::Named("End"))]),
+            (
+                b"a\x1bOPb",
+                vec![Input::Key(Key::Char('a')), Input::Key(Key::Char('b'))],
+            ),
+        ] {
+            assert_eq!(keys(bytes), expected, "{bytes:?}");
+        }
+        // Inside a paste the bytes stay text, as before.
+        assert_eq!(
+            keys(b"\x1b[200~x\x1bOPy\x1b[201~"),
+            vec![Input::Paste("xPy".into())]
+        );
+        // Split after its `ESC O`, an SS3 key waits for its final byte; with
+        // nothing after it, it is Alt+O once ESC_WAIT_MS passed.
+        let (mut p, mut d) = (Parser::new(), Decoder::default());
+        assert_eq!(
+            decode(&mut p, &mut d, b"x\x1bO", 100.0),
+            vec![Input::Key(Key::Char('x'))]
+        );
+        assert_eq!(flush_escape(&mut d, 110.0), vec![]);
+        assert_eq!(
+            decode(&mut p, &mut d, b"A", 115.0),
+            vec![Input::Key(Key::Named("ArrowUp"))]
+        );
+        assert_eq!(d.escape_due(), None);
+        assert_eq!(decode(&mut p, &mut d, b"\x1bO", 200.0), vec![]);
+        assert_eq!(
+            flush_escape(&mut d, 200.0 + ESC_WAIT_MS),
+            vec![Input::Key(Key::Chord("Alt+O".into()))]
+        );
+        assert_eq!(
+            decode(&mut p, &mut d, b"A", 300.0),
+            vec![Input::Key(Key::Char('A'))]
         );
     }
 

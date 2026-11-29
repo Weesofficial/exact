@@ -471,7 +471,7 @@ test('the production file command refuses a source outside the admitted fs.read 
   stageHostHelpers(dir);
   for (const name of ['grant-admission.js', 'address-space.js', 'faults.js', 'navigation.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
   const documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  Object.defineProperty(globalThis, 'document', { configurable: true, value: { getElementById: () => ({ localName: 'button', isConnected: true, getAttribute: () => null, dispatchEvent() {}, closest: () => null }), contains: () => true /* liveById: a live, attached element */ } });
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { getElementById: () => ({ localName: 'button', isConnected: true, getAttribute: () => null, hasAttribute: () => false, dispatchEvent() {}, closest: () => null }), contains: () => true /* liveById: a live, attached element */ } });
   globalThis.exact = {};
   try {
     const admission = await import(pathToFileURL(resolve(dir, 'admission.js')).href);
@@ -931,8 +931,8 @@ test('ts-data installs the native Store facade and a later gpu-glue shader uses 
     const ts = await import(`${pathToFileURL(resolve(dir, 'ts-data.js')).href}?ts=${Date.now()}`), data = { q: [] };
     ts.install(data);
     // `madeBy`: the call that made the answer (ts-data.js, since 68e12e8a5)
-    expect(data.answer('read', [], new Map([['token', 'value']]))).toEqual({ v: 'value', store: true, effects: undefined, watches: new Set(), madeBy: expect.objectContaining({ name: 'read', origin: 'app', settled: true }) });
-    expect(data.answer('kept', [], new Map([['exact.kept.answer', 'private']]))).toEqual({ v: 'null', store: false, effects: undefined, watches: new Set(), madeBy: expect.objectContaining({ name: 'kept', origin: 'app', settled: true }) });
+    expect(data.answer('read', [], new Map([['token', 'value']]))).toEqual({ v: 'value', store: true, clock: false, effects: undefined, watches: new Set(), madeBy: expect.objectContaining({ name: 'read', origin: 'app', settled: true }) });
+    expect(data.answer('kept', [], new Map([['exact.kept.answer', 'private']]))).toEqual({ v: 'null', store: false, clock: false, effects: undefined, watches: new Set(), madeBy: expect.objectContaining({ name: 'kept', origin: 'app', settled: true }) });
     expect(data.grantSet).toBeUndefined();
     await import(`${pathToFileURL(resolve(dir, 'gpu-glue.js')).href}?late=${Date.now()}`);
     expect(shaderFetches.some(url => url.endsWith('/shaders/shader.wgsl'))).toBe(true);
@@ -1224,7 +1224,7 @@ async function until(pred) { for (const end = realNow() + 10_000; !pred() && rea
 const stuck = async () => { for (let i = 0; i < 20; i++) await checkpoint(); return 'stuck'; }; // twenty turns: nothing outside is left to wait on
 let context = null;
 const backgroundOwner = {};
-self.__exact_host = (op, name) => { if (op === 12 && name === 'listen') return ''; // the prelude's load-time ask (LLP 1133.005): no listener
+self.__exact_host = (op, name) => { if (op === 12 && (name === 'listen' || name === 'bake' || name === 'dev')) return name === 'listen' ? '' : undefined; // the prelude's load-time asks (LLP 1133.005, LLP 1195.000)
   if (!context) throw new Error('host call outside an answer');
   if (op === 5) return;
   if (op === 13) return '1';
@@ -1322,7 +1322,7 @@ const stuck = async () => { for (let i = 0; i < 20; i++) await checkpoint(); ret
 self.land = [];
 self.writes = 0;
 let context = null;
-self.__exact_host = (op, name) => { if (op === 12 && name === 'listen') return ''; // the prelude's load-time ask (LLP 1133.005): no listener
+self.__exact_host = (op, name) => { if (op === 12 && (name === 'listen' || name === 'bake' || name === 'dev')) return name === 'listen' ? '' : undefined; // the prelude's load-time asks (LLP 1133.005, LLP 1195.000)
   if (!context) throw new Error('host call outside an answer');
   if (op === 5) return;
   if (op === 13) return '1';

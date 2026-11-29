@@ -917,14 +917,12 @@ impl Resolver<'_, '_> {
                         });
                     let Some(light) = light else {
                         // No light: transparent black.
-                        let Some(idx) = chain.push_primitive(Primitive {
+                        let idx = chain.push_primitive(Primitive {
                             op: Op::Flood([0.0; 4]),
                             inputs: [Input::None, Input::None],
                             subregion: region,
                             linear: false,
-                        }) else {
-                            return None;
-                        };
+                        })?;
                         if let Some(name) = prop(PropId::Result).filter(|n| !n.is_empty()) {
                             names.push((name, idx));
                         }
@@ -978,14 +976,12 @@ impl Resolver<'_, '_> {
                 (x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
             };
             let linear = style.color_interpolation_filters == ColorInterpolationFilters::LinearRGB;
-            let Some(idx) = chain.push_primitive(Primitive {
+            let idx = chain.push_primitive(Primitive {
                 op,
                 inputs: [i1, i2],
                 subregion: sub,
                 linear,
-            }) else {
-                return None;
-            };
+            })?;
             if let Some(name) = prop(PropId::Result).filter(|n| !n.is_empty()) {
                 names.push((name, idx));
             }

@@ -1,15 +1,21 @@
-import { expect, test } from 'bun:test';
+import { afterAll, expect, test } from 'bun:test';
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { bundleHostModule } from './glue.mjs';
+
+// The globals the viewport test stands in for the browser; the file leaves them as it found them.
+const pageGlobals = ['location', 'document', 'addEventListener', 'matchMedia', 'screen', 'innerWidth', 'innerHeight', 'devicePixelRatio', 'getComputedStyle', 'visualViewport'];
+const globalsNow = () => pageGlobals.map(key => [key, globalThis[key]]);
+const globalsBefore = globalsNow();
+afterAll(() => expect(globalsNow()).toEqual(globalsBefore));
 
 // LLP 1139.003 D2: a plan that reads only `exactViewport()` shares the
 // session's one page reporter, so the agent's `prefer gpu-tier` reaches its
 // `gpuTier`; with no prefer it is the agent's launch value, `high`.
 test('a viewport-only plan reads the tier the agent prefers', async () => {
   const media = new Map(), orientation = Object.assign(new EventTarget(), {type: "portrait-primary", angle: 0});
-  const priorScreen = Object.getOwnPropertyDescriptor(globalThis, "screen");
+  const prior = pageGlobals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   Object.assign(globalThis, {
     location: { search: '?agent', href: 'http://127.0.0.1/?agent' },
     document: { createElement: () => ({}), addEventListener() {}, documentElement: { style: { setProperty() {} } } },
@@ -68,8 +74,10 @@ test('a viewport-only plan reads the tier the agent prefers', async () => {
     expect(geometry()).toEqual([24, 34, [[844, 0, 185, 0], [844, 205, 185, 0]]]);
     expect(globalThis.exact.page.read()['gpu-tier']).toBe('low');
   } finally {
-    if (priorScreen) Object.defineProperty(globalThis, "screen", priorScreen);
-    else delete globalThis.screen;
+    for (const [key, descriptor] of prior) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
     rmSync(dir, { recursive: true, force: true });
   }
 });

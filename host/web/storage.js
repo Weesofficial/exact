@@ -8,6 +8,8 @@ let fileFactory, sqliteFactory, toldAgent = false;
 
 export function createStorage(win, admitted, scope, key = storageKey(admitted.appId), timers = undefined) {
   const loads = {};
+  // Taken before the prelude wraps `Promise.prototype.then` in worker placement (`module-worker.js`).
+  const rawThen = Promise.prototype.then;
 
   // Once storage has been used, a replacement reserves its owner before the
   // old realm is disposed, retaining the shared SQLite worker across reloads.
@@ -55,16 +57,16 @@ export function createStorage(win, admitted, scope, key = storageKey(admitted.ap
   // Keep adapters as shared modules: the Rust request path uses the same
   // filesystem mutation queues and SQLite owners. A module that never calls
   // storage downloads neither adapter.
-  const fileSystem = () => fs ? Promise.resolve(fs) : loadOnce(loads, "fsLoading", () => import('./storage-fs.js').then(({ createFileSystem }) => {
+  const fileSystem = () => fs ? Promise.resolve(fs) : loadOnce(loads, "fsLoading", () => rawThen.call(import('./storage-fs.js'), ({ createFileSystem }) => {
     fileFactory = createFileSystem;
     if (disposed) throw unavailable();
     return fs = createFileSystem(key, admitted.grantSet, timers);
-  }));
-  const databaseSystem = () => sqlite ? Promise.resolve(sqlite) : loadOnce(loads, "sqliteLoading", () => import('./storage-sqlite.js').then(({ createSqlite }) => {
+  }), undefined, rawThen);
+  const databaseSystem = () => sqlite ? Promise.resolve(sqlite) : loadOnce(loads, "sqliteLoading", () => rawThen.call(import('./storage-sqlite.js'), ({ createSqlite }) => {
     sqliteFactory = createSqlite;
     if (disposed) throw unavailable();
     return sqlite = createSqlite(key, admitted.grantSet);
-  }));
+  }), undefined, rawThen);
   // A completion waits in its owner's queue until that owner's checkpoint.
   // One that arrives after the owner was retired rejects the caller, so the
   // prelude's head clears and the next operation can be issued.
@@ -83,7 +85,7 @@ export function createStorage(win, admitted, scope, key = storageKey(admitted.ap
     const ready = completion(track(scope()));
     return new win.Promise((resolve, reject) => {
       const fail = () => reject(unavailable());
-      Promise.resolve(promise).then(
+      rawThen.call(Promise.resolve(promise),
         value => ready(() => resolve(value), () => {}, fail),
         e => ready(() => reject(e), () => {}, fail),
       );
@@ -98,11 +100,11 @@ export function createStorage(win, admitted, scope, key = storageKey(admitted.ap
     return new win.Promise((resolve, reject) => {
       const ready = completion(cell);
       const fail = () => reject(unavailable());
-      Promise.resolve().then(() => {
+      rawThen.call(rawThen.call(Promise.resolve(), () => {
         active();
         if (keyed && key == null) { tellAgent(); throw error({message:agentStorageRefusal, code:'agent'}); }
         return invoke(active);
-      }).then(
+      }),
         value => ready(() => { try { resolve(convert(value)); } catch(e) { discard(value); reject(error(e)); } }, () => discard(value), fail),
         e => ready(() => reject(error(e)), () => {}, fail),
       );
@@ -127,7 +129,7 @@ export function createStorage(win, admitted, scope, key = storageKey(admitted.ap
     : options === null || typeof options !== 'object' ? options : Object.assign(
     Object.fromEntries(Object.keys(options).filter(k => k !== 'foreignKeys').map(k => [k, true])),
     (f => f === undefined ? {} : { foreignKeys: typeof f === 'string' ? f : null })(options.foreignKeys));
-  const closeDiscarded = raw => { void raw.close().catch(() => {}); };
+  const closeDiscarded = raw => { void rawThen.call(raw.close(), undefined, () => {}); };
   const statement = raw => Object.freeze({
     execute: params => method(raw, 'execute', [params]),
     query: params => method(raw, 'query', [params]),
@@ -147,7 +149,7 @@ export function createStorage(win, admitted, scope, key = storageKey(admitted.ap
 
   const documentFiles = () => loadOnce(loads, "documents", () => (typeof window === 'undefined'
     ? Promise.reject(error({message:'storage: the documents the person chose live in the page; a worker-placed module cannot reach them (placement main reaches them)', code:'unsupported'}))
-    : import('./documents-glue.js').then(() => globalThis.exact.documents.keeping(admitted.appId, admitted.grantSet)).then(() => globalThis.exact.documents.files(admitted.grantSet))));
+    : rawThen.call(rawThen.call(import('./documents-glue.js'), () => globalThis.exact.documents.keeping(admitted.appId, admitted.grantSet)), () => globalThis.exact.documents.files(admitted.grantSet))), undefined, rawThen);
   const files = {directories};
   for (const method of ['readFile','writeFile','atomicWriteFile','appendFile','readdir','mkdir','rm','stat','rename','copyFile','realpath']) {
     files[method] = (...args) => {

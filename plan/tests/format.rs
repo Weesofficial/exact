@@ -990,6 +990,35 @@ fn sites_nest_at_most_max_site_depth_and_types_never_contain_themselves() {
     assert!(matches!(plan.validate(), Err(PlanError::TypeCycle { .. })));
 }
 
+/// A site with a parent sits in its parent's arm, so the arms around a site
+/// (`frame_cut`'s walk outward) end: a region inside its own arm is refused
+/// at load, not looped on by the first reader of its frames.
+#[test]
+fn a_site_is_in_its_parents_arm() {
+    let arm = exact_plan::ArmsId(0);
+    assert_eq!(sample().frame_cut(Some(arm), None), Some(1));
+    let mut own = sample();
+    own.regions[0].arm = Some(arm);
+    assert_eq!(
+        Plan::decode(&own.encode()).err(),
+        Some(PlanError::BadReference {
+            table: "regions",
+            row: 0,
+            field: "arm"
+        })
+    );
+    let mut stray = sample();
+    stray.nodes.to_mut()[1].arm = Some(arm);
+    assert_eq!(
+        stray.validate().err(),
+        Some(PlanError::BadReference {
+            table: "nodes",
+            row: 1,
+            field: "arm"
+        })
+    );
+}
+
 /// LLP 1017.003 D5: a `Map`/`Filter` callback body is a region no jump
 /// leaves or enters, though a branch around it may land on its end.
 #[test]

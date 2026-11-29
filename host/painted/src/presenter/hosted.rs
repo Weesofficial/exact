@@ -131,6 +131,10 @@ const SUBMITS: i32 = 128;
 /// key left unsaid then says Next, as the platform's own field's does.
 const FOLLOWED: i32 = 256;
 const RTL: i32 = 512;
+/// `inputmode` asks for a numeric or telephone keypad on a text input: the
+/// host requests that keyboard via `EditorInfo.inputType` without installing a
+/// restrictive key listener that strips decimal commas or pasted punctuation.
+const KEYBOARD_HINT: i32 = 1024;
 
 /// What the presenter keeps of one field the reader hosts.
 #[derive(Debug, Default, Clone, Copy)]
@@ -252,7 +256,8 @@ impl<D: DataSource> Presenter<D> {
     /// - its look, eighteen words: what it is (bit 0 a `textarea`, 1 a
     ///   password, 2 disabled, 3 read-only, 4 no autocorrect, 5 no
     ///   suggestions, 6 italic, 7 Enter submits, 8 a field that can take
-    ///   the focus follows it); its keyboard
+    ///   the focus follows it, 9 right-to-left, 10 `inputmode` is a keyboard
+    ///   hint only on a text field); its keyboard
     ///   ([`keyboard`]); its capitalization (0 none, 1 sentences, 2 words,
     ///   3 characters); its enter key (0 unsaid, 1 enter, 2 done, 3 go, 4
     ///   next, 5 previous, 6 search, 7 send); its `maxlength` (-1 none);
@@ -404,6 +409,14 @@ impl<D: DataSource> Presenter<D> {
         for (bit, on) in [
             (MULTILINE, textarea),
             (PASSWORD, kind == "password"),
+            (
+                KEYBOARD_HINT,
+                kind == "text"
+                    && matches!(
+                        props.str(PropId::InputMode),
+                        Some("decimal" | "numeric" | "tel")
+                    ),
+            ),
             (DISABLED, disabled),
             (READONLY, props.bool(PropId::Editable) == Some(false)),
             (NO_CORRECT, off(PropId::Autocorrect)),

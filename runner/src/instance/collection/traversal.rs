@@ -389,7 +389,10 @@ impl Tree {
         let Some(c) = find_collection_mut(&mut self.children, view) else {
             return;
         };
-        if revision != c.revision {
+        if revision < c.offset_revision || revision > c.revision {
+            return;
+        }
+        if revision < c.revision && c.correction.is_some() {
             return;
         }
         if let Some(g) = c
@@ -399,8 +402,10 @@ impl Tree {
         {
             g.offset = offset;
             g.scroll_sequence = sequence;
-            // Main applied this snapshot's correction before noting travel.
-            c.correction = None;
+            if revision == c.revision {
+                // Main applied this snapshot's correction before noting travel.
+                c.correction = None;
+            }
         }
     }
 
@@ -491,7 +496,7 @@ impl Tree {
             for row in &mut collection.mounted {
                 row.epoch = advance(&mut collection.next_epoch)?;
             }
-            advance(&mut collection.revision)?;
+            collection.bump_revision()?;
         }
         Ok(())
     }

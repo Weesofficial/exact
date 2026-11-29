@@ -146,6 +146,47 @@ export function watchModuleSources(directory, ignore, changed) {
   return { get error(){return refusal;}, close(){closed=true;clearInterval(poll);directoryWatch.close();for(const file of files.values())file.watch.close();files.clear();} };
 }
 
+/** Find an input under `base` that moved since `since`, used when a recursive watcher delivers a nameless
+ * overflow event (such as Windows `ReadDirectoryChangesW` during writes under `target/`). Known `sources`
+ * that existed at the last build are checked first (catching deletions and symlinked inputs without false
+ * positives on absent optional paths), then non-skipped files and subdirectories under `base` without
+ * descending into ignored subtrees or symlinks. Returns the moved path or null. */
+export function findMovedInput(base, since, { movedSince, sources = [], skipSource = () => false, skipDir = () => false, isSkipped = () => false } = {}) {
+  for (const source of sources) {
+    if (within(base, source) && !skipSource(source) && movedSince(source, since)) return source;
+  }
+  // Surviving entries: an old dangling symlink checks only its own link metadata, not its missing target.
+  const entryMoved = (full) => {
+    try {
+      const entry = lstatSync(full), now = Date.now() + 1;
+      const stats = [entry];
+      if (entry.isSymbolicLink()) { try { stats.push(statSync(full)); } catch { /* dangling link */ } }
+      return stats.some((s) => [s.mtimeMs, s.ctimeMs].some((t) => t >= since && t <= now));
+    } catch { return false; }
+  };
+  const walk = (dir, prefix) => {
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); }
+    catch { return dir === base ? base : null; }
+    for (const entry of entries) {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const full = resolve(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (skipDir(rel, full)) continue;
+        const found = walk(full, rel);
+        if (found) return found;
+        // Deleting an untracked file inside a non-skipped subdirectory updates that directory's mtime.
+        if (entryMoved(full)) return full;
+        continue;
+      }
+      if (isSkipped(rel, full)) continue;
+      if (entryMoved(full)) return full;
+    }
+    return null;
+  };
+  return walk(base, '');
+}
+
 /** Compare one directory's entries as well as listening for notifications.
  * Missing roots stay polled; an empty name invalidates the root itself.
  * A callback returning false defers the snapshot until a later scan. */

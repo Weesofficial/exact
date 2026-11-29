@@ -127,7 +127,7 @@ impl Collection {
         if self.snapshot() == previous {
             return Ok(false);
         }
-        advance(&mut self.revision)?;
+        self.bump_revision()?;
         Ok(true)
     }
 }

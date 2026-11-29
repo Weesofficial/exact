@@ -360,7 +360,7 @@ package final class Presenter {
     private var pumping = false
     private var pumpSchedule = PumpSchedule()
     private var pumpScreen: UInt32?
-    private var refreshInterval: TimeInterval { pumpSchedule.refreshInterval }
+    var refreshInterval: TimeInterval { pumpSchedule.refreshInterval }
     /// Scroll notifications can arrive repeatedly before the next refresh.
     /// One queued turn leaves AppKit's synchronizer first; the display link
     /// remains the fallback when notifications stop. Tokens retire old turns
@@ -409,7 +409,7 @@ package final class Presenter {
     }
     var listTravel: [UInt32: ListTravel] = [:]
     package func listVelocity(_ id: UInt32) -> Double {
-        guard !ExactEnv.agentMode, let travel = listTravel[id],
+        guard !ExactEnv.agentFreezes, let travel = listTravel[id],
               CACurrentMediaTime() - travel.time < 0.15 else { return 0 }
         return travel.velocity
     }
@@ -459,7 +459,7 @@ package final class Presenter {
         for id in collections.fillPending.sorted() where !collections.ancestorMoving(id) {
             let started = CACurrentMediaTime()
             let fits = (listFillCosts[id] ?? ListFillCost()).rows(within: deadline - started)
-            let needed = collections.rowsToCover(id, ahead: CGFloat(listVelocity(id) * refreshInterval * 2))
+            let needed = collections.rowsToCover(id, ahead: CGFloat(listVelocity(id) * leadTime(id)))
             let created = collections.fillSlice(id, limit: max(1, fits, needed))
             listFillCosts[id, default: ListFillCost()].record(seconds: CACurrentMediaTime() - started, rows: created)
         }
@@ -492,7 +492,7 @@ package final class Presenter {
     }
 
     private func queuePostSyncSlice() {
-        guard !ExactEnv.agentMode,
+        guard !ExactEnv.agentFreezes,
               let token = pumpSchedule.queuePostSync(at: CACurrentMediaTime()) else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self,

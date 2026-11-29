@@ -624,7 +624,9 @@ impl Loop {
                 return false;
             };
             let Some(at) = conn.input.iter().position(|b| *b == b'\n') else {
-                if conn.input.len() > self.config.max_line {
+                // A last `\r` may be the start of the terminator, not the line.
+                let crlf = usize::from(conn.input.last() == Some(&b'\r'));
+                if conn.input.len() > self.config.max_line.saturating_add(crlf) {
                     self.end(id, "overflow");
                     return false;
                 }
