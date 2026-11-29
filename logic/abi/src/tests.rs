@@ -1271,3 +1271,28 @@ fn a_listener_and_a_byte_stream_are_refused_at_the_module_seam() {
         "exactStreamOpen cannot cross the Rust module seam"
     );
 }
+
+/// A stream still on the ordered lane (a `Later` that says `stream`, LLP
+/// 1016.000) has no encoding at the seam, whose streams are independent: it
+/// is refused before it crosses, never written as an ordered HTTP result
+/// followed by a protocol list that result's reader does not read.
+#[test]
+fn an_ordered_stream_is_refused_at_the_module_seam() {
+    for url in ["https://example.test/events", "wss://example.test"] {
+        let request = Request {
+            stream: true,
+            ..Request::get(url)
+        };
+        assert_eq!(request.http, HttpScheduling::Ordered);
+        let mut encoded = Writer::default();
+        encode_result(&mut encoded, Ok(Answer::Later(request)));
+        let bytes = encoded.into_vec();
+        let mut reader = Reader::new(&bytes);
+        let read = read_result(&mut reader).unwrap();
+        assert!(
+            matches!(&read, Err(DataError::Unavailable(_))),
+            "{url}: crossed as {read:?}"
+        );
+        end(&reader).unwrap();
+    }
+}
