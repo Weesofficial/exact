@@ -821,7 +821,25 @@ impl Plan {
 
     /// Every node and region sits at most [`MAX_SITE_DEPTH`] levels below
     /// the root, following node parents and arm regions (no recursion here).
+    /// A site with a parent is in its parent's arm, so a walk out through
+    /// arms (`frame_cut`) follows these same edges and ends too.
     fn validate_site_depth(&self) -> Result<(), PlanError> {
+        let sites = self.nodes.iter().map(|n| ("nodes", n.parent, n.arm));
+        let sites = sites.zip(0..).chain(
+            self.regions
+                .iter()
+                .map(|r| ("regions", r.parent, r.arm))
+                .zip(0..),
+        );
+        for ((table, parent, arm), row) in sites {
+            if parent.is_some_and(|p| self.node(p).arm != arm) {
+                return Err(PlanError::BadReference {
+                    table,
+                    row,
+                    field: "arm",
+                });
+            }
+        }
         // Sites: nodes first, then regions. 0 = unknown, u32::MAX = on the path.
         let first_region = self.nodes.len();
         let mut depth = vec![0u32; first_region + self.regions.len()];
