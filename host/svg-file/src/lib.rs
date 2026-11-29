@@ -192,8 +192,17 @@ fn sniff_text(text: &str) -> bool {
             || rest.starts_with("<!DOCTYPE")
             || rest.starts_with("<!doctype")
         {
-            match rest.find('>') {
-                Some(i) => rest = rest[i + 1..].trim_start(),
+            let Some(close) = rest.find('>') else {
+                return false;
+            };
+            // A DOCTYPE's internal subset ends at `]>`, as the tokenizer reads it.
+            let end = if !rest.starts_with("<?") && rest[..close].contains('[') {
+                rest.find("]>").map(|i| i + 2)
+            } else {
+                Some(close + 1)
+            };
+            match end {
+                Some(i) => rest = rest[i..].trim_start(),
                 None => return false,
             }
         } else {
@@ -371,6 +380,16 @@ mod tests {
         assert!(
             sniff("<svg width=\"1\">\u{e9}".as_bytes()[..16].as_ref()),
             "a prefix cut inside a character"
+        );
+        // A DOCTYPE's internal subset holds `>` of its own; the tokenizer
+        // reads such a file when the subset declares no entity.
+        let subset =
+            "<!DOCTYPE svg [\n<!ATTLIST svg id ID #IMPLIED>\n]>\n<svg width=\"2\" height=\"1\"/>";
+        assert!(xml::tokenize(subset).is_ok());
+        assert!(sniff(subset.as_bytes()), "{subset}");
+        assert_eq!(
+            natural(subset.as_bytes()).map(|n| n.size()),
+            Some((2.0, 1.0))
         );
     }
 
