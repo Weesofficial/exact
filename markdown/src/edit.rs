@@ -97,19 +97,24 @@ fn shift(reps: &[(B, String)], mut pos: usize, after: bool) -> usize {
     (pos as isize + delta) as usize
 }
 
+/// A line ends at `\n`, its `\r` staying in it as the styler strips it, or
+/// at a lone `\r` that ends the source: a new empty line follows that one.
 struct Lines<'a> {
     source: &'a str,
 }
 
 impl Lines<'_> {
     fn start(&self, at: usize) -> usize {
+        if at == self.source.len() && self.source.ends_with('\r') {
+            return at;
+        }
         self.source[..at].rfind('\n').map_or(0, |i| i + 1)
     }
 
     fn end(&self, at: usize) -> usize {
-        self.source[at..]
-            .find('\n')
-            .map_or(self.source.len(), |i| at + i)
+        let len = self.source.len();
+        let last = len - usize::from(at < len && self.source.ends_with('\r'));
+        self.source[at..].find('\n').map_or(last, |i| at + i)
     }
 
     /// The lines a selection touches; a selection ending at a line's start
@@ -410,14 +415,15 @@ fn code_block(source: &str, sel: B) -> Draft {
     });
     let mut reps: Vec<(B, String)> = fenced
         .map(|b| {
-            // A fence goes with its newline, `\r\n` or `\n`; the last line's
-            // goes with the one before.
-            if b.range.end < source.len() {
-                let newline = if source[b.range.end..].starts_with("\r\n") {
-                    2
-                } else {
-                    1
-                };
+            // A fence goes with its newline, `\r\n`, `\n` or a final `\r`; the
+            // last line's goes with the one before.
+            let newline = if source[b.range.end..].starts_with("\r\n") {
+                2
+            } else {
+                1
+            };
+            // A final lone `\r` ends the last line, which keeps it.
+            if b.range.end < source.len() && &source[b.range.end..] != "\r" {
                 (b.range.start..b.range.end + newline, String::new())
             } else {
                 let newline = if source[..b.range.start].ends_with("\r\n") {

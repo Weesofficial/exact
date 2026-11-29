@@ -93,6 +93,22 @@ fn commands_read_a_crlf_line_as_the_styler_does() {
             "{before:?} {command:?}"
         );
     }
+    // A lone `\r` that ends the text is a line ending too: a caret after it
+    // is on a new empty line, as after `\n`.
+    for (before, command, after) in [
+        ("~~~\r\n-\r|", Command::Newline, "~~~\r\n-\r\n|"),
+        ("~~~\n-\n|", Command::Newline, "~~~\n-\n\n|"),
+        ("ab|c\r", Command::CodeBlock, "```\nab|c\n```\r"),
+        ("ab|c\n", Command::CodeBlock, "```\nab|c\n```\n"),
+    ] {
+        assert_eq!(
+            run(before, command.clone()),
+            after,
+            "{before:?} {command:?}"
+        );
+    }
+    // Code block twice gives the text back.
+    assert_eq!(run("```\nab|c\n```\r", Command::CodeBlock), "ab|c\r");
 }
 
 #[test]
