@@ -1,7 +1,8 @@
 // A trace the app records (`startTrace_EXPERIMENTAL()`,
 // `stopTrace_EXPERIMENTAL()`; experimental while its fields may change): the
 // frames Save Trace keeps (LLP 1079 D3–D5), from one press to the next, in any
-// build, a production bake included, put on the clipboard as compact JSON an
+// build, a production bake included, put on the clipboard (under the agent,
+// the drive's private pasteboard, as copyText's) as compact JSON an
 // agent reads whole, or cut to a size a conversation takes
 // (`stopTrace_EXPERIMENTAL(maxBytes)`); tvOS, with no clipboard, only saves
 // the file. On iOS a person's scroll of an
@@ -86,13 +87,11 @@ extension ExactSession {
         // tvOS has no clipboard: the file is the only copy
         log("trace recorded: \(data.count) bytes, \(recording.records.count) frames\(saved)")
         #else
-        #if canImport(UIKit)
-        UIPasteboard.general.string = text
-        #else
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #endif
-        log("trace copied: \(copied.count) bytes of \(data.count), \(recording.records.count) frames\(saved)")
+        // Under the agent, the drive's private pasteboard as copyText writes it, not the
+        // person's: on a Simulator that is the Mac's clipboard (expo/exact#2352).
+        AgentPasteboard.copy(text, to: agentPasteboard, log: log)
+        let board = agentPasteboard == nil ? "" : " to the drive's pasteboard"
+        log("trace copied\(board): \(copied.count) bytes of \(data.count), \(recording.records.count) frames\(saved)")
         #endif
         return text
     }

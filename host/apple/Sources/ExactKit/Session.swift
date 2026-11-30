@@ -307,7 +307,7 @@ public final class ExactSession {
     package let notificationOwnerID: String
     /// Under the agent the session's own pasteboard, which `copyText` and @exact/clipboard write, registered for
     /// removal when the session is made, so a process that exits removes it too (AgentPasteboard.swift).
-    let agentPasteboard: String?
+    package let agentPasteboard: String?
     public weak var delegate: ExactSessionDelegate?
     /// The targets native code registered by name (LLP 1123 D9), each held weakly, and the last generation one
     /// took, which no later registration of any name falls below (`ExactNativeTarget`).

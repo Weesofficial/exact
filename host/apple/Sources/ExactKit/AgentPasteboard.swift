@@ -13,7 +13,7 @@ import AppKit
 import UIKit
 #endif
 
-enum AgentPasteboard {
+package enum AgentPasteboard {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var named: Set<String> = []
     private static let removedAtExit: Void = { atexit { AgentPasteboard.removeAll() } }()
@@ -28,7 +28,7 @@ enum AgentPasteboard {
     }
 
     /// `copyText(text)`: the person's pasteboard, or `name`'s. tvOS has none.
-    static func copy(_ text: String, to name: String?, log: (String) -> Void) {
+    package static func copy(_ text: String, to name: String?, log: (String) -> Void) {
         #if os(tvOS)
         fputs("exact: copyText: no pasteboard\n", stderr)
         #elseif canImport(UIKit)
