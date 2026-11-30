@@ -601,9 +601,9 @@ mod escape_tests {
     /// is not a digit, though `from_str_radix` reads one.
     #[test]
     fn a_unicode_escape_is_four_hex_digits() {
-        assert_eq!(parse_values(r#"["A"]"#).unwrap(), [Value::str("A")]);
+        assert_eq!(parse_values(r#"["\u0041"]"#).unwrap(), [Value::str("A")]);
         assert_eq!(
-            parse_values(r#"["😀"]"#).unwrap(),
+            parse_values(r#"["\ud83d\ude00"]"#).unwrap(),
             [Value::str("\u{1f600}")]
         );
         for bad in [
