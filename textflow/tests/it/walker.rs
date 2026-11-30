@@ -737,6 +737,32 @@ fn east_asian_brackets_and_quotes_break_as_chrome() {
     }
 }
 
+/// A hyphen that starts a word stays with the letter after it, as Chrome 157
+/// keeps it (Unicode 16.0 UAX #14 LB20a): at the text's start or after a
+/// space, a line feed, a zero-width space or no-break glue. Inside a word, or
+/// before a digit or an ideograph, a line may still start after it.
+#[test]
+fn a_word_initial_hyphen_stays_with_its_word_as_chrome() {
+    for marked in [
+        "-/Привет",
+        "–/word",
+        "x |–/word",
+        "x |-/שלום",
+        "x |-/é",
+        "x |‐/α",
+        "x\t|–/α",
+        "x\n|–/α",
+        "x\u{200b}|–/α",
+        "x\u{a0}–/α",
+        "по-|русски",
+        "a–|α",
+        "x |–|中",
+        "x |–1",
+    ] {
+        assert_marked_breaks(marked);
+    }
+}
+
 /// LB19a's East Asian neighbours are East_Asian_Width F, W or H: `㉈` is A,
 /// so a quote beside it stays glued.
 #[test]
