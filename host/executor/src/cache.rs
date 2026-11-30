@@ -880,9 +880,18 @@ fn current_age(headers: &[(String, String)], delay: Duration, received: Duration
 }
 
 pub(super) fn identity(value: &str) -> String {
-    let Ok(url) = url::Url::parse(value) else {
+    let Ok(mut url) = url::Url::parse(value) else {
         return value.to_owned();
     };
+    // A URL holding a byte a URI cannot (a backslash, a space) goes out as the
+    // URL parser serializes it (ibex2's `prepare_body`), so it keys that way.
+    if !value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&'()*+,;=%".contains(&b))
+    {
+        url.set_fragment(None);
+        return url.into();
+    }
     let Some((_, authority)) = value.split_once("://") else {
         return value.to_owned();
     };
