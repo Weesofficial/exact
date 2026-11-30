@@ -737,6 +737,28 @@ fn east_asian_brackets_and_quotes_break_as_chrome() {
     }
 }
 
+/// A currency or percent sign keeps to a number, as Chrome 157 keeps it
+/// (Unicode 15.1 UAX #14 LB25), and to nothing else: a line may start after a
+/// closing bracket no number comes before, or after a prefix or postfix
+/// before an opening bracket no number follows, but not after a number's
+/// separator.
+#[test]
+fn a_currency_sign_keeps_only_to_a_number_as_chrome() {
+    for marked in [
+        "（税込）|￥/1,000",
+        "Price)|€/5",
+        "「本」|％",
+        "€|(a)",
+        "¥|（a）",
+        "（100）/％",
+        "€/(5)",
+        "1,/％",
+        "1:/€",
+    ] {
+        assert_marked_breaks(marked);
+    }
+}
+
 /// LB19a's East Asian neighbours are East_Asian_Width F, W or H: `㉈` is A,
 /// so a quote beside it stays glued.
 #[test]

@@ -811,7 +811,8 @@ fn opportunities(text: &str, words: &[usize], preserved: bool) -> Vec<usize> {
             } else if latin1(previous) && latin1(ch) && !(previous == '-' && !ch.is_ascii()) {
                 chrome::breaks(previous, ch)
             } else {
-                listed || east_asian_break(text, at, ch)
+                numeric_break(text, at, ch)
+                    .unwrap_or_else(|| listed || east_asian_break(text, at, ch))
             };
             if open {
                 result.push(at);
@@ -876,6 +877,44 @@ fn east_asian_break(text: &str, at: usize, ch: char) -> bool {
             && last(previous)
             && wide(ch)
             && base_before(text, start).is_some_and(|(_, c)| wide(c))))
+}
+
+/// Chrome's answer beside a currency or percent sign where
+/// `unicode-linebreak`'s Unicode 15.0 pairs differ from Unicode 15.1 LB25,
+/// which keeps a prefix or postfix only with a number: a break after a
+/// closing bracket no number comes before (`（税込）|￥`), and after a prefix
+/// or postfix before an opening bracket no number follows (`€|(a)`); none
+/// after a number's separator (`1,/％`). `None` defers.
+fn numeric_break(text: &str, at: usize, ch: char) -> Option<bool> {
+    use BreakClass::*;
+    let class = |c: char| break_property(c as u32);
+    // Rule out by `ch` alone first, as `east_asian_break` does.
+    let right = class(ch);
+    if !matches!(right, Prefix | Postfix | OpenPunctuation) {
+        return None;
+    }
+    let (start, previous) = base_before(text, at)?;
+    let left = class(previous);
+    // `NU (NU | SY | IS)*` ends at `end`, marks standing for their base.
+    let number_before = |end: usize| {
+        text[..end]
+            .chars()
+            .rev()
+            .filter(|&c| class(c) != CombiningMark)
+            .take_while(|&c| matches!(class(c), Numeric | Symbol | InfixSeparator))
+            .any(|c| class(c) == Numeric)
+    };
+    match (left, right) {
+        (Prefix | Postfix, OpenPunctuation) => Some(
+            !text[at + ch.len_utf8()..]
+                .chars()
+                .find(|&c| class(c) != CombiningMark)
+                .is_some_and(|c| class(c) == Numeric),
+        ),
+        (ClosePunctuation | CloseParenthesis, Prefix | Postfix) => Some(!number_before(start)),
+        (Symbol | InfixSeparator, Prefix | Postfix) if number_before(at) => Some(false),
+        _ => None,
+    }
 }
 
 /// The character ending before `end`, where it starts, with a combining mark
