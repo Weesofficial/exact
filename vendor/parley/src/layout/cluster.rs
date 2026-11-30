@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use crate::analysis::cluster::Whitespace;
-use crate::layout::Style;
 use crate::layout::data::BreakReason;
 use crate::layout::data::ClusterData;
 use crate::layout::glyph::Glyph;
 use crate::layout::layout::Layout;
 use crate::layout::line::{Line, LineItem};
 use crate::layout::run::Run;
+use crate::layout::Style;
 use crate::style::Brush;
 use core::ops::Range;
 

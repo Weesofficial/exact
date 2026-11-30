@@ -18,6 +18,7 @@ pub(super) struct PreparedHost<D: DataSource> {
     pub(super) module: bool,
     pub(super) let_go: bool,
     pub(super) carried_from: Option<exact_runner::Carried>,
+    pub(super) geometry: crate::host::LaunchGeometry,
 }
 
 impl<D: DataSource> Bridge<D> {
@@ -264,7 +265,7 @@ impl<D: DataSource> Bridge<D> {
                 plan,
                 data,
                 measurer,
-                self.launch_layout,
+                self.launch_layout.clone(),
                 self.boot_viewport(width, height),
                 sequence.as_ref(),
                 snapshot,
@@ -326,7 +327,7 @@ impl<D: DataSource> Bridge<D> {
                     self.launch_facts.claims = None;
                 }
                 let batch = self.replace_host(host, batch);
-                self.launch_layout.insets = None;
+                self.launch_layout.clear_geometry();
                 self.parked.clear();
                 Ok(batch)
             }

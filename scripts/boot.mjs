@@ -39,6 +39,7 @@ const MODULES = {
     'host/web/navigation/markup.js',
     'host/web/navigation/motion.js',
     'host/web/navigation/network.js',
+    'host/web/navigation/page-scroll.js',
     'host/web/navigation/popover.js',
     'host/web/navigation/requests.js',
     'host/web/navigation/route-popovers.js',

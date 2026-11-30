@@ -1559,7 +1559,10 @@ caption displays the application label.
 [AOSP window decoration source](https://android.googlesource.com/platform/frameworks/base.git/+/f4e211cf82c8c3bffa3afd671e66c95eafdd28ad/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecoration.java#780)
 
 Use `scroll document` for document scrolling and ordinary `scroll` for an inner
-scrollport. Both need a bound. Route rows can declare `render`, `activate`,
+scrollport. Both need a bound. A route the window shows alone also scrolls the
+page with its own `scroll`, unmarked, where the route is its `header`, boxes
+above the scroller and the scroller filling the rest; `document=false` keeps it
+inner (LLP 1048.003 D4). Route rows can declare `render`, `activate`,
 `paint` and `pages` policies for the site's build, rendering and client-side view.
 Leave `activate` unsaid unless a page needs otherwise: a rendered page then
 loads no script until the reader acts, when nothing on it needs the runtime sooner

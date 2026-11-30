@@ -887,17 +887,18 @@ credentials in the keychain; it says how to get each if one is missing.
 EXACT_DEVELOPER_ID and EXACT_NOTARY_PROFILE name them explicitly.`;
 
 export const packageSpecifier = (dir, short, root = ROOT) => `file:${pathFrom(dir, resolve(root, 'packages', short))}`;
+const readJsonFile = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
+// A standard module (an interface), or a TypeScript library of exact2's own (`@exact/oauth`, LLP 1146 D5).
+export const standardModules = (root = ROOT) => readdirSync(resolve(root, 'packages')).filter((p) => readJsonFile(resolve(root, 'packages', p, 'exact.json'))?.kind === 'interface'
+  || readJsonFile(resolve(root, 'packages', p, 'package.json'))?.exports?.['.']?.types !== undefined);
 /** `exact add <module> [<app>]` (LLP 1133.001 D8): the app depends on one of exact2's standard modules by a path into
  *  this checkout, as an app consumes exact2 by path, so the module never differs from the SDK it compiles against. */
 export function add(args, say = console.log) {
   const [module, name] = args.filter(a => !a.startsWith('--')), short = String(module ?? '').replace(/^@exact\//, '');
-  const read = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
-  // A standard module (an interface), or a TypeScript library of exact2's own (`@exact/oauth`, LLP 1146 D5).
-  const standard = readdirSync(resolve(ROOT, 'packages')).filter((p) => read(resolve(ROOT, 'packages', p, 'exact.json'))?.kind === 'interface'
-    || read(resolve(ROOT, 'packages', p, 'package.json'))?.exports?.['.']?.types !== undefined);
+  const standard = standardModules();
   if (!standard.includes(short) && !outsideSpecifier(module)) throw new Error(`add: ${module ? `no standard module ${module}` : 'name a module'}; exact2's are ${standard.join(', ')} (bun exact.mjs add geolocation), and another package is a directory or a registry name with its scope or version (bun exact.mjs add ../maplibre-exact)`);
   if (!name && !process.env.EXACT_APP_DIR) throw new Error('add: name the app (bun scripts/exact.mjs add geolocation <app>), or run bun exact.mjs add in it');
-  const app = resolveApp(name), at = resolve(app.dir, 'package.json'), manifest = read(at);
+  const app = resolveApp(name), at = resolve(app.dir, 'package.json'), manifest = readJsonFile(at);
   if (!manifest) throw new Error(`add: ${app.dir} has no package.json; an app exact new made has one`);
   const { retargeted } = linkCheckout(app.dir, checkoutPath(ROOT), checkoutPath(ROOT));
   if (!standard.includes(short)) return say(addOutside(app.dir, module, !args.includes('--no-install')));
@@ -905,9 +906,9 @@ export function add(args, say = console.log) {
   if (manifest.dependencies?.[key] !== spec) writeFileSync(at, JSON.stringify({ ...manifest, dependencies: { ...manifest.dependencies, [key]: spec } }, null, 2) + '\n');
   const { manager, installed } = installIn(app.dir, `add: ${key} is in its package.json`, !args.includes('--no-install'));
   if (retargeted && installed) installedFileDependencies(app.dir);
-  const grants = read(resolve(ROOT, 'packages', short, 'exact.json'))?.grants ?? [];
+  const grants = readJsonFile(resolve(ROOT, 'packages', short, 'exact.json'))?.grants ?? [];
   say(`add: ${key} is ${spec}${installed ? '' : `, not installed: run ${manager} install`}. Name what you use: use … from "${key}" in app.contract, or import from it in app.ts${grants.length ? `; and in app.ts grant ${grantAdvice(grants)} (bun exact.mjs docs a capability that asks permission)` : ''}.`);
-  const maven = read(resolve(ROOT, 'packages', short, 'android/exact.json'))?.maven ?? [];
+  const maven = readJsonFile(resolve(ROOT, 'packages', short, 'android/exact.json'))?.maven ?? [];
   if (maven.length) say(`For Android, after importing the package, run: ${androidLockCommand(app)}`);
 }
 /** `exact hatch <word> [<app>]`, `exact hatch --app [<app>]`, `exact hatch --window [<app>]` (LLP 1075.003.000.001 §5):

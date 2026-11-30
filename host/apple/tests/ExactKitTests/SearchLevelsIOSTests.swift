@@ -7,7 +7,7 @@ import XCTest
 
 /// LLP 1127.000 D1–D5, driven through the fixture's committed router and UIKit.
 final class SearchLevelsIOSTests: XCTestCase {
-    private var window: UIWindow?
+    private(set) var window: UIWindow?
     private static func firstResponder(in view: UIView) -> UIView? { view.isFirstResponder ? view : view.subviews.lazy.compactMap { firstResponder(in: $0) }.first }
     private var session: ExactSession?
 
@@ -1267,7 +1267,7 @@ final class SearchLevelsIOSTests: XCTestCase {
         return pop
     }
 
-    private func boot(regular: Bool = false, fullScreen: Bool = false, detailSearch: Bool = false) throws -> Fixture {
+    func boot(regular: Bool = false, fullScreen: Bool = false, detailSearch: Bool = false) throws -> Fixture {
         guard !ExactEnv.authoredChrome else { throw XCTSkip("the authored chrome draws results in flow") }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene, "the test method says it needs a scene")
         ExactGroupedLists.install()

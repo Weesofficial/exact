@@ -15,7 +15,7 @@
 // host's `documentHead` writes them (document-glue.js). Where no head sets a
 // title it is the selected route's header's heading, else the app's name
 // (navigation.js `pageTitle`, both web targets': LLP 1115.000 D4.1).
-import { unselected, unselectedForHead, pageTitle, panelsOf, viewChildren, overPage, fitVisualViewport, onVisualViewport, pageScroller, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked } from "./navigation.js";
+import { unselected, unselectedForHead, pageTitle, panelsOf, viewChildren, viewParent, overPage, fitVisualViewport, onVisualViewport, pageScroller, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked, PAGE, pageOffer, onPageOffer, placeOf, keepPlace } from "./navigation.js";
 import { rt as Link } from "./rt-link.js";
 import { syncThemeColor } from "./theme-color.js";
 import { scope, mounted, owner, onEnd, adopting, unadopted, end, stood, PrepareTasks, routeAt, launchLocation } from "./rt.js";
@@ -171,9 +171,18 @@ export function fitViewport() {
  * switches them, moving the focus into the route shown may have scrolled the
  * page. The page's scroller's ancestors in the root are `data-exact-frame`,
  * which the shell's rule lays out in flow and as tall as their content (a
- * `:has()` would cost a style recalculation at every change). */
+ * `:has()` would cost a style recalculation at every change).
+ *
+ * With none marked, the scroller of a route the window shows alone is the
+ * page's (navigation/page-scroll.js): `<html data-scrolldocument="route">`,
+ * the scroller `data-exact-page-scroller` and its stack
+ * `data-exact-page-stack`, whose other routes the shell pins to the window. A
+ * scroller that becomes the page's, or stops being it, keeps its place: the
+ * page takes the offset the inner scroller had, and the inner scroller the
+ * page's, so a route the reader comes back to is where they left it and the
+ * route beneath a push stays still while the push plays. */
 export const Docs = new Set();
-let Marked = false, Page = null, Listening = false, Path = [];
+let Marked = false, Page = null, Listening = false, Path = [], Offered = null, Stack = null;
 const Scrolled = new WeakMap();
 const Scrolling = new Set();
 const hidden = e => {
@@ -185,7 +194,7 @@ const hidden = e => {
 const dispatchDocScroll = (prop, ending) => ev => {
   if (!isDocumentScroll(ev)) return;
   const targets = [];
-  for (const e of [...Docs]) {
+  for (const e of Offered ? [...Docs, Offered] : [...Docs]) {
     if (!e.isConnected) {
       Docs.delete(e);
       Scrolling.delete(e);
@@ -205,8 +214,13 @@ const dispatchDocScroll = (prop, ending) => ev => {
     }
   }
 };
+// Leaves a scroller whose own offsets the app writes or follows an inner one: as the page's, they would be the
+// window's (its scroll handlers hear the page's scrolls, `dispatchDocScroll`)
+const ownsScroll = e => "$scrollTop" in e || "$scrollLeft" in e || "$followEnd" in e || !!e.$list || e.$zoom != null;
+onPageOffer(() => markDocument());
 export function markDocument() {
-  if (!Docs.size && !Marked && !Page) return;
+  const offer = pageOffer(ownsScroll);
+  if (!Docs.size && !Marked && !Page && !offer) return;
   const live = [];
   for (const e of Docs) {
     if (!e.isConnected) {
@@ -215,8 +229,9 @@ export function markDocument() {
     } else if (e.getAttribute("data-scrolldocument") === "true") (hidden(e) ? e.setAttribute("data-exact-offpage", "") : live.push(e));
     else e.removeAttribute("data-exact-offpage");
   }
-  const page = live.length === 1 ? live[0] : null, scrolls = typeof globalThis.scrollTo === "function" && typeof globalThis.scrollY === "number";
-  if (live.length > 0 && !Listening && typeof addEventListener === "function") {
+  const offered = live.length ? null : offer?.scroller ?? null, page = live.length === 1 ? live[0] : offered;
+  const scrolls = typeof globalThis.scrollTo === "function" && typeof globalThis.scrollY === "number";
+  if ((live.length > 0 || offered) && !Listening && typeof addEventListener === "function") {
     Listening = true;
     const onScroll = dispatchDocScroll("$docScroll", false);
     addEventListener("scroll", ev => {
@@ -225,23 +240,40 @@ export function markDocument() {
     }, { passive: true });
     addEventListener("scrollend", dispatchDocScroll("$docScrollEnd", true), { passive: true });
   }
+  // Read both places before either scroller changes how it scrolls: the page's as it is, an inner scroller's as it last
+  // scrolled (`placeOf`)
+  const carried = offered !== Offered && scrolls ? { left: Offered, from: [scrollX, scrollY], to: offered && placeOf(offered) } : null;
+  if (offered !== Offered) { Offered?.removeAttribute(PAGE); offered?.setAttribute(PAGE, ""); }
   for (const e of live) {
     e.removeAttribute("data-exact-offpage");
     e.$bootScroll = e.$bootScrollEnd = false;
   }
   const was = Marked;
-  Marked = live.length > 0;
-  document.documentElement?.toggleAttribute?.("data-scrolldocument", Marked);
+  Marked = live.length > 0 || !!offered;
+  const mode = !Marked ? null : offered ? "route" : "";
+  if (document.documentElement?.getAttribute?.("data-scrolldocument") !== mode) mode === null ? document.documentElement?.removeAttribute?.("data-scrolldocument") : document.documentElement?.setAttribute?.("data-scrolldocument", mode);
   if (Marked !== was) Fit?.();
   const path = [];
   for (let a = page?.parentElement; a && a.id !== "exact-root"; a = a.parentElement) path.push(a);
   for (const a of Path) if (!path.includes(a)) a.removeAttribute("data-exact-frame");
   for (const a of path) if (!a.hasAttribute("data-exact-frame")) a.setAttribute("data-exact-frame", "");
   Path = path;
-  syncDocumentScrollLock(live);
+  const stack = offered ? viewParent(offer.route) : null;
+  if (stack !== Stack) { Stack?.removeAttribute("data-exact-page-stack"); stack?.setAttribute("data-exact-page-stack", ""); Stack = stack; }
+  // A lock keeps the place of the page it locked, so it is let go before the page's scroller changes and taken again
+  // once the new one has its place
+  if (offered !== Offered || page && Page !== page) syncDocumentScrollLock([]);
+  if (offered !== Offered) {
+    if (carried?.left?.isConnected) { carried.left.scrollTo(...carried.from); keepPlace(carried.left, carried.from); }
+    if (carried?.to) scrollTo(...carried.to);
+    Offered = offered;
+    // An authored scroller the page turns to instead takes its own place below
+    Page = offered ? page : null;
+  }
   // One that left the page (a popped route, or the rendered page's, adopted) hands nothing on.
   if (page && Page !== page) { if (scrolls && (Page?.isConnected || Scrolled.has(page))) scrollTo(...(Scrolled.get(page) ?? [0, 0])); Page = page; }
   else if (!page && Page && (!Page.isConnected || !Docs.has(Page))) Page = null;
+  syncDocumentScrollLock(offered ? [offered] : live);
 }
 
 // @ref LLP 1075.003 §3.7 — a navigation tab is built the first time it is

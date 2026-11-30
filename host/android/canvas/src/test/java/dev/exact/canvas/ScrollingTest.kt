@@ -309,4 +309,60 @@ class ScrollingTest {
         assertNotNull("RTL negative fling must snap", target)
         assertTrue("target is negative: $target", target!! < 0f)
     }
+
+    @Test fun scrollIndicatorsAreSizedToEdgeStripsInsteadOfTheWholeViewport() {
+        val v = Fixture(2)
+        v.down(); v.under(v.reply(0)); v.told(2); v.indicate()
+        val vBar = requireNotNull(v.scroller().bar)
+        assertNull(v.scroller().barH)
+        assertEquals(200, vBar.height)
+        assertTrue("vertical indicator width (${vBar.width}) must be much narrower than port (200)", vBar.width < 200)
+        assertEquals(200 - vBar.width.toFloat(), vBar.translationX, 0f)
+        assertEquals(0f, vBar.translationY, 0f)
+        assertEquals(200, vBar.extentY)
+
+        // RTL places vertical indicator at the leading (left) edge.
+        val rtlActivity = Robolectric.buildActivity(Activity::class.java).get().apply {
+            applicationInfo.flags = applicationInfo.flags or android.content.pm.ApplicationInfo.FLAG_SUPPORTS_RTL
+        }
+        val rtlView = ExactView(rtlActivity, false) {}
+        val rtlParent = FrameLayout(rtlActivity).apply {
+            layoutDirection = android.view.View.LAYOUT_DIRECTION_RTL
+            addView(rtlView)
+        }
+        rtlView.layoutDirection = android.view.View.LAYOUT_DIRECTION_RTL
+        rtlParent.measure(android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.EXACTLY))
+        rtlParent.layout(0, 0, 0, 0)
+        assertEquals(android.view.View.LAYOUT_DIRECTION_RTL, rtlView.layoutDirection)
+        val rtlScrolling = Scrolling(rtlView)
+        val down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 100f, 100f, 0)
+        rtlScrolling.touch(down); down.recycle()
+        rtlScrolling.under(rtlScrolling.serial, intArrayOf(0, 1, 0, 1, 2, 0, 0, 0, 500f.toBits(), 500f.toBits(), 0, 0, 200f.toBits(), 200f.toBits()))
+        val rtlScroller = (v.scrollers.get(rtlScrolling) as Map<*, *>)[1] as Scrolling.Scroller
+        v.indicate.invoke(rtlScrolling, rtlScroller)
+        assertEquals(0f, requireNotNull(rtlScroller.bar).translationX, 0f)
+
+        // Horizontal scroller uses a bottom strip.
+        val h = Fixture(1)
+        h.down(); h.under(h.reply(0)); h.told(1); h.indicate()
+        val hBar = requireNotNull(h.scroller().bar)
+        assertNull(h.scroller().barH)
+        assertEquals(200, hBar.width)
+        assertTrue("horizontal indicator height (${hBar.height}) must be much shorter than port (200)", hBar.height < 200)
+        assertEquals(0f, hBar.translationX, 0f)
+        assertEquals(200 - hBar.height.toFloat(), hBar.translationY, 0f)
+        assertEquals(200, hBar.extentX)
+
+        // Two-axis scroller mounts both edge strips and clears both on retirement.
+        val both = Fixture(3)
+        both.down(); both.under(both.reply(0)); both.told(3); both.indicate()
+        val bV = requireNotNull(both.scroller().bar)
+        val bH = requireNotNull(both.scroller().barH)
+        assertTrue(bV.width < 200 && bV.height == 200)
+        assertTrue(bH.width == 200 && bH.height < 200)
+        both.scrolling.told(intArrayOf(1f.toBits()))
+        assertNull(bV.parent)
+        assertNull(bH.parent)
+    }
 }

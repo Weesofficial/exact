@@ -338,6 +338,9 @@ function renderLine(op, r) {
   if (op === 'clock') {
     if (clock != null) lead[0] = `clock ${clock} ms`;
     if ('settled' in rest) { lead.push(rest.settled ? 'settled' : `NOT settled${rest.reason != null ? ` (${rest.reason})` : ''}`); delete rest.settled; delete rest.reason; }
+  } else if (op === 'session' && typeof rest.session === 'string') {
+    lead[0] = `session ${rest.session}`;
+    delete rest.session;
   } else if (op === 'screenshot' && typeof rest.screenshot === 'string') {
     lead[0] = `screenshot ${rest.screenshot}`;
     if (rest.w != null && rest.h != null) lead.push(`${rest.w}×${rest.h}`);

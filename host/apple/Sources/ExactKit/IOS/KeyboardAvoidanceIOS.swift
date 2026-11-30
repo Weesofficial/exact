@@ -423,15 +423,36 @@ extension Presenter {
         guard let editor = keyboardEditor else { return false }
         return (ViewPresentation.controller(for: container) as? any RouteSurface)?.headerSearchEditor === editor
     }
+    #if !os(tvOS)
+    func updateKeyboardEndFrame(from n: Notification) {
+        if let screen = n.object as? UIScreen, let current = viewport.window?.screen, screen !== current { return }
+        guard let end = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        let screenMaxY = (n.object as? UIScreen ?? viewport.window?.screen)?.bounds.maxY ?? .infinity
+        keyboardEndFrame = (end.height > 0 && end.minY < screenMaxY) ? end : nil
+    }
+
+    @objc func keyboardHidden(_ n: Notification) {
+        if let screen = n.object as? UIScreen, let current = viewport.window?.screen, screen !== current { return }
+        keyboardEndFrame = nil
+        refitKeyboard(duration: n.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0,
+                      curve: n.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 7)
+    }
+    #endif
+
     /// The docked keyboard's occupied geometry in its owning container.
     package func keyboardGuideTop(in container: UIView) -> CGFloat? {
         #if os(tvOS)
         return nil
         #else
-        guard container.window != nil, hasKeyboardEditor else { return nil }
+        guard let window = container.window, hasKeyboardEditor else { return nil }
         if let view = container as? ExactView, !view.hasKeyboardGuide { return nil }
         let guide = container.keyboardLayoutGuide.layoutFrame
-        return guide.height > 0 ? guide.minY : nil
+        if guide.height > 0 { return guide.minY }
+        guard let end = keyboardEndFrame else { return nil }
+        let inWindow = window.convert(end, from: window.screen.coordinateSpace)
+        guard inWindow.intersects(window.bounds) else { return nil }
+        let inContainer = container.convert(inWindow, from: window)
+        return inContainer.height > 0 && inContainer.minY < container.bounds.maxY ? max(0, inContainer.minY) : nil
         #endif
     }
 }

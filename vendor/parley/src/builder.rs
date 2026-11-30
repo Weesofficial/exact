@@ -3,19 +3,19 @@
 
 //! Context for layout.
 
-use super::FontContext;
 use super::context::LayoutContext;
 use super::style::{Brush, StyleProperty, TextStyle, WhiteSpaceCollapse};
+use super::FontContext;
 
 use super::layout::Layout;
 
 use alloc::string::String;
 use core::ops::{Bound, Range, RangeBounds};
 
-use crate::InlineBoxKind;
 use crate::break_overrides::LineBreakOverrideFn;
 use crate::inline_box::InlineBox;
-use crate::resolve::{ResolvedStyle, StyleRun, tree::ItemKind};
+use crate::resolve::{tree::ItemKind, ResolvedStyle, StyleRun};
+use crate::InlineBoxKind;
 
 /// Builder for constructing a text layout with ranged attributes.
 /// The paragraph's base direction, as CSS `direction` sets it.
@@ -430,8 +430,8 @@ fn build_into_layout<B: Brush>(
     // It also prevents a following keycap or modifier from restyling its base.
     if text.contains('\u{fe0e}') {
         use icu_properties::{
-            CodePointSetData,
             props::{Emoji, EmojiModifier},
+            CodePointSetData,
         };
         let mut start = 0;
         for end in lcx

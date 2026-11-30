@@ -295,3 +295,76 @@ fn without_bars_a_part_plays() {
     after(&mut p, 0.0);
     assert!(!p.stage_moving(), "no part, no motion");
 }
+
+#[test]
+fn a_sheet_at_medium_detent_keeps_its_pinned_footer_inside_the_window() {
+    let source = r##"routes nav
+  home "/"
+    sheet "/sheet"
+component App
+  state continued = 0
+  action open
+    nav = push(nav, "/sheet")
+  action next
+    continued = continued + 1
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="cover" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` position="absolute" inset=0
+            button press=open testId="open" height=40
+              text "Open"
+        if e.name == "sheet"
+          column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium large" position="absolute" inset=0 display="flex" flex-direction="column" testId="route-sheet"
+            scroll flex=1 min-height=0 testId="body"
+              column height=1200
+                text "Top"
+            button press=next testId="continue" height=48
+              text `Continue ${continued}` testId="continue-label"
+"##;
+    let mut p = phone_source(source);
+    tap(&mut p, "open");
+    after(&mut p, 1000.0);
+    let footer = rect(&mut p, "continue");
+    assert!(
+        footer.1 + footer.3 <= H + 0.5,
+        "pinned footer at medium detent must lie inside the window (H={H}): {footer:?}"
+    );
+    let sheet_top = p.top_sheet().unwrap().1 .1;
+    assert!(
+        footer.1 >= sheet_top + SHEET_HANDLE,
+        "footer sits below handle: footer={footer:?} top={sheet_top}"
+    );
+    tap(&mut p, "continue");
+    after(&mut p, 0.0);
+    assert_eq!(
+        p.host()
+            .kernel()
+            .node(id(&p, "continue-label"))
+            .unwrap()
+            .props
+            .str(PropId::Text),
+        Some("Continue 1")
+    );
+
+    // Drag up to `large`: sheet height expands and footer stays pinned to the window's bottom.
+    let t = p.host().now();
+    let y = sheet_top + 10.0;
+    p.pointer_down(206.0, y, t).unwrap();
+    for (k, dy) in [-4.0, -10.0, -100.0, -250.0, -300.0].iter().enumerate() {
+        p.pointer_move(206.0, y + dy, t + 50.0 * (k + 1) as f64)
+            .unwrap();
+    }
+    p.pointer_up(206.0, y - 300.0, t + 400.0).unwrap();
+    after(&mut p, 1000.0);
+    let expanded_top = p.top_sheet().unwrap().1 .1;
+    assert!(
+        near(expanded_top, STATUS),
+        "settled at large: {expanded_top}"
+    );
+    let expanded_footer = rect(&mut p, "continue");
+    assert!(
+        expanded_footer.1 + expanded_footer.3 <= H + 0.5,
+        "pinned footer at large detent stays inside the window: {expanded_footer:?}"
+    );
+}

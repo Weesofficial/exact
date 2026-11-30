@@ -92,7 +92,7 @@ export function tools(table) {
   const owns = () => {
     const id = current.id, ticket = t => t?.invocation === id;
     return [...Invocation.pending].some(go => go.id === id) || Resources.some(r => !r.gone && ticket(r.ticket)) || Mutations.some(m =>
-      ticket(m.ticket) || m.tickets.some(ticket) || (m.due < Infinity && m.thenInvocation === id) || m.wait?.some(w => w[2] === id));
+      ticket(m.ticket) || m.tickets.some(ticket) || m.unsent?.some(ticket) || (m.due < Infinity && m.thenInvocation === id) || m.wait?.some(w => w[2] === id));
   };
 
   const finish = (c, outcome, certainty, reason = "", value = null, message = "") => {

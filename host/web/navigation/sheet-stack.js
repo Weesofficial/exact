@@ -287,6 +287,9 @@ function sheetStack(routes, shownIn, inUse, selected) {
 // window's size can change whose a transform is with no sheet resized (a media query's rule comes or goes), so
 // while a stack exists the window's resize reads every stack again; with none, nothing listens.
 function readStacks(parent) {
+  if (typeof requestAnimationFrame !== "function") {
+    return;
+  }
   pending.add(parent);
   stackFrame ||= requestAnimationFrame(() => {
     stackFrame = 0;

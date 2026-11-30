@@ -42,6 +42,66 @@ fn viewport_resize_reanswers_before_native_layout() {
     assert_eq!(host.runner().kernel().epoch(), 3);
 }
 
+// @ref LLP 1115.002 D8.2 item 7 — a page laid out in one column of its
+// window reads the window's width, as its viewport units do.
+#[test]
+fn a_page_in_one_column_of_its_window_reads_the_windows_width() {
+    struct FactsOnly;
+    impl exact_runner::DataSource for FactsOnly {
+        fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
+            panic!("host fact reached {name}")
+        }
+    }
+    let plan = contract::bake(
+        contract::compile(include_str!(
+            "../../../../contract/corpus/viewport.contract"
+        ))
+        .unwrap(),
+        FactsOnly,
+    )
+    .unwrap();
+    let (mut host, _) = exact_apple::Host::boot(
+        &plan.encode(),
+        FactsOnly,
+        Box::new(exact_kernel::MonospaceMeasurer::default()),
+        1280.0,
+        900.0,
+    )
+    .unwrap();
+    let shows = |host: &exact_apple::Host<FactsOnly>, id: &str| {
+        !host.runner().kernel().find_by_test_id(id).is_empty()
+    };
+    let vw = |host: &exact_apple::Host<FactsOnly>| {
+        exact_kernel::ViewportUnit::Vw.basis(&host.runner().kernel().env())
+    };
+    // The page narrows to a list's column; its window stays as wide
+    let window = Some(Some((1280.0, 900.0)));
+    host.set_view(
+        window,
+        None,
+        None,
+        Some((320.0, 900.0)),
+        None,
+        None,
+        &[],
+        &[],
+    );
+    assert!(shows(&host, "wide"), "the window is still wide");
+    assert_eq!(host.runner().viewport().width, 1280.0);
+    assert_eq!(host.runner().kernel().env().viewport_width, 320.0);
+    assert_eq!(vw(&host), 1280.0);
+    // The window narrows beside a column that keeps its width
+    let window = Some(Some((700.0, 900.0)));
+    host.set_view(window, None, None, None, None, None, &[], &[]);
+    assert!(shows(&host, "narrow"), "the width read follows the window");
+    assert_eq!(host.runner().viewport().width, 700.0);
+    assert_eq!(vw(&host), 700.0);
+    // With no window told, the page's own width
+    host.set_screen(None);
+    assert_eq!(host.runner().viewport().width, 320.0);
+    assert_eq!(vw(&host), 320.0);
+}
+
 #[test]
 fn percentage_root_and_nested_pane_follow_keyboard_height_restoration() {
     struct FactsOnly;

@@ -139,7 +139,7 @@ mod scale;
 pub(crate) mod share_in;
 #[path = "snapshot.rs"]
 pub(crate) mod snapshot;
-pub(crate) use scale::LaunchLayout;
+pub(crate) use scale::{LaunchGeometry, LaunchLayout};
 #[path = "clip_handover.rs"]
 mod clip_handover;
 #[cfg(test)]

@@ -7,9 +7,9 @@ use std::{borrow::Cow, path::PathBuf, sync::Arc};
 
 use fontique::{Collection, CollectionOptions, FontStyle, FontWeight, FontWidth, SourceCache};
 use parlance::FontFamilyName;
-use peniko::{Blob, color::palette};
+use peniko::{color::palette, Blob};
 
-use super::utils::{ColorBrush, asserts::assert_eq_layout_data};
+use super::utils::{asserts::assert_eq_layout_data, ColorBrush};
 use crate::{
     FontContext, FontFamily, FontFeatures, FontVariations, Layout, LayoutContext, LineHeight,
     OverflowWrap, RangedBuilder, StyleProperty, StyleRunBuilder, TextStyle, TextWrapMode,

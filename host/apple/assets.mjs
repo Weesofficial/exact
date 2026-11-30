@@ -349,10 +349,11 @@ export function appleAssetsKey(app, { platform = 'ios', device = false, catalog 
     minimum, platform, device, catalog, stamp,
     // What the compile itself writes: a cache from before `--accent-color` named no accent,
     // one from before `ExactLaunchImageSource` no launch image's source or digest,
-    // one from before `digest` launch assets under fixed names
-    'live-icons-with-manifest-fallback', 'accent-color', 'launch-image-source', 'launch-image-digest', 'launch-names-digest', 'alternate-app-icons', 'icon-appearances', 'tv-brand-assets', 'launch-color-components', 'declared-alternate-icons', 'launch-ground', 'launch-per-scheme'])).digest('hex').slice(0, 16);
+    // one from before `digest` launch assets under fixed names, one from before
+    // `launch-image-loose` no launch image beside Assets.car
+    'live-icons-with-manifest-fallback', 'accent-color', 'launch-image-source', 'launch-image-digest', 'launch-names-digest', 'alternate-app-icons', 'icon-appearances', 'tv-brand-assets', 'launch-color-components', 'declared-alternate-icons', 'launch-ground', 'launch-per-scheme', 'launch-image-loose'])).digest('hex').slice(0, 16);
 }
-export function appleAssets(app, dir, { platform = 'macos', device = false, catalog = false, requireIcon = catalog, kept = null, expected, expectedLaunchImage, icons = [], launch = 'system', ground = null } = {}) {
+export function appleAssets(app, dir, { platform = 'macos', device = false, catalog = false, requireIcon = catalog, kept = null, expected, expectedLaunchImage, icons = [], launch = 'system', ground = null, looseLaunchImage = true } = {}) {
   // tvOS takes the manifest's iOS section.
   const minimum = platform === 'watchos' ? WATCH_MINIMUM_OS : app.manifest.host?.[platform === 'tvos' ? 'ios' : platform]?.minimumOS ?? (platform === 'macos' ? '14.0' : '17.0');
   const catalogs = appleAssetCatalogInventory({ ...app, appleIcons: icons }, platform);
@@ -380,8 +381,10 @@ export function appleAssets(app, dir, { platform = 'macos', device = false, cata
       for (const old of readdirSync(kept.dir)) if (old.startsWith(`assets-${platform}-`) && resolve(kept.dir, old) !== made) rmSync(resolve(kept.dir, old), { recursive: true, force: true });
     }
     rmSync(resolve(dir, 'Assets.car'), { force: true });
-    for (const file of readdirSync(made)) if (file !== 'keys.json') cpSync(resolve(made, file), resolve(dir, file), { recursive: true });
-    return JSON.parse(readFileSync(resolve(made, 'keys.json'), 'utf8'));
+    const keys = JSON.parse(readFileSync(resolve(made, 'keys.json'), 'utf8'));
+    const dropped = looseLaunchImage ? [] : launchImageFiles(keys, made);
+    for (const file of readdirSync(made)) if (file !== 'keys.json' && !dropped.includes(file)) cpSync(resolve(made, file), resolve(dir, file), { recursive: true });
+    return keys;
   }
   const work = mkdtempSync(resolve(tmpdir(), 'exact-apple-assets-'));
   try {
@@ -413,7 +416,7 @@ export function appleAssets(app, dir, { platform = 'macos', device = false, cata
     // The icon is compiled in every build: only Assets.car carries its dark and tinted appearances, and actool
     // writes the bundle's fallback PNGs and CFBundleIcons from it (LLP 1163 D6). So is each alternate drawn
     // from its icons, as a set of its name (LLP 1163.000 D2).
-    const keys = platform === 'ios' ? { ...appIcon(app, dir, 'ios', { catalog: assets }), ...launchScreen(app, assets, launch, picture, ground) }
+    const keys = platform === 'ios' ? { ...appIcon(app, dir, 'ios', { catalog: assets }), ...launchScreen(app, assets, launch, picture, ground, looseLaunchImage ? dir : null) }
       : platform === 'watchos' ? appIcon(app, dir, 'watchos', { catalog: assets }) : {};
     for (const alternate of alternates.filter(alternate => alternate.generated)) appIconSet(alternate.fragment, assets, alternate.name, 'ios', icon(alternate.fragment, 'ios'));
     // tvOS's icon is the brand assets of the app's catalogs, else the manifest's.
@@ -487,8 +490,13 @@ export function composerFallback(manifest, dir) {
  * shows between the launch screen and the first frame (stopwatch, round 13: "blank white screen
  * for ~1 s"). The manifest's `host.ios.launchImage` (`picture`: its captured bytes' file and
  * width) is an image set at its width in points (1x, 2x and 3x), which iOS centres on that
- * colour, for the shared compile. Returns the plist keys to merge. */
-export function launchScreen(app, catalog, launch = 'system', picture = null, ground = null) {
+ * colour, for the shared compile. Its light picture is also written into `loose` (the bundle's
+ * root, beside Assets.car) as `<UIImageName>@2x.png` and `@3x.png`: the system service that draws
+ * launch screens (`splashboardd`) keeps the asset catalog it first read for an app id until it
+ * restarts, through uninstalls and reinstalls, and finds a picture missing from that catalog as a
+ * loose file. A service that read this catalog draws the catalog's picture, a dark one in dark
+ * mode included. Every device iOS 17 runs on is 2x or 3x. Returns the plist keys to merge. */
+export function launchScreen(app, catalog, launch = 'system', picture = null, ground = null, loose = null) {
   const named = schemeColours(app.manifest, 'background_color'), style = app.manifest.userInterfaceStyle;
   const page = launch === 'grouped' ? { light: '#F2F2F7', dark: '#000000' } : { light: '#FFFFFF', dark: '#000000' };
   // Write no colour where the launch is the plain page in both schemes: the system's own launch screen is that
@@ -509,6 +517,7 @@ export function launchScreen(app, catalog, launch = 'system', picture = null, gr
       return { idiom: 'universal', filename, scale: `${scale}x`, ...(dark ? { appearances: [{ appearance: 'luminosity', value: 'dark' }] } : {}) };
     });
     const images = renditions(picture.path);
+    if (loose) for (const scale of [2, 3]) copyFileSync(resolve(set, `launch@${scale}x.png`), resolve(loose, `${keys.UIImageName}@${scale}x.png`));
     if (picture.dark) images.push(...renditions(picture.dark.path, true));
     writeFileSync(resolve(set, 'Contents.json'), JSON.stringify({ images, info: { author: 'exact', version: 1 } }));
   }
@@ -540,11 +549,11 @@ export function launchScreen(app, catalog, launch = 'system', picture = null, gr
   return { UILaunchScreen: { UIColorName: name, ...keys }, ExactLaunchColor: { light: rgba(colors[0]), ...(colors[1] ? { dark: rgba(colors[1]) } : {}) }, ...source };
 }
 
-/** A launch asset's name ends in a digest of what it draws: iOS keeps the launch
- * screen it drew for an app's `UILaunchScreen` and draws it again while those keys
- * are the same, through a reinstall of a new build of the same version, so a new
- * colour or picture under an unchanged name launched on the old one (the euxy
- * port's `background_color`, white on a simulator that had launched a white build). */
+/** A launch asset's name ends in a digest of what it draws. A launch-screen service
+ * holding an earlier build's catalog (`launchScreen`) draws what that catalog has under a
+ * name: under an unchanged name the old colour or picture, under a new one nothing, so the
+ * system background shows where a changed colour should, and a changed picture is found
+ * as the loose file of its new name. */
 const digest = (content) => createHash('sha256').update(JSON.stringify(content)).digest('hex').slice(0, 8);
 
 const NESTED_BUNDLE = /\.(app|appex|bundle|framework|plugin|xpc|systemextension)$/;
@@ -932,6 +941,13 @@ export function iconFiles(keys, dir) {
   const names = [keys.CFBundleIcons, keys['CFBundleIcons~ipad']].flatMap(icons => icons ? [icons.CFBundlePrimaryIcon, ...Object.values(icons.CFBundleAlternateIcons ?? {})] : [])
     .flatMap(icon => icon?.CFBundleIconFiles ?? []);
   return readdirSync(dir).filter(file => names.some(name => file.startsWith(name) && /^(@[0-9]x)?(~ipad)?\.png$/.test(file.slice(name.length))));
+}
+
+/** The loose launch image `launchScreen` writes beside Assets.car for the `UILaunchScreen` keys returned, by name
+ *  in `dir`: a bundle that takes those keys (the App Clip's) takes these files too. */
+export function launchImageFiles(keys, dir) {
+  const name = keys.UILaunchScreen?.UIImageName;
+  return name ? readdirSync(dir).filter(file => file.startsWith(`${name}@`)) : [];
 }
 
 /** Validate links before copying. Relative links stay inside their declared

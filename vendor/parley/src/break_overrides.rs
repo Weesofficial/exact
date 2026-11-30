@@ -313,10 +313,10 @@ impl Default for AsciiLineBreakTableBuilder {
 
 #[cfg(test)]
 mod tests {
-    use super::AsciiLineBreakTableBuilder;
-    use super::CHROMIUM_LINE_BREAK_TABLE;
-    use super::LineBreakContext;
     use super::chromium_override;
+    use super::AsciiLineBreakTableBuilder;
+    use super::LineBreakContext;
+    use super::CHROMIUM_LINE_BREAK_TABLE;
 
     fn cx(before_before: Option<char>, before: char, after: char) -> LineBreakContext {
         LineBreakContext {

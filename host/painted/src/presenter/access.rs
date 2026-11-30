@@ -384,8 +384,8 @@ struct Build {
     item: (i32, i32),
     /// How far each list scrolls, read once.
     limits: BTreeMap<ViewId, f32>,
-    /// An open popover's root, which the page's walk passes over.
-    top: Option<ViewId>,
+    /// Open popovers' roots, which the page's walk passes over.
+    top: Vec<ViewId>,
 }
 
 #[derive(Clone)]
@@ -882,7 +882,7 @@ impl<D: DataSource> Presenter<D> {
             origin: (frame[0], frame[1]),
             item: (0, 0),
             limits: self.collection_scroll_limits(),
-            top: None,
+            top: Vec::new(),
         };
         // A modal box is the whole tree; under a popover the page is live.
         if let Some(root) = self.alert_root().filter(|_| self.alert_inert()) {
@@ -942,11 +942,11 @@ impl<D: DataSource> Presenter<D> {
             });
             scope.parent = id;
         }
-        b.top = self.alert_root();
+        b.top = self.alert_roots();
         for root in self.host.runner().roots() {
             self.access_walk(&mut b, root, scope);
         }
-        if let Some(top) = b.top.take() {
+        for top in std::mem::take(&mut b.top) {
             scope.parent = 0;
             scope.shift = (0., 0.);
             scope.clip = (0., 0., self.viewport.0, self.viewport.1);
@@ -1299,7 +1299,7 @@ impl<D: DataSource> Presenter<D> {
                             n.node_type == NodeType::Control
                                 && n.props.bool(PropId::Disabled) != Some(true)
                                 && !p.host.route_visibility(view).1
-                                && !events::css_hidden(kernel, view, p.alert_root())
+                                && !events::css_hidden(kernel, view, &p.alert_roots())
                         })
                         .map(|n| exact_kernel::Range::of(n.props))
                 };
@@ -1342,7 +1342,8 @@ impl<D: DataSource> Presenter<D> {
     /// Whether it was such a node.
     pub(crate) fn access_step_range(&mut self, view: ViewId, up: bool, now_ms: f64) -> bool {
         let kernel = self.host.kernel();
-        if self.host.route_visibility(view).1 || events::css_hidden(kernel, view, self.alert_root())
+        if self.host.route_visibility(view).1
+            || events::css_hidden(kernel, view, &self.alert_roots())
         {
             return false;
         }

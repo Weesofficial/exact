@@ -16,8 +16,9 @@ width. `vw` and `vh` are 1% of its width and height; `vmin` and `vmax` are 1% of
 its smaller and larger side. `svw`/`svh`, `lvw`/`lvh` and `dvw`/`dvh` use the
 small, large and dynamic viewports. Browsers resolve `vw`/`vh` against the large
 viewport; native windows have no retractable browser chrome, so those three
-sizes coincide. Lengths update on resize. On iOS, every viewport unit is the
-window's in every sheet, never the sheet's.
+sizes coincide. Lengths update on resize. On iOS and the Mac every viewport unit
+is the window's wherever it is written: in a sheet, and on the Mac in a list's
+column beside its detail, in the detail's pane and beside a sidebar.
 
 Dimension rows (width/height, their min/max, padding/margins, offsets and border
 radii) and scalar rows (`font-size`, `line-height`, `letter-spacing`,
@@ -1643,6 +1644,10 @@ component App
 ```
 
 - Nothing moves the traffic lights or sets the row's height: the title bar is AppKit's.
+- With `viewport-fit="cover"` and no toolbar, AppKit excludes a standard native button from
+  the title bar's drag region. A painted pressable can fall inside it, even with
+  `app-region="no-drag"`. The Mac agent's `tap` can run the action and report `windowDrag=true`
+  at the same point. Use the tall row for custom pressables. Its empty ground drags the window.
 - More: docs/contract-grammar.md (lengths).
 
 ## share: the share sheet, with a link, words, a file or a picture of an element

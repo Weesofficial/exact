@@ -16,11 +16,11 @@ impl<D: DataSource> Presenter<D> {
         {
             return false;
         }
-        let alert = self.alert_root();
+        let alerts = self.alert_roots();
         let mut hidden = false;
         loop {
             hidden |= arena.style(slot).display == exact_kernel::Display::None;
-            if arena.is_root(slot) || Some(arena.local_id(slot)) == alert {
+            if arena.is_root(slot) || alerts.contains(&arena.local_id(slot)) {
                 return hidden;
             }
             let Some(parent) = arena.parent(slot) else {

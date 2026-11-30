@@ -433,6 +433,15 @@ impl Strings {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_constants(plan: &Plan, constants: std::sync::Arc<Constants>) -> Self {
+        Self::with_constants_and_keyboard(
+            plan,
+            constants,
+            crate::page::BootPlatform::effective_keyboard(),
+        )
+    }
+
     /// A table holding `values` already (a test's: shorter than the plan's,
     /// or holding what is not text).
     pub fn of(values: impl IntoIterator<Item = Value>) -> Strings {

@@ -163,7 +163,7 @@ for (const host of hosts.length ? hosts : ['macos', 'ios', 'host']) {
   try {
     check(where, 'the host runs sessions a and b', s.sessions?.join(',') === 'a,b', JSON.stringify(s.sessions));
     const a = await drive(s, `${where} a`);
-    s.session = 'b';
+    await s.use('b');
     const quiet = await heard(s, () => true, 0);
     check(where, "b's instance heard nothing of a's view", quiet.length === 0, quiet.join('; '));
     await s.tap('show');
@@ -171,7 +171,7 @@ for (const host of hosts.length ? hosts : ['macos', 'ios', 'host']) {
     const id = b.find((x) => x.startsWith('made '))?.split(' ')[1];
     check(where, "b's view reached b's own instance", b.includes(`displayed ${id} true app`) && b.filter((x) => x.startsWith('made ')).length === 1, b.join('; '));
     check(where, 'the two sessions share node ids, not instances', id === a, `a ${a}, b ${id}`);
-    s.session = 'a';
+    await s.use('a');
     const after = await heard(s, () => true, 0);
     check(where, "a's instance heard nothing of b's view", after.filter((x) => x.startsWith('made ')).length === 1 && after.every((x) => !x.endsWith('true app') || count(after, x) === 2), after.join('; '));
   } finally {

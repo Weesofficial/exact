@@ -3,6 +3,7 @@ export { listRow, viewChildren, viewParent, listOwner, listItem, syncListItemRol
 export { afterPaint, afterPaintPieces, presenceLoader, animationClock, animationClocks } from "./navigation/motion.js";
 export { carry } from "./navigation/inputs.js";
 export { scrollFollowers, scrollDrag, scrollPadding, pageScroller, scrollPort, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked } from "./navigation/scroll.js";
+export { PAGE, pageOffer, onPageOffer, placeOf, keepPlace } from "./navigation/page-scroll.js";
 export { declaredScheme, navigableURL, navigates, opaqueSandbox, dataURL, frameURL, pageGivenFiles, refuseURL, commitGuestOrigin, guestMessageAuthorized } from "./navigation/urls.js";
 export { renderMarkup } from "./navigation/markup.js";
 export { releaseAssets, devFirst } from "./navigation/assets.js";

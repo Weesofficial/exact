@@ -23,7 +23,7 @@ import { accessSync, chmodSync, constants, copyFileSync, existsSync, linkSync, m
 import { homedir } from 'node:os';
 import { basename, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compilerPaths, cargoInputPaths, crateDir, depInfoOf, freshCompiler } from './cargo-dep-info.mjs';
+import { compilerPaths, cargoInputPaths, depInfoOf, freshCompiler } from './cargo-dep-info.mjs';
 export { freshCompiler } from './cargo-dep-info.mjs';
 import { cargoEnvironment, cargoOnPath } from './cargo-check.mjs';
 import { builtFilesystemHelper, filesystemLock, offlineMiss } from './filesystem.mjs';

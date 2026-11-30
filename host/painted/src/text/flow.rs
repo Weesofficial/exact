@@ -244,13 +244,15 @@ impl FlowSource {
         } else {
             Vec::new()
         };
-        let prepared = Prepared::new(
+        let words = super::sa_breaks::breaks(&text, &source.catalog.borrow().locale);
+        let prepared = Prepared::with_words(
             &text,
             Options {
                 white_space: source.spec.white_space.model(),
                 overflow_wrap,
                 hyphen_advance: hyphen.iter().map(|g| g.w).sum(),
             },
+            &words,
             &mut measure,
         );
         let ellipses = if source.spec.line_clamp > 0 {

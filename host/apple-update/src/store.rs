@@ -492,7 +492,8 @@ fn run_check_with(transport: &dyn ibex2::stdlib::fetch::Transport) -> (String, O
     let mut guard = lock(&CLIENT);
     let outcome = match (guard.as_mut(), downloaded) {
         (Some(client), Ok(downloaded)) => client.finish_check(downloaded),
-        (_, Err(why)) => exact_update::Outcome::Refused(why),
+        (Some(client), Err(why)) => client.refuse_check("origin", why),
+        (None, Err(why)) => exact_update::Outcome::Refused(why),
         (None, _) => exact_update::Outcome::Refused("no store is open".into()),
     };
     let download = match (&outcome, first_blob) {
@@ -595,6 +596,8 @@ pub fn status_into(delivery: &mut Delivery) {
         delivery.embedded_seq = s.embedded_seq;
         delivery.staged = s.staged;
         delivery.sunset = s.sunset.as_ref().map(|c| c.message.clone());
+        delivery.refused_reason = s.refused_reason.to_string();
+        delivery.refused_seq = s.refused_seq;
     }
 }
 
@@ -839,6 +842,8 @@ mod tests {
             staged: false,
             sunset: None,
             entry: Some("stale-entry".into()),
+            refused_reason: "",
+            refused_seq: 0,
         }
     }
 

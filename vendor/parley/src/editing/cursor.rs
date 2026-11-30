@@ -1,13 +1,13 @@
 // Copyright 2025 the Parley Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use crate::BoundingBox;
 #[cfg(feature = "accesskit")]
 use crate::analysis::cluster::Whitespace;
 use crate::layout::{Affinity, BreakReason, Cluster, ClusterSide, Layout, Line};
 #[cfg(feature = "accesskit")]
 use crate::layout::{ClusterPath, LayoutAccessibility};
 use crate::style::Brush;
+use crate::BoundingBox;
 #[cfg(feature = "accesskit")]
 use accesskit::TextPosition;
 

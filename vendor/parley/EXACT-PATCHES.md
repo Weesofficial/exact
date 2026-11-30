@@ -169,6 +169,15 @@ named here pass.
     Its glyph advances enter the layout before clustering and line breaking.
     Android supplies the default text paint’s metrics (LLP 1085.000 §8).
 
+24. **Platform complex-script line breaks.** `LayoutContext::set_complex_line_breaks`
+    accepts a host callback (`ComplexLineBreaks`) consulted only when the text
+    contains UAX #14 class SA characters (Thai, Lao, Khmer, Myanmar). Returned
+    byte offsets falling strictly between two SA characters enter
+    `line_boundary_positions` (skipped under `word-break: keep-all`), while
+    Patch 3's `resolve_sa` keeps UAX #14 punctuation and U+200B rules intact
+    without bundling ICU4X's +4.7 MB `complex-scripts` dictionaries
+    (expo/exact#2339).
+
 `Cargo.toml` also carries the empty `[workspace]` boundary described below;
 retain it when updating. All remaining archive files are byte-for-byte upstream.
 The upstream test suite (not in the archive) passed with patches 1–4 applied; with 4–7, five tests

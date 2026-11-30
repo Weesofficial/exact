@@ -1132,7 +1132,7 @@ async function suite({ open: openSession, check: record }, reset) {
           for (const chosen of ['a', 'b']) {
             const tag = `${pose}-${chosen}`, before = {};
             for (const label of ['a', 'b']) {
-              s.session = label;
+              await s.use(label);
               await s.tap('home-open-long'); await settle(s);
               await s.tap('long-scroll', { wheel: [0, 100] }); await settle(s);
               before[label] = { state: await s.state(), offset: await offset() };
@@ -1141,7 +1141,7 @@ async function suite({ open: openSession, check: record }, reset) {
             const first = before.a.state.navigation.nativeBack, second = before.b.state.navigation.nativeBack;
             check(typeof first === 'string' && typeof second === 'string' && first !== second,
               `${tag}: both embedded stacks identify their own Back container`);
-            s.session = chosen;
+            await s.use(chosen);
             if (columns) {
               // The session keeps its column's size, and the editor's route its column, which a held swipe moves it across
               const clearance = async (moving = false) => {
@@ -1203,14 +1203,14 @@ async function suite({ open: openSession, check: record }, reset) {
             try { await s.back({ native: true }); } catch (e) { refused = e.message.includes('native Back needs'); }
             check(refused, `${tag}: the session at its root cannot tap the other session's Back`);
             const other = chosen === 'a' ? 'b' : 'a';
-            s.session = other;
+            await s.use(other);
             const remaining = await s.state();
             check(remaining.navigation.url === '/long'
               && JSON.stringify(remaining.navigation.stack) === JSON.stringify(before[other].state.navigation.stack)
               && remaining.slots.query === before[other].state.slots.query
               && near(await offset(), before[other].offset, 0.5), `${tag}: session ${other} keeps its route, stack, draft and scroll position`);
             await s.back(); await settle(s);
-            s.session = chosen;
+            await s.use(chosen);
             check((await s.state()).navigation.url === '/', `${tag}: session ${chosen} remains at its root`);
           }
         };
@@ -1221,7 +1221,7 @@ async function suite({ open: openSession, check: record }, reset) {
           await settle(s);
           let screen;
           for (const label of ['a', 'b']) {
-            s.session = label;
+            await s.use(label);
             const layout = await s.layout('app');
             panes[label] = layout.node.space.window;
             screen = layout.screen;
@@ -1235,7 +1235,7 @@ async function suite({ open: openSession, check: record }, reset) {
           await backInEachSession('column-back');
         } else {
           await eachPose(s, 'embedded-back', async (_, pose, deg) => {
-            if (deg === 180) { s.session = 'a'; usable = (await s.layout('app')).node.space.window; }
+            if (deg === 180) { await s.use('a'); usable = (await s.layout('app')).node.space.window; }
             await backInEachSession(pose);
           });
         }
@@ -1253,7 +1253,7 @@ async function suite({ open: openSession, check: record }, reset) {
       await eachPose(s, 'host', async ({ l }, tag, deg) => {
         // The pose waited for session a; b's hinge update can trail a's
         let lb;
-        try { s.session = 'b'; await reached(s, deg); lb = await s.layout(); } finally { s.session = 'a'; }
+        try { await s.use('b'); await reached(s, deg); lb = await s.layout(); } finally { await s.use('a'); }
         const fold = (x) => `${x.env['device-posture']} ${x.env['horizontal-viewport-segments']}×${x.env['vertical-viewport-segments']}`;
         check(l.viewport.w > 0 && l.viewport.h > 0 && onGrid(l.viewport.w, lb.viewport.w) && onGrid(l.viewport.h, lb.viewport.h)
           && fold(l) === fold(lb), `${tag}: both sessions follow the pose (a ${l.viewport.w}×${l.viewport.h} ${fold(l)}, b ${lb.viewport.w}×${lb.viewport.h} ${fold(lb)})`);

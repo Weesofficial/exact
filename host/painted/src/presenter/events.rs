@@ -345,7 +345,7 @@ impl<D: DataSource> Presenter<D> {
     /// arrow leaves it).
     pub(crate) fn focus_fixup(&self, id: ViewId) -> bool {
         let kernel = self.host.kernel();
-        if css_hidden(kernel, id, self.alert_root()) {
+        if css_hidden(kernel, id, &self.alert_roots()) {
             return true;
         }
         !self.remote()
@@ -439,15 +439,15 @@ impl<D: DataSource> Presenter<D> {
     /// Focus uses the current tree, without requiring a painted box. Region
     /// pictures and window-backed surfaces have separate input boundaries.
     pub(crate) fn focus_refusal(&self, id: ViewId) -> Option<&'static str> {
-        if self.top_open() && self.alert.is_none() {
+        if self.shape_surface_open() {
             return Some("page under surface is inert");
         }
         if !self.alert_allows(id) {
             return Some("page under the open surface is inert");
         }
         let kernel = self.host.kernel();
-        let shown = self.alert_root();
-        let (hidden, inert) = self.host.route_visibility_to(id, shown);
+        let shown = self.alert_roots();
+        let (hidden, inert) = self.host.route_visibility_to(id, &shown);
         if hidden || inert {
             return Some("not rendered");
         }
@@ -486,7 +486,7 @@ impl<D: DataSource> Presenter<D> {
                 // retained-picture ID; current publications also replay.
                 return Some("content region is not live");
             }
-            if Some(node.id) == shown {
+            if shown.contains(&node.id) {
                 return None;
             }
             if node.props.str(PropId::SemanticTag) == Some("dialog") {
@@ -1183,7 +1183,7 @@ impl<D: DataSource> Presenter<D> {
 
 /// Whether `id` is hidden by CSS `visibility` (inherited) or by
 /// `display: none` on itself or an ancestor, stopping at an open alert's root.
-pub(crate) fn css_hidden(kernel: &exact_kernel::Kernel, id: ViewId, shown: Option<ViewId>) -> bool {
+pub(crate) fn css_hidden(kernel: &exact_kernel::Kernel, id: ViewId, shown: &[ViewId]) -> bool {
     let Some(node) = kernel.node(id) else {
         return false;
     };
@@ -1195,7 +1195,7 @@ pub(crate) fn css_hidden(kernel: &exact_kernel::Kernel, id: ViewId, shown: Optio
         if node.style.display == exact_kernel::Display::None {
             return true;
         }
-        if Some(node.id) == shown {
+        if shown.contains(&node.id) {
             break;
         }
         at = node.parent.and_then(|parent| kernel.node(parent));

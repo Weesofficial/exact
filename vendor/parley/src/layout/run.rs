@@ -1,11 +1,11 @@
 // Copyright 2021 the Parley Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use crate::FontData;
 use crate::layout::cluster::{Cluster, ClusterPath};
 use crate::layout::data::{LineItemData, RunData};
 use crate::layout::layout::Layout;
 use crate::style::Brush;
+use crate::FontData;
 use core::ops::Range;
 use fontique::Synthesis;
 

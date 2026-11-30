@@ -86,8 +86,9 @@ function outsideInspect(names, { strings = false } = {}) {
 
 // The agent's private calls: an event made in a window (CoreGraphics' setter
 // outside its headers, an undocumented field), a gesture event's raw type and
-// fields, Core Animation's filter keys.
-const agentPrivate = /CGEventSetWindowLocation|CGEventField\(rawValue|CGEventType\(rawValue|inputRadius|"captureOnly"/;
+// fields, Core Animation's filter keys, AppKit's record of the region that
+// moves a window.
+const agentPrivate = /CGEventSetWindowLocation|CGEventField\(rawValue|CGEventType\(rawValue|inputRadius|"captureOnly"|_lastDragRegionData/;
 
 test('every agent private call is inside an #if on EXACT_INSPECT', () => {
   expect(outsideInspect(agentPrivate, { strings: true })).toEqual([]);

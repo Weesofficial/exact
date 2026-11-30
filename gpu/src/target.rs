@@ -177,7 +177,7 @@ impl Module {
         let Some(gpu) = self.gpu.as_ref() else {
             return self.fail("no device");
         };
-        let Some((_, _, factory)) = self.registry.surfaces.iter().find(|(n, _, _)| *n == name)
+        let Some((_, arity, factory)) = self.registry.surfaces.iter().find(|(n, _, _)| *n == name)
         else {
             return self.fail(format!("no surface named `{name}` in this module"));
         };
@@ -202,7 +202,14 @@ impl Module {
         config.present_mode = wgpu::PresentMode::AutoVsync;
         config.desired_maximum_frame_latency = FRAME_LATENCY;
         swapchains(|| target.configure(&gpu.device, &config));
-        let id = self.insert(name, *factory, surface, wake, Some((target, config)))?;
+        let id = self.insert(
+            name,
+            *arity,
+            *factory,
+            surface,
+            wake,
+            Some((target, config)),
+        )?;
         if let Some(inst) = self.instances.get_mut(&id) {
             inst.hdr = hdr;
             inst.alpha_modes = caps.alpha_modes;

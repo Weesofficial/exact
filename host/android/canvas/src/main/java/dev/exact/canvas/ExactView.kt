@@ -908,21 +908,21 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     }
 
     private enum class Change { NONE, MOVE, GROUP, ROOT }
-    private var pendingStream: IntBuffer? = null
-    /** Take the next ownerless stream and report which recording changed. */
+    private var pendingStream: Pair<IntBuffer, Long>? = null
     private fun take(vsync: Boolean = false): Change {
         if (!running) return Change.NONE
-        val stream = pendingStream ?: run {
+        var picture = pendingStream?.second ?: 0L
+        val stream = pendingStream?.first ?: run {
             android.os.Trace.beginSection("exact native frame")
             val fresh = Native.frame(vsync)
-            presents.ingested(Native.presentToken())
+            if (fresh != null) picture = Native.presentToken()
             android.os.Trace.endSection()
             fresh?.order(ByteOrder.LITTLE_ENDIAN)?.asIntBuffer()?.let { b ->
                 val words = IntArray(b.limit()); b.get(words); IntBuffer.wrap(words)
             }
         }
         if (stream != null && natives?.prepare(stream, structure) { post { pump() } } == false) {
-            pendingStream = stream
+            pendingStream = stream to picture
             return Change.NONE
         }
         pendingStream = null
@@ -934,6 +934,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         Formas.turned()
         Native.chrome()?.let(chrome)
         stream ?: return Change.NONE
+        presents.ingested(picture)
         val told = Native.scrollers()
         val move = stream.limit() > 0 && stream.get(0) == 22
         val change = if (move) {

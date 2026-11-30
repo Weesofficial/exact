@@ -170,6 +170,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     ['headless-hidden-markdown', 'HEADLESS_HIDDEN_MARKDOWN'],
     ['headless-live', 'HEADLESS_LIVE'],
     ['headless-back', 'HEADLESS_BACK'],
+    ['launch-fold', 'LAUNCH_FOLD'],
     ['native-navigation-scroll', 'NATIVE_SCROLL'],
     ['intersect', 'INTERSECT'],
     ['native-buttons', 'BUTTONS'],

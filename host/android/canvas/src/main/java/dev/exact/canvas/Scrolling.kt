@@ -74,12 +74,12 @@ internal class Scrolling(private val view: ExactView) {
         /** Its edges' effects: top, bottom, left, right. */
         val edges = arrayOfNulls<EdgeEffect>(4)
         var bar: Indicator? = null
+        var barH: Indicator? = null
         var overlay: ViewGroupOverlay? = null
 
         fun clearBar() {
-            val old = bar ?: return
-            bar = null
-            overlay?.remove(old)
+            bar?.let { overlay?.remove(it); bar = null }
+            barH?.let { overlay?.remove(it); barH = null }
         }
 
         fun clearPull() {
@@ -437,7 +437,8 @@ internal class Scrolling(private val view: ExactView) {
             if (!s.told) { s.rev = w[i + 2]; s.nowX = f(w[i + 3]); s.nowY = f(w[i + 4]); s.maxX = f(w[i + 5]); s.maxY = f(w[i + 6]) }
             // A queued hit reply can predate the latest statement.
             val policy = (if (s.told) s.flags else w[i + 1]) and SAID
-            s.flags = (s.flags and 3) or policy
+            val axes = (if (s.told) s.flags else w[i + 1]) and 3
+            s.flags = axes or policy
             s.port.set(f(w[i + 7]), f(w[i + 8]), f(w[i + 7]) + f(w[i + 9]), f(w[i + 8]) + f(w[i + 10]))
             links.add(Link(s, w[i + 1] and 1 != 0, w[i + 1] and 2 != 0, w[i + 1] and ZOOM_FLAG != 0, w[i + 1] and DOUBLE_TAP_FLAG != 0))
             i += 11
@@ -621,7 +622,11 @@ internal class Scrolling(private val view: ExactView) {
             if (seq != 0) { s.pendX += dx; s.pendY += dy; sent.addLast(Sent(seq, s, dx, dy)) }
             waits = waits || !s.node
             // The scrollers inside it went with it.
-            for (j in 0 until k) { val inner = active[j]; inner.port.offset(-dx, -dy); inner.bar?.let { b -> place(b, inner) } }
+            for (j in 0 until k) {
+                val inner = active[j]; inner.port.offset(-dx, -dy)
+                inner.bar?.let { b -> place(b, inner) }
+                inner.barH?.let { b -> place(b, inner) }
+            }
             indicate(s)
             rest -= took
             if (abs(rest) < 0.01f) { rest = 0f; break }
@@ -1057,20 +1062,22 @@ internal class Scrolling(private val view: ExactView) {
     // The indicators: the platform's scrollbar.
 
     /**
-     * The scroll indicator of one scroller: a view over its port that draws nothing of its own. What shows is the
-     * scrollbar [View] itself draws for a view that scrolls, from the theme's thumb, at the theme's size, and it fades
-     * when and as [View] fades it ([awakenScrollBars]). The style gives it its scrollbars, as `android:scrollbars`
-     * gives a ScrollView its.
+     * One axis's scroll indicator: a scrollbar-thick strip along its scroller's edge that draws only the theme's
+     * scrollbar, so [awakenScrollBars] and fade frames damage only that edge strip rather than the whole viewport.
      */
     class Indicator(context: Context) : View(context, null, 0, R.style.ExactScrollbars) {
         var rangeX = 0; var rangeY = 0; var atX = 0; var atY = 0
+        var extentX = 0; var extentY = 0
+        var vertical = true
         init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
         override fun computeVerticalScrollRange() = rangeY
         override fun computeVerticalScrollOffset() = atY
-        override fun computeVerticalScrollExtent() = height
+        override fun computeVerticalScrollExtent() = extentY
         override fun computeHorizontalScrollRange() = rangeX
         override fun computeHorizontalScrollOffset() = atX
-        override fun computeHorizontalScrollExtent() = width
+        override fun computeHorizontalScrollExtent() = extentX
+        internal fun stripThickness(vertical: Boolean): Int =
+            maxOf(if (vertical) verticalScrollbarWidth else horizontalScrollbarHeight, scrollBarSize).coerceAtLeast(1)
         fun wake() { awakenScrollBars() }
     }
 
@@ -1095,18 +1102,44 @@ internal class Scrolling(private val view: ExactView) {
         val parent = view.parent as? ViewGroup ?: return
         val w = s.port.width().roundToInt(); val h = s.port.height().roundToInt()
         if (w <= 0 || h <= 0) return
+        val hasX = s.flags and 1 != 0
+        val hasY = s.flags and 2 != 0
+        if (!hasX && !hasY) { s.clearBar(); return }
+        val primaryVertical = hasY
         val b = s.bar ?: Indicator(view.context).also { s.bar = it; attach(s, parent, it) }
-        size(b, w, h)
+        configure(b, s, w, h, primaryVertical)
+        if (hasX && hasY) {
+            val bh = s.barH ?: Indicator(view.context).also { s.barH = it; attach(s, parent, it) }
+            configure(bh, s, w, h, vertical = false)
+        } else {
+            s.barH?.let { s.overlay?.remove(it); s.barH = null }
+        }
+    }
+
+    private fun configure(b: Indicator, s: Scroller, w: Int, h: Int, vertical: Boolean) {
+        b.vertical = vertical
+        b.isVerticalScrollBarEnabled = vertical
+        b.isHorizontalScrollBarEnabled = !vertical
+        val strip = minOf(if (vertical) w else h, b.stripThickness(vertical))
+        size(b, if (vertical) strip else w, if (vertical) h else strip)
         place(b, s)
-        b.rangeX = if (s.flags and 1 != 0) (s.maxX - s.minX + w).roundToInt() else 0
-        b.rangeY = if (s.flags and 2 != 0) (s.maxY + h).roundToInt() else 0
+        b.rangeX = if (!vertical) (s.maxX - s.minX + w).roundToInt() else 0
+        b.rangeY = if (vertical) (s.maxY + h).roundToInt() else 0
+        b.extentX = if (!vertical) w else 0
+        b.extentY = if (vertical) h else 0
         b.atX = (s.at(true) - s.minX).roundToInt(); b.atY = s.at(false).roundToInt()
         b.wake()
     }
 
     private fun place(b: Indicator, s: Scroller) {
-        b.translationX = view.left + s.port.left
-        b.translationY = view.top + s.port.top
+        val tx = if (b.vertical && view.layoutDirection != View.LAYOUT_DIRECTION_RTL) {
+            view.left + s.port.right - b.width
+        } else {
+            view.left + s.port.left
+        }
+        val ty = if (b.vertical) view.top + s.port.top else view.top + s.port.bottom - b.height
+        if (b.translationX != tx) b.translationX = tx
+        if (b.translationY != ty) b.translationY = ty
     }
 
     private fun f(bits: Int) = java.lang.Float.intBitsToFloat(bits)

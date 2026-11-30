@@ -86,7 +86,7 @@ fn a_baked_plan_shows_the_embedded_answer_with_no_host_in_sight() {
         mirror(&r),
         serde_json::from_str::<serde_json::Value>(
             "{\"stream\":\"embedded\",\"seq\":0,\"embeddedSeq\":0,\"staged\":false,\
-         \"sunset\":\"\",\"interpreted\":[],\"compatibilityId\":\"\",\"version\":\"\",\"buildNumber\":\"\",\"production\":false,\"L\":\"A\",\
+         \"sunset\":\"\",\"interpreted\":[],\"compatibilityId\":\"\",\"version\":\"\",\"buildNumber\":\"\",\"production\":false,\"refusedReason\":\"\",\"refusedSeq\":0,\"L\":\"A\",\
          \"E\":[\"native\"]}"
         )
         .unwrap()
@@ -125,7 +125,7 @@ fn a_hosts_facts_re_answer_the_resource_in_one_commit_and_the_agent_sees_them() 
         serde_json::from_str::<serde_json::Value>(
             "{\"stream\":\"prod/abc\",\"seq\":44,\"embeddedSeq\":7,\"staged\":true,\
          \"sunset\":\"This build stops receiving updates in March\",\
-         \"interpreted\":[\"profile\"],\"compatibilityId\":\"9f1c0a2b\",\"version\":\"\",\"buildNumber\":\"\",\"production\":false,\"L\":\"A\",\
+         \"interpreted\":[\"profile\"],\"compatibilityId\":\"9f1c0a2b\",\"version\":\"\",\"buildNumber\":\"\",\"production\":false,\"refusedReason\":\"\",\"refusedSeq\":0,\"L\":\"A\",\
          \"E\":[\"hermes\",\"native\"]}"
         )
         .unwrap()
@@ -133,6 +133,23 @@ fn a_hosts_facts_re_answer_the_resource_in_one_commit_and_the_agent_sees_them() 
     // The same facts again are no commit at all.
     let same = r.delivery().clone();
     assert!(r.set_delivery(same).unwrap().is_none());
+}
+
+#[test]
+fn refused_reason_and_seq_answer_the_resource_and_mirror_on_state_delivery() {
+    let mut r = boot(
+        "shape Refused\n  refusedReason: string\n  refusedSeq: number\ncomponent App\n  resource d = exactDelivery() as shape Refused\n  view\n    text `${d.refusedReason}:${d.refusedSeq}` testId=\"refused\"\n",
+    );
+    assert_eq!(text_of(&r, "refused").as_deref(), Some(":0"));
+    r.set_delivery(Delivery {
+        refused_reason: "rollback".into(),
+        refused_seq: 41,
+        ..Delivery::default()
+    })
+    .unwrap();
+    assert_eq!(text_of(&r, "refused").as_deref(), Some("rollback:41"));
+    assert_eq!(mirror(&r)["refusedReason"], "rollback");
+    assert_eq!(mirror(&r)["refusedSeq"], 41);
 }
 
 #[test]

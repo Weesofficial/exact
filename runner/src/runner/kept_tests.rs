@@ -1070,3 +1070,103 @@ fn a_transient_resource_keeps_nothing_and_forgets_what_was_kept() {
     assert_eq!(answer_writes(&r), forgotten);
     assert_eq!(r.store.kept(&kept::kept_name("answer")), None);
 }
+
+#[test]
+fn baked_resource_survives_failed_refresh_in_document_checkpoint_and_reopen() {
+    let make_store_source = || Source {
+        ready: true,
+        later: true,
+        fail: true,
+        ..Source::default()
+    };
+
+    // A store reader's compiled fallback stays out of document checkpoints (LLP 1027 D4).
+    let mut reader_plan = plan(0, false);
+    let mut b = PlanBuilder::from_plan(reader_plan);
+    b.set_resource_initial(exact_plan::ResourcesId(0), &Value::str("baked"));
+    b.set_resource_initial_args(exact_plan::ResourcesId(0), &full("A", "100", 0.));
+    reader_plan = b.finish().unwrap();
+    let mut reader_render = boot(reader_plan, make_store_source(), Vec::new());
+    let ticket = reader_render.take_requests().remove(0).ticket;
+    reader_render
+        .fulfill(ticket, Outcome::Storage(vec![]))
+        .unwrap();
+    let reader_cp = reader_render.document_checkpoint("/");
+    assert!(reader_cp.answers.iter().all(|(n, ..)| n != "answer"));
+
+    // An ordinary (non-store-reading) baked resource whose live refresh fails retains its baked value in `answers` and `open`.
+    struct PlainSource;
+    impl DataSource for PlainSource {
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            Ok(Value::str("baked"))
+        }
+        fn answer(
+            &mut self,
+            _: &mut Store,
+            source: &str,
+            _: &[Value],
+        ) -> Result<Answer, DataError> {
+            if source == "guard" {
+                return Ok(Answer::Now(Value::Number(1.)));
+            }
+            Ok(Answer::Later(Request::get("https://example.test/live")))
+        }
+        fn parse(
+            &mut self,
+            _: &mut Store,
+            _: &str,
+            _: &[Value],
+            _: Outcome,
+        ) -> Result<Answer, DataError> {
+            Err(DataError::Unavailable("api down".into()))
+        }
+        fn grants(&self) -> &str {
+            "net.fetch https://example.test/\n"
+        }
+    }
+
+    let mut baked = plan(0, false);
+    let mut b = PlanBuilder::from_plan(baked);
+    b.set_resource_reader(exact_plan::ResourcesId(0), false);
+    b.set_resource_initial(exact_plan::ResourcesId(0), &Value::str("baked"));
+    b.set_resource_initial_args(exact_plan::ResourcesId(0), &full("A", "100", 0.));
+    baked = b.finish().unwrap();
+
+    let mut render = Runner::boot(
+        baked,
+        PlainSource,
+        Kernel::with_monospace(),
+        crate::Viewport::sized(390., 844.),
+        "/",
+    )
+    .unwrap();
+    render.act("refresh", vec![]).unwrap();
+    let ticket = render.take_requests().remove(0).ticket;
+    render.fulfill(ticket, Outcome::Storage(vec![])).unwrap();
+    assert_eq!(render.resource("answer"), Some(&Value::str("baked")));
+    let cp = render.document_checkpoint("/");
+    let idx = cp.answers.iter().position(|(n, ..)| n == "answer").unwrap();
+    assert_eq!(cp.answers[idx].3, Value::str("baked"));
+    assert!(cp.open.contains(&idx));
+
+    // Client boot from that checkpoint keeps the baked value when its own refresh fails too.
+    let mut unbaked = plan(0, false);
+    let mut b = PlanBuilder::from_plan(unbaked);
+    b.set_resource_reader(exact_plan::ResourcesId(0), false);
+    unbaked = b.finish().unwrap();
+    let mut client = Runner::boot_checkpoint(
+        unbaked,
+        PlainSource,
+        Kernel::with_monospace(),
+        &cp,
+        Vec::new(),
+        crate::delivery::Delivery::default(),
+        crate::Viewport::sized(390., 844.),
+        "/",
+    )
+    .unwrap();
+    let ticket = client.take_requests().remove(0).ticket;
+    client.fulfill(ticket, Outcome::Storage(vec![])).unwrap();
+    assert_eq!(client.resource("answer"), Some(&Value::str("baked")));
+    assert!(client.resources[0].failed_args.is_some());
+}

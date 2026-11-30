@@ -15,6 +15,19 @@ pub struct Carried {
     press_generation: u64,
 }
 
+#[cfg(any(target_os = "android", test))]
+impl Carried {
+    /// Whether acknowledging this submission can release everything the new
+    /// picture waits for, including motion committed since the submission.
+    pub(crate) fn covers(self, new: Self, held_latest: Option<f64>) -> bool {
+        self.host == new.host
+            && self.press_generation == new.press_generation
+            && held_latest.is_none_or(|latest| {
+                matches!(self.motion, crate::host::PictureMotion::StartsThrough(at) if at >= latest)
+            })
+    }
+}
+
 impl<D: DataSource> Presenter<D> {
     /// Whether this presenter's pictures reach a display whose presents its
     /// host hears: the rule holds what a commit begins until then, while the

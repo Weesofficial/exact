@@ -646,13 +646,24 @@ export const sourcePath = (path, platform = process.platform) => platform === 'w
 /** The dep-info Cargo writes beside binary `product`: `<name>.d`, beside
  * `<name>` or `<name>.exe` alike. */
 export const depInfoOf = (product) => product.replace(/\.exe$/i, '') + '.d';
-/** The package directory of a source a dep-info lists: the path before its
- * last `src` component, by either separator. null outside one, and for a build
- * script's output, whose path has a `src` only when a folder above it is named so. */
-export function crateDir(file) {
+/** The package directory of a source a dep-info lists: the nearest ancestor
+ * holding a `[package]` `Cargo.toml` (skipping workspace-only manifests and
+ * build-script outputs under `build/.../out/`). */
+export function crateDir(file, manifests = new Map()) {
   if (buildScriptDir(file)) return null;
-  const at = Math.max(file.lastIndexOf('/src/'), file.lastIndexOf('\\src\\'));
-  return at < 0 ? null : file.slice(0, at);
+  for (let at = dirname(resolve(file)); ; at = dirname(at)) {
+    const manifest = resolve(at, 'Cargo.toml');
+    if (!manifests.has(manifest)) {
+      let hasPackage = false;
+      if (existsSync(manifest)) {
+        try { hasPackage = Boolean(Bun.TOML.parse(readFileSync(manifest, 'utf8'))?.package); }
+        catch { hasPackage = false; }
+      }
+      manifests.set(manifest, hasPackage);
+    }
+    if (manifests.get(manifest)) return at;
+    if (at === dirname(at)) return null;
+  }
 }
 /** The build script directory of a file under its `out/`, in either
  * Cargo layout and by either separator. null for others. */
@@ -694,9 +705,9 @@ export function fresh(product, dep, also = []) {
     const files = text.slice(text.indexOf(': ') + 2).trim().split(/(?<!\\)\s+/).map(f => f.replace(/\\ /g, ' '));
     // A build script's relative paths are its package's: the package is
     // found by name among the crate roots the dep-info lists.
-    const roots = new Map();
+    const roots = new Map(), packageManifests = new Map();
     for (const f of files) {
-      const dir = crateDir(f);
+      const dir = crateDir(f, packageManifests);
       if (dir && !roots.has(dir)) roots.set(dir, /^name\s*=\s*"([^"]+)"/m.exec(readFileSync(resolve(dir, 'Cargo.toml'), 'utf8'))?.[1]);
     }
     const built = statSync(product).mtimeMs;

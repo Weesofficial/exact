@@ -96,14 +96,14 @@ export async function recorderSessions({ host, open }) {
   const s = await open({ host, session: 'a', storage: `recorder-${randomUUID().slice(0, 8)}`, env: { EXACT_HOST_CONTROL: control, EXACT_AGENT_STORAGE_FRESH: '1' } });
   try {
     check(s.sessions?.join(',') === 'a,b', `the host announced sessions ${JSON.stringify(s.sessions)}, not a,b`);
-    await granted(s); await s.clock('settle'); s.session = 'b'; await granted(s); await s.clock('settle');
-    s.session = 'a'; await record(s, 3000);
-    s.session = 'b';
+    await granted(s); await s.clock('settle'); await s.use('b'); await granted(s); await s.clock('settle');
+    await s.use('a'); await record(s, 3000);
+    await s.use('b');
     check((await s.state()).resources.rec?.state !== 'recording', 'b is idle while a records: its own recorders');
     await record(s, 1500);
-    s.session = 'a'; await stop(s);
+    await s.use('a'); await stop(s);
     check((await labels(s)).length >= 1, `a filed its take: ${JSON.stringify(await labels(s))}`);
-    s.session = 'b';
+    await s.use('b');
     check((await s.state()).resources.rec?.state === 'recording', 'b is still recording after a stopped');
     writeFileSync(control, 'destroy a\n');
     await sleep(800);

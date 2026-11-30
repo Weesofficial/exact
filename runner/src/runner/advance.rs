@@ -364,7 +364,27 @@ impl<D: DataSource> Runner<D> {
     /// a wall-clock host runs them at once by itself (`timer_due_ms`).
     /// trivia F3, kanban F19.
     pub fn land_then(&mut self) -> Advanced {
-        self.advance_within(self.now_ms, false, false)
+        let (applied, error) = self.apply_announced_sources();
+        let at_ms = self.now_ms;
+        let mut receipts: Vec<Timed> = applied
+            .into_iter()
+            .map(|receipt| Timed { at_ms, receipt })
+            .collect();
+        if let Some(error) = error {
+            return Advanced {
+                receipts,
+                now_ms: self.now_ms,
+                error: Some(error),
+                stopped_on_request: false,
+                needs_apply: false,
+            };
+        }
+        let mut a = self.advance_within(self.now_ms, false, false);
+        if !receipts.is_empty() {
+            receipts.append(&mut a.receipts);
+            a.receipts = receipts;
+        }
+        a
     }
 
     /// [`Runner::land_then`] when the earliest work due is an answer's

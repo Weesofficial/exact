@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use super::{
-    BreakReason,
     data::{ClusterData, LineItemData},
+    BreakReason,
 };
 use crate::data::LayoutData;
 use crate::style::Brush;

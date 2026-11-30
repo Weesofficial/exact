@@ -374,3 +374,72 @@ component App
     .expect("faulted placeholder source must refuse boot");
     assert!(format!("{err:?}").contains("fallback broken"), "{err:?}");
 }
+
+#[test]
+fn answer_source_answers_boot_and_mid_test_without_failure_hits() {
+    let app = "\
+shape Pairing
+  phase: string
+  code: option<string>
+
+component App
+  resource pairing = readPairing() as shape Pairing
+  view
+    column
+      text pairing.phase testId=\"phase\"
+      text (match pairing.code { case some(v) => v, case none => \"none\" }) testId=\"code\"
+";
+    let plan = contract::compile(app).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let launch_spec = "readPairing\t-\t-\t0\t1\t{\"source\":true,\"answer\":{\"phase\":\"idle\"}}";
+    let mut r = launching_with(
+        Launch {
+            faults: Some(launch_spec.to_string()),
+            ..Launch::NONE
+        },
+        || {
+            Runner::boot(
+                plan,
+                boxed(CountingSource {
+                    calls: calls.clone(),
+                }),
+                Kernel::with_monospace(),
+                Default::default(),
+                "/",
+            )
+        },
+    )
+    .unwrap();
+    assert_eq!(text(&r, "phase"), "idle");
+    assert_eq!(text(&r, "code"), "none");
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    // Unknown source or bad shape is refused before mutating the table.
+    let bad = agent::handle(
+        &r,
+        r#"{"op":"prefer","faults":{"answerSource":"nope","value":{"phase":"x"}}}"#,
+    );
+    assert!(bad.contains("no source `nope`"), "{bad}");
+    let bad_shape = agent::handle(
+        &r,
+        r#"{"op":"prefer","faults":{"answerSource":"readPairing","value":{"extra":1}}}"#,
+    );
+    assert!(bad_shape.contains("not in the shape"), "{bad_shape}");
+
+    // Mid-test `answer source` updates live resources via `land_then` with 0 failureHits.
+    let ok = agent::handle(
+        &r,
+        r#"{"op":"prefer","faults":{"answerSource":"readPairing","value":{"phase":"code","code":"123456"}}}"#,
+    );
+    assert!(!ok.contains("\"error\""), "{ok}");
+    let advanced = r.land_then();
+    assert!(advanced.error.is_none(), "{:?}", advanced.error);
+    assert_eq!(text(&r, "phase"), "code");
+    assert_eq!(text(&r, "code"), "123456");
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    let state: serde_json::Value =
+        serde_json::from_str(&agent::handle(&r, r#"{"op":"state"}"#)).unwrap();
+    assert_eq!(state["faults"][0]["failureHits"], 0);
+    assert_eq!(state["faults"][0]["hasAnswer"], true);
+}

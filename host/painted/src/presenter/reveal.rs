@@ -628,7 +628,7 @@ impl<D: DataSource> Presenter<D> {
                     node.style.border_widths(),
                 ));
             }
-            if self.alert_root() == Some(a) {
+            if self.is_alert_root(a) {
                 break;
             }
             at = self.reveal_parent(a, geometry);

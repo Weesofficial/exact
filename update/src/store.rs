@@ -1,48 +1,18 @@
 //! The store directory: what this client has, what it boots, and the check
 //! that stages the next bundle.
 //!
-//! @ref LLP 1026 D9 (the store; selection at launch; entry zero) / D11
-//! (signing, anti-rollback, crash recovery, assets by digest, the check off the
-//! boot path) / LLP 1030 D3a (the stream's own path on the origin) / D5 (the
-//! sunset card; check and activate are two acts) / D9 (an unknown record codec
-//! selects entry zero and is left alone)
+//! @ref LLP 1026 D9 / D11 / LLP 1030 D3a / D5 / D9
 //!
-//! The shape on disk:
-//!
-//! ```text
-//! record.json                              { codec, selected, lastGood, failures, stream, bad }
-//! blobs/<sha256>                            each file's bytes, once, verified before reuse
-//! entries/<canonical envelope sha256>/exact.json  the head, as it arrived
-//! entries/<envelope sha256>/app.plan        a hard link to its blob (a copy on Android or where refused)
-//! entries/<envelope sha256>/assets.json     the asset index, likewise
-//! entries/<envelope sha256>/assets/<name>   likewise
-//! entries/.tmp-<something>/                 an entry being built; never selected
-//! ```
-//! A Current head keeps only `exact.json` as its durable signed floor witness.
-//!
-//! Only the selected, pending, last-good and running entries, the head
-//! accepted at the floor, and an entry another process runs are kept. A blob
-//! none of them names is kept until a check finishes: it may be part of a
-//! download that a launch did not finish.
-//! A witness names its asset index's blob, so the next check of an
-//! unchanged head reads the index from disk.
-//!
-//! Three rules hold the whole thing up:
-//!
-//! 1. **An entry is whole or absent.** Every file is written under a temporary
-//!    name and the directory is renamed into place, so a client that dies
-//!    mid-download leaves nothing selectable behind (LLP 1023 D3's atomic swap,
-//!    on disk).
-//! 2. **Entry zero is never in the store and never deleted.** `selected: null`
-//!    means the bundle the binary embeds; it is what a bad update falls back
-//!    to, and it is the whole of LLP 1030 D9's promise.
-//! 3. **The counter must not share fate with what it recovers.** The failure
-//!    count is written before the boot it counts and cleared after first pixel,
-//!    so a bundle that never reaches first pixel is demoted at the launch after
-//!    next (LLP 1026 D11; LLP 0421 invariant 11).
+//! Disk layout: `record.json` (selection, last-good, failures, stream, bad),
+//! `blobs/<sha256>` (verified files), `entries/<envelope sha256>/{exact.json,
+//! app.plan, assets.json, assets/<name>}`, staged via `entries/.tmp-…` atomic
+//! rename so every entry is whole or absent (LLP 1023 D3). Entry zero
+//! (`selected: null`) is the embedded bundle and is never deleted. The failure
+//! counter persists before boot and clears after first pixel (LLP 1026 D11).
 
 mod disk;
 mod record;
+pub mod refusal;
 
 use crate::envelope::{safe_name, Card, Envelope, FileCard};
 use disk::{
@@ -314,6 +284,10 @@ pub struct Status {
     pub sunset: Option<Card>,
     /// The entry this process booted, or `None` for entry zero.
     pub entry: Option<String>,
+    /// Typed non-leaking code for the last refused check or boot selection, or `""` when none.
+    pub refused_reason: &'static str,
+    /// Refused candidate's stream `seq`, or `0` when unknown.
+    pub refused_seq: u64,
 }
 
 /// The store: bundles on disk, the record that selects one, and the check.
@@ -745,7 +719,9 @@ impl Store {
         fetch: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
         embedded_asset: &mut dyn FnMut(&str) -> Option<EmbeddedAsset>,
     ) -> Result<Check, String> {
-        let downloaded = self.download(head_url, fetch, embedded_asset)?;
+        let downloaded = self
+            .download(head_url, fetch, embedded_asset)
+            .map_err(|(why, _)| why)?;
         self.finish_check(downloaded, head_url, embedded_asset, true)
     }
 
@@ -781,25 +757,41 @@ impl Store {
         head_url: &str,
         fetch: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
         embedded_asset: &mut dyn FnMut(&str) -> Option<EmbeddedAsset>,
-    ) -> Result<Downloaded, String> {
+    ) -> Result<Downloaded, (String, refusal::Refusal)> {
         if let Some(why) = self.read_only() {
-            return Err(why.into());
+            return Err((why.into(), refusal::Refusal::new("storage", 0)));
         }
-        let mut envelope = Envelope::parse(&fetch(head_url)?)?;
+        let raw = fetch(head_url).map_err(|why| (why, refusal::Refusal::new("network", 0)))?;
+        let mut envelope =
+            Envelope::parse(&raw).map_err(|why| (why, refusal::Refusal::new("corrupt", 0)))?;
+        let seq = envelope.stream.seq;
         // The signature first: an unauthenticated head names nothing to fetch.
-        self.embedded.verify(&envelope)?;
-        // Its index from the blob store when an earlier check kept it.
+        self.embedded
+            .verify(&envelope)
+            .map_err(|why| (why, refusal::Refusal::new("signature", seq)))?;
+        let tag = |why: String| {
+            let r = refusal::classify(&why, seq);
+            (why, r)
+        };
         if let Some(card) = envelope.index.as_ref().map(|index| index.card.clone()) {
-            self.blobs().obtain(&card, head_url, fetch, &mut |_| None)?;
-            envelope.read_index(&read_card(&self.blobs().dir().join(&card.sha256), &card)?)?;
+            self.blobs()
+                .obtain(&card, head_url, fetch, &mut |_| None)
+                .map_err(tag)?;
+            let bytes = read_card(&self.blobs().dir().join(&card.sha256), &card).map_err(tag)?;
+            envelope.read_index(&bytes).map_err(tag)?;
         }
-        let current = self.admit_check(&envelope, head_url, embedded_asset)?;
+        let current = self
+            .admit_check(&envelope, head_url, embedded_asset)
+            .map_err(tag)?;
         if let Some(receipt) = &envelope.cohort_receipt {
-            self.blobs().obtain_cohort(receipt, head_url, fetch)?;
+            self.blobs()
+                .obtain_cohort(receipt, head_url, fetch)
+                .map_err(tag)?;
         }
         let wrote = !current;
         if wrote {
-            self.write_entry(&envelope, head_url, fetch, embedded_asset)?;
+            self.write_entry(&envelope, head_url, fetch, embedded_asset)
+                .map_err(tag)?;
         }
         Ok(Downloaded { envelope, wrote })
     }
@@ -1129,6 +1121,8 @@ impl Store {
             // embedded generation runs, including after a boot refusal.
             sunset: self.sunset.clone(),
             entry: self.running.clone(),
+            refused_reason: "",
+            refused_seq: 0,
         }
     }
 

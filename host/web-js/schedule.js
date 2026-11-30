@@ -11,12 +11,12 @@ const say = line => journal.push(`t=${clock.now} ${line}`);
 const BOUND = 64; // runner QUEUE_BOUND: the 65th waiter refuses its action
 let Asked = new Set(), State = [];
 const Gates = []; // gated tasks, in plan order
-const idle = m => !m.ticket && !(m.due < Infinity) && !(m.next < Infinity) && !m.stall;
+const idle = m => !m.ticket && !m.unsent.length && !(m.due < Infinity) && !(m.next < Infinity) && !m.stall;
 // What a stalled `next` saw: every root slot, derive and resource (the runner's `Basis`); a standing commit that
 // changes any of them lets it try again, one that changes none leaves it waiting (D3).
 const basis = () => State.map(list => list.map(g => g()));
 const moved = b => State.some((list, k) => list.some((g, i) => !eq(g(), b[k][i])));
-const pending = m => { const v = !!(m.ticket || m.wait.length); if (m.pend.n.v !== v) write(m.pend.n, v); };
+const pending = m => { const v = !!(m.ticket || m.unsent.length || m.wait.length); if (m.pend.n.v !== v) write(m.pend.n, v); };
 const Q = {
   own: null,
   // The commit's checkpoint keeps the waiting sends and the stalls, beside each ticket, and the timers a gate step
@@ -85,7 +85,7 @@ const Q = {
       const shown = m.ended(); // its write ends: the resources it showed in drop it (overlay.js)
       say(`${m.name} queued send refused: ${e.message}`);
       // Nothing waits behind it and nothing is in flight: the view hears `pending` end, as after a failed reply.
-      if ((!m.wait.length && !m.ticket) || shown) { pending(m); sender(() => recommit(() => {}, "a refused queued send")); }
+      if ((!m.wait.length && !m.ticket && !m.unsent.length) || shown) { pending(m); sender(() => recommit(() => {}, "a refused queued send")); }
     } else {
       m.stall = untracked(basis);
       say(`${m.name} next refused (${e.message}); waits for a change`);

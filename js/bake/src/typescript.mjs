@@ -14,7 +14,7 @@ import { resolve, relative, dirname, basename, join, sep, isAbsolute, toNamespac
 // The bake writes the binding's generator beside this file in its stage (js/bake/src/resident.rs `BINDING`).
 import { moduleBinding, languageModelToolCheck, languageModelToolNote, languageModelTools, languageModelToolSources, TOOL_CHECK, unownedTools } from './__exact_binding.mjs';
 // And the settings' reader beside it (resident.rs `ENV`).
-import { checkPreloadBackend, checkerOutput, declaredSettings, envReads, inlineSettings, invalidatePackageOriginCache, moduleResolution, orderImportEdges, packageOrigin, productionManifest, recordSourceInputs, resolutionCandidates, settingSources } from './__exact_env.mjs';
+import { checkPreloadBackend, checkerOutput, declaredSettings, envReads, inlineSettings, invalidatePackageOriginCache, moduleResolution, orderImportEdges, packageOrigin, productionManifest, recordSourceInputs, resolutionCandidates, settingSources, stagedSourceFiles } from './__exact_env.mjs';
 import { grantsDeclaration, launchGrants as grantsWithLaunches, launchModule, launchSource } from './__exact_launch_setting.mjs';
 export { launchModule, launchSource };
 // And the check of what package code may use (resident.rs `PORTABLE`).
@@ -465,21 +465,13 @@ export function stagePackages(stage, parse) {
       }
     }
   };
-  // The captured sources, from where each was captured, and every staged
-  // `node_modules` (the app's capture holds none).
-  const mirrors=[];
-  const sources=(dir)=>{
-    for (const entry of readdirSync(dir,{withFileTypes:true})) {
-      const path=join(dir,entry.name);
-      if (entry.isDirectory() && entry.name==='node_modules') mirrors.push(path);
-      else if (entry.isDirectory()) sources(path);
-      else if (entry.isFile() && /\.[cm]?[jt]sx?$/.test(entry.name) && !entry.name.startsWith('__exact_') && path!==resolve(stage,'app.js')) {
-        const root=roots.find(([at])=>within(path,at));
-        need(readFileSync(path,'utf8'),dirname(resolve(root[1],relative(root[0],path))),root,null,slash(relative(stage,path)));
-      }
-    }
-  };
-  sources(stage);
+  // The reachable captured sources, from where each was captured, and every
+  // staged `node_modules` (the app's capture holds none).
+  const { mirrors, files: capturedFiles } = stagedSourceFiles(stage);
+  for (const path of capturedFiles) {
+    const root = roots.find(([at]) => within(path, at));
+    need(readFileSync(path, 'utf8'), dirname(resolve(root[1], relative(root[0], path))), root, null, slash(relative(stage, path)));
+  }
   while (queue.length) need(...queue.shift());
   // A later ordinary dependency may have occupied a nearer slot. The checker
   // must not silently read that copy for an app-owned peer.

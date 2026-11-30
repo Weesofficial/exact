@@ -109,6 +109,18 @@ export const sections: NavSection[] = [
     ],
   },
   {
+    title: 'Modules',
+    tab: 'home',
+    pages: [
+      {
+        route: 'modules',
+        path: '/modules',
+        source: 'modules.md',
+        description: 'Every prebuilt module an Exact app can add, grouped by what it does, and how to add one.',
+      },
+    ],
+  },
+  {
     title: 'Recipes',
     tab: 'home',
     card: { title: 'Recipes', description: 'Short answers to common questions, one page each: forms, lists, timers, sign-in, storage, and more.' },

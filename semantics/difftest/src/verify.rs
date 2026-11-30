@@ -744,12 +744,13 @@ fn lean_available() -> bool {
 }
 
 /// The files whose `test` blocks run: the program, `<stem>.test.contract`
-/// beside it, and for an app's `app.contract` every other
-/// `*.test.contract` beside it in name order (an app's tests split by area
-/// under the line cap; scripts/app.mjs `authoredTests`).
+/// beside it, and for an app's `app.contract` every other root
+/// `*.test.contract` then `tests/*.test.contract` in name order (an app's
+/// tests split by area under the line cap; scripts/app.mjs `authoredTests`).
 fn test_files(file: &Path) -> Vec<PathBuf> {
     let own = file.with_extension("test.contract");
     let mut others = Vec::new();
+    let mut nested = Vec::new();
     if let (Some("app.contract"), Some(dir)) =
         (file.file_name().and_then(|n| n.to_str()), file.parent())
     {
@@ -760,10 +761,18 @@ fn test_files(file: &Path) -> Vec<PathBuf> {
             .filter(|p| p.to_str().is_some_and(|p| p.ends_with(".test.contract")) && *p != own)
             .collect();
         others.sort();
+        nested = std::fs::read_dir(dir.join("tests"))
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.to_str().is_some_and(|p| p.ends_with(".test.contract")))
+            .collect();
+        nested.sort();
     }
     [file.to_path_buf(), own]
         .into_iter()
         .chain(others)
+        .chain(nested)
         .collect()
 }
 
@@ -1205,19 +1214,27 @@ mod tests {
     fn an_app_runs_every_test_file_beside_it_and_another_program_its_own() {
         let dir =
             TempDir(std::env::temp_dir().join(format!("difftest-verify-{}", std::process::id())));
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
         for f in [
             "app.contract",
             "b.test.contract",
             "app.test.contract",
             "a.test.contract",
+            "tests/z.test.contract",
+            "tests/c.test.contract",
+            "tests/readme.md",
         ] {
             std::fs::write(dir.join(f), "").unwrap();
         }
         let names = |program: &str| -> Vec<String> {
             test_files(&dir.join(program))
                 .iter()
-                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .map(|p| {
+                    p.strip_prefix(&*dir)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                })
                 .collect()
         };
         assert_eq!(
@@ -1226,7 +1243,9 @@ mod tests {
                 "app.contract",
                 "app.test.contract",
                 "a.test.contract",
-                "b.test.contract"
+                "b.test.contract",
+                "tests/c.test.contract",
+                "tests/z.test.contract"
             ]
         );
         assert_eq!(

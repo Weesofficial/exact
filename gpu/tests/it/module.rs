@@ -627,6 +627,12 @@ fn rest_arguments_keep_names_order_and_accepted_values() {
                     values: Vec::new(),
                 })
             }),
+            ("drift", 1, || {
+                Box::new(Probe {
+                    declares: true,
+                    values: Vec::new(),
+                })
+            }),
             ("rest", 0, || {
                 Box::new(Probe {
                     declares: false,
@@ -688,6 +694,7 @@ fn rest_arguments_keep_names_order_and_accepted_values() {
         (r#"{"flag":false}"#, r#"["",1,[["flag",false]]]"#),
         ("{}", r#"["",1,[]]"#),
         (r#"["positional",6]"#, r#"["positional",6,[]]"#),
+        (r#"["short"]"#, r#"["short",1,[]]"#),
         ("[]", r#"["",1,[]]"#),
     ] {
         assert!(m.bind_json(id, input, None));
@@ -697,6 +704,12 @@ fn rest_arguments_keep_names_order_and_accepted_values() {
     assert_eq!(
         m.take_error(),
         "expected at most 2 surface arguments, got 3"
+    );
+    let drift = m.create_headless("drift").unwrap();
+    assert!(!m.bind_json(drift, "[1]", None));
+    assert_eq!(
+        m.take_error(),
+        "surface `drift` registers arity 1 but declares 2 arguments"
     );
     let rest = m.create_headless("rest").unwrap();
     assert!(m.bind_json(rest, r#"{"speed":5,"tint":"red"}"#, None));
@@ -745,7 +758,7 @@ fn a_changed_bind_keeps_the_arguments_it_omits_at_their_last_accepted_values() {
         }
     }
     static REGISTRY: Registry = Registry {
-        surfaces: &[("probe", 0, || Box::new(Probe::default()))],
+        surfaces: &[("probe", 3, || Box::new(Probe::default()))],
         shaders: &[],
     };
     let mut m = Module::new(&REGISTRY);

@@ -747,6 +747,34 @@ pub fn keyframes_name(a: &exact_motion::animation::Animation, press: bool) -> St
     name
 }
 
+/// A `@keyframes` rule's prelude for `name`: the name, or a quoted string when
+/// CSS reserves it as an identifier (`none`, a CSS-wide keyword, `default`:
+/// CSS Values 4 §4.2) or it is no identifier. Either names the same keyframes,
+/// and a browser drops `@keyframes revert{…}` as invalid.
+pub fn keyframes_rule_name(name: &str) -> std::borrow::Cow<'_, str> {
+    let body = name.strip_prefix('-').unwrap_or(name);
+    let ident = body.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_' || c == '-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    let reserved = [
+        "none",
+        "initial",
+        "inherit",
+        "unset",
+        "revert",
+        "revert-layer",
+        "default",
+    ]
+    .iter()
+    .any(|k| name.eq_ignore_ascii_case(k));
+    if ident && !reserved {
+        name.into()
+    } else {
+        css_string(name).into()
+    }
+}
+
 /// The body of the rule [`keyframes_name`] names. The pressable node's copies
 /// scale and translation into their base properties; the composed CSS
 /// properties win over the animation's own.

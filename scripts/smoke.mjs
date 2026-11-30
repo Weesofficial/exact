@@ -397,48 +397,48 @@ component App
         let tree = await cold.tree();
         hcheck(byTestId(tree, 'location')?.props.text === '/thread/42', `embedded launch location survives view attachment: ${JSON.stringify(byTestId(tree, 'location')?.props)}`);
         hcheck(byTestId(tree, 'got')?.props.text === 'none', 'a cold notification location does not run the warm navigate action');
-        cold.session = 'a'; hcheck(byTestId(await cold.tree(), 'location')?.props.text === '/', 'the other embedded session keeps its launch route');
-        cold.session = 'b'; await cold.type('root', '/thread/43'); tree = await cold.tree();
+        await cold.use('a'); hcheck(byTestId(await cold.tree(), 'location')?.props.text === '/', 'the other embedded session keeps its launch route');
+        await cold.use('b'); await cold.type('root', '/thread/43'); tree = await cold.tree();
         hcheck(byTestId(tree, 'location')?.props.text === '/thread/43' && byTestId(tree, 'got')?.props.text === '/thread/43', 'a mounted embedded session hears warm navigation');
       } finally { await cold.close(); }
     }
     hcheck(Array.isArray(s.sessions) && s.sessions.join(',') === 'a,b', `the host announced sessions ${JSON.stringify(s.sessions)}, not a,b`);
     // 1. Two sessions of one plan, overlapping ids, answering apart.
     const ta = await s.tree();
-    s.session = 'b';
+    await s.use('b');
     const tb = await s.tree();
     hcheck(byTestId(ta, 'caltrain-main') && byTestId(tb, 'caltrain-main'), 'both sessions show the plan');
     hcheck(ta.roots[0] === tb.roots[0], `node ids overlap across sessions (${ta.roots[0]} vs ${tb.roots[0]}): ids are the runner's, not the process's`);
-    const la = await (async () => { s.session = 'a'; return s.layout(); })();
-    const lb = await (async () => { s.session = 'b'; return s.layout(); })();
+    const la = await (async () => { await s.use('a'); return s.layout(); })();
+    const lb = await (async () => { await s.use('b'); return s.layout(); })();
     hcheck(la.viewport.w > 200 && lb.viewport.w > 200, `each session lays out at its pane's width (${la.viewport.w}, ${lb.viewport.w})`);
     // 2. Interleaved operations: a tap on b opens its station picker; a is untouched; a clock on a moves only a.
     await s.tap('change-station');
     await s.clock('settle');
     const tb2 = await s.tree();
     hcheck(byTestId(tb2, 'station-search') != null, 'b opened its station picker');
-    s.session = 'a';
+    await s.use('a');
     const ta2 = await s.tree();
     hcheck(byTestId(ta2, 'station-search') == null && byTestId(ta2, 'change-station') != null, 'a is untouched by b\'s tap');
     await s.clock('+60000');
     const sa = await s.state();
-    s.session = 'b';
+    await s.use('b');
     const sb = await s.state();
     hcheck(sa.clock === 60000 && (sb.clock ?? 0) < 60000, `each session has its own clock (a ${sa.clock}, b ${sb.clock})`);
     // 3. A command from b pushes a native screen over a (unmounted, alive), then pops it.
     await s.tap('scheme-dark');
     await s.clock('settle');
     await settleHost();
-    s.session = 'a';
+    await s.use('a');
     const laGone = await s.layout();
     const taAlive = await s.tree();
     hcheck(laGone.nodes.length === 0, `a is unmounted under the native screen (${laGone.nodes.length} boxes on screen)`);
     hcheck(taAlive.nodes.length === ta2.nodes.length, 'a is alive while unmounted: its tree still answers');
-    s.session = 'b';
+    await s.use('b');
     await s.tap('scheme-light');
     await s.clock('settle');
     await settleHost();
-    s.session = 'a';
+    await s.use('a');
     const laBack = await s.layout();
     hcheck(laBack.nodes.length > 0 && laBack.viewport.w > 200, `a remounted and laid out again (${laBack.nodes.length} boxes, ${laBack.viewport.w} wide)`);
     hcheck(byTestId(await s.tree(), 'change-station') != null, 'a kept its state across unmount and remount');
@@ -446,33 +446,33 @@ component App
     // field with the keyboard up; a is tapped on its own ground, which ends
     // a's editing and nobody else's; b is still editing, its inset intact.
     if (host === 'host-ios') {
-      s.session = 'b';
+      await s.use('b');
       if (byTestId(await s.tree(), 'station-search')) {
         await s.type('station-search', 'Pa');
         // UIKit's keyboard notification lands asynchronously (LLP 1008 §9): poll for the inset.
         let shown = 0;
         for (let i = 0; i < 40 && !(shown > 0); i++) { await sleep(50); shown = (await s.layout()).env['keyboard-inset-height']; }
-        s.session = 'a';
+        await s.use('a');
         // The page's left padding below the host's bar, whose scroll-edge
         // view covers its top left. The reported inset includes that bar.
         await s.tap('caltrain-main', { at: [2, laBack.env['safe-area-inset-top'] + 20] });
-        s.session = 'b';
+        await s.use('b');
         const kept = (await s.layout()).env['keyboard-inset-height'];
         const sb3 = await s.state();
         hcheck(shown > 0 && kept === shown && sb3.slots.searchFocused === true, `a's blur reached b: keyboard ${shown} → ${kept}, searchFocused ${sb3.slots.searchFocused}`);
         // Keep b's picker and editor for the refusal and destruction checks.
       }
-      s.session = 'a';
+      await s.use('a');
     }
-    for (const label of ['a', 'b']) { s.session = label; await agree(s, `host session ${label}: after the push, pop and blur`, { host, check: hcheck }); } // 7a
-    s.session = 'a';
+    for (const label of ['a', 'b']) { await s.use(label); await agree(s, `host session ${label}: after the push, pop and blur`, { host, check: hcheck }); } // 7a
+    await s.use('a');
     // 4. A bad candidate plan is refused; both keep their running apps.
     const bad = resolve(dir, 'bad.plan');
     writeFileSync(bad, 'not an Exact plan');
     say(`apply ${bad}`);
     await settleHost(500);
     hcheck(byTestId(await s.tree(), 'change-station') != null, 'a kept its app after a refused candidate');
-    s.session = 'b';
+    await s.use('b');
     hcheck(byTestId(await s.tree(), 'station-search') != null, 'b kept its state after a refused candidate');
     const logs = await s.logs();
     hcheck(logs.host.some((l) => /apply .*refused/.test(l)), `the host reported the refusal: ${logs.host.filter((l) => /apply/.test(l)).join(' | ')}`);
@@ -480,11 +480,10 @@ component App
     // 5. Destroy a under b: a's handle is refused by name; b still answers.
     say('destroy a');
     await settleHost(500);
-    s.session = 'a';
     let refused = null;
-    try { await s.tree(); } catch (e) { refused = e.message; }
+    try { await s.use('a'); await s.tree(); } catch (e) { refused = e.message; }
     hcheck(refused != null && /no such runtime|destroyed/.test(refused), `a's handle is refused by name after destroy: ${refused}`);
-    s.session = 'b';
+    await s.use('b');
     const tbAfter = await s.tree();
     hcheck(byTestId(tbAfter, 'station-search') != null, 'b still answers, its state intact, after a was destroyed');
     // The blur assertion is complete; leave the editor before pressing the page's header again.
@@ -1463,7 +1462,7 @@ if (host === 'macos' && app.manifest.file_handlers?.length && [app.manifest.laun
     const seen = (await d.state()).documents;
     check(seen?.windows?.length === 2, `documents: two windows for two documents, got ${JSON.stringify(seen?.windows)}`);
     for (const [i, w] of (seen?.windows ?? []).entries()) {
-      d.session = w.session;
+      await d.use(w.session);
       const tree = await d.tree();
       const head = tree.nodes.find((n) => n.type === 'Head')?.props.headTitle;
       // The field holds the document path the host minted (LLP 1069.010 D1).

@@ -142,6 +142,50 @@ enum TitleBarAreaMac {
     }
 }
 
+#if EXACT_INSPECT
+extension TitleBarAreaMac {
+    /// The region AppKit last gave the window server to move `window` by: rows of x spans, each
+    /// from its y up to the next row's, in window points from the bottom left. In a window
+    /// without a toolbar it is the title bar less the window's controls and less each control
+    /// under it (a visible, enabled `NSControl` that accepts first responder), whatever else the
+    /// page shows there (LLP 1039 D8, read on macOS 27.0.1). No public API reports it. AppKit
+    /// keeps it as 32-bit words: each row its y, its length in words and its spans' ends, from
+    /// the least y, then the greatest integer. Nil where it does not read so.
+    static func movingRegion(of window: NSWindow) -> [(y: CGFloat, spans: [Range<CGFloat>])]? {
+        let record = NSSelectorFromString("_lastDragRegionData")
+        guard window.responds(to: record), let data = window.perform(record)?.takeUnretainedValue() as? Data else { return nil }
+        let words = data.withUnsafeBytes { bytes in (0..<bytes.count / 4).map { bytes.loadUnaligned(fromByteOffset: $0 * 4, as: Int32.self) } }
+        var rows: [(y: CGFloat, spans: [Range<CGFloat>])] = []
+        var at = 0
+        while at + 1 < words.count, words[at] != .max {
+            let length = Int(words[at + 1])
+            guard length >= 2, length % 2 == 0, at + length <= words.count else { return nil }
+            let ends = words[(at + 2)..<(at + length)].map { CGFloat($0) }
+            var spans: [Range<CGFloat>] = []
+            for i in stride(from: 0, to: ends.count, by: 2) {
+                guard ends[i] <= ends[i + 1] else { return nil }
+                spans.append(ends[i]..<ends[i + 1])
+            }
+            rows.append((CGFloat(words[at]), spans))
+            at += length
+        }
+        return at < words.count && !rows.isEmpty ? rows : nil
+    }
+
+    /// Whether `movingRegion` holds window point `p`, under the title bar of a movable window with
+    /// no toolbar: a person's press there may move the window and reach no node. With a toolbar
+    /// the region reads the same and a press reaches the page (the tall row's real-input record),
+    /// so nothing is said there. The agent's tap is sent inside the application, past the window
+    /// server, and presses either way; its reply says so.
+    static func windowServerMoves(_ window: NSWindow, at p: NSPoint) -> Bool {
+        guard window.isMovable, window.toolbar?.isVisible != true, window.styleMask.contains(.titled),
+              !window.styleMask.contains(.fullScreen), p.y >= window.contentLayoutRect.maxY,
+              let rows = movingRegion(of: window) else { return false }
+        return rows.last { $0.y <= p.y }?.spans.contains { $0.contains(p.x) } ?? false
+    }
+}
+#endif
+
 extension ExactSession {
     /// The title-bar area (`TitleBarAreaMac`): x, y, width, height, or none.
     public func titlebarArea(_ rect: [CGFloat]?) {

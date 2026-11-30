@@ -608,6 +608,15 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// `session settings`: the later steps go to the session that label
+    /// names, a Mac window's name (`main`, a link's `target`, `window-<n>`)
+    /// or a sample host's pane, as the driver's `session` does.
+    Session {
+        /// The session's label.
+        label: String,
+        /// Where.
+        span: Span,
+    },
     /// `expect state name <comparison> <operand>`: a slot, derive, or resource from the
     /// `state` reply, or a field of one (`name.field.field`, feed F10), or a
     /// list index (`rows.0`, drums R7).

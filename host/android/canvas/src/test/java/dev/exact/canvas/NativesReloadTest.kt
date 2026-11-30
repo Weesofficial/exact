@@ -136,4 +136,52 @@ class NativesReloadTest {
         frame()
         assertEquals(Color.RED, pixel(natives))
     }
+
+    @Test fun aTapedCanvasFreezesItsSnapshotEvenWhenReadinessDiscards() {
+        val natives = reader(true)
+        natives.unrowed(setOf(7))
+        val bmp = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GREEN) }
+        val e = element(natives)
+        ReflectionHelpers.setField(e, "last", bmp)
+        natives.ensure(7, 3, 8, 8, "{\"taped\":true}", 0)
+        natives.unrowed(setOf(7))
+        val presentation = ReflectionHelpers.getField<CanvasPresentation>(e, "presentation")
+        assertTrue(presentation.taped)
+        assertFalse(ReflectionHelpers.getField<Boolean>(e, "buffers"))
+        readiness[7] = 3
+        frame()
+        assertNotNull("poll must not wipe a frozen tape snapshot", ReflectionHelpers.getField<Bitmap?>(e, "last"))
+        assertEquals(Color.GREEN, pixel(natives))
+        natives.unrowed(emptySet())
+        assertNull(natives.node(7))
+    }
+
+    @Test fun aTapedCanvasBesideALiveCanvasDoesNotFreezeTheLiveCanvas() {
+        val natives = reader(true)
+        natives.unrowed(setOf(7))
+        natives.ensure(7, 3, 8, 8, "{\"taped\":true}", 0)
+        natives.ensure(7, 3, 8, 8, "{}", 0)
+        natives.unrowed(setOf(7))
+        val e = element(natives)
+        val presentation = ReflectionHelpers.getField<CanvasPresentation>(e, "presentation")
+        assertFalse(presentation.taped)
+        assertTrue(ReflectionHelpers.getField<Boolean>(e, "buffers"))
+    }
+
+    @Test fun aSurfaceViewCanvasFreezesItsCopiedSnapshotWhenTaped() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val natives = Natives(activity, { File(".") }, emptyMap())
+        natives.ensure(7, 3, 8, 8, "{}", 0, fullWindow = true)
+        val bmp = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+        val e = element(natives)
+        ReflectionHelpers.setField(e, "last", bmp)
+        natives.ensure(7, 3, 8, 8, "{}", 0, fullWindow = true)
+        natives.unrowed(setOf(7))
+        assertTrue(natives.getChildAt(0) is android.view.SurfaceView)
+        natives.ensure(7, 3, 8, 8, "{\"taped\":true}", 0, fullWindow = false)
+        natives.unrowed(setOf(7))
+        assertFalse("SurfaceView must be removed once taped", natives.getChildAt(0) is android.view.SurfaceView)
+        assertTrue(ReflectionHelpers.getField<CanvasPresentation>(e, "presentation").taped)
+        assertEquals(Color.BLUE, pixel(natives))
+    }
 }

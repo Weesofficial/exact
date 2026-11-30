@@ -150,7 +150,11 @@ pub(crate) fn boot(
 ) -> Result<Runner<Oracle>, exact_runner::RunnerError> {
     let snapshot = oracle.snapshot();
     let every = oracle.prerendered;
-    let launch = oracle.launch.clone();
+    let mut launch = oracle.launch.clone();
+    // Match the JS target's per-target module answers from the very first boot
+    // settle so resources that are unavailable on web (e.g. powerState) use
+    // their `else` fallback instead of retaining a macOS boot answer (#2255).
+    launch.module_target = Some("web");
     let mut r = exact_runner::time::launching_with(launch, || {
         Runner::boot_with_delivery_linked(
             exact_runner::RunnerLinks::ALL,

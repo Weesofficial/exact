@@ -75,7 +75,7 @@ impl<D: DataSource> Presenter<D> {
             menu_scroll: _,
             requests: _,
             top: _,
-            alert: _,
+            alerts: _,
             hatches: _,
             frame_partitions: _,
             hosted: _,

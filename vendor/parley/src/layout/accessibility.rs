@@ -9,8 +9,8 @@ use alloc::{
 use accesskit::{Node, NodeId, Role, TextAlign, TextDirection, TreeUpdate};
 use hashbrown::{HashMap, HashSet};
 use skrifa::{
+    raw::{types::NameId, TableProvider},
     FontRef,
-    raw::{TableProvider, types::NameId},
 };
 
 use crate::style::Brush;

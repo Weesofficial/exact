@@ -588,6 +588,7 @@ export function parseFlags(argv) {
   };
   for (i = 0; i < argv.length; i++) {
     if (argv[i] === '--json') flags.json = true;
+    else if (argv[i] === '--stdin') flags.stdin = true;
     else if (argv[i] === '--world') flags.world = resolve(value());
     else if (argv[i] === '--plan') flags.plan = resolve(value());
     else if (argv[i] === '--backend') selectBackendOrigin(argv[++i]);

@@ -12,6 +12,17 @@ pub(crate) fn sheet_handle(route: &exact_kernel::NodeRef<'_>) -> f32 {
         SHEET_HANDLE
     }
 }
+/// The laid-out height of a sheet's `HostBlock`: its current visible height
+/// (`viewport_h - top`), clamped to `[shortest, tallest]` so pinned footers
+/// and scroll bounds fit at lower detents (matching iOS `UISheetPresentationController`;
+/// LLP 1115.001 D10, expo/exact#2359) without relayout while sliding below
+/// the shortest detent during entrance or dismissal.
+pub(super) fn sheet_layout_height(viewport_h: f32, top: f32, heights: &[f32]) -> f32 {
+    let shortest = heights[0];
+    let tallest = heights[heights.len() - 1];
+    (viewport_h - top).clamp(shortest, tallest)
+}
+
 /// Material 3's default top corner radius for modal bottom sheets.
 pub(super) const SHEET_CORNER: f32 = 28.0;
 

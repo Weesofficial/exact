@@ -78,7 +78,7 @@ impl<D: DataSource> Presenter<D> {
                 self.present(Some(target), &name, Some(invoker), None, true, now_ms);
             }
             (Action::Hide | Action::Toggle, Some(false)) | (Action::Close, Some(true)) => {
-                self.close_surface(now_ms)
+                self.close_target(target, now_ms)
             }
             _ => {}
         }
@@ -167,7 +167,7 @@ impl<D: DataSource> Presenter<D> {
                 "{command} ignored: \"{name}\" is open as a modal dialog, which popover commands leave alone"
             )),
             Some(false) if command == "hidePopover" || command == "togglePopover" => {
-                self.close_surface(self.host.now())
+                self.close_target(target, self.host.now())
             }
             None if command != "hidePopover" => {
                 self.present(Some(target), name, source, None, false, self.host.now());
@@ -203,9 +203,9 @@ impl<D: DataSource> Presenter<D> {
     pub(in crate::presenter) fn close_modal(&mut self, args: &[exact_plan::Value]) {
         let name = args.first().and_then(exact_plan::Value::as_str);
         let target = name.and_then(|name| self.element(name));
-        if target.is_some_and(|key| self.open_mode(key) == Some(true)) {
+        if let Some(key) = target.filter(|key| self.open_mode(*key) == Some(true)) {
             let now = self.host.now();
-            self.close_surface(now);
+            self.close_target(key, now);
         }
     }
 
@@ -381,16 +381,23 @@ impl<D: DataSource> Presenter<D> {
         if !listens {
             return (false, None);
         }
-        let replaced_restore = if self.top_open() {
-            let restore = self.replace_surface(invoker, now_ms);
-            self.dispatch_toggles();
-            if self.top_open() {
-                return (false, restore);
-            }
-            restore
-        } else {
-            None
-        };
+        let is_manual = self
+            .host
+            .kernel()
+            .node_by_key(key)
+            .is_some_and(|n| n.props.str(PropId::Popover) == Some("manual"));
+        let replaced_restore =
+            if !is_manual && (self.shape_surface_open() || self.dismissible_alert().is_some()) {
+                let restore = self.replace_surface(invoker, now_ms);
+                let mark = self.surface_mark();
+                self.dispatch_toggles();
+                if self.surface_mark() != mark {
+                    return (false, restore);
+                }
+                restore
+            } else {
+                None
+            };
         let Some(id) = self.host.kernel().node_by_key(key).and_then(|n| {
             (!n.parent.is_some_and(|p| self.host.route_visibility(p).1)
                 && n.props.str(PropId::Popover).is_some())
@@ -447,9 +454,11 @@ impl<D: DataSource> Presenter<D> {
         modal: bool,
         restore_key: Option<NodeKey>,
         request: Option<u32>,
+        mark: (Option<u32>, Option<u32>),
         now_ms: f64,
     ) -> Option<(ViewId, super::Plan)> {
-        let valid = (!self.top_open())
+        let unchanged = self.surface_mark() == mark;
+        let valid = unchanged
             .then(|| {
                 let node = self.host.kernel().node_by_key(key)?;
                 if node.parent.is_some_and(|p| self.host.route_visibility(p).1) {
@@ -465,7 +474,7 @@ impl<D: DataSource> Presenter<D> {
         let back = restore_key
             .and_then(|k| self.host.kernel().node_by_key(k).map(|n| n.id))
             .filter(|id| self.focusable(*id) && self.focus_refusal(*id).is_none());
-        if !self.top_open() && self.focus.is_none() && back.is_some() {
+        if self.surface_mark() == mark && self.focus.is_none() && back.is_some() {
             if let Some(e) = self.set_focus(back, now_ms) {
                 self.host.log(e);
             }
@@ -487,7 +496,7 @@ impl<D: DataSource> Presenter<D> {
     ) -> bool {
         let opened = self.alert_present(target, name, invoker, point, modal, now_ms);
         if let (true, Some(r)) = (opened, replaced) {
-            if let Some(a) = self.alert.as_mut() {
+            if let Some(a) = self.alerts.iter_mut().find(|a| Some(a.key) == target) {
                 a.restore = Some(r);
             }
         }

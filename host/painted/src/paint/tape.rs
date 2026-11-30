@@ -114,6 +114,9 @@ enum Op {
         Vec<Shape>,
         Transform,
     ),
+    /// A GPU canvas surface (`NativeKind::Surface`), kept so a leaving route
+    /// or window fade can snapshot and composite its last frame.
+    Surface(ViewId, Shape, Transform),
     Text(Rc<Paragraph>, Vec<RunPaint>, (f32, f32), Transform),
     Svg(Box<Svg>, Transform),
     SvgClip(exact_kernel::svg::scene::Clip, Transform),
@@ -392,6 +395,19 @@ impl Backend for Recorder {
     ) {
         self.push(Op::Canvas(pixels.clone(), update, dst, clips.to_vec(), ts));
     }
+    fn native(
+        &mut self,
+        id: ViewId,
+        kind: NativeKind,
+        shape: &Shape,
+        ts: Transform,
+        _props: &str,
+        _direct: bool,
+    ) {
+        if kind == NativeKind::Surface {
+            self.push(Op::Surface(id, *shape, ts));
+        }
+    }
     fn text(
         &mut self,
         _: &mut TextEngine,
@@ -467,9 +483,10 @@ impl Tape {
             let space = *planes.last().unwrap();
             let mapped = |ts, rect| space::mapped_bounds(&mul3(&space, &mul(ts, &IDENTITY)), rect);
             let bound = match op {
-                Op::Fill(s, _, ts) | Op::Gradient(s, _, ts) | Op::Backdrop(s, _, ts) => {
-                    mapped(*ts, s.rect)
-                }
+                Op::Fill(s, _, ts)
+                | Op::Gradient(s, _, ts)
+                | Op::Backdrop(s, _, ts)
+                | Op::Surface(_, s, ts) => mapped(*ts, s.rect),
                 Op::Shadow(s, _, sigma, _, ts) => mapped(*ts, grow(s.rect, 3.0 * sigma + 2.0)),
                 Op::BoxShadow(blurred, _, bands, ts) => {
                     let mut b = blurred
@@ -620,6 +637,14 @@ impl Tape {
                 Op::Canvas(pixels, update, dst, clips, ts) => {
                     b.canvas_frame(pixels, *update, *dst, clips, t(*ts))
                 }
+                Op::Surface(id, shape, ts) => b.native(
+                    *id,
+                    NativeKind::Surface,
+                    shape,
+                    t(*ts),
+                    "{\"taped\":true}",
+                    false,
+                ),
                 Op::Text(p, palette, origin, ts) => b.text(text, p, palette, *origin, t(*ts)),
                 Op::Svg(s, ts) => {
                     let paint = SvgPaint {
@@ -849,5 +874,66 @@ mod tests {
         assert!(for_cpu.tape().ops.is_empty());
         let mut for_canvas = Recorder::for_target(&crate::canvas::Recorder::new());
         assert!(for_canvas.plane_begin(h));
+    }
+
+    /// A GPU canvas surface stays in a leaving route's tape so the reader
+    /// captures and composites its last frame instead of dropping it on exit.
+    #[test]
+    fn a_tape_keeps_a_gpu_surface_as_taped_and_non_direct() {
+        let shape = Shape::rect((0.0, 0.0, 400.0, 800.0));
+        let tape = record(|b| {
+            b.native(
+                42,
+                NativeKind::Surface,
+                &shape,
+                Transform::identity(),
+                "{}",
+                true,
+            );
+            b.native(
+                43,
+                NativeKind::Module,
+                &shape,
+                Transform::identity(),
+                "{}",
+                false,
+            );
+        });
+        let mut out = crate::canvas::Recorder::new();
+        out.begin(400.0, 800.0, 1.0);
+        tape.replay(
+            &mut out,
+            &mut TextEngine::new(),
+            Transform::from_translate(20.0, 0.0),
+        );
+        out.finish().unwrap();
+        let ops = crate::canvas::FINISHED
+            .with(|f| f.borrow_mut().take())
+            .unwrap();
+        // Find op 28 (NATIVE) and confirm id=42, kind=Surface (3), direct bit (256) clear, props={"taped":true}.
+        let mut found = Vec::new();
+        let mut i = 0;
+        while i < ops.len() {
+            match ops[i] {
+                28 => {
+                    let id = ops[i + 1];
+                    let flags = ops[i + 2];
+                    let len = ops[i + 15] as usize;
+                    let mut bytes = Vec::with_capacity(len);
+                    for k in 0..len {
+                        bytes.push(((ops[i + 16 + k / 4] >> (8 * (k % 4))) & 0xff) as u8);
+                    }
+                    found.push((id, flags, String::from_utf8(bytes).unwrap()));
+                    i += 16 + len.div_ceil(4);
+                }
+                1 => i += 7,
+                _ => i += 1,
+            }
+        }
+        assert_eq!(
+            found,
+            vec![(42, 3, "{\"taped\":true}".to_string())],
+            "only the GPU surface is replayed, non-direct, tagged taped"
+        );
     }
 }

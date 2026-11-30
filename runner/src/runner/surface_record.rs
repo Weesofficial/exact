@@ -76,11 +76,14 @@ impl<D: DataSource> Runner<D> {
                 records.remove(name);
             }
         }
-        self.replace_fact(
-            |r| &mut r.surface_records,
-            records,
-            SOURCE,
-            |r, _, _| r.recommit(which, &format!("surface {name}")),
-        )
+        let shown = !self.page.hidden;
+        self.as_shown(shown, |r| {
+            r.replace_fact(
+                |r| &mut r.surface_records,
+                records,
+                SOURCE,
+                |r, _, _| r.recommit(which, &format!("surface {name}")),
+            )
+        })
     }
 }

@@ -554,13 +554,31 @@ impl<D: DataSource> Runner<D> {
         }
         if Self::activity_send(source) {
             self.activity_request(source, args)
-        } else if let Some(message) = self.faults.take_source(source) {
+        } else if let Some(outcome) = self.faults.take_source(source) {
             self.take_fault_logs();
-            Err(DataError::Failed(
-                crate::failure::FailureCode::Error,
-                message,
-                String::new(),
-            ))
+            match outcome {
+                super::faults::SourceFault::Fail(message) => Err(DataError::Failed(
+                    crate::failure::FailureCode::Error,
+                    message,
+                    String::new(),
+                )),
+                super::faults::SourceFault::Answer(json) => {
+                    let ty = target
+                        .mutation()
+                        .map(|m| self.mutation_row(m).ty)
+                        .or_else(|| {
+                            self.plan
+                                .sources
+                                .iter()
+                                .find(|s| self.plan.str(s.name) == source)
+                                .map(|s| s.ty)
+                        })
+                        .ok_or_else(|| DataError::UnknownSource(source.into()))?;
+                    crate::entry::decode_source_answer(&self.plan, ty, &json)
+                        .map(super::Answer::Now)
+                        .map_err(|e| DataError::Interface(format!("answer source {source}: {e}")))
+                }
+            }
         } else if self.plan.module_named(source).is_some() {
             // A native module's send (LLP 1133.002 D13): the runner's substitute.
             self.module_send(target, source, args)

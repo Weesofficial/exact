@@ -312,4 +312,73 @@ mod tests {
             assert!(again.is_err(), "{named}: a retry still panics");
         }
     }
+
+    #[test]
+    fn unchanged_presentation_rows_keep_revisions_and_membership_idle() {
+        #[derive(Default, Component)]
+        struct Weight(f32);
+        #[derive(Default, Presentation)]
+        struct Shade(f32);
+
+        struct Bench;
+        impl Game for Bench {
+            const ID: &'static str = "bench";
+            type Args = ();
+            const HZ: u32 = 60;
+            fn setup(w: &mut World, _: &()) {
+                w.spawn_named("a", Weight(0.5));
+                w.spawn_named("b", Weight(1.0));
+            }
+            fn tick(_: &mut World, _: &Input, _: &()) {}
+            fn present(p: &mut Present<'_>, _: &()) {
+                // Previous present rows are never visible while presenting.
+                assert!(!p.has::<Shade>(p.named("a").unwrap()));
+                p.insert_each::<Weight, Shade>(|_, _, w| (w.0 > 0.0).then_some(Shade(w.0)));
+            }
+        }
+
+        let mut sim = Sim::<Bench>::new(()).unwrap();
+        let a = sim.world().named("a").unwrap();
+        let b = sim.world().named("b").unwrap();
+        assert_eq!(sim.world().get::<Shade>(a).unwrap().0, 0.5);
+        assert_eq!(sim.world().get::<Shade>(b).unwrap().0, 1.0);
+        let rev0 = sim.world().revision::<Shade>();
+        let mem0 = sim.world().membership::<Shade>();
+        let gen0 = sim
+            .world()
+            .pages::<Shade>()
+            .iter()
+            .next()
+            .unwrap()
+            .generation;
+
+        // Resting ticks re-derive identical Shade values: revisions stay idle.
+        sim.run(100.0);
+        assert_eq!(sim.world().revision::<Shade>(), rev0);
+        assert_eq!(sim.world().membership::<Shade>(), mem0);
+        assert_eq!(
+            sim.world()
+                .pages::<Shade>()
+                .iter()
+                .next()
+                .unwrap()
+                .generation,
+            gen0
+        );
+
+        // Changing a derived value advances revision and page generation, not membership.
+        sim.world_mut().require_mut::<Weight>(a).0 = 0.75;
+        sim.run(20.0);
+        let rev1 = sim.world().revision::<Shade>();
+        assert!(rev1 > rev0);
+        assert_eq!(sim.world().membership::<Shade>(), mem0);
+        assert_eq!(sim.world().get::<Shade>(a).unwrap().0, 0.75);
+
+        // Omitting a previously present row drops it and advances revision and membership.
+        sim.world_mut().require_mut::<Weight>(b).0 = 0.0;
+        sim.run(20.0);
+        assert!(sim.world().revision::<Shade>() > rev1);
+        assert!(sim.world().membership::<Shade>() > mem0);
+        assert!(sim.world().get::<Shade>(b).is_none());
+    }
 }

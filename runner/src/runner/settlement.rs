@@ -916,9 +916,10 @@ impl<D: DataSource> Runner<D> {
                             && row.initial.len > 0
                             && !self.secrets_unseen(i, &row, &resources)
                             && (!ready
-                                || (Value::from_bytes(self.plan.bytes(row.initial_args))
-                                    .map_err(RunnerError::Plan)?
-                                    == Value::list(args.clone())
+                                || (!forced
+                                    && Value::from_bytes(self.plan.bytes(row.initial_args))
+                                        .map_err(RunnerError::Plan)?
+                                        == Value::list(args.clone())
                                     && (!self.resources[i].store_reader
                                         || self.resources[i].stale))) =>
                         {

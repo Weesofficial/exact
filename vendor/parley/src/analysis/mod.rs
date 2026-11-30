@@ -25,6 +25,12 @@ use icu_segmenter::{
 };
 use parley_data::Properties;
 
+/// Platform-supplied line-break byte offsets for text containing South-East
+/// Asian (UAX #14 class SA: Thai, Lao, Khmer, Myanmar) runs. Only offsets
+/// falling strictly between two SA characters are admitted, preserving UAX #14
+/// rules everywhere else without bundling ICU4X's complex-script dictionaries.
+pub type ComplexLineBreaks = dyn Fn(&str) -> Vec<usize> + Send + Sync;
+
 pub(crate) struct AnalysisDataSources;
 
 impl AnalysisDataSources {
@@ -340,10 +346,15 @@ pub(crate) fn analyze_text<B: Brush>(
     // The line segmenter sees SA characters resolved as UAX #14 LB1 says when
     // there are no dictionaries (see `resolve_sa`); offsets are unchanged.
     let segmented_text = resolve_sa(text);
+    let complex_offsets = match (&segmented_text, &lcx.complex_breaks) {
+        (alloc::borrow::Cow::Owned(_), Some(provider)) => provider(text),
+        _ => Vec::new(),
+    };
     let contiguous_word_break_substrings =
         WordBreakSegmentIter::new(&segmented_text, rest_runs.iter(), lcx, first_style_run);
     let mut global_offset = 0;
     let mut line_boundary_positions: Vec<usize> = Vec::new();
+    let mut added_complex = false;
     for (substring_index, (substring, word_break_strength, last)) in
         contiguous_word_break_substrings.enumerate()
     {
@@ -356,19 +367,23 @@ pub(crate) fn analyze_text<B: Brush>(
 
             let _first = lb_iter.next();
             let second = lb_iter.next();
-            if second.is_none() {
-                continue;
+            if second.is_some() {
+                if let Some(third) = lb_iter.next() {
+                    let iter = [second.unwrap(), third].into_iter().chain(lb_iter);
+                    line_boundary_positions.extend(iter);
+                    // Remove the unnecessary boundary at the end added by ICU4X.
+                    line_boundary_positions.pop();
+                }
             }
-            let third = lb_iter.next();
-            if third.is_none() {
-                continue;
+            if word_break_strength != WordBreak::KeepAll && !complex_offsets.is_empty() {
+                added_complex |= push_complex_breaks(
+                    text,
+                    0,
+                    text.len(),
+                    &complex_offsets,
+                    &mut line_boundary_positions,
+                );
             }
-
-            let iter = [second.unwrap(), third.unwrap()].into_iter().chain(lb_iter);
-
-            line_boundary_positions.extend(iter);
-            // Remove the unnecessary boundary at the end added by ICU4X.
-            line_boundary_positions.pop();
             break;
         }
 
@@ -400,10 +415,28 @@ pub(crate) fn analyze_text<B: Brush>(
             }
             line_boundary_positions.push(pos + global_offset);
         }
+        if word_break_strength != WordBreak::KeepAll && !complex_offsets.is_empty() {
+            let span_end = if last {
+                global_offset + substring.len()
+            } else {
+                global_offset + substring.len() - last_len
+            };
+            added_complex |= push_complex_breaks(
+                text,
+                global_offset,
+                span_end,
+                &complex_offsets,
+                &mut line_boundary_positions,
+            );
+        }
 
         if !last {
             global_offset += substring.len() - last_len;
         }
+    }
+    if added_complex {
+        line_boundary_positions.sort_unstable();
+        line_boundary_positions.dedup();
     }
 
     // Collect boundary byte positions compactly
@@ -553,6 +586,41 @@ pub(crate) fn analyze_text<B: Brush>(
     }
 }
 
+#[inline]
+fn is_sa_char(c: char) -> bool {
+    use icu_properties::props::LineBreak;
+    c as u32 >= 0x0E00
+        && const { CodePointMapData::<LineBreak>::new() }.get(c) == LineBreak::ComplexContext
+}
+
+/// Admit platform-supplied SA break offsets strictly inside `(start..end)`
+/// between two class-SA characters.
+fn push_complex_breaks(
+    text: &str,
+    start: usize,
+    end: usize,
+    offsets: &[usize],
+    out: &mut Vec<usize>,
+) -> bool {
+    let mut added = false;
+    for &pos in offsets {
+        if pos <= start || pos >= end || !text.is_char_boundary(pos) {
+            continue;
+        }
+        let Some(prev) = text[..pos].chars().next_back() else {
+            continue;
+        };
+        let Some(next) = text[pos..].chars().next() else {
+            continue;
+        };
+        if is_sa_char(prev) && is_sa_char(next) {
+            out.push(pos);
+            added = true;
+        }
+    }
+    added
+}
+
 /// Without the `complex-scripts` dictionaries, ICU4X's line segmenter ends
 /// each run of class SA characters (Thai, Lao, Khmer, Myanmar, ...) with an
 /// unconditional boundary, whatever follows: it breaks before U+200B (against
@@ -564,18 +632,12 @@ pub(crate) fn analyze_text<B: Brush>(
 /// is unchanged. Text with no SA character is borrowed as is.
 #[cfg(not(feature = "complex-scripts"))]
 fn resolve_sa(text: &str) -> alloc::borrow::Cow<'_, str> {
-    use icu_properties::props::LineBreak;
-    // No SA character is below U+0E00, so ASCII and most text skip the lookup.
-    let is_sa = |c: char| {
-        c as u32 >= 0x0E00
-            && const { CodePointMapData::<LineBreak>::new() }.get(c) == LineBreak::ComplexContext
-    };
-    if text.is_ascii() || !text.chars().any(is_sa) {
+    if text.is_ascii() || !text.chars().any(is_sa_char) {
         return alloc::borrow::Cow::Borrowed(text);
     }
     let mut out = alloc::string::String::with_capacity(text.len());
     for c in text.chars() {
-        if !is_sa(c) {
+        if !is_sa_char(c) {
             out.push(c);
             continue;
         }

@@ -108,7 +108,7 @@ impl Painter {
             return;
         };
         if changes.full
-            || self.alert.is_some()
+            || !self.alerts.is_empty()
             || self.damage.unsupported
             // A symbol's effect moves outside any flow damage.
             || self.symbol_effects.moving(self.numerals.now, self.numerals.still)

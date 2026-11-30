@@ -125,8 +125,16 @@ pub struct Fault {
     pub response: Option<Arc<Response>>,
     /// A scripted HTTP stream schedule or buffered stream reply (`family == Stream`).
     pub stream: Option<Arc<StreamFixture>>,
-    /// Optional custom error message (`family == Source`).
+    /// Optional custom error message (`family == Source`, `fail source`).
     pub message: Option<String>,
+    /// Scripted JSON answer (`family == Source`, `answer source`, #2322).
+    pub source_value: Option<serde_json::Value>,
+}
+
+/// Outcome of a live source-boundary fault or answer fixture (`family == Source`).
+pub(crate) enum SourceFault {
+    Fail(String),
+    Answer(serde_json::Value),
 }
 
 fn response_json(response: &Response, after_ms: u32) -> serde_json::Value {
@@ -213,9 +221,15 @@ fn table_spec(entries: &[Fault]) -> String {
         .iter()
         .map(|f| {
             let payload = if f.family == FaultFamily::Source {
-                match &f.message {
-                    Some(msg) => serde_json::json!({ "source": true, "message": msg }).to_string(),
-                    None => serde_json::json!({ "source": true }).to_string(),
+                if let Some(answer) = &f.source_value {
+                    serde_json::json!({ "source": true, "answer": answer }).to_string()
+                } else {
+                    match &f.message {
+                        Some(msg) => {
+                            serde_json::json!({ "source": true, "message": msg }).to_string()
+                        }
+                        None => serde_json::json!({ "source": true }).to_string(),
+                    }
                 }
             } else if let Some(stream) = &f.stream {
                 serde_json::json!({ "stream": stream_fixture_json(stream) }).to_string()
@@ -257,7 +271,7 @@ fn table_fits(entries: &[Fault]) -> Result<(), String> {
 
 impl Fault {
     fn has_payload(&self) -> bool {
-        self.response.is_some() || self.stream.is_some()
+        self.response.is_some() || self.stream.is_some() || self.source_value.is_some()
     }
 
     fn matches(&self, url: &str, method: &str, answers: bool) -> bool {
@@ -364,23 +378,41 @@ impl Faults {
                 .filter(|s| !s.is_empty())
                 .map(|s| serde_json::from_str::<serde_json::Value>(s).map_err(|e| e.to_string()))
                 .transpose()?;
-            let (family, response, after_ms, stream, message) = match payload {
-                None => (FaultFamily::Fetch, None, 0, None, None),
+            let (family, response, after_ms, stream, message, source_value) = match payload {
+                None => (FaultFamily::Fetch, None, 0, None, None, None),
                 Some(v) if v.get("source") == Some(&serde_json::Value::Bool(true)) => {
-                    let message = match v.get("message") {
-                        None | Some(serde_json::Value::Null) => None,
-                        Some(serde_json::Value::String(s)) => Some(s.clone()),
-                        Some(_) => return Err("fail source: message must be a string".into()),
-                    };
-                    (FaultFamily::Source, None, 0, None, message)
+                    if let Some(answer) = v.get("answer") {
+                        (
+                            FaultFamily::Source,
+                            None,
+                            0,
+                            None,
+                            None,
+                            Some(answer.clone()),
+                        )
+                    } else {
+                        let message = match v.get("message") {
+                            None | Some(serde_json::Value::Null) => None,
+                            Some(serde_json::Value::String(s)) => Some(s.clone()),
+                            Some(_) => return Err("fail source: message must be a string".into()),
+                        };
+                        (FaultFamily::Source, None, 0, None, message, None)
+                    }
                 }
                 Some(v) if v.get("stream").is_some() && v.get("status").is_none() => {
                     let parsed = parse_stream_fixture(&v["stream"])?;
-                    (FaultFamily::Stream, None, 0, Some(Arc::new(parsed)), None)
+                    (
+                        FaultFamily::Stream,
+                        None,
+                        0,
+                        Some(Arc::new(parsed)),
+                        None,
+                        None,
+                    )
                 }
                 Some(v) => {
                     let (r, ms) = parse_response(&v)?;
-                    (FaultFamily::Fetch, Some(Arc::new(r)), ms, None, None)
+                    (FaultFamily::Fetch, Some(Arc::new(r)), ms, None, None, None)
                 }
             };
             let default_failures = match family {
@@ -401,7 +433,13 @@ impl Faults {
                         0
                     }
                 }
-                FaultFamily::Source => hits,
+                FaultFamily::Source => {
+                    if source_value.is_some() {
+                        0
+                    } else {
+                        hits
+                    }
+                }
             };
             let failure_hits = count(fields.next())?.unwrap_or(default_failures);
             let method = fields.next().map(check_method).transpose()?;
@@ -436,6 +474,7 @@ impl Faults {
                 response,
                 stream,
                 message,
+                source_value,
             });
         }
         table_fits(&faults)?;
@@ -492,6 +531,7 @@ impl Faults {
             response: None,
             stream: None,
             message: None,
+            source_value: None,
         });
         table_fits(&next)?;
         *table = next;
@@ -536,6 +576,7 @@ impl Faults {
             response: Some(Arc::new(response)),
             stream: None,
             message: None,
+            source_value: None,
         });
         table_fits(&next)?;
         *table = next;
@@ -586,6 +627,7 @@ impl Faults {
             response: None,
             stream: Some(Arc::new(parsed)),
             message: None,
+            source_value: None,
         });
         table_fits(&next)?;
         *table = next;
@@ -652,6 +694,42 @@ impl Faults {
             response: None,
             stream: None,
             message: message.map(str::to_string),
+            source_value: None,
+        });
+        table_fits(&next)?;
+        *table = next;
+        Ok(())
+    }
+
+    /// Install a scripted JSON answer for `source` (#2322).
+    pub(crate) fn answer_source(
+        &self,
+        source: &str,
+        value: serde_json::Value,
+    ) -> Result<(), String> {
+        if source.is_empty() || source.contains(['\t', '\r', '\n']) {
+            return Err("answer source needs a source name without tabs or newlines".into());
+        }
+        let mut table = self.table();
+        let mut next = table.clone();
+        next.retain(|f| f.family != FaultFamily::Source || f.prefix != source);
+        next.push(Fault {
+            family: FaultFamily::Source,
+            prefix: source.to_string(),
+            method: None,
+            after_ms: 0,
+            times: None,
+            left: None,
+            hits: 0,
+            failure_hits: table
+                .iter()
+                .find(|f| f.family == FaultFamily::Source && f.prefix == source)
+                .map_or(0, |f| f.failure_hits),
+            armed: true,
+            response: None,
+            stream: None,
+            message: None,
+            source_value: Some(value),
         });
         table_fits(&next)?;
         *table = next;
@@ -672,22 +750,27 @@ impl Faults {
         found
     }
 
-    /// Consume a live source fault for `source`, returning its error message if armed.
-    pub(crate) fn take_source(&self, source: &str) -> Option<String> {
+    /// Consume a live source-boundary fault or scripted answer for `source`.
+    pub(crate) fn take_source(&self, source: &str) -> Option<SourceFault> {
         let mut table = self.table();
         let entry = table
             .iter_mut()
             .find(|f| f.family == FaultFamily::Source && f.live() && f.prefix == source)?;
         entry.hits += 1;
-        entry.failure_hits += 1;
         entry.left = entry.left.map(|n| n - 1);
+        if let Some(value) = entry.source_value.clone() {
+            drop(table);
+            self.push_log(format!("source answered (driver fixture): {source}"));
+            return Some(SourceFault::Answer(value));
+        }
+        entry.failure_hits += 1;
         let msg = entry
             .message
             .clone()
             .unwrap_or_else(|| "source failed (driver fault)".into());
         drop(table);
         self.push_log(format!("source failed (driver fault): {source}: {msg}"));
-        Some(msg)
+        Some(SourceFault::Fail(msg))
     }
 
     pub(super) fn count_stream_hit(&self, prefix: &str, method: Option<&str>, is_failure: bool) {
@@ -792,6 +875,10 @@ impl Faults {
             }
             if let Some(stream) = &f.stream {
                 out.push_str(&format!(",\"stream\":{}", stream_fixture_json(stream)));
+            }
+            if let Some(answer) = &f.source_value {
+                out.push_str(",\"hasAnswer\":true,\"answer\":");
+                out.push_str(&answer.to_string());
             }
             out.push('}');
         }

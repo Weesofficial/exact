@@ -41,6 +41,7 @@ mod font_cache;
 mod font_stack_tests;
 mod fonts;
 mod lines;
+mod sa_breaks;
 mod shaping;
 mod stroke;
 #[allow(dead_code)] // Private transfer proof; controller integration is a separate increment.

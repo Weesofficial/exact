@@ -95,6 +95,7 @@ public final class ExactSidebarController: NSSplitViewController {
         exact.translatesAutoresizingMaskIntoConstraints = false
         page.view.addSubview(exact)
         pin()
+        exact.windowSpan = view
         exact.session.presenter.sidebarHost.attach(self)
         exact.session.presenter.navigationHost.split.attach(self)
     }
@@ -146,6 +147,8 @@ public final class ExactSidebarController: NSSplitViewController {
     /// the window's content when the root has no tab bar for a sidebar and
     /// no stack that splits.
     public func release() {
+        // The view's next fit, in whatever holds it then, reports its own width
+        if exactView.windowSpan === view { exactView.windowSpan = nil }
         releaseItemControls()
         exactView.session.presenter.navigationHost.split.detach(self)
         exactView.session.presenter.sidebarHost.detach(self)
@@ -229,6 +232,7 @@ public final class ExactSidebarController: NSSplitViewController {
     public override func viewDidLayout() {
         super.viewDidLayout()
         resizeFooter()
+        exactView.fit() // the window's width may have changed beside a page that kept its own
     }
 
     func showInspector(_ shape: RouteInspector?, node: NodeView?) {

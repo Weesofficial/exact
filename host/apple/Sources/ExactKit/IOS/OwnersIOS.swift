@@ -156,6 +156,7 @@ extension Presenter {
     /// sheet for them, the route a point tall for a frame, and a reveal into
     /// that left the route scrolled, taking the next detent drag.
     @objc func keyboardSettled(_ n: Notification) {
+        updateKeyboardEndFrame(from: n)
         refitKeyboard()
         guard keyboardTop != nil else { return }
         owners.revealOnceTold()

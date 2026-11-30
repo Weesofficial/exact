@@ -491,7 +491,7 @@ function agentReply(request) {
           return batch.error == null ? tagged({ dropped: true }) : { error: batch.error };
         }
         if (request.faults) {
-          if ("failSource" in request.faults || "passSource" in request.faults) return tagged(ask(request));
+          if ("failSource" in request.faults || "passSource" in request.faults || "answerSource" in request.faults) return tagged(ask(request));
           return loadAfterPaint("./faults.js", "faults").then((m) => tagged(m.faultOp(request.faults)));
         }
         /* LLP 1103 D3: a fetch fault, a form of `prefer` */

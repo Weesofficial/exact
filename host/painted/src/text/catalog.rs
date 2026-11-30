@@ -230,9 +230,9 @@ impl Catalog {
         #[cfg(target_os = "android")]
         let density = crate::fields::hosting().map_or(1., |h| h.scale);
         #[cfg(target_os = "android")]
-        let layout = super::android_advances::context(&files, density);
+        let layout = super::android_advances::context(&files, density, locale);
         #[cfg(not(target_os = "android"))]
-        let layout = LayoutContext::new();
+        let layout = super::sa_breaks::layout_context(locale);
         Self {
             fonts,
             layout,
@@ -476,7 +476,8 @@ impl Catalog {
             next.files = Arc::new(files);
             #[cfg(target_os = "android")]
             {
-                next.layout = super::android_advances::context(&next.files, next.density);
+                next.layout =
+                    super::android_advances::context(&next.files, next.density, &next.locale);
             }
             for (stack_index, primary, alias, staged) in declared {
                 for (weight, italic, info) in staged.iter().filter(|_| primary) {
@@ -825,11 +826,12 @@ impl Catalog {
         if text_bytes >= 256 * 1024 {
             #[cfg(target_os = "android")]
             {
-                self.layout = super::android_advances::context(&self.files, self.density);
+                self.layout =
+                    super::android_advances::context(&self.files, self.density, &self.locale);
             }
             #[cfg(not(target_os = "android"))]
             {
-                self.layout = LayoutContext::new();
+                self.layout = super::sa_breaks::layout_context(&self.locale);
             }
         }
     }

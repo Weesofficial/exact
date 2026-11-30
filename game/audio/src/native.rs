@@ -966,6 +966,6 @@ pub use windows::WindowsOutput;
 #[path = "android.rs"]
 mod android;
 #[cfg(target_os = "android")]
-pub use android::AndroidOutput;
-#[cfg(target_os = "android")]
 pub(crate) use android::log as android_log;
+#[cfg(target_os = "android")]
+pub use android::AndroidOutput;

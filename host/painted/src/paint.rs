@@ -358,7 +358,7 @@ pub struct Painter {
     pub(crate) gpu_canvases: std::collections::BTreeMap<ViewId, bool>,
     pub(crate) media: native::Media,
     boxless_audio: Option<Vec<ViewId>>,
-    pub(crate) alert: Option<alert::Picture>,
+    pub(crate) alerts: Vec<alert::Picture>,
     markers: HashMap<ViewId, HashMap<ViewId, String>>,
     /// Shared with the kernel measurer.
     pub text: Shared,
@@ -488,7 +488,7 @@ struct Walk<'a, 'b> {
     /// row inherits from its wrapper shows, one its own nodes set does not
     /// (`lift.rs`; b6 review B4).
     reveal: Option<ViewId>,
-    alert: Option<exact_kernel::NodeKey>,
+    alerts: Rc<[exact_kernel::NodeKey]>,
     dialog: Option<ViewId>,
     fixed: fixed::FixedWalk,
 }
@@ -533,7 +533,7 @@ impl Painter {
             output: Default::default(),
             #[cfg(test)]
             rank_passes: 0,
-            alert: None,
+            alerts: Vec::new(),
             paint_epoch: None,
             fresh_order: HashMap::new(),
             rank_increments: 0,
@@ -801,7 +801,7 @@ impl Painter {
             replay,
             ranks: self.ranks.clone(),
             reveal: None,
-            alert: self.alert.as_ref().map(|a| a.key),
+            alerts: self.alerts.iter().map(|a| a.key).collect(),
             dialog: None,
             fixed: Default::default(),
         };

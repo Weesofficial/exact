@@ -157,6 +157,9 @@ pub struct Launch {
     /// Launch-time driver faults spec (LLP 1103) supplied by a host without
     /// process environment variables (web wasm) or by tests.
     pub faults: Option<String>,
+    /// The host's module target at boot (`web`, `ios`, `macos`, `android`, etc.).
+    /// `None` uses the runner's build target until `set_module_target`.
+    pub module_target: Option<&'static str>,
     /// What `exactPage()` says at the first settlement, given the plan the
     /// boot runs, where the host knows it at launch: a resource whose
     /// arguments read a fact is asked with the device's answer, not the
@@ -207,6 +210,7 @@ impl Launch {
         direction: None,
         natural_text: false,
         faults: None,
+        module_target: None,
         page: None,
     };
 }
@@ -257,6 +261,7 @@ pub fn launching_with<T>(launch: Launch, boot: impl FnOnce() -> T) -> T {
         direction: launch.direction,
         natural_text: launch.natural_text,
         faults: launch.faults,
+        module_target: launch.module_target,
         page: launch.page,
     };
     let _restore = Restore(Some(LAUNCH.with(|l| l.replace(launch))));
@@ -362,6 +367,10 @@ pub(crate) fn launch_platform() -> Option<crate::page::Platform> {
 
 pub(crate) fn launch_faults() -> Option<String> {
     LAUNCH.with(|l| l.borrow().faults.clone())
+}
+
+pub(crate) fn launch_module_target() -> Option<String> {
+    LAUNCH.with(|l| l.borrow().module_target.map(str::to_owned))
 }
 
 /// Where the viewer is, when a boot under [`launching_with`] was told.

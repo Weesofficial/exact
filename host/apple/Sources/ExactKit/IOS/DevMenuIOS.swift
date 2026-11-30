@@ -335,7 +335,8 @@ public enum DevMenu {
         }
         #endif
         let started = CACurrentMediaTime()
-        let batch = session.boot(size: session.presenter.viewportSize)
+        let batch = session.reload()
+        guard !batch.pending else { return }
         // stderr, as on macOS, where stdout is the agent's reply channel.
         fputs("exact: reloaded in \(String(format: "%.1f", (CACurrentMediaTime() - started) * 1000)) ms\(batch.error.map { " — \($0)" } ?? "")\n", stderr)
     }

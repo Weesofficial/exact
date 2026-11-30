@@ -363,7 +363,8 @@ export function writeEmbedBundle({
     const wantsAssets = Boolean(buildReceipt.binary?.metadata?.appleAssetCatalogs?.length || app.manifest.host?.ios?.icon || app.manifest.icons?.length || app.manifest.alternate_icons?.length);
     if (wantsAssets && linkRoot) {
       mkdirSync(resourcesDir, { recursive: true });
-      iosAssets(app, resourcesDir, device, { tv, catalog: production, requireIcon: false, kept: { dir: resolve(linkRoot, 'assets'), stamp: swiftc }, ...bakedAssetInputs(buildReceipt.graph), expected: buildReceipt.binary?.metadata?.appleAssetCatalogs ?? [], expectedLaunchImage: buildReceipt.binary?.metadata?.launchImage ?? null });
+      // The embedding app owns the launch screen (the keys returned here go unused), so no loose launch image is written.
+      iosAssets(app, resourcesDir, device, { tv, catalog: production, requireIcon: false, looseLaunchImage: false, kept: { dir: resolve(linkRoot, 'assets'), stamp: swiftc }, ...bakedAssetInputs(buildReceipt.graph), expected: buildReceipt.binary?.metadata?.appleAssetCatalogs ?? [], expectedLaunchImage: buildReceipt.binary?.metadata?.launchImage ?? null });
     }
   }
 

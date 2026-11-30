@@ -78,7 +78,7 @@ impl Painter {
             replay: None,
             ranks: Rc::clone(&walk.ranks),
             reveal: walk.reveal,
-            alert: walk.alert,
+            alerts: Rc::clone(&walk.alerts),
             dialog: walk.dialog,
             fixed: fixed::FixedWalk::default(),
         };

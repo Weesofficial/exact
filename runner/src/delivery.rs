@@ -50,7 +50,7 @@ pub fn production(json: &str) -> bool {
 
 /// Every field the runner can fill, by the name a declared shape gives it.
 /// A shape that names anything else is refused at bake (`bake-delivery-field`).
-pub const FIELDS: [&str; 10] = [
+pub const FIELDS: [&str; 12] = [
     "stream",
     "seq",
     "embeddedSeq",
@@ -61,6 +61,8 @@ pub const FIELDS: [&str; 10] = [
     "version",
     "buildNumber",
     "production",
+    "refusedReason",
+    "refusedSeq",
 ];
 
 /// The delivery facts, as the runner holds them.
@@ -99,6 +101,11 @@ pub struct Delivery {
     /// Which of the app's data sources run on an interpreter rather than as
     /// native code (LLP 1029 D2), sorted.
     pub interpreted: Vec<String>,
+    /// Typed non-leaking code for the last refused update check or boot
+    /// selection (`""` when none; expo/exact#2345).
+    pub refused_reason: String,
+    /// Candidate stream `seq` of the last refusal (`0` when unknown or none).
+    pub refused_seq: u64,
 }
 
 impl Default for Delivery {
@@ -117,6 +124,8 @@ impl Default for Delivery {
             staged: false,
             sunset: None,
             interpreted: Vec::new(),
+            refused_reason: String::new(),
+            refused_seq: 0,
         }
     }
 }
@@ -137,6 +146,8 @@ impl Delivery {
             "version" => Value::str(&self.version),
             "buildNumber" => Value::str(&self.build_number),
             "production" => Value::Bool(self.production),
+            "refusedReason" => Value::str(&self.refused_reason),
+            "refusedSeq" => Value::Number(self.refused_seq as f64),
             _ => return None,
         })
     }

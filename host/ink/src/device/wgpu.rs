@@ -663,6 +663,10 @@ impl Wgpu {
                     && run[0].flags == 0
                 {
                     solid::draw(&mut pass, pipeline, &self.solid_pipeline, s, start, run);
+                } else if selected.is_some()
+                    && run[0].kind_brush == (Kind::Shadow as u32 | ((Brush::Solid as u32) << 16))
+                {
+                    solid::draw_shadow(&mut pass, s, start, run);
                 } else {
                     pass.draw(0..4, start..end);
                 }

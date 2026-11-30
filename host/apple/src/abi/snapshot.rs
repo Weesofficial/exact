@@ -50,7 +50,7 @@ impl<D: DataSource> Bridge<D> {
                 ),
                 data,
                 measurer,
-                self.launch_layout,
+                self.launch_layout.clone(),
                 self.boot_viewport(width, height),
                 None,
                 Vec::new(),
@@ -77,7 +77,7 @@ impl<D: DataSource> Bridge<D> {
                 self.executor = None;
                 hooks.console_into(host.runner_mut());
                 let batch = self.replace_host(host, batch);
-                self.launch_layout.insets = None;
+                self.launch_layout.clear_geometry();
                 self.parked.clear();
                 self.emit(batch)
             }

@@ -951,7 +951,10 @@ pub fn place(
     let y = (down.iter().copied())
         .find(|y| *y >= margins.0 && y + h <= window.1 - margins.1)
         .unwrap_or(down[1]);
-    (x.max(0.0), y.max(0.0))
+    (
+        x.clamp(0.0, (window.0 - w).max(0.0)),
+        y.clamp(margins.0, (window.1 - h - margins.1).max(margins.0)),
+    )
 }
 
 #[cfg(test)]

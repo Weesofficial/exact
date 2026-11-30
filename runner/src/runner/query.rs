@@ -158,20 +158,31 @@ impl<D: DataSource> Runner<D> {
                 .map(Answer::Now)
                 .map_err(|error| RunnerError::Data { resource, error });
         }
-        // Driver source fault (`fail source`, #2294): intercepts non-reserved
-        // resources before module, declared-fetch, or app data dispatch.
-        if let Some(message) = self.faults.take_source(&source) {
+        // Driver source fault or scripted answer (`fail source`, `answer source`, #2294, #2322):
+        // intercepts non-reserved resources before module, declared-fetch, or app data dispatch.
+        if let Some(outcome) = self.faults.take_source(&source) {
             self.log(lines::query(&resource, &source));
             self.count_ask(i);
             self.take_fault_logs();
-            return Err(RunnerError::Data {
-                resource,
-                error: DataError::Failed(
-                    crate::failure::FailureCode::Error,
-                    message,
-                    String::new(),
-                ),
-            });
+            return match outcome {
+                super::faults::SourceFault::Fail(message) => Err(RunnerError::Data {
+                    resource,
+                    error: DataError::Failed(
+                        crate::failure::FailureCode::Error,
+                        message,
+                        String::new(),
+                    ),
+                }),
+                super::faults::SourceFault::Answer(json) => {
+                    let ty = self.resource_row(i).ty;
+                    crate::entry::decode_source_answer(&self.plan, ty, &json)
+                        .map(Answer::Now)
+                        .map_err(|e| RunnerError::Data {
+                            resource,
+                            error: DataError::Interface(format!("answer source {source}: {e}")),
+                        })
+                }
+            };
         }
         // A native module's source is the module's, never the app data's
         // (LLP 1133.002 D13).

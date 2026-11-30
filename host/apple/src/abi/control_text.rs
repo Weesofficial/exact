@@ -134,6 +134,28 @@ impl<D: DataSource> Bridge<D> {
         let size = given(8).then(|| (float(7), float(8)));
         let values: Vec<f32> = (10..10 + count).map(float).collect();
         let regions = given(4).then(|| crate::Host::<D>::regions_from(&values));
+        if self.host.is_none() && mask != 0 && mask & !7 == 0 {
+            let mut geometry = self.launch_layout.geometry.clone();
+            if let Some(screen) = screen {
+                geometry.screen = screen;
+            }
+            if let Some(insets) = insets {
+                geometry.insets = Some(insets);
+            }
+            if let Some(regions) = regions {
+                geometry.regions = regions;
+            }
+            let [top, right, bottom, left] = geometry.insets.unwrap_or_default();
+            let env = exact_kernel::Env::default()
+                .with_insets(top, right, bottom, left)
+                .with_screen(geometry.screen)
+                .with_regions(geometry.regions);
+            if !env.is_finite() {
+                return self.refuse("view: invalid environment");
+            }
+            self.launch_layout.geometry = geometry;
+            return self.emit(r#"{"ops":[],"unchanged":true}"#.into());
+        }
         // With 128, the window's aspect-fit guide, x y width height, after the keyboard; no size clears it
         let fit_at = end - usize::from(given(128)) * 16;
         let fit = given(128).then(|| {
@@ -144,7 +166,10 @@ impl<D: DataSource> Bridge<D> {
         let segments = given(16)
             .then(|| super::segments::segment_rects(&bytes[(11 + count) * 4..last], rects as u32));
         let keyboard = given(32).then(|| float(last / 4));
-        let observed = size.and(self.live_clock).map(|clock| clock());
+        let observed = size
+            .or(screen.flatten())
+            .and(self.live_clock)
+            .map(|clock| clock());
         let out = self.host.as_mut().map_or_else(not_booted, |h| {
             h.set_view_at(
                 screen,
@@ -169,7 +194,7 @@ impl<D: DataSource> Bridge<D> {
             if ![top, right, bottom, left].iter().all(|v| v.is_finite()) {
                 return self.refuse("insets must be finite");
             }
-            self.launch_layout.insets = Some([top, right, bottom, left]);
+            self.launch_layout.geometry.insets = Some([top, right, bottom, left]);
         }
         let out = self
             .host

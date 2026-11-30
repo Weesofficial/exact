@@ -57,6 +57,7 @@ routes nav
   learnContractForAgentsRepairCommonMistakes "/learn/contract-for-agents/repair-common-mistakes" render=build activate=idle
   learnContractForAgentsCompletionCriteria "/learn/contract-for-agents/completion-criteria" render=build activate=idle
   learnContractForAgentsCssLayoutAndPainting "/learn/contract-for-agents/css-layout-and-painting" render=build activate=idle
+  modules "/modules" render=build activate=idle
   recipeAfterAWrite "/recipes/after-a-write" render=build activate=idle
   recipeAlternateAppIcons "/recipes/alternate-app-icons" render=build activate=idle
   recipeAnnounce "/recipes/announce" render=build activate=idle

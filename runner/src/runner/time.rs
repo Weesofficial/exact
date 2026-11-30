@@ -9,6 +9,7 @@ use exact_plan::{TypeKind, Value};
 /// its persisted state: no state is named `#locale`, which is the locale
 /// slot's name. JSON text, as a persisted string is.
 pub(crate) const CHOSEN: &str = "exact.state.#locale";
+pub(crate) const SOURCE_CHANGED: &str = "\0source:";
 
 /// A tag `setLocale` takes: what [`crate::time::Place::validate`] takes for
 /// the viewer's locale.
@@ -325,6 +326,40 @@ impl<D: DataSource> Runner<D> {
             .is_empty()
     }
 
+    /// Queue a source-level refresh after a mid-test `answer source` (#2322).
+    pub(crate) fn announce_source(&self, source: &str) {
+        self.announced
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(format!("{SOURCE_CHANGED}{source}"));
+    }
+
+    /// Drain only driver-queued `SOURCE_CHANGED` entries so `land_then` applies
+    /// mid-test `answer source` updates without disturbing unrelated module topics.
+    pub(crate) fn apply_announced_sources(&mut self) -> (Vec<CommitReceipt>, Option<RunnerError>) {
+        let mut pending = Vec::new();
+        {
+            let mut announced = self.announced.lock().unwrap_or_else(|e| e.into_inner());
+            let mut keep = Vec::with_capacity(announced.len());
+            for item in announced.drain(..) {
+                if let Some(source) = item.strip_prefix(SOURCE_CHANGED) {
+                    pending.push(source.to_string());
+                } else {
+                    keep.push(item);
+                }
+            }
+            *announced = keep;
+        }
+        let mut receipts = Vec::new();
+        for source in pending {
+            match self.changed(ResourceChange::Source(&source)) {
+                Ok(receipt) => receipts.extend(receipt),
+                Err(error) => return (receipts, Some(error)),
+            }
+        }
+        (receipts, None)
+    }
+
     /// Ask again every resource watching a topic announced since the last
     /// call, in one commit for the topics between two of a module's events,
     /// wakes or choices. Announcements between two calls coalesce, so a fast
@@ -344,6 +379,7 @@ impl<D: DataSource> Runner<D> {
             super::modules::CHOSEN,
             super::modules::STATED,
             super::modules::CLAIMED,
+            SOURCE_CHANGED,
         ];
         for topic in self.declaration_topics(topics) {
             if !said.iter().any(|p| topic.starts_with(p)) {
@@ -354,6 +390,13 @@ impl<D: DataSource> Runner<D> {
             // announced before it.
             if let Err(error) = self.changed_together(&mut changed, &mut receipts) {
                 return (receipts, Some(error));
+            }
+            if let Some(source) = topic.strip_prefix(SOURCE_CHANGED) {
+                match self.changed(ResourceChange::Source(source)) {
+                    Ok(receipt) => receipts.extend(receipt),
+                    Err(error) => return (receipts, Some(error)),
+                }
+                continue;
             }
             // An event a bound implementation emitted, said through its
             // module's `changed` (LLP 1133.004 D6): raised, not a topic.

@@ -1379,9 +1379,9 @@ impl<D: DataSource> Host<D> {
         self.navigation.hidden_but(self.runner.kernel(), id, shown)
     }
 
-    pub(crate) fn route_visibility_to(&self, id: ViewId, root: Option<ViewId>) -> (bool, bool) {
+    pub(crate) fn route_visibility_to(&self, id: ViewId, roots: &[ViewId]) -> (bool, bool) {
         self.navigation
-            .visibility_to(self.runner.kernel(), id, true, root)
+            .visibility_to(self.runner.kernel(), id, true, roots)
     }
 
     /// The first navigation root's stack as its key last named it: its

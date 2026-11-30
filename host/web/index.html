@@ -482,8 +482,19 @@
     & #exact-root { height: auto; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(100vh, max-content); grid-template-rows: minmax(100svh, max-content); }
     & [data-exact-frame] { position: relative !important; max-height: none !important; min-height: auto !important; }
     & [data-exact-frame][navigationKey] { min-height: 100% !important; }
-    & [data-scrolldocument="true"]:not([data-exact-offpage]) { overflow: visible !important; height: auto !important; max-height: none !important; min-height: auto !important; }
+    & :is([data-scrolldocument="true"]:not([data-exact-offpage]), [data-exact-page-scroller]) { overflow: visible !important; height: auto !important; max-height: none !important; min-height: auto !important; }
   }
+  /* A route the window shows alone scrolls the page with its own scroller
+     (navigation/page-scroll.js): the other routes of its stack, a sheet over
+     it or the route beneath a push while the push plays, are layers of the
+     window, as they were of the stack that filled it, and stay where they
+     are as the page scrolls. */
+  html[data-scrolldocument="route"] :is([data-exact-page-stack] > [navigationKey], [data-exact-page-stack] > [data-exact-list-item] > [navigationKey]):not([data-exact-frame]) { position: fixed !important; }
+  /* Its bar stays over the content that scrolls under it, as a clear bar does, and so does each box between the bar
+     and the scroller, where it was under the bar, on the bar's ground unless it has its own. */
+  html[data-scrolldocument="route"] :is([data-exact-page-stack] > [navigationKey], [data-exact-page-stack] > [data-exact-list-item] > [navigationKey])[data-exact-frame] > header { z-index: 1; }
+  html[data-scrolldocument="route"] [data-exact-frame] > [data-exact-page-held] { position: sticky !important; top: var(--exact-page-top) !important; z-index: 1; }
+  :where(html[data-scrolldocument="route"] [data-exact-frame] > [data-exact-page-held]) { background-color: var(--exact-background); }
   [data-itemheight], [data-estimateditemheight] { overflow-anchor: none; } /* List keys own the reading anchor. */
   /* LLP 1055 D3: an `svg` is a block, as every node is (declared deviation from HTML's inline replaced svg). */
   img, video, svg { display: block; }

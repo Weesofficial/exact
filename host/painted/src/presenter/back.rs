@@ -304,11 +304,7 @@ impl<D: DataSource> Presenter<D> {
             route,
             sheet: sheet.unwrap_or_default(),
             stacked_sheets,
-            popover: self
-                .alert
-                .as_ref()
-                .filter(|_| self.alert_root().is_some() && self.alert_takes_back())
-                .map_or(0, |open| open.serial),
+            popover: self.dismissible_alert().map_or(0, |open| open.serial),
             menu: self.menu.unwrap_or_default(),
             window: self.surface().map_or(0, |window| window.serial),
             opening: self.requests.opening_back_layers.clone(),

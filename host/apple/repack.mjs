@@ -339,7 +339,7 @@ export async function repack(args) {
     const assetsKey = appleAssetsKey(app, { platform: 'ios', device: made.device, catalog: false, stamp: swiftc, ...bakedAssetInputs(graph) });
     let assetKeys;
     if (baseReceipt.build.assets?.key === assetsKey && baseReceipt.build.assets.keys) {
-      for (const entry of readdirSync(base)) if (entry === 'Assets.car' || /^AppIcon.*\.png$/.test(entry)) cpSync(resolve(base, entry), resolve(bundle, entry));
+      for (const entry of readdirSync(base)) if (entry === 'Assets.car' || /^(AppIcon|ExactLaunchImage-).*\.png$/.test(entry)) cpSync(resolve(base, entry), resolve(bundle, entry));
       assetKeys = baseReceipt.build.assets.keys;
     } else assetKeys = iosAssets(app, bundle, made.device, { tv: false, catalog: false, kept: { dir: resolve(linkRoot, 'assets'), stamp: swiftc }, ...bakedAssetInputs(graph) });
     mark('assets');

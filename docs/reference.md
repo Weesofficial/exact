@@ -1532,6 +1532,10 @@ shows no icon in either appearance. Both hosts accept a dark PNG inside `launchI
 `{ "src": "mark-light.png", "width": 128, "color_scheme_dark": { "src": "mark-dark.png" } }`.
 Each picture uses the parent's width and its own aspect ratio. Without a dark PNG the
 same picture appears in both schemes. Changing a colour or picture requires a new native build.
+On iOS the picture is in the app's asset catalog, and its light version also lies beside
+the catalog as PNGs at 2x and 3x. The system service that draws launch screens keeps the
+catalog it first read for an app until the service restarts, and finds a picture that
+catalog lacks as a file.
 
 ### Store category, Game Mode and memory
 
@@ -2962,6 +2966,14 @@ runner directly, without guest DOM inspection or the carrier's drain; layout rea
 mounted host geometry. Each read is labelled passive. The frame ring ends before
 these observations, and their wall-clock bounds, clock mode, scheduling and substitutions
 are recorded. This path never seeks or settles the app.
+
+A drive the driver launches starts in the app's first window, `main`. `session <label>` sends
+the ops after it to another window, by its name (a link's `target`, or `window-<n>` for one
+without a name), and `session main` comes back: `"type root key Meta+," "session settings" tree
+"screenshot settings.png window"`. Each window has its own clock and journal, which the driver
+keeps apart. A label no window has is refused, naming the windows there are. The Mac routes by
+name and the sample hosts by their sessions' labels; a host with one window takes only `main`,
+and the web driver reads one tab.
 
 `bun scripts/agent.mjs macos --app <app> --attach [pid] tree state logs layout "screenshot now.png"`
 reads the development Mac app a person already has open, with its own window, store and wall

@@ -405,6 +405,42 @@ fn svg_filter_colors_follow_session_and_view_appearance() {
 }
 
 #[test]
+fn set_view_scheme_rebuilds_only_svgs_in_that_views_subtree() {
+    let source = r#"component App
+  view
+    column width=390 height=844
+      box testId="sibling" width=40 height=40 background-color="light-dark(#111, #eee)"
+      box testId="holder" width=100 height=100
+        svg viewBox="0 0 20 20" width=20 height=20 testId="chart"
+          rect x=0 y=0 width=20 height=20 fill="light-dark(#111, #eee)"
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+    let (mut host, _) = Host::boot(
+        &plan,
+        NoData,
+        Box::new(MonospaceMeasurer::default()),
+        390.0,
+        844.0,
+    )
+    .unwrap();
+    let id = |test_id: &str| {
+        let k = host.runner.kernel();
+        k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id
+    };
+    let (sibling, holder, chart) = (id("sibling"), id("holder"), id("chart"));
+    let builds = host.svg.scene_builds;
+    let _ = host.set_view_scheme(sibling, true);
+    assert_eq!(
+        host.svg.scene_builds, builds,
+        "unrelated sibling view scheme must not rebuild SVG scenes"
+    );
+    let _ = host.set_view_scheme(holder, true);
+    assert_eq!(host.svg.scene_builds, builds + 1);
+    let _ = host.set_view_scheme(chart, false);
+    assert_eq!(host.svg.scene_builds, builds + 2);
+}
+
+#[test]
 fn an_svg_is_one_scene_with_lowered_animations() {
     let plan = contract::compile(APP).unwrap().encode();
     let (host, batch) = Host::boot(

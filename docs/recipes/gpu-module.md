@@ -73,6 +73,10 @@ exact_gpu::module!(REGISTRY);
 canvas surface=clear() width=200 height=120 testId="sky"
 ```
 
+Register the positional limit. It must match any fields declared by
+`Surface::arguments()`. A short positional call fills trailing fields with
+their defaults.
+
 Return `true` from `Surface::wants_input` for raw events in `Surface::input`.
 On macOS, Contract's `pointerdown` runs before the surface receives the press.
 `pointermove`, `pointerup`, `wheel` and `contextmenu` handlers also run.

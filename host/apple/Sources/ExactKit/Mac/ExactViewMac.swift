@@ -127,6 +127,11 @@ public final class ExactView: NSView {
         get { session.presenter.sidebar.onWanted }
         set { session.presenter.sidebar.onWanted = newValue; session.presenter.navigation.stackSplit.onWanted = newValue }
     }
+    /// The view that spans the window's columns while the window's owner composes this view
+    /// beside a sidebar or a detail's pane. Viewport units, media queries and the width the
+    /// app reads are the window's there, not the page's column (LLP 1115.002 D8.2 item 7).
+    /// The owner's layout says when its width has changed (`fit`).
+    public weak var windowSpan: NSView?
     /// The window's owner put `window-controls-overlay`'s toolbar in the
     /// title bar (LLP 1039 D8): the title-bar area is beside the traffic
     /// lights in its band, and the display mode is that overlay.
@@ -296,9 +301,12 @@ public final class ExactView: NSView {
             guard session.booted else { return }
         }
         var change = Runtime.ViewChange()
-        if size != lastScreen {
-            lastScreen = size
-            change.screen = .some(size)
+        // The span's width counts once it is laid out in this view's window
+        let span = windowSpan.flatMap { $0.window != nil && $0.window === window && $0.bounds.width > 0 ? $0.bounds.width / session.presenter.viewport.magnification : nil }
+        let screen = CGSize(width: span ?? size.width, height: size.height)
+        if screen != lastScreen {
+            lastScreen = screen
+            change.screen = .some(screen)
         }
         let resized = size != lastSize
         if resized {

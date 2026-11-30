@@ -365,10 +365,9 @@ macro_rules! canvas_jni {
                     return std::ptr::null_mut();
                 };
                 let new = (**env).NewDirectByteBuffer.expect("jni");
-                let keep = with(|h| h.picture_pending()).unwrap_or(false);
                 STREAM.with(|s| {
                     let mut s = s.borrow_mut();
-                    match s.emit(ops, keep) {
+                    match with(|h| h.reader_stream(&mut s, ops)).flatten() {
                         Some(buf) => new(env, buf.as_mut_ptr().cast(), (buf.len() * 4) as i64),
                         None => std::ptr::null_mut(),
                     }

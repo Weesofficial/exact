@@ -37,6 +37,21 @@ internal object GlyphAdvances {
 
     @JvmStatic fun hasOrigins() = Build.VERSION.SDK_INT >= 31
 
+    /** Line-break UTF-16 offsets from Android's ICU dictionary segmenter (API 24+, 0 APK bytes; expo/exact#2339). */
+    @JvmStatic fun lineBreaks(text: String, locale: String): IntArray {
+        val loc = if (locale.isEmpty()) Locale.getDefault() else Locale.forLanguageTag(locale)
+        val it = android.icu.text.BreakIterator.getLineInstance(loc)
+        it.setText(text)
+        val out = IntArray(text.length.coerceAtLeast(1))
+        var n = 0
+        var pos = it.first()
+        while (pos != android.icu.text.BreakIterator.DONE) {
+            if (pos > 0 && pos < text.length) out[n++] = pos
+            pos = it.next()
+        }
+        return out.copyOf(n)
+    }
+
     @JvmStatic fun measure(id: Long, path: String, bytes: ByteBuffer?, index: Int, axes: String, features: String, locale: String,
                            size: Float, text: CharArray, rtl: Boolean, extra: Int, glyphs: IntArray?, spans: IntArray?): FloatArray {
         val paint = paints.get()!!

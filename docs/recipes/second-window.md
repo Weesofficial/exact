@@ -37,7 +37,7 @@ component App
             text `This window is ${page.name}` testId="window-name"
 ```
 
-`bun exact.mjs agent macos "tap new-message" state` lists each window’s `name`, `location` and whether it is rooted.
+`bun exact.mjs agent macos "tap new-message" state` lists each window’s `name`, `location` and whether it is rooted; `"session compose"` sends the ops after it there.
 
 What to know:
 

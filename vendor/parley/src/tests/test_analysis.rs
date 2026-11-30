@@ -175,7 +175,11 @@ fn test_line_break_override_suppresses_break_after_slash() {
     assert!(default.contains(&Boundary::Line),);
 
     let overridden = verify_analysis_with_override(text, &|cx| {
-        if cx.before == '/' { Some(false) } else { None }
+        if cx.before == '/' {
+            Some(false)
+        } else {
+            None
+        }
     })
     .boundary_list();
 

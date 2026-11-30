@@ -441,10 +441,11 @@ internal class Fields(context: Context) : FrameLayout(context) {
                 else -> f.action
             }
             // The key commits what is composing, so a value the app writes for it (a field cleared as it submits)
-            // is not held behind a word the keyboard still has marked.
+            // is not held behind a word the keyboard still has marked. Avoid `restartInput` here so Gboard's active
+            // InputConnection is not torn down mid-action; `replace` restarts only if the action rewrites the buffer.
             if (BaseInputConnection.getComposingSpanStart(text.editableText) >= 0) {
-                BaseInputConnection.removeComposingSpans(text.editableText)
-                imm.restartInput(text)
+                text.clearComposingText()
+                imm.updateSelection(text, text.selectionStart, text.selectionEnd, -1, -1)
             }
             flush()
             Exact.fieldAction(f.id, f.generation, action)
@@ -740,8 +741,10 @@ internal class Fields(context: Context) : FrameLayout(context) {
             // Not painted (its row is out of the page's view): it keeps its view, its focus and its keyboard, out of
             // sight, as a field scrolled out of a ScrollView does, its port with it.
             f.atX = -(f.w + AWAY); f.atY = f.y
-            f.port.translationX = f.atX; f.port.translationY = f.atY
-            f.text.translationX = 0f; f.text.translationY = 0f
+            if (f.port.translationX != f.atX) f.port.translationX = f.atX
+            if (f.port.translationY != f.atY) f.port.translationY = f.atY
+            if (f.text.translationX != 0f) f.text.translationX = 0f
+            if (f.text.translationY != 0f) f.text.translationY = 0f
             return
         }
         val gx = if (f.group != 0) view?.groupOffsetX(f.group) ?: 0f else 0f
@@ -767,9 +770,17 @@ internal class Fields(context: Context) : FrameLayout(context) {
         val pw = if (whole) (right - left).roundToInt() else 0
         val ph = if (whole) (bottom - top).roundToInt() else 0
         val lp = f.port.layoutParams
-        if (lp.width != pw || lp.height != ph) f.port.layoutParams = LayoutParams(pw, ph, Gravity.TOP or Gravity.LEFT)
-        f.port.translationX = px.toFloat(); f.port.translationY = py.toFloat()
-        f.text.translationX = f.atX - px; f.text.translationY = f.atY - py
+        if (lp.width != pw || lp.height != ph || f.port.right != pw || f.port.bottom != ph) {
+            // Update the clip port's bounds directly so scroll-edge clipping does not trigger ViewRootImpl layout.
+            lp.width = pw; lp.height = ph
+            f.port.setLeftTopRightBottom(0, 0, pw, ph)
+        }
+        val pxf = px.toFloat(); val pyf = py.toFloat()
+        if (f.port.translationX != pxf) f.port.translationX = pxf
+        if (f.port.translationY != pyf) f.port.translationY = pyf
+        val txf = f.atX - px; val tyf = f.atY - py
+        if (f.text.translationX != txf) f.text.translationX = txf
+        if (f.text.translationY != tyf) f.text.translationY = tyf
     }
 
     // The focus and the keyboard.

@@ -153,6 +153,112 @@ fn decode(plan: &Plan, ty: TypesId, json: &serde_json::Value) -> Option<Value> {
     value.conforms(plan, ty).then_some(value)
 }
 
+/// Decode a JSON `answer source` fixture against `ty` (#2322).
+/// Optional record fields omitted from the JSON object default to `Option(None)`;
+/// unknown fields or non-conforming values fail with a descriptive error.
+pub(crate) fn decode_source_answer(
+    plan: &Plan,
+    ty: TypesId,
+    json: &serde_json::Value,
+) -> Result<Value, String> {
+    decode_source_at(plan, ty, json, "")
+}
+
+fn decode_source_at(
+    plan: &Plan,
+    ty: TypesId,
+    json: &serde_json::Value,
+    path: &str,
+) -> Result<Value, String> {
+    let at = || {
+        if path.is_empty() {
+            String::new()
+        } else {
+            format!(" at {path}")
+        }
+    };
+    let row = plan.type_(ty);
+    let value = match row.kind {
+        TypeKind::Number => Value::Number(
+            json.as_f64()
+                .filter(|n| n.is_finite())
+                .ok_or_else(|| format!("expected a finite number{}", at()))?,
+        ),
+        TypeKind::Bool => Value::Bool(
+            json.as_bool()
+                .ok_or_else(|| format!("expected a bool{}", at()))?,
+        ),
+        TypeKind::String => Value::str(
+            json.as_str()
+                .ok_or_else(|| format!("expected a string{}", at()))?,
+        ),
+        TypeKind::Unit => {
+            if !json.is_null() {
+                return Err(format!("expected null{}", at()));
+            }
+            Value::Unit
+        }
+        TypeKind::Option => Value::Option(if json.is_null() {
+            None
+        } else {
+            let elem = row
+                .elem
+                .ok_or_else(|| format!("invalid option type{}", at()))?;
+            Some(std::rc::Rc::new(decode_source_at(plan, elem, json, path)?))
+        }),
+        TypeKind::List => {
+            let items = json
+                .as_array()
+                .ok_or_else(|| format!("expected an array{}", at()))?;
+            let elem = row
+                .elem
+                .ok_or_else(|| format!("invalid list type{}", at()))?;
+            let mut out = Vec::with_capacity(items.len());
+            for (i, item) in items.iter().enumerate() {
+                let next = format!("{path}[{i}]");
+                out.push(decode_source_at(plan, elem, item, &next)?);
+            }
+            Value::list(out)
+        }
+        TypeKind::Record => {
+            let obj = json
+                .as_object()
+                .ok_or_else(|| format!("expected an object{}", at()))?;
+            for key in obj.keys() {
+                if !row
+                    .fields
+                    .iter()
+                    .any(|id| plan.str(plan.field(id).name) == key.as_str())
+                {
+                    return Err(format!("field `{key}` is not in the shape{}", at()));
+                }
+            }
+            let mut out = Vec::with_capacity(row.fields.len as usize);
+            for id in row.fields.iter() {
+                let field = plan.field(id);
+                let name = plan.str(field.name);
+                let next = if path.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{path}.{name}")
+                };
+                match obj.get(name) {
+                    Some(v) => out.push(decode_source_at(plan, field.ty, v, &next)?),
+                    None if plan.type_(field.ty).kind == TypeKind::Option => {
+                        out.push(Value::Option(None));
+                    }
+                    None => return Err(format!("field `{name}` is missing{}", at())),
+                }
+            }
+            Value::record(out)
+        }
+    };
+    if !value.conforms(plan, ty) {
+        return Err(format!("value does not conform to its shape{}", at()));
+    }
+    Ok(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

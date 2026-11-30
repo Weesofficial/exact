@@ -530,10 +530,10 @@ describe('browser TypeScript send failures', () => {
   }
 });
 
-test('a send whose source is unavailable or whose Rust answer misses its shape still refuses its action', async () => {
+test('a send whose answer is malformed or misses its shape still refuses its action', async () => {
   const { mut, M, W, commit, sig, data } = await import(resolve(dir, 'rt.js'));
   const slot = sig(null), edits = sig(0), m = mut('refusing-send', slot, [], 's');
-  for (const answer of [null, { v: 42 }]) {
+  for (const answer of [{}, { v: 42 }]) {
     data.answer = () => answer;
     expect(commit(() => { W(edits, 1); M(m, 'save', []); })).toBe(false);
     expect([edits(), slot(), m.p()]).toEqual([0, null, false]);

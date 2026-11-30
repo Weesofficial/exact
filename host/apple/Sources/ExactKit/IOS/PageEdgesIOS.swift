@@ -99,6 +99,12 @@ extension Presenter {
                     if !found.bottom.isEmpty || found.band.bottom > 0.5 { r.bottom = sv }
                     routes[ObjectIdentifier(route)] = r
                     sides = settled ? sideReach(of: v, in: route.node) : v.sideInset
+                } else if let results = navigation.searchResultsMount, results.root.scrollerAtTop() === v,
+                          let area = results.mount.superview {
+                    // The scroller at a search's results' top runs under the bars above them to the top of their view and
+                    // takes that band as its inset, as a UIKit results controller's list does (LLP 1123 D13, D14)
+                    found.band.top = max(0, results.mount.frame.minY - area.bounds.minY)
+                    own = found.band
                 } else { found = pageBands(of: v, sv, margins: m, area: area, judge); own = found.band }
             } else if v.scrollView != nil, v.window != nil,
                       let route = ViewPresentation.controllers(for: v, layout: true).lazy.compactMap({ $0 as? any RouteSurface }).first(where: { $0.hosting === navigation && v.isDescendant(of: $0.node) }) {
@@ -257,6 +263,18 @@ extension Presenter {
 }
 
 extension NodeView {
+    /// The vertical scroller at this box's top, itself or through boxes each at their parent's top (this box's content
+    /// box, a deeper box's bounds), as layout put them: what runs under a band above it and takes it as its inset.
+    package func scrollerAtTop(root: Bool = true) -> NodeView? {
+        if scrollsVertically, scrollView != nil { return self }
+        let top = root ? contentBox().minY : bounds.minY
+        for case let child as NodeView in container.subviews where !child.isHidden
+            && convert(ControlBars.laid(child), from: child.superview).minY <= top + 0.5 {
+            if let found = child.scrollerAtTop(root: false) { return found }
+        }
+        return nil
+    }
+
     /// Reach into `band` past the box: the scroll view's frame grows by it
     /// and its `contentInset` by `inset` (all of it unless said), so the content stays where it was, and
     /// the logical `scrollTop` (`scrollTopInset`) is kept across the change;

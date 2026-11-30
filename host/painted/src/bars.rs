@@ -156,8 +156,8 @@ impl<D: DataSource> Host<D> {
         }
     }
 
-    pub(crate) fn show_authored_popover(&mut self, id: Option<ViewId>) -> Result<(), String> {
-        self.navigation.shown_popover = id;
+    pub(crate) fn show_authored_popovers(&mut self, ids: Vec<ViewId>) -> Result<(), String> {
+        self.navigation.shown_popovers = ids;
         self.project_bars();
         self.layout().map(|_| ())
     }
@@ -190,7 +190,7 @@ impl<D: DataSource> Host<D> {
             wanted.extend(
                 popovers
                     .into_iter()
-                    .filter(|id| Some(*id) != self.navigation.shown_popover)
+                    .filter(|id| !self.navigation.shown_popovers.contains(id))
                     .map(|id| (id, HostCover::Whole)),
             );
         }

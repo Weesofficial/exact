@@ -1,0 +1,10 @@
+shape Viewport
+  horizontalViewportSegments: number
+
+component App
+  resource viewport = exactViewport() as shape Viewport
+  view
+    column
+      box testId="left-pane" height=10
+      if viewport.horizontalViewportSegments == 2
+        box testId="right-pane" width="env(viewport-segment-width 1 0)" height=10

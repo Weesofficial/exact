@@ -320,6 +320,18 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
 
 ## Lists and scrolling
 
+- **On the web, a route scrolls the page only when it is its bar, its scroller and nothing else.** A route the
+  window shows alone scrolls the document with the scroller its bar follows, so the browser draws its scroll bar at
+  the window's edge (on an iPhone Duo, outside the buttons Safari puts beside the page when closed or in Split
+  View's right pane), Safari collapses its toolbars as the reader scrolls, and it shows HDR pictures, which it
+  shows in standard range inside an inner scroller (LLP 1048.003 D4). That needs a route that fills the window
+  and holds its `header`, any boxes between the header and the scroller (a filter or range bar, which stay under
+  the bar), and one `scroll` that fills the rest. Any of these keeps the inner scroller, with its scroll bar inside
+  Safari's buttons and pictures in standard range: a box below the scroller (a composer, a toolbar), a box placed
+  absolutely in the route (place a floating control `position="fixed"` instead), a tab bar along the bottom, a
+  written `scrollTop`, `scrollFollowEnd`, or a virtualized list. A `scroll` handler is fine: it hears the page's
+  scrolls. (UI Gallery, 2026-11-30.)
+
 - Bind both `pinchrelease` and `wheel` on a grid that changes columns, and keep
   column buttons for hosts where `pinchrelease` is silent (Android, Web, desktop).
   iOS and iPadOS deliver `pinchrelease`; a Mac or browser trackpad delivers a
@@ -551,6 +563,15 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   can be taken: record one (`xcrun simctl io <udid> recordVideo launch.mp4`, then `simctl
   launch`; `adb shell screenrecord` on Android) and read its frames (the euxy port's white
   launch, 2026-10-21).
+
+- **A changed launch colour shows the system's background on a simulator that launched an
+  earlier build.** The simulator's launch-screen service (`splashboardd`) keeps the asset
+  catalog it first read for an app id, through reinstalls and uninstalls, until the service
+  or the simulator restarts. A launch colour's name ends in a digest of its value, so a
+  changed colour is missing from the kept catalog and the launch is white, or black in dark
+  mode; a changed picture still draws, from the PNGs beside the catalog, in its light
+  version. Fix: restart the simulator (`xcrun simctl shutdown <udid>`, then `boot`) before
+  judging a launch screen. A physical iPhone was not checked.
 
 - **A sticky child under the bar covers the first row at rest.** Cause: a `top` written
   as the bar's height to clear it (React Conf's day picker, `top=114`). A route's
@@ -1211,15 +1232,17 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   Drive a new package once (`agent web "clock data" logs`) before building on
   it. (LLP 1157 §1, 2026-11-10.)
 
-- **A drive against a real Convex deployment: the second launch's
-  writes do nothing.** A mutation replies ok and the data does not change.
-  Cause: under the driver `crypto.getRandomValues` is seeded on every host
-  (`--seed`, 1 by default), so every launch draws the same session
-  id, and Convex answers a request id it has seen from that session with the
-  first answer, without running it; `logs` says the draws are seeded. Fix: a new `--seed` for each launch
-  (`agent macos --seed 7 …`), or drive against the stand-in
-  (`bun exact.mjs docs convex live queries`). A launch outside the driver draws
-  the system's entropy. (LLP 1157 §6, 2026-11-10.)
+- **A drive against a real backend: the second launch's writes are refused or
+  ignored.** A write returns a 4xx duplicate-key error (for example,
+  `Idempotency-Key` reused) or replies ok without changing data (as on a real
+  Convex deployment). Cause: under the driver `crypto.randomUUID()` and
+  `crypto.getRandomValues()` draw a repeatable stream from the launch seed
+  (`--seed`, `1` by default), so every launch generates the same idempotency
+  keys, request IDs, client mutation IDs, or Convex session IDs; `logs` notes
+  that random draws are seeded on the first draw. Fix: pass a fresh `--seed`
+  per launch (`agent macos --seed 7 …`), or drive against a local stand-in
+  (`bun exact.mjs docs convex live queries`). Launches outside the driver draw
+  system entropy. (LLP 1157 §6, 2026-11-10.)
 
 - **A sign-out that also fetches leaves Convex signed in.** `cx.setAuth(undefined)`
   and then a `fetch` (an auth provider's sign-out) in one synchronous mutation

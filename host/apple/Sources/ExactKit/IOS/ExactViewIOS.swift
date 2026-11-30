@@ -45,9 +45,8 @@ public final class ExactView: UIView {
     private var canvas: UIColor?
     private var lastSize = CGSize.zero
     private var lastInsets = UIEdgeInsets.zero
-    /// The insets told before the boot in flight (`ExactSession.primeView`):
-    /// what its runner laid out with.
-    private var primedInsets: UIEdgeInsets?
+    /// Whether the runner already received the scene geometry for this boot.
+    private var primedGeometry = false
     /// The layout regions last told (LLP 1123 D10); `nil` until a booted
     /// runner has them.
     private var lastRegions: [CGFloat]?
@@ -451,6 +450,9 @@ public final class ExactView: UIView {
             // view. A retained session may return under a different controller.
             DispatchQueue.main.async { [weak self] in
                 guard let self, window != nil, session.state != .destroyed else { return }
+                #if !os(tvOS)
+                if session.presenter.hasKeyboardEditor || session.presenter.keyboardEndFrame != nil { installKeyboardProbe() }
+                #endif
                 fit()
                 session.presenter.navigation.mounted()
                 session.natives.setScreensMounted(true, in: self)
@@ -702,13 +704,19 @@ public final class ExactView: UIView {
             // in `bootError`, and a layout does not ask again.
             if case .failed = session.state { return }
             lastSize = size
+            lastScreen = screen
             lastInsets = insets
             presenter.insets = insets
+            lastRegions = regions ?? []
+            presenter.regions = regions
             lastFold = segments
+            presenter.fold = segments
             // The boot lays out with these, a refused plan's fallback with
             // what its own fit primes again.
-            session.primeView(insets: (insets.top, insets.right, insets.bottom, insets.left), displayScale: PageFacts.displayScale(self))
-            primedInsets = insets
+            let geometry = Runtime.ViewChange(screen: .some(screen),
+                                              insets: (insets.top, insets.right, insets.bottom, insets.left),
+                                              regions: .some(regions))
+            primedGeometry = session.primeView(geometry, fold: segments, displayScale: PageFacts.displayScale(self))
             guard boot else { return }
             // The session keeps the budget of geometry corrections where its window marks the person's acts
             // (LLP 1123 D6, `WindowActs`): not under the agent, whose input is none of the person's, nor in an
@@ -834,20 +842,17 @@ public final class ExactView: UIView {
         return (Segments.split(viewport: size, dividers: active, hingeBent: hingeBent), !divisions.isEmpty, active.count)
     }
 
-    /// After a restart from a new plan (the dev loop): the new runner knows
-    /// nothing of the insets or the fold — hand them over again (the fold
-    /// always: the bake's flat answer must never stand in for the device's,
-    /// LLP 1078 D5), and fit the root.
+    /// A replacement runner needs the current geometry (LLP 1078 D5).
     func rebooted() {
-        // A new runner has no screen: tell it again first (Grok's review).
-        if let screen = lastScreen { session.view(Runtime.ViewChange(screen: .some(screen))) }
-        // A new runner holds the insets told before its boot, or none.
-        if lastInsets != (primedInsets ?? .zero) { session.insets(top: lastInsets.top, right: lastInsets.right, bottom: lastInsets.bottom, left: lastInsets.left) }
-        primedInsets = nil
-        lastRegions = nil  // the next fit tells the new runner
+        if !primedGeometry {
+            if let screen = lastScreen { session.view(Runtime.ViewChange(screen: .some(screen))) }
+            if lastInsets != .zero { session.insets(top: lastInsets.top, right: lastInsets.right, bottom: lastInsets.bottom, left: lastInsets.left) }
+            lastRegions = nil
+            session.segments(lastFold)
+        }
+        primedGeometry = false
         lastKeyboard = 0  // as the new runner holds
         lastAspectFit = nil  // the new runner fits no root: the next fit tells it the guide
-        session.segments(lastFold)
         reportScheme()
         fit()
     }

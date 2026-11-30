@@ -58,8 +58,9 @@ final class SearchClearance {
         Int(node.style["safe_area_ignore"]?.number ?? 0) & 2 != 0
     }
 
-    /// Each scrolling branch clears its outermost observing port. The
-    /// allocation has already taken UIKit's safe area and content resizing.
+    /// Each scrolling branch clears its outermost observing port at the
+    /// root's foot. The allocation has already taken UIKit's safe area and
+    /// content resizing.
     func fit(_ root: NodeView, in view: UIView, allocation: CGRect, occupancy: Occupancy, policy: String,
              enabled: Bool, fallback: UIScrollView? = nil) -> CGFloat {
         guard !fitting else { return bottom } // Re-entry from the inset setters sees the same allocation and keyboard.
@@ -76,7 +77,7 @@ final class SearchClearance {
         let depth = residual.bottomDepth(in: allocation)
         guard depth > 0 else { clear(); return 0 }
         var ports: [UIScrollView] = []
-        Self.scrollPorts(in: root, reaching: allocation, in: view, into: &ports)
+        Self.scrollPorts(in: root, atFoot: true, into: &ports)
         if ports.isEmpty, !Self.ignoresKeyboard(root), let fallback,
            Self.reaches(fallback, allocation: allocation, in: view) { ports.append(fallback) }
         if ports.isEmpty {
@@ -105,15 +106,20 @@ final class SearchClearance {
         return bottom
     }
 
-    private static func scrollPorts(in node: NodeView, reaching allocation: CGRect, in view: UIView, into ports: inout [UIScrollView]) {
+    /// The vertical scrollers at `node`'s foot, each through boxes at their parent's foot (the root's content box, a deeper
+    /// box's bounds), as layout put them, which keep to that edge whatever size they were laid out for. Measured against
+    /// the allocation instead, a scroller laid out for a smaller one would end above it, and the fit would keep its root
+    /// short of the foot at every later pass.
+    private static func scrollPorts(in node: NodeView, atFoot: Bool, root: Bool = true, into ports: inout [UIScrollView]) {
         guard !node.isHidden else { return }
-        if node.scrollsVertically, !ignoresKeyboard(node), let scroll = node.scrollView,
-           reaches(scroll, allocation: allocation, in: view) {
+        if atFoot, node.scrollsVertically, !ignoresKeyboard(node), let scroll = node.scrollView {
             ports.append(scroll)
             return
         }
+        let foot = root ? node.contentBox().maxY : node.bounds.maxY
         for case let child as NodeView in node.container.subviews {
-            scrollPorts(in: child, reaching: allocation, in: view, into: &ports)
+            let end = node.convert(ControlBars.laid(child), from: child.superview).maxY
+            scrollPorts(in: child, atFoot: atFoot && end >= foot - 0.5, root: false, into: &ports)
         }
     }
 

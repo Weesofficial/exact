@@ -1,4 +1,5 @@
 import { inertAncestor } from "./layers.js";
+import { PAGE } from "./page-scroll.js";
 
 // The eager scrollFollowEnd projection also belongs to this DOM controller.
 export function scrollFollowers(positionContexts, schedule = (fn, ms) => setTimeout(fn, ms), cancel = (t) => clearTimeout(t)) {
@@ -126,11 +127,11 @@ export function scrollFollowers(positionContexts, schedule = (fn, ms) => setTime
     release
   };
 }
-/** Whether `el` currently scrolls through the document (`scroll document`, LLP 1048.003 D4). */
+/** Whether `el` currently scrolls through the document (LLP 1048.003 D4): a `scroll document`, or the scroller of a
+ * route the window shows alone (page-scroll.js). */
 export const pageScroller = (el) =>
   !!el?.isConnected &&
-  el.getAttribute?.("data-scrolldocument") === "true" &&
-  !el.hasAttribute?.("data-exact-offpage") &&
+  (el.getAttribute?.("data-scrolldocument") === "true" && !el.hasAttribute?.("data-exact-offpage") || !!el.hasAttribute?.(PAGE)) &&
   !!globalThis.document?.documentElement?.hasAttribute?.("data-scrolldocument");
 
 /** The scrolling box holding `el`'s offsets and extents: the document's scroller when `pageScroller(el)`, else `el`. */
@@ -197,7 +198,7 @@ export function syncDocumentScrollLock(live) {
   const doc = globalThis.document, docEl = doc?.documentElement;
   if (!docEl || globalThis.__exactRender) return;
   const active = live ?? (docEl.hasAttribute("data-scrolldocument") && typeof doc.querySelectorAll === "function"
-    ? [...doc.querySelectorAll('[data-scrolldocument="true"]:not([data-exact-offpage])')]
+    ? [...doc.querySelectorAll(`[data-scrolldocument="true"]:not([data-exact-offpage]), [${PAGE}]`)]
     : []);
   if (active.length > 0 && !lockWatchInstalled && typeof doc.addEventListener === "function") {
     lockWatchInstalled = true;

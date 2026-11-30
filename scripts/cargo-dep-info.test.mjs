@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
-import { unitDepInfo } from './cargo-dep-info.mjs';
+import { crateDir, fresh, unitDepInfo } from './cargo-dep-info.mjs';
 
 function makeCase(fn) {
   const root = mkdtempSync(resolve(tmpdir(), 'exact-dep-info-'));
@@ -85,5 +85,35 @@ test('unitDepInfo ignores Windows .dll.lib import libraries when resolving a cop
     assert.equal(unitDepInfo(message, root, metadata), expected);
     // Ensure dirname import isn't unused if extended.
     assert.equal(dirname(expected), out);
+  });
+});
+
+test('crateDir and fresh find the nearest [package] Cargo.toml even under a path containing /src/ (#2309)', () => {
+  makeCase(root => {
+    const repo = resolve(root, 'src/exact');
+    const crate = resolve(repo, 'kernel');
+    const schema = resolve(crate, 'tables/schema.json');
+    const src = resolve(crate, 'src/lib.rs');
+    const wsFile = resolve(repo, 'rust-toolchain.toml');
+    const target = resolve(repo, 'target/debug');
+    const product = resolve(target, 'contract');
+    const dep = resolve(target, 'contract.d');
+    mkdirSync(resolve(crate, 'tables'), { recursive: true });
+    mkdirSync(resolve(crate, 'src'), { recursive: true });
+    mkdirSync(target, { recursive: true });
+    writeFileSync(resolve(repo, 'Cargo.toml'), '[workspace]\nmembers = ["kernel"]\n');
+    writeFileSync(resolve(repo, 'Cargo.lock'), '# lock\n');
+    writeFileSync(wsFile, '[toolchain]\nchannel = "stable"\n');
+    writeFileSync(resolve(crate, 'Cargo.toml'), '[package]\nname = "exact-kernel"\nversion = "0.1.0"\n');
+    writeFileSync(schema, '{}');
+    writeFileSync(src, 'pub fn ok() {}\n');
+    // Dep-info lists a crate input outside `src/` and a workspace-level file, both under `/src/exact/`.
+    assert.equal(crateDir(schema), crate);
+    assert.equal(crateDir(src), crate);
+    assert.equal(crateDir(wsFile), null);
+    assert.equal(crateDir(resolve(target, 'build/exact-kernel-1234/out/gen.rs')), null);
+    writeFileSync(dep, `${product}: ${src} ${schema} ${wsFile}\n`);
+    writeFileSync(product, 'bin');
+    assert.equal(fresh(product, dep), true);
   });
 });

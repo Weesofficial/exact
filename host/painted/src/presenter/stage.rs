@@ -11,15 +11,11 @@
 //! tallest, `fit-content` its route's content measured alone, as the iOS
 //! host measures it, each with the bar under its foot added below and
 //! none above the tallest), opening at `navigationInitialDetent`, else
-//! the first. It is laid out at its tallest, as Compose lays out a sheet's
-//! content: at a lower detent the rest is below the window's edge. It
-//! slides up as it opens and down as it leaves. While the keyboard is up
-//! it rests at its tallest, but for a sheet resting at `fit-content`,
-//! which keeps its content's height on the keys, as Compose's
-//! `ModalBottomSheet` rises with the IME inset, and goes to the tallest
-//! only where that does not fit. A route pushed while a sheet is on top
-//! is shown in it (expo/exact#326), and the sheet keeps the detents of the
-//! route that opened it.
+//! the first. Its route is laid out at its visible height (clamped to at
+//! least its shortest detent; LLP 1115.001 D10), matching iOS. It slides up
+//! as it opens and down as it leaves. While the keyboard is up it rests at
+//! its tallest, except `fit-content` which rises with the IME inset until
+//! it no longer fits. A route pushed inside a sheet shares its detents.
 //!
 //! **Pushes and pops** cross on Material's shared X axis: the route that
 //! leaves slides 30 toward where it goes and fades out in the first 35 % of
@@ -630,7 +626,7 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// The routes in each sheet laid out in its block: the sheet's width
-    /// and its tallest height (on a shell with no bars, the box its own
+    /// and visible detent height (on a shell with no bars, the box its own
     /// route was laid out in); the rest given back theirs.
     fn place_sheets(&mut self, stack: &[ViewId], kinds: &[Presented]) {
         let kernel = self.host.kernel();
@@ -648,11 +644,15 @@ impl<D: DataSource> Presenter<D> {
                 }) else {
                     continue;
                 };
-                let tallest = sheet.heights[sheet.heights.len() - 1];
+                let h = detents::sheet_layout_height(
+                    self.viewport.1,
+                    self.sheet_top_now(sheet),
+                    &sheet.heights,
+                );
                 HostBlock {
                     tactic: Default::default(),
                     width: BlockAxis::Is(width),
-                    height: BlockAxis::Is(tallest.round()),
+                    height: BlockAxis::Is(h.round()),
                 }
             } else {
                 // A route pushed inside a sheet takes the box its sheet was

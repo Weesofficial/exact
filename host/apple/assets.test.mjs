@@ -5,27 +5,48 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { appleAssets, appleAssetCatalogInventory, appleAssetsKey, appleRefusals, composerFallback, rasterIconAssets, iosAssets, iosExecutableRefusal, launchImageInventory, launchScreen, nativeResourceMappings, plistFile, RESERVED_RESOURCE_ROOTS } from './assets.mjs';
+import { appleAssets, appleAssetCatalogInventory, appleAssetsKey, appleRefusals, composerFallback, rasterIconAssets, iosAssets, iosExecutableRefusal, launchImageFiles, launchImageInventory, launchScreen, nativeResourceMappings, plistFile, RESERVED_RESOURCE_ROOTS } from './assets.mjs';
 import { pngPixels } from './image.mjs';
 import { encodePng } from '../../scripts/png.mjs';
 import { alternateIcons } from '../../scripts/app-icons.mjs';
 import { resolveVariant } from '../../scripts/variants.mjs';
 import { useXcode } from './devices.mjs';
 
-test.skipIf(process.platform !== 'darwin')('the launch imageset selects a dark picture at each scale', () => {
+test.skipIf(process.platform !== 'darwin')('the launch imageset selects a dark picture at each scale, and the light one lies beside Assets.car', () => {
   useXcode();
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-dark-launch-'));
   try {
     const app = { dir, name: 'Fixture', manifest: { host: { ios: { launchImage: { src: 'icon.png', width: 40 } } } } };
     writeFileSync(resolve(dir, 'icon.png'), encodePng({ width: 120, height: 120, data: new Uint8Array(120 * 120 * 4).fill(255) }));
+    // The light picture at 2x and 3x under the catalog's name, as a launch-screen service holding an earlier catalog finds it.
+    const loose = (keys, bundle) => {
+      const name = keys.UILaunchScreen.UIImageName;
+      assert.deepEqual(launchImageFiles(keys, bundle).sort(), [`${name}@2x.png`, `${name}@3x.png`]);
+      for (const scale of [2, 3]) {
+        const { width, height, data } = pngPixels(readFileSync(resolve(bundle, `${name}@${scale}x.png`)));
+        assert.deepEqual([width, height, data[0]], [40 * scale, 40 * scale, 255]);
+      }
+    };
     const again = resolve(dir, 'Fixture.app'); mkdirSync(again);
-    const image = iosAssets(app, again, true).UILaunchScreen.UIImageName;
+    const first = iosAssets(app, again, true), image = first.UILaunchScreen.UIImageName;
+    loose(first, again);
     const darkFile = resolve(dir, 'night.png');
     const setNight = (height) => writeFileSync(darkFile, encodePng({ width: 120, height, data: new Uint8Array(120 * height * 4).fill(128) }));
     setNight(60);
     const variant = { ...app, manifest: { ...app.manifest, host: { ios: { launchImage: { src: 'icon.png', width: 40, color_scheme_dark: { src: 'night.png' } } } } } };
     const both = iosAssets(variant, again, true);
     assert.notEqual(both.UILaunchScreen.UIImageName, image);
+    loose(both, again);
+    // A compile kept for reuse carries them, and an embed, whose keys go unused, takes none.
+    const kept = { dir: resolve(dir, 'kept'), stamp: 'test' };
+    for (const name of ['Made.app', 'Kept.app']) {
+      const bundle = resolve(dir, name); mkdirSync(bundle);
+      assert.deepEqual(iosAssets(variant, bundle, true, { kept }), both);
+      loose(both, bundle);
+    }
+    const embed = resolve(dir, 'Embed'); mkdirSync(embed);
+    assert.deepEqual(iosAssets(variant, embed, true, { kept, looseLaunchImage: false }), both);
+    assert.deepEqual(readdirSync(embed), ['Assets.car']);
     assert.equal(both.ExactLaunchImageSource, undefined, 'a two-appearance catalog cannot decode the app’s explicit day PNG');
     const car = spawnSync('xcrun', ['assetutil', '--info', resolve(again, 'Assets.car')], { encoding: 'utf8' });
     assert.equal(car.status, 0, car.stderr);

@@ -39,8 +39,12 @@ public final class ClipboardModule: ExactPackage {
     private var latest = 0
     /// The write in flight, by its number, and the runner's number for its call.
     private var inFlight: (number: Int, request: Int?, reply: ([String: Any]) -> Void)?
+    /// Reads in flight on `readQueue` (kept separate from `queue` so a paste-permission sheet never stalls writes).
+    private var reads: [Int: (request: Int?, reply: ([String: Any]) -> Void)] = [:]
+    private var readSerial = 0
     private var writes = 0
     private let queue = DispatchQueue(label: "exact.clipboard", qos: .userInitiated)
+    private let readQueue = DispatchQueue(label: "exact.clipboard.read", qos: .userInitiated)
 
     public init(context: ExactPackageContext) { self.context = context }
 
@@ -65,14 +69,22 @@ public final class ClipboardModule: ExactPackage {
     }
 
     public func cancel(_ request: Int) {
-        guard let w = inFlight, w.request == request else { return }
-        latest += 1
-        inFlight = nil
-        w.reply(refused("AbortError", "the call was let go"))
+        if let w = inFlight, w.request == request {
+            latest += 1
+            inFlight = nil
+            w.reply(refused("AbortError", "the call was let go"))
+        }
+        for (token, r) in reads where r.request == request {
+            reads.removeValue(forKey: token)
+            r.reply(["error": "AbortError", "message": "the call was let go"])
+        }
     }
 
     public func destroy(_ done: @escaping () -> Void) {
         if let w = inFlight { inFlight = nil; latest += 1; w.reply(refused("AbortError", "the session ended")) }
+        let pendingReads = reads
+        reads.removeAll()
+        for r in pendingReads.values { r.reply(["error": "AbortError", "message": "the session ended"]) }
         done()
     }
 
@@ -286,16 +298,33 @@ public final class ClipboardModule: ExactPackage {
     private static let imageTypes = Set(CGImageSourceCopyTypeIdentifiers() as! [String])
 
     private func read(textOnly: Bool, reply: @escaping ([String: Any]) -> Void) {
+        readSerial += 1
+        let token = readSerial
+        reads[token] = (context.request, reply)
+        readQueue.async { [weak self] in
+            guard let self else { return }
+            let (answer, files) = self.readSync(textOnly: textOnly)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let pending = self.reads.removeValue(forKey: token) else {
+                    for url in files { try? FileManager.default.removeItem(at: url) }
+                    return
+                }
+                pending.reply(answer)
+            }
+        }
+    }
+
+    private func readSync(textOnly: Bool) -> ([String: Any], [URL]) {
+        var files: [URL] = []
         do {
             let items = try readItems()
             if textOnly {
                 for item in items {
-                    if let text = try plainText(item) { return reply(["exact:answer": text]) }
+                    if let text = try plainText(item) { return (["exact:answer": text], []) }
                 }
-                return reply(["exact:answer": ""])
+                return (["exact:answer": ""], [])
             }
             var records: [[String: String]] = []
-            var files: [URL] = []
             var textBytes = 0, imageBytes = 0
             do {
                 for item in items {
@@ -320,11 +349,11 @@ public final class ClipboardModule: ExactPackage {
                 for url in files { try? FileManager.default.removeItem(at: url) }
                 throw error
             }
-            reply(["exact:answer": records])
+            return (["exact:answer": records], files)
         } catch let why as FileRefusal {
-            reply(["error": why.code, "message": why.message])
+            return (["error": why.code, "message": why.message], [])
         } catch {
-            reply(["error": "NotReadableError", "message": error.localizedDescription])
+            return (["error": "NotReadableError", "message": error.localizedDescription], [])
         }
     }
 

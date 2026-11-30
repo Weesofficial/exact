@@ -4,11 +4,10 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { connect } from 'node:net';
 import { homedir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { ROOT, contractTool } from './tools.mjs';
-import { faultRequest as rawFaultRequest, packageClock, preferExtension, preferGroups } from './agent-prefer.mjs';
+import { packageClock, preferExtension, preferGroups } from './agent-prefer.mjs';
 import { open } from './agent.mjs';
 import { duringOp } from './agent-drag.mjs';
 import { dragExpectation } from './agent-drag-out.mjs';
@@ -23,13 +22,29 @@ export { NO_FAILURES, failureMark, unarranged, churnLines } from './agent-launch
 import { macSandboxed } from './agent-build.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
 import { onThisMachine, serverUrl } from './app-server.mjs';
-import { backendOrigin, backendOriginSelection, injectBackendOrigin, literalBackendOrigin, staticFacts } from '../js/bake/src/typescript.mjs';
-import { declaredSettings, settingValues } from '../js/bake/src/__exact_env.mjs';
-import { appSettings } from './app-imports.mjs';
+import { backendOrigin } from '../js/bake/src/typescript.mjs';
 import { cleanRemoteStore, collectAppSecretGrants, validateSecretSteps } from './agent-secrets.mjs';
-import { createRequire } from 'node:module';
-// Snapback's client (snapback4/) is optional: a checkout without it builds every app that does not mount it.
-const snapbackDevice = existsSync(new URL('../snapback4/web/device-build.mjs', import.meta.url)) ? await import('../snapback4/web/device-build.mjs') : null;
+import {
+  backendFetchPrefixes,
+  backendOriginSource,
+  backendPreflight,
+  faultRequest,
+  fetchOrigins,
+  loopbackOrigins,
+  nativeFetchOrigins,
+  prefixMatchesGrants,
+  resolveFaultPrefix,
+} from './agent-origins.mjs';
+export {
+  backendFetchPrefixes,
+  backendOriginSource,
+  backendPreflight,
+  faultRequest,
+  fetchOrigins,
+  loopbackOrigins,
+  nativeFetchOrigins,
+  resolveFaultPrefix,
+} from './agent-origins.mjs';
 
 /** The text `expect text` reads (kanban F19, shop F15): the node's own `text`, else a checkbox's `checked` as `true` or `false`, else a control's value (a select's options
  * are its choices, not its text; LLP 1087 wizard trials), else its descendants' in order — the web's `textContent`, a button's
@@ -249,57 +264,6 @@ export function storeBase(appId, host, env = process.env, home = homedir(), sand
   if (host === 'windows') return env.LOCALAPPDATA ? resolve(env.LOCALAPPDATA, 'exact', appId, 'agent') : null;
   return null;
 }
-/** The origins a web build's sources may fetch: its data module's `net.fetch` grants, as host/web-js/build.mjs
- * writes them into the page's admission data, and its declared sources' (LLP 1162.001 D3), which the module carries
- * (none for a wasm build). */
-export function fetchOrigins(dist) {
-  const read = f => { try { return readFileSync(resolve(dist, '.gen', f), 'utf8'); } catch { return ''; } };
-  const text = read('admission-data.js') + read('app.js');
-  return [...new Set([...text.matchAll(/"(?:development )?net\.fetch (https?:(?:\/\/[^/"\s]+)?)[/"]/g)].map((m) => m[1]))];
-}
-/** The loopback ones: a backend on this machine the tests talk to. */
-export const loopbackOrigins = (dist) => fetchOrigins(dist).filter((o) => /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(o));
-/** The source that selected the built backend, with a stale build stated explicitly. */
-export function backendOriginSource(app, origin, env=process.env) {
-  const dir=typeof app==='string' ? app : app.dir;
-  if (!dir) return 'built net.fetch grant';
-  const selected=backendOriginSelection(dir,env);
-  if (selected?.origin===origin) return selected.source;
-  let code=''; try { code=readFileSync(resolve(dir,'app.ts'),'utf8'); } catch { /* no TypeScript source */ }
-  const literal=/\bconst\s+origin\s*=\s*['"`](https?:\/\/[^'"`]+)['"`]/.exec(code)?.[1]?.replace(/\/+$/,'');
-  if (!selected && literal===origin) return 'app.ts origin literal';
-  // A setting (`import.meta.env`, LLP 1153 D4) at this origin that the exported grants fetch from, as the bake evaluates
-  // them (`inlineSettings`, `staticFacts`), each setting read as an origin of its own: the grants then name those they take.
-  const at=value=>{ try { return new URL(value).origin; } catch { return null; } };
-  const names=declaredSettings(dir), placeholder=name=>`http://${name.toLowerCase().replaceAll('_','-')}.setting.invalid`;
-  let grants='';
-  try {
-    const parse=createRequire(import.meta.url)('rolldown/utils').parseSync;
-    const settings=appSettings(dir,Object.fromEntries(names.map(name=>[name,placeholder(name)])));
-    grants=staticFacts(settings.code,parse,{load:settings.load}).grants ?? '';
-  }
-  catch { /* a module the bake refuses: no setting is named */ }
-  const fetched=new Set(grants.split('\n').map(line=>/^\s*(?:development\s+)?net\.fetch\s+(\S+)/.exec(line)?.[1]).filter(Boolean).map(at));
-  const setting=Object.entries(settingValues(dir,names,env)).find(([name,s])=>s && at(s.value)===origin && fetched.has(at(placeholder(name))));
-  return setting ? `import.meta.env.${setting[0]} from ${setting[1].source}` : 'built net.fetch grant (rebuild after changing the backend selection)';
-}
-const listening = (origin, ms = 1000) => new Promise((done) => {
-  const { hostname, port, protocol } = new URL(origin), socket = connect({ host: hostname.replace(/^\[|\]$/g, ''), port: Number(port || (protocol === 'https:' ? 443 : 80)) });
-  const end = (ok) => { socket.destroy(); done(ok); };
-  socket.setTimeout(ms, () => end(false)).once('connect', () => end(true)).once('error', () => end(false));
-});
-/** Before a web run, every loopback origin the app fetches is asked whether anything listens (app farm wave 1: four
- * builds' tests failed as data mismatches with no `snapback4 dev` running). An app whose data is a Snapback client
- * (it mounts snapback4/ts) cannot open a partition that never synced, so every test would fail: the run is refused,
- * naming the origin. Any other app is told, and runs (its tests may be of the error path). */
-export async function backendPreflight(app, dist, say = console.error) {
-  const down = [];
-  for (const origin of loopbackOrigins(dist)) if (!(await listening(origin))) down.push(origin);
-  if (!down.length) return snapbackDevice?.devicePreflight(app, fetchOrigins(dist).filter((o) => /^https?:\/\//.test(o)));
-  const what = `no backend at ${down.map(origin=>`${origin} (source: ${backendOriginSource(app,origin)})`).join(', ')}: nothing listens there, and app.ts fetches it (a net.fetch grant)`;
-  if (!snapbackDevice?.mountsSnapback(app)) return say(`note: ${what}; a test that loads from it fails`);
-  throw new Error(`${what}. The app's Snapback client cannot open data that has never synced, so every test would fail. Start the server first, from the backend's directory (\`npx snapback4 dev --port ${new URL(down[0]).port || 80}\`, seeded if the tests read seeded rows), then run the tests again.`);
-}
 export function rosterRefusalNote(reset, schema, refusals) {
   if (!reset || reset.seed != null || !refusals?.size || !/^[ \t]+insert[ \t]*<-[ \t]*deny[ \t]*(?:--[^\n]*)?\r?$/m.test(schema)) return null;
   const authorization = /\b(?:E_RULE|E_AUTH|E_PERMISSION|E_FORBIDDEN|FORBIDDEN|DENIED|NOT_(?:OWNER|ADMIN|MANAGER|MEMBER|STAFF|AUTHORIZED|ALLOWED))\b/;
@@ -359,15 +323,6 @@ export function sweepTestStores(base, storage) {
   let names = []; try { names = readdirSync(base); } catch { return; }
   const ours = new RegExp(`^${storage.replace(/[.]/g, '\\.')}\\.r(\\d+)-[0-9a-z]+\\.t\\d+$`);
   for (const name of names) { const m = name.match(ours); if (m && !alive(Number(m[1]))) rmSync(resolve(base, name), { recursive: true, force: true }); }
-}
-/** `"backend"` follows the app's single net.fetch origin at test runtime. Literal prefixes stay literal. */
-export function backendFetchPrefixes(tests, origins) {
-  const unique = [...new Set(origins.map(o => o.replace(/\/+$/, '')))];
-  for (const t of tests) for (const step of t.steps) {
-    if (!['fail-fetch', 'answer-fetch', 'pass-fetch', 'answer-stream', 'pass-stream'].includes(step.op)) continue;
-    step.prefix = resolveFaultPrefix(step.prefix, unique);
-  }
-  return tests;
 }
 
 /** Each mutation whose reply was refused, and why, from the journal line both runners write when they let its request
@@ -496,7 +451,8 @@ export function driveNotes(s, { host, storage, origins = [] }) {
   const INPUTS = ['tap', 'type', 'clock'], READS = ['tree', 'screenshot', 'layout'];
   const said = new Set(), note = (key, text) => { if (!said.has(key)) { said.add(key); console.error(`note: ${text}`); } };
   const bounded = (p, ms) => Promise.race([p.catch(() => null), new Promise((done) => setTimeout(() => done(null), ms))]);
-  let peek = 0, probes = 0, clocked = false, replies = 0, checkedClock = false;
+  const peek = new Map(), replies = new Map(); // journal cursors, by session label
+  let probes = 0, clocked = false, checkedClock = false;
   return async (op, reply) => {
     if (s.carrier?.installNote) note('install', s.carrier.installNote); // a Release build replaced for the drive (devices.mjs `keepInstalledRelease`)
     // The agent paints a menu where the app presents UIKit's pull-down: the euxy port read it as an app bug.
@@ -506,6 +462,9 @@ export function driveNotes(s, { host, storage, origins = [] }) {
       const menu = paintedMenu((await bounded(s.tree(), 3000))?.nodes, reply.tapped);
       if (menu) note('menu', `the tap opened the popover \`${menu}\` as the agent paints it, in the page; the app presents it as UIKit's pull-down menu, which a drive shows under --touch platform`);
     }
+    // The tap is sent inside the app; a person's click goes through the window server, which may take one under a Mac
+    // window's title bar as a drag of the window (expo/exact#2340).
+    if (op === 'tap' && reply?.windowDrag) note('window-drag', 'the tap pressed a node under the window\'s title bar, in the region AppKit gives the window server to move the window by: a person\'s click there may move the window and reach no node. Without a toolbar the title bar is the window\'s; a title row of the page\'s own is "display_override": ["window-controls-overlay"] in app.json (docs/contract-grammar.md, the title-bar area)');
     // A system sheet held for the agent is drawn by no host: a screenshot of it shows the app alone (euxy port).
     if (op === 'screenshot') {
       const ios = ['ios', 'host-ios'].includes(host), real = ios && s.carrier?.touch === 'platform';
@@ -528,17 +487,17 @@ export function driveNotes(s, { host, storage, origins = [] }) {
     // sources were refused their storage reads as an app bug (the euxy port). Not here when an input's reply said it.
     if (storage === undefined && !said.has('storage') && !s.storageSaid && ++probes <= 20) {
       try {
-        const j = await bounded(peekLogs(s, peek), 3000);
+        const label = s.session, j = await bounded(peekLogs(s, peek.get(label) ?? 0), 3000);
         if (Array.isArray(j?.lines)) {
-          peek = j.next;
+          peek.set(label, j.next);
           if (j.lines.some((l) => STORAGE_REFUSED.test(typeof l === 'string' ? l : JSON.stringify(l)))) note('storage', STORAGE_NOTE);
         }
       } catch { /* advice only */ }
     }
     if (!(end || early || (host === 'web' && INPUTS.includes(op)))) return;
     try {
-      const j = await bounded(peekLogs(s, replies), 3000);
-      if (Array.isArray(j?.lines)) replies = j.next;
+      const label = s.session, j = await bounded(peekLogs(s, replies.get(label) ?? 0), 3000);
+      if (Array.isArray(j?.lines)) replies.set(label, j.next);
       for (const [name, why] of refusedReplies(j?.lines)) note(`reply ${name} ${why}`, replyNote(name, why));
       const silent = undeclaredSound(j?.lines);
       if (silent) note('sound', soundNote(silent));
@@ -718,7 +677,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   if (unchecked) console.error(`properties on ${host}: ${unchecked} lines not checked (after, its frames and commands, and never refuses); the driver exposes no commit trace`);
   let propertyChecks = 0, propertyFalse = 0;
   const tests = backendFetchPrefixes(authored.tests.map((t, index) => ({ ...t, index }))
-    .filter(t => (only == null || t.name.includes(only)) && (testIndex == null || t.index === testIndex)), granted.length ? granted : appOrigins);
+    .filter(t => (only == null || t.name.includes(only)) && (testIndex == null || t.index === testIndex)), granted.length ? granted : appOrigins, { host });
   const reseeded = tests.filter(t => t.steps.some(s => s.op === 'fresh')).length;
   if (reseeded) console.error(`fresh: reseeding before each of ${reseeded} tests`);
   const results = [], landed = (result) => { results.push(result); atResult?.(result); };
@@ -741,8 +700,6 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     const n = t.index;
     if (done) break;
     if (t.hosts && !t.hosts.includes(scope)) { landed({ name: t.name, index: n, failures: [], notes: [], skipped: `on ${t.hosts.join(', ')}` }); continue; }
-    // A device asks the app's own data module; only `contract verify`'s runner takes a test's answers.
-    if (t.steps.some((st) => st.op === 'answer-source')) { landed({ name: t.name, index: n, failures: [], notes: [], skipped: 'answer source: contract verify answers it' }); continue; }
     const failures = [], expectedRefusals = [], index = n;
     const refusalCursors = new Map();
     let end = null;
@@ -765,7 +722,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     // Advice beside the verdict, never a failure: a `fail fetch` armed before the app's data first loaded (app farm
     // round 2: six builds read the failed first load as a broken app; a client that must sync once cannot open offline).
     const notes = [], shots = []; // `shots`: the paths of the test's own `screenshot` steps (verify --shots copies them)
-    for (const st of granted.length ? t.steps : []) if (['fail-fetch', 'pass-fetch', 'answer-stream', 'pass-stream'].includes(st.op) && !granted.some((o) => o.startsWith(st.prefix) || st.prefix.startsWith(o))) notes.push(`line ${st.line}: \`${st.op.replace('-', ' ')} ${JSON.stringify(st.prefix)}\` names no origin app.ts fetches (its net.fetch grants: ${granted.join(', ')}), so it changes nothing`);
+    for (const st of granted.length ? t.steps : []) if (['fail-fetch', 'pass-fetch', 'answer-stream', 'pass-stream'].includes(st.op) && !prefixMatchesGrants(st.prefix, granted)) notes.push(`line ${st.line}: \`${st.op.replace('-', ' ')} ${JSON.stringify(st.prefix)}\` names no origin app.ts fetches (its net.fetch grants: ${granted.join(', ')}), so it changes nothing`);
     const early = (st) => notes.push(`line ${st.line}: \`fail fetch ${JSON.stringify(st.prefix)}\` is armed before the app has loaded its data, so every first load to it fails; a client that must sync once before it works offline (Snapback4's) cannot open its data at all. To test going offline after a load, put \`clock data\` before it; a launch with no network is what it tests as written`);
     for (const st of t.steps) {
       if (st.op === 'before-data') beforeData = true;
@@ -777,6 +734,9 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       else if (st.op === 'fail-source') {
         facts.failFetch = [facts.failFetch, faultSpecOf([{ family: 'source', prefix: st.source, ...(st.message != null ? { message: st.message } : {}), times: st.times ?? null, left: st.times ?? null, hits: 0, failureHits: 0, armed: true }])].filter(Boolean).join('\n');
         if (st.times != null) armedSources.set(st.source, st.line);
+      }
+      else if (st.op === 'answer-source') {
+        facts.failFetch = [facts.failFetch, faultSpecOf([{ family: 'source', prefix: st.source, hasAnswer: true, answer: JSON.parse(st.json), times: null, left: null, hits: 0, failureHits: 0, armed: true }])].filter(Boolean).join('\n');
       }
       else if (st.op === 'answer-fetch' || st.op === 'answer-stream') facts.failFetch = [facts.failFetch, faultSpecOf([st.op === 'answer-stream' ? { family: 'stream', prefix: st.prefix, method: st.method, hits: 0, armed: true, stream: st.stream } : { prefix: st.prefix, method: st.method, hits: 0, armed: true, response: st.response }])].filter(Boolean).join('\n');
       else if (st.op === 'size') facts.size = [st.width, st.height];
@@ -868,7 +828,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       // Preserve last-application order: pointer and hover emulation affect each other.
       for (const [name, value] of Object.entries(facts)) { delete retained[name]; retained[name] = value; }
     };
-    const mutationClock = testMutationClock();
+    // Each session's own: its mutation count, the state its properties last held, its failures and refusals read.
+    const mutationClocks = new Map(), mutationClock = () => mutationClocks.get(s.session) ?? mutationClocks.set(s.session, testMutationClock()).get(s.session);
     // The app's data lands before the first step, as `clock data` lands it: activation and every request in flight,
     // the clock unmoved and no timer fired (habits, pomodoro, kanban: a store opened at launch raced the first step).
     // `before data` does not wait (what has landed then is the host's: a native app ran on real time before the
@@ -882,7 +843,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     // (LLP 1097 D9): a write lost at `reload` is what a crash does. The next `logs` begins with what it waited for.
     const reload = async () => {
       facts.restoreSubstitutes = true;
-      mutationClock.reset();
+      mutationClocks.clear();
       const b = (await s.state().catch(() => ({}))).background, waiting = b ? b.queued + b.inFlight : 0;
       if (waiting) {
         const r = await s.clock('data');
@@ -946,8 +907,9 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       const pending = (state.pending ?? []).filter((p) => !p.device && !p.held).map((p) => p.name);
       failures.push(`${message}${failed}${pending.length ? ` (${pending.length} request${pending.length === 1 ? '' : 's'} still in flight: ${pending.join(', ')}; a reply lands at a \`clock\` step, as \`clock settle\`)` : ''}${held}`);
     };
-    let previous;
+    const held = new Map();
     const checkProperties = async (state, step, index) => {
+      const previous = held.get(s.session);
       for (const p of properties) for (const line of p.lines) {
         propertyChecks++;
         if (!propertyHolds(line, state, previous)) {
@@ -955,7 +917,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           failures.push(await propertyFailure(p, line, state, previous, s, file, t.name, step, index, host));
         }
       }
-      previous = state;
+      held.set(s.session, state);
     };
     try {
       if (properties.length) await checkProperties(await s.state(), { op: 'boot', line: t.line }, -1);
@@ -1002,8 +964,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       };
       // The last `perf` block's counts, and what had failed at launch or at the last `expect no failures` (LLP 1146 D3, D4).
       // The launch's mark is empty: a failure while the app booted is one the test did not arrange.
-      let measured = null, mark = NO_FAILURES;
-      const refusals = t.steps.filter((x) => x.op === 'expect-refusal').map((x) => x.target);
+      let measured = null;
+      // The sessions the test has read (`session <label>`): the failure checks read each one's journal.
+      const marks = new Map(), visited = new Set([s.session]), acrossVisited = (f) => (visited.size > 1 ? s.across(visited, f) : f(s.session));
+      const inSession = (label, lines) => (visited.size > 1 ? lines.map((l) => `in session ${label}, ${l}`) : lines);
+      const refusalsIn = (label, at = s.session) => t.steps.filter((x) => (x.op === 'session' && (at = x.label), x.op === 'expect-refusal' && at === label)).map((x) => x.target); // by the window each is expected in
       // One step: an input, a read, an expect, or a `perf` block, whose steps run here in turn (LLP 1146 D3).
       // The test's last line, a `perf` block's steps included.
       const last = Math.max(...t.steps.flatMap((x) => [x.line, ...(x.steps ?? []).map((y) => y.line)]));
@@ -1057,6 +1022,13 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             break;
           }
           case 'pass-source': { const r = await s.op({ op: 'prefer', faults: { passSource: st.source } }); if (r?.error) throw new Error(r.error); break; }
+          case 'answer-source': {
+            if (n < leading) break;
+            const r = await s.op({ op: 'prefer', faults: { answerSource: st.source, value: JSON.parse(st.json) } });
+            if (r?.error) throw new Error(r.error);
+            if (!beforeData || loaded) await data();
+            break;
+          }
           case 'answer-stream': { if (n < leading) break; const r = await s.op({ op: 'prefer', faults: { answerStream: st.prefix, method: st.method, stream: st.stream } }); if (r?.error) throw new Error(r.error); break; }
           case 'pass-stream': { const r = await s.op({ op: 'prefer', faults: { passStream: st.prefix } }); if (r?.error) throw new Error(r.error); break; }
           case 'drop-stream': {
@@ -1110,7 +1082,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             }
             delivered(await s.type(st.target, text)); input = st.line; break;
           }
-          case 'reload': await reload(); refusalCursors.clear(); expectedRefusals.length = 0; await data(); await checkPlatformViews(); input = null; loaded = true; break;
+          case 'reload': await reload(); refusalCursors.clear(); expectedRefusals.length = 0; marks.clear(); visited.clear(); visited.add(s.session); await data(); await checkPlatformViews(); input = null; loaded = true; break; // a reload restarts the app in its first window alone
           case 'key': delivered(await s.type(st.target, { key: st.key, ...(st.phase ? { phase: st.phase } : {}), ...(st.for != null ? { for: st.for } : {}) })); input = st.line; break;
           // A held picker, by the node its answer arrives at or its capability (files F11); paths are the test file's.
           case 'pick': {
@@ -1193,10 +1165,10 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             break;
           }
           case 'expect-refusal': {
-            const logs=await s.op({op:'logs',since:refusalCursors.get(st.target) ?? 0});
+            const key = `${s.session}\n${st.target}`, logs = await s.op({ op: 'logs', since: refusalCursors.get(key) ?? 0 });
             const refusal=refusalExpectation(logs,st.target);
             if (refusal.message) await fail(`${at}: ${refusal.message}`);
-            else { expectedRefusals.push(...refusal.expected); refusalCursors.set(st.target,logs.next); }
+            else { expectedRefusals.push(...refusal.expected); refusalCursors.set(key, logs.next); }
             break;
           }
           case 'expect-disabled': {
@@ -1317,18 +1289,21 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           }
           // No failure the test did not arrange since launch or the last of these (LLP 1146 D4).
           case 'expect-no-failures': {
-            const now = await failureMark(s);
-            const lines = unarranged(mark, now, { refusals, churn: churnLines((await peekLogs(s, mark.journal).catch(() => null))?.lines) });
+            const lines = await acrossVisited(async (label) => {
+              const was = marks.get(label) ?? NO_FAILURES, now = await failureMark(s);
+              marks.set(label, now);
+              return inSession(label, unarranged(was, now, { refusals: refusalsIn(label), churn: churnLines((await peekLogs(s, was.journal).catch(() => null))?.lines) }));
+            });
             if (lines.length) failures.push(`${at}: expected no failures the test did not arrange; ${lines.join('; ')}`);
-            mark = now;
             break;
           }
+          case 'session': await s.use(st.label); visited.add(s.session); break;
           default: failures.push(`${at}: unknown step ${st.op}`);
         }
-        if (closedAt == null) await mutationClock.advance(s, properties.length ? async (state, delta) => {
-          if (delta || ['tap', 'type', 'clock', 'key', 'reload', 'presence', 'ticket', 'fold', 'rotate'].includes(st.op)) {
+        if (closedAt == null) await mutationClock().advance(s, properties.length ? async (state, delta) => {
+          if (delta || ['tap', 'type', 'clock', 'key', 'reload', 'presence', 'ticket', 'fold', 'rotate', 'session'].includes(st.op)) {
             await checkProperties(state, delta ? { ...st, op: 'clock', arg: '+' + delta } : st, n);
-          } else previous = state;
+          } else held.set(s.session, state);
         } : undefined);
       };
       for (const [n, st] of (failures.length ? [] : t.steps).entries()) {
@@ -1355,8 +1330,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       }
       // What failed that the test did not arrange, and the requests it ended with in flight (LLP 1146 D4). Advice only.
       if (closedAt == null) try {
-        const now = await failureMark(s), state = await s.state();
-        for (const line of unarranged(NO_FAILURES, now, { refusals, churn: churnLines((await peekLogs(s, 0).catch(() => null))?.lines) })) notes.push(`unarranged: ${line}`);
+        for (const line of await acrossVisited(async (label) => inSession(label, unarranged(NO_FAILURES, await failureMark(s), { refusals: refusalsIn(label), churn: churnLines((await peekLogs(s, 0).catch(() => null))?.lines) })))) notes.push(`unarranged: ${line}`);
+        const state = await s.state();
         const pending = (state.pending ?? []).filter((p) => !p.device && !p.held && !p.stream).map((p) => p.name);
         if (pending.length) notes.push(`ended with ${pending.length} request${pending.length === 1 ? '' : 's'} in flight (${pending.join(', ')}): a reply lands at a clock step, so what the test read last may not include it`);
       } catch { /* advice only */ }
@@ -1388,51 +1363,6 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   const failed = results.filter((r) => r.failures.length).length, skipped = results.filter((r) => r.skipped).length;
   if (properties.length) console.error(`properties on ${host}: ${propertyChecks} always line checks at boot, after authored inputs, reloads and clocks; ${propertyFalse} false${propertyChecks ? '' : '; not exercised'}`);
   return { passed: results.length - failed - skipped, failed, skipped, results };
-}
-
-/** The origins a native run's fetch faults resolve against, with no web build's admission data to read: the backend its
- * build selected (LLP 1142 D13), else app.ts's literal `const origin`, else the origins its `net.fetch` grants name as the
- * build evaluates them, a setting's value (`import.meta.env.API_BASE_URL`, LLP 1153 D4) in place of its read. */
-export function nativeFetchOrigins(dir, env = process.env) {
-  // A source declared in app.contract names its origin in its `url` line (LLP 1162.001 D3).
-  let contract = ''; try { contract = readFileSync(resolve(dir, 'app.contract'), 'utf8'); } catch { /* none */ }
-  const declared = [...contract.matchAll(/^\s+url\s+"(https?:\/\/[^/?#{"\s]+)/gm)].map(m => m[1]);
-  let code; try { code = readFileSync(resolve(dir, 'app.ts'), 'utf8'); } catch { return [...new Set(declared)]; }
-  const parse = createRequire(import.meta.url)('rolldown/utils').parseSync;
-  const origin = backendOrigin(dir, env) ?? literalBackendOrigin(code, parse);
-  if (origin) return [origin];
-  let grants = '';
-  try {
-    const settings = appSettings(dir, env);
-    grants = staticFacts(settings.code, parse, { load: settings.load }).grants ?? '';
-  }
-  catch { return []; } // the bake refuses it, and says why when it builds
-  return [...new Set([...declared, ...grants.split('\n').map(line => /^\s*(?:development\s+)?net\.fetch\s+(https?:(?:\/\/[^/\s]+)?)(?:\/|\s|$)/.exec(line)?.[1]).filter(Boolean)])];
-}
-/** Resolve the built grant alias and diagnose a fault that cannot meet a granted URL. */
-export function resolveFaultPrefix(prefix, origins, say=console.warn) {
-  const unique=[...new Set(origins.map(o=>o.replace(/\/+$/,'')))];
-  // A path (`/api/v9/channels`) is under the backend, as a `request` line's is: the test names what it
-  // fails without the port a checkout's fixture was given. Scheme grants (`https:`) have no single host.
-  if (prefix==='backend' || prefix.startsWith('/')) {
-    const concrete=unique.filter(origin=>/^https?:\/\//.test(origin));
-    const loopback=concrete.filter(origin=>/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(origin));
-    const candidates=loopback.length ? loopback : concrete;
-    if (candidates.length!==1) throw new Error(`fetch ${JSON.stringify(prefix)} needs exactly one net.fetch origin; found ${candidates.length}. Use a literal URL for a multi-backend app.`);
-    return prefix==='backend' ? candidates[0] : candidates[0]+prefix;
-  }
-  // A scheme grant (`net.fetch https:`) admits any URL on that scheme (LLP 1156.007 §5.2).
-  const matches = origin => /^https?:$/.test(origin)
-    ? prefix === origin || prefix.startsWith(`${origin}//`)
-    : origin.startsWith(prefix) || prefix.startsWith(origin+'/') || prefix===origin;
-  if (!unique.some(matches))
-    say(`warning: fetch fault prefix ${JSON.stringify(prefix)} matches no granted origin (${unique.join(', ') || 'none'}); it will not intercept the backend`);
-  return prefix;
-}
-
-export function faultRequest(op, args, origins = [], say = console.warn) {
-  if (args[0] !== 'fetch' || !args[1]) return rawFaultRequest(op, args);
-  return rawFaultRequest(op, [args[0], resolveFaultPrefix(args[1], origins, say), ...args.slice(2)]);
 }
 
 /** The same persistence/fault behavior as an authored test's web reload. A native drive is one launch, so the

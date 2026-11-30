@@ -124,7 +124,7 @@ impl<D: exact_runner::DataSource> Presenter<D> {
             return false;
         }
         self.top.lift = None;
-        if self.alert.is_some() || !self.lifts() {
+        if self.dismissible_alert().is_some() || !self.lifts() {
             return false;
         }
         let Some(drag) = self.drag_of(source, x, y, false) else {

@@ -35,6 +35,28 @@ impl World {
             }
         }
     }
+    /// Stage previous presentation rows off the active masks so `Game::present`
+    /// starts from empty storages while unchanged re-inserts keep revisions idle.
+    pub(crate) fn begin_presentation(&mut self) {
+        self.leases.restructure();
+        for (name, registration) in &self.registry {
+            if registration.presentation {
+                if let Some(storage) = self.components.get_mut(name) {
+                    storage.begin_presentation();
+                }
+            }
+        }
+    }
+    /// Drop any staged presentation rows that `Game::present` did not re-insert.
+    pub(crate) fn finish_presentation(&mut self) {
+        for (name, registration) in &self.registry {
+            if registration.presentation {
+                if let Some(storage) = self.components.get_mut(name) {
+                    storage.finish_presentation();
+                }
+            }
+        }
+    }
     pub(crate) fn present_each<C: Component, P: crate::PresentationComponent>(
         &mut self,
         derive: &mut impl FnMut(&crate::PresentRead<'_>, Entity, &C) -> Option<P>,

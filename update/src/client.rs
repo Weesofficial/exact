@@ -23,7 +23,9 @@
 use crate::binary::{Activate, Baked};
 use crate::envelope::sha256_hex;
 use crate::store::{
-    Check, EmbeddedAsset, Generation, PreparedSelection, Selection, SelectionRefusal, Status, Store,
+    refusal::{self, Refusal},
+    Check, EmbeddedAsset, Generation, PreparedSelection, Selection, SelectionRefusal, Status,
+    Store,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -71,6 +73,8 @@ pub struct Client {
     booted_selection: bool,
     started: bool,
     succeeded: bool,
+    /// Non-leaking classification of the last refused check or boot selection.
+    last_refusal: Option<Refusal>,
     /// Shared with every check begun and not yet finished or dropped.
     checks: std::sync::Arc<()>,
 }
@@ -90,7 +94,7 @@ pub struct CheckRequest {
 pub struct DownloadedCheck {
     dir: PathBuf,
     head: String,
-    downloaded: Result<crate::store::Downloaded, String>,
+    downloaded: Result<crate::store::Downloaded, (String, Refusal)>,
     embedded: HashMap<String, Option<EmbeddedAsset>>,
     check: std::sync::Arc<()>,
 }
@@ -180,6 +184,7 @@ impl Client {
             booted_selection: false,
             started: false,
             succeeded: false,
+            last_refusal: None,
             checks: Default::default(),
         })
     }
@@ -220,6 +225,7 @@ impl Client {
     /// a corrupt plan returns refreshed fallback status instead of booting or
     /// counting that selection.
     pub fn prepare_selected(&mut self) -> Result<Option<PreparedSelection>, SelectionRefusal> {
+        let selected_seq = self.store.select().seq;
         let prepared = self.store.prepare_selected().and_then(|candidate| {
             if let Some(selection) = &candidate {
                 if let Err(reason) = self.require_module_pair(selection) {
@@ -228,6 +234,16 @@ impl Client {
             }
             Ok(candidate)
         });
+        let prepared = match prepared {
+            Ok(ok) => Ok(ok),
+            Err(mut refusal) => {
+                let r = Refusal::new("boot", selected_seq);
+                self.last_refusal = Some(r);
+                refusal.status.refused_reason = r.reason;
+                refusal.status.refused_seq = r.seq;
+                Err(refusal)
+            }
+        };
         self.booted_selection = matches!(prepared, Ok(Some(_)));
         prepared
     }
@@ -276,10 +292,12 @@ impl Client {
     /// together so a host cannot publish one without the other.
     pub fn entry_refused(&mut self, entry: &str, why: &str) -> (String, Status) {
         self.booted_selection = false;
+        let refused_seq = self.store.select().seq;
         self.store.entry_refused();
+        self.last_refusal = Some(Refusal::new("boot", refused_seq));
         (
             format!("exact update: entry {entry} refused at boot: {why}; booted entry zero"),
-            self.store.status(),
+            self.status(),
         )
     }
 
@@ -293,7 +311,12 @@ impl Client {
         why: impl Into<String>,
     ) -> SelectionRefusal {
         self.booted_selection = false;
-        self.store.refuse_prepared(generation, why)
+        let mut refusal = self.store.refuse_prepared(generation, why);
+        let r = Refusal::new("corrupt", generation.seq);
+        self.last_refusal = Some(r);
+        refusal.status.refused_reason = r.reason;
+        refusal.status.refused_seq = r.seq;
+        refusal
     }
 
     /// First pixel: the selection that booted is good (LLP 1026 D11), once
@@ -307,13 +330,21 @@ impl Client {
         Ok(())
     }
 
+    /// Record a non-leaking check refusal (for example when `begin_check`
+    /// fails because no update origin is configured) and return its host-log
+    /// [`Outcome`].
+    pub fn refuse_check(&mut self, reason: &'static str, why: String) -> Outcome {
+        self.last_refusal = Some(Refusal::new(reason, 0));
+        Outcome::Refused(why)
+    }
+
     /// One check against the head, over the host's `fetch` — every URL the
     /// store needs goes through it, the head first. Never an error: a
     /// refusal is an [`Outcome`] the host logs.
     pub fn check(&mut self, fetch: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>) -> Outcome {
         match self.begin_check() {
             Ok(request) => self.finish_check(request.fetch(fetch)),
-            Err(why) => Outcome::Refused(why),
+            Err(why) => self.refuse_check("origin", why),
         }
     }
 
@@ -336,7 +367,10 @@ impl Client {
     /// applied; boot and activation state changed during the fetch survives.
     pub fn finish_check(&mut self, downloaded: DownloadedCheck) -> Outcome {
         if downloaded.dir != self.dir() || self.head_url.as_deref() != Some(&downloaded.head) {
-            return Outcome::Refused("the update client changed during its check".into());
+            return self.refuse_check(
+                "refused",
+                "the update client changed during its check".into(),
+            );
         }
         // Another check still outstanding may have written an entry and
         // blobs that no record names yet: collection waits for the last.
@@ -346,16 +380,29 @@ impl Client {
         let head = downloaded.head;
         let downloaded = match downloaded.downloaded {
             Ok(downloaded) => downloaded,
-            Err(why) => return Outcome::Refused(why),
+            Err((why, refusal)) => {
+                self.last_refusal = Some(refusal);
+                return Outcome::Refused(why);
+            }
         };
+        let seq = downloaded.envelope.stream.seq;
         let mut embedded = |name: &str| self.embedded.get(name).cloned().flatten();
         match self
             .store
             .finish_check(downloaded, &head, &mut embedded, collect)
         {
-            Ok(Check::Current { .. }) => Outcome::Current,
-            Ok(Check::Staged { entry, seq, .. }) => Outcome::Staged { entry, seq },
-            Err(why) => Outcome::Refused(why),
+            Ok(Check::Current { .. }) => {
+                self.last_refusal = None;
+                Outcome::Current
+            }
+            Ok(Check::Staged { entry, seq, .. }) => {
+                self.last_refusal = None;
+                Outcome::Staged { entry, seq }
+            }
+            Err(why) => {
+                self.last_refusal = Some(refusal::classify(&why, seq));
+                Outcome::Refused(why)
+            }
         }
     }
 
@@ -393,6 +440,7 @@ impl Client {
         self.started = false;
         self.succeeded = false;
         self.booted_selection = true;
+        self.last_refusal = None;
         Ok(())
     }
 
@@ -403,7 +451,12 @@ impl Client {
 
     /// What the app and the agent are told (`Store::status`).
     pub fn status(&self) -> Status {
-        self.store.status()
+        let mut status = self.store.status();
+        if let Some(refusal) = self.last_refusal {
+            status.refused_reason = refusal.reason;
+            status.refused_seq = refusal.seq;
+        }
+        status
     }
 }
 
@@ -539,6 +592,35 @@ mod tests {
             c.check(&mut fetch).to_string(),
             "refused: down: https://o.example/.exact/prod/abc/exact.json"
         );
+        // Refusal status reports a typed non-leaking code, never the raw URL.
+        assert_eq!(c.status().refused_reason, "network");
+        assert_eq!(c.status().refused_seq, 0);
+        // A rollback head carries its refused seq and clears once a valid check succeeds.
+        let plan_v2 = b"plan-v2";
+        let plan_v1 = b"plan-v1";
+        let mut fetch_v2 = |url: &str| -> Result<Vec<u8>, String> {
+            if url.ends_with("exact.json") {
+                Ok(head(2, plan_v2))
+            } else {
+                Ok(plan_v2.to_vec())
+            }
+        };
+        assert!(matches!(
+            c.check(&mut fetch_v2),
+            Outcome::Staged { seq: 2, .. }
+        ));
+        assert_eq!(c.status().refused_reason, "");
+        assert_eq!(c.status().refused_seq, 0);
+        let mut fetch_v1 = |url: &str| -> Result<Vec<u8>, String> {
+            if url.ends_with("exact.json") {
+                Ok(head(1, plan_v1))
+            } else {
+                Ok(plan_v1.to_vec())
+            }
+        };
+        assert!(matches!(c.check(&mut fetch_v1), Outcome::Refused(_)));
+        assert_eq!(c.status().refused_reason, "rollback");
+        assert_eq!(c.status().refused_seq, 1);
         let _ = std::fs::remove_dir_all(&base);
         let _ = std::fs::remove_dir_all(&assets);
     }

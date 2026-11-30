@@ -811,8 +811,9 @@ fn opportunities(text: &str, words: &[usize], preserved: bool) -> Vec<usize> {
             } else if latin1(previous) && latin1(ch) && !(previous == '-' && !ch.is_ascii()) {
                 chrome::breaks(previous, ch)
             } else {
-                numeric_break(text, at, ch)
-                    .unwrap_or_else(|| listed || east_asian_break(text, at, ch))
+                numeric_break(text, at, ch).unwrap_or_else(|| {
+                    (listed && !word_initial_hyphen(text, at, ch)) || east_asian_break(text, at, ch)
+                })
             };
             if open {
                 result.push(at);
@@ -877,6 +878,53 @@ fn east_asian_break(text: &str, at: usize, ch: char) -> bool {
             && last(previous)
             && wide(ch)
             && base_before(text, start).is_some_and(|(_, c)| wide(c))))
+}
+
+/// Where Chrome keeps a hyphen that starts a word on the letter after it,
+/// which `unicode-linebreak`'s Unicode 15.0 table breaks: `-Привет`, `x –word`
+/// (Unicode 16.0 UAX #14 LB20a). The hyphen is `-` or one of class HH, and
+/// nothing, a space, tab, line break, zero-width space or no-break glue comes
+/// before it.
+fn word_initial_hyphen(text: &str, at: usize, ch: char) -> bool {
+    use BreakClass::*;
+    // Rule out by `ch` alone first, as `east_asian_break` does.
+    if !matches!(
+        break_property(ch as u32),
+        Alphabetic | HebrewLetter | Ambiguous | ComplexContext | Surrogate | Unknown
+    ) {
+        return false;
+    }
+    let Some((start, hyphen)) = base_before(text, at) else {
+        return false;
+    };
+    // `-` and Unicode 16.0's unambiguous hyphens (class HH).
+    let hyphen = matches!(
+        hyphen,
+        '-' | '\u{58a}'
+            | '\u{5be}'
+            | '\u{1400}'
+            | '\u{2010}'
+            | '\u{2012}'
+            | '\u{2013}'
+            | '\u{2e17}'
+            | '\u{2e40}'
+            | '\u{2e5d}'
+            | '\u{10ead}'
+    );
+    hyphen
+        && base_before(text, start).is_none_or(|(_, c)| {
+            c == '\t'
+                || matches!(
+                    break_property(c as u32),
+                    Mandatory
+                        | CarriageReturn
+                        | LineFeed
+                        | NextLine
+                        | Space
+                        | ZeroWidthSpace
+                        | NonBreakingGlue
+                )
+        })
 }
 
 /// Chrome's answer beside a currency or percent sign where

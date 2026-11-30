@@ -212,7 +212,7 @@ export function fixtureStream(stream) {
 }
 
 const isFailureResponse = response => !response || response.status >= 400;
-const isFailureEntry = f => f.family === 'source' ? true : f.stream ? f.stream.body !== undefined && f.stream.status >= 400 : isFailureResponse(f.response);
+const isFailureEntry = f => f.family === 'source' ? !f.hasAnswer : f.stream ? f.stream.body !== undefined && f.stream.status >= 400 : isFailureResponse(f.response);
 
 /** Launch lines carry the current table through a reload. */
 export const faultSpecOf = faults => (faults ?? []).map(f => [
@@ -221,7 +221,9 @@ export const faultSpecOf = faults => (faults ?? []).map(f => [
   f.left ?? '-',
   f.hits,
   f.armed ? 1 : 0,
-  f.family === 'source' ? JSON.stringify({ source: true, ...(f.message !== undefined ? { message: f.message } : {}) }) : f.stream ? JSON.stringify({ stream: f.stream }) : f.response ? JSON.stringify(f.response) : '',
+  f.family === 'source'
+    ? JSON.stringify({ source: true, ...(f.hasAnswer ? { answer: f.answer } : f.message !== undefined ? { message: f.message } : {}) })
+    : f.stream ? JSON.stringify({ stream: f.stream }) : f.response ? JSON.stringify(f.response) : '',
   f.failureHits ?? (isFailureEntry(f) ? f.hits : 0),
   ...(f.method === undefined ? [] : [f.method]),
 ].join('\t')).join('\n');
@@ -235,7 +237,7 @@ function fixtureMethod(method, verb = 'answer fetch') {
 function tableFits(entries) {
   // Keep room for hit counts to grow without making a later reload fail.
   const growth = entries.reduce((n, f) => n + 20 - String(f.hits).length - String(f.failureHits ?? 0).length, 0);
-  if (entries.some(f => f.response || f.stream) && new TextEncoder().encode(faultSpecOf(entries)).length + growth + 1 > 65536) throw new Error('answer fetch: launch fixtures exceed 64 KiB');
+  if (entries.some(f => f.response || f.stream || f.hasAnswer) && new TextEncoder().encode(faultSpecOf(entries)).length + growth + 1 > 65536) throw new Error('answer fetch: launch fixtures exceed 64 KiB');
 }
 
 /** Launch lines are a prefix and optional count; reload also carries left, hits, armed, response/stream and cumulative failureHits. */
@@ -254,14 +256,20 @@ export function parseFaults(spec) {
     if (n === 0) throw new Error('fail fetch: `times` is a positive integer');
     const normMethod = fixtureMethod(method);
     if (extra.length || normMethod !== undefined && !payload) throw new Error('answer fetch: invalid method in launch fixture');
-    let parsedResponse = null, parsedStream = null, isSource = false, sourceMessage;
+    let parsedResponse = null, parsedStream = null, isSource = false, sourceMessage, hasAnswer = false, sourceAnswer;
     if (payload) {
       const obj = JSON.parse(payload);
       if (obj && typeof obj === 'object' && obj.source === true) {
         if (normMethod !== undefined) throw new Error('answer fetch: invalid method in launch fixture');
-        if (obj.message !== undefined && obj.message !== null && typeof obj.message !== 'string') throw new Error('fail source: message must be a string');
-        isSource = true;
-        if (typeof obj.message === 'string') sourceMessage = obj.message;
+        if (Object.hasOwn(obj, 'answer')) {
+          isSource = true;
+          hasAnswer = true;
+          sourceAnswer = obj.answer;
+        } else {
+          if (obj.message !== undefined && obj.message !== null && typeof obj.message !== 'string') throw new Error('fail source: message must be a string');
+          isSource = true;
+          if (typeof obj.message === 'string') sourceMessage = obj.message;
+        }
       } else if (obj && typeof obj === 'object' && obj.stream !== undefined && obj.status === undefined) {
         parsedStream = fixtureStream(obj.stream);
         if (normMethod === 'HEAD' && parsedStream.steps !== undefined) throw new Error('answer stream: explicit `method HEAD` cannot declare a streaming 2xx schedule');
@@ -271,12 +279,12 @@ export function parseFaults(spec) {
     const at = entries.findIndex(f => (f.family ?? 'fetch') === family && f.prefix === prefix && f.method === normMethod);
     if (at >= 0) entries.splice(at, 1);
     const hitCount = count(hits) ?? 0;
-    const defaultFailures = isSource ? hitCount : parsedStream ? (parsedStream.body !== undefined && parsedStream.status >= 400 ? hitCount : 0) : (isFailureResponse(parsedResponse) ? hitCount : 0);
+    const defaultFailures = isSource ? (hasAnswer ? 0 : hitCount) : parsedStream ? (parsedStream.body !== undefined && parsedStream.status >= 400 ? hitCount : 0) : (isFailureResponse(parsedResponse) ? hitCount : 0);
     entries.push({
       ...(isSource ? { family: 'source' } : parsedStream ? { family: 'stream' } : {}),
       prefix,
       ...(normMethod === undefined ? {} : { method: normMethod }),
-      ...(sourceMessage === undefined ? {} : { message: sourceMessage }),
+      ...(hasAnswer ? { hasAnswer: true, answer: sourceAnswer } : sourceMessage === undefined ? {} : { message: sourceMessage }),
       times: n,
       left: left === undefined ? n : count(left),
       hits: hitCount,
@@ -301,13 +309,23 @@ function launchTable() {
 
 const state = () => globalThis.__exactFaults ??= { entries: launchTable(), log: null, pending: [] };
 const live = f => f.armed && f.left !== 0;
+const RENDER_ORIGIN = 'http://render.invalid';
+function prefixMatchLen(url, prefix, allowRender = false) {
+  if (!prefix.startsWith('/')) return url.startsWith(prefix) ? prefix.length : -1;
+  const origin = globalThis.location?.origin;
+  if (origin && origin !== 'null' && url.startsWith(origin + prefix)) return origin.length + prefix.length;
+  if (allowRender && url.startsWith(RENDER_ORIGIN + prefix)) return RENDER_ORIGIN.length + prefix.length;
+  return -1;
+}
 function longest(url, answers = true, method = 'GET', family = 'fetch') {
   const upper = String(method ?? 'GET').toUpperCase();
-  let best;
+  let best, bestLen = -1;
   for (const rule of state().entries) {
     if ((rule.family ?? 'fetch') !== family) continue;
-    if (!live(rule) || !answers && rule.response || !url.startsWith(rule.prefix) || rule.method !== undefined && rule.method !== upper) continue;
-    if (!best || rule.prefix.length > best.prefix.length || rule.prefix === best.prefix && rule.method !== undefined) best = rule;
+    if (!live(rule) || !answers && rule.response || rule.method !== undefined && rule.method !== upper) continue;
+    const len = prefixMatchLen(url, rule.prefix, false);
+    if (len < 0) continue;
+    if (!best || len > bestLen || len === bestLen && rule.method !== undefined) { best = rule; bestLen = len; }
   }
   return best;
 }
@@ -366,10 +384,55 @@ export function countStreamFailureByPrefix(prefix, method, url) {
   countStreamCreditByPrefix(prefix, method, url, false, true);
 }
 
+/** Convert a JSON `answer source` fixture into the JS runtime's positional representation. */
+export function decodeSourceValue(value, type, path = '') {
+  const at = path ? ` at ${path}` : '';
+  if (type === 'n') {
+    if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`expected a finite number${at}`);
+    return value;
+  }
+  if (type === 'b') {
+    if (typeof value !== 'boolean') throw new Error(`expected a bool${at}`);
+    return value;
+  }
+  if (type === 's') {
+    if (typeof value !== 'string') throw new Error(`expected a string${at}`);
+    return value;
+  }
+  if (type === 'u') {
+    if (value !== null) throw new Error(`expected null${at}`);
+    return null;
+  }
+  if (Array.isArray(type)) {
+    if (type[0] === '?') return value === null || value === undefined ? null : decodeSourceValue(value, type[1], path);
+    if (type[0] === 'e') {
+      if (typeof value !== 'string' || !type[1].includes(value)) throw new Error(`expected one of ${type[1].join(', ')}${at}`);
+      return value;
+    }
+    if (!Array.isArray(value)) throw new Error(`expected an array${at}`);
+    return value.map((item, i) => decodeSourceValue(item, type[1], `${path}[${i}]`));
+  }
+  if (type && typeof type === 'object') {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error(`expected an object${at}`);
+    for (const key of Object.keys(value)) {
+      if (!Object.hasOwn(type, key)) throw new Error(`field \`${key}\` is not in the shape${at}`);
+    }
+    return Object.keys(type).map(key => {
+      const ft = type[key];
+      if (!Object.hasOwn(value, key)) {
+        if (Array.isArray(ft) && ft[0] === '?') return null;
+        throw new Error(`field \`${key}\` is missing${at}`);
+      }
+      return decodeSourceValue(value[key], ft, path ? `${path}.${key}` : key);
+    });
+  }
+  return value;
+}
+
 /** Consume a live source-boundary fault (`fail source`), returning its error message or `null`. */
 export function takeSourceFault(source) {
   if (!AGENT_ADMITTED) return null;
-  const entry = state().entries.find(f => f.family === 'source' && live(f) && f.prefix === source);
+  const entry = state().entries.find(f => f.family === 'source' && !f.hasAnswer && live(f) && f.prefix === source);
   if (!entry) return null;
   entry.hits += 1;
   entry.failureHits = (entry.failureHits ?? 0) + 1;
@@ -377,6 +440,19 @@ export function takeSourceFault(source) {
   const msg = entry.message ?? 'source failed (driver fault)';
   say(`source failed (driver fault): ${source}: ${msg}`);
   return msg;
+}
+
+/** Consume a live `answer source` fixture, decoding against `globalThis.__exactSourceTypes` when available. */
+export function takeSourceAnswer(source) {
+  if (!AGENT_ADMITTED) return null;
+  const entry = state().entries.find(f => f.family === 'source' && f.hasAnswer && live(f) && f.prefix === source);
+  if (!entry) return null;
+  entry.hits += 1;
+  if (entry.left !== null) entry.left -= 1;
+  say(`source answered (driver fixture): ${source}`);
+  const schema = globalThis.__exactSourceTypes?.[source]?.[1];
+  const value = schema !== undefined ? decodeSourceValue(entry.answer, schema) : structuredClone(entry.answer);
+  return { value };
 }
 
 /** Whether a fetch fails, counting the longest live failure prefix. */
@@ -397,7 +473,11 @@ export const faultsJson = () => state().entries.map(f => ({ ...f }));
 export function checkpointFaults(checkpoint) {
   if (!AGENT_ADMITTED) return [];
   const entries = state().entries;
-  return (checkpoint.urls ?? []).flatMap((urls, k) => urls.some(url => entries.some(f => f.family !== 'source' && url.startsWith(f.prefix))) ? [k] : []);
+  const fromUrls = (checkpoint.urls ?? []).flatMap((urls, k) => urls.some(url => entries.some(f => f.family !== 'source' && prefixMatchLen(url, f.prefix, true) >= 0)) ? [k] : []);
+  const sources = new Set(entries.filter(f => f.family === 'source').map(f => f.prefix));
+  if (!sources.size || !Array.isArray(checkpoint.answers)) return fromUrls;
+  const fromSources = checkpoint.answers.flatMap((row, k) => Array.isArray(row) && sources.has(row[1]) ? [k] : []);
+  return [...new Set([...fromUrls, ...fromSources])];
 }
 
 /** The wasm checkpoint's digest carries driver boot facts separately from the rendered bytes. */
@@ -407,10 +487,23 @@ export function drivenCheckpoint(text) {
   return `${text.slice(0, split)} driven:${affected.join(',')}${text.slice(split)}`;
 }
 
-/** The agent's `faults` operation: `{fail, times?}` / `{answer}` / `{answerStream}` arms, `{pass}` / `{passStream}` disarms; the reply is the table. */
+/** The agent's `faults` operation: `{fail, times?}` / `{answer}` / `{answerStream}` / `{answerSource}` arms, `{pass}` / `{passStream}` / `{passSource}` disarms; the reply is the table. */
 export function faultOp(req) {
   const { entries } = state();
-  if (req.failSource !== undefined) {
+  if (req.answerSource !== undefined) {
+    if (typeof req.answerSource !== 'string' || !req.answerSource || /[\t\r\n]/.test(req.answerSource)) return { malformed: true, error: 'answer source needs a source name without tabs or newlines' };
+    if (!Object.hasOwn(req, 'value')) return { malformed: true, error: 'answer source needs a JSON value' };
+    const types = globalThis.__exactSourceTypes;
+    if (types) {
+      if (!Object.hasOwn(types, req.answerSource)) return { error: `answer source ${req.answerSource}: the app has no source \`${req.answerSource}\`` };
+      try { decodeSourceValue(req.value, types[req.answerSource][1]); } catch (e) { return { malformed: true, error: `answer source ${req.answerSource}: ${e.message}` }; }
+    }
+    const same = f => f.family === 'source' && f.prefix === req.answerSource;
+    const next = entries.filter(f => !same(f));
+    next.push({ family: 'source', prefix: req.answerSource, hasAnswer: true, answer: req.value, times: null, left: null, hits: 0, failureHits: entries.find(same)?.failureHits ?? 0, armed: true });
+    try { tableFits(next); } catch (e) { return { malformed: true, error: e.message }; }
+    entries.splice(0, entries.length, ...next);
+  } else if (req.failSource !== undefined) {
     if (typeof req.failSource !== 'string' || !req.failSource || /[\t\r\n]/.test(req.failSource)) return { malformed: true, error: 'fail source needs a source name without tabs or newlines' };
     if (req.message !== undefined && req.message !== null && typeof req.message !== 'string') return { malformed: true, error: 'fail source: message must be a string' };
     if (req.times !== undefined && req.times !== null && !(Number.isInteger(req.times) && req.times >= 1 && req.times <= 0xffffffff)) return { malformed: true, error: 'fail source: `times` is a positive integer' };

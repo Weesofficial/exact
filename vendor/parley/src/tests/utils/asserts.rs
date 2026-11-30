@@ -5,7 +5,7 @@
 
 use std::vec::Vec;
 
-use crate::{Brush, data::LayoutData};
+use crate::{data::LayoutData, Brush};
 
 fn canonicalize_layout_data<B: Brush>(layout_data: &LayoutData<B>) -> LayoutData<B> {
     let mut normalized = layout_data.clone();

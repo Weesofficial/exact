@@ -1,20 +1,20 @@
 // Copyright 2025 the Parley Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use crate::InlineBox;
-use alloc::vec::Vec;
 use crate::layout::alignment::align;
 use crate::layout::alignment::unjustify;
 use crate::layout::data::LayoutData;
 use crate::style::Brush;
+use crate::InlineBox;
+use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::fmt;
 
-use crate::IndentOptions;
 use crate::layout::{
-    ContentWidths, Style, alignment::Alignment, alignment::AlignmentOptions, line::Line,
-    line_break::BreakLines,
+    alignment::Alignment, alignment::AlignmentOptions, line::Line, line_break::BreakLines,
+    ContentWidths, Style,
 };
+use crate::IndentOptions;
 
 /// Text layout.
 ///

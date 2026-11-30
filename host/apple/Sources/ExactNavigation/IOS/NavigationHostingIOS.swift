@@ -81,6 +81,14 @@ extension NavigationHost: NavigationHosting {
         return nil
     }
 
+    var searchResultsMount: (root: NodeView, mount: UIView)? {
+        #if os(iOS)
+        pairedSearch?.results?.block.map { ($0.root, $0.view) }
+        #else
+        nil
+        #endif
+    }
+
     func measureSearchResults() -> (root: NodeView, view: UIView, block: CGRect, shown: Bool)? {
         #if os(iOS)
         let results = pairedSearch?.results

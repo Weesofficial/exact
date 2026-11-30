@@ -411,11 +411,10 @@ impl<'a> Checker<'a> {
         let design = self.design;
         let mut tuples = 1usize;
         for (i, axis) in design.axes.iter().enumerate() {
-            if matches!(
-                axis.name.value.as_str(),
-                "scheme" | "contrast" | "color-scheme"
-            ) {
-                self.at(&axis.name, "forma-axis-host", format!("`{}` is the host's trait, not an app axis: a token varies by it through `light-dark()` or a role (D5)", axis.name.value));
+            match axis.name.value.as_str() {
+                "scheme" | "color-scheme" => self.at(&axis.name, "forma-axis-host", format!("`{}` is the host's trait, not an app axis: a token varies by it through `light-dark()` or a role (D5)", axis.name.value)),
+                "contrast" => self.at(&axis.name, "forma-axis-host", "`contrast` is the host's trait, not an app axis: system roles adapt to Increased Contrast on Apple platforms, and custom contrast variants are not supported in Forma (D5)"),
+                _ => {}
             }
             let mut values = HashMap::new();
             for (j, v) in axis.values.iter().enumerate() {

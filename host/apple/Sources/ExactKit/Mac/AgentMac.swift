@@ -905,6 +905,11 @@ extension Agent {
         }
         PartLanding.delivered = true
         PartLanding.point = p
+        #if EXACT_INSPECT
+        let windowDrag = TitleBarAreaMac.windowServerMoves(win, at: p) // read before the click changes anything
+        #else
+        let windowDrag = false
+        #endif
         for clicks in 1...count {
             let t = ProcessInfo.processInfo.systemUptime
             let eventNumber = AgentMouseRelease.nextEventNumber()
@@ -929,6 +934,8 @@ extension Agent {
             }
         }
         var reply: [String: Any] = ["tapped": Int(v.id), "at": at, "delivery": "platform"]
+        // A person's click there may move the window and reach no node (`TitleBarAreaMac.windowServerMoves`).
+        if windowDrag { reply["windowDrag"] = true }
         // Its middle reaches a control inside it: the click landed beside it.
         if let avoided { reply["avoided"] = ["middle": [Agent.r2(center.x), Agent.r2(center.y)], "pressing": avoided.pressing ?? NSNull(), "what": avoided.described] as [String: Any] }
         return reply

@@ -42,6 +42,14 @@ impl Module {
             let inst = self.instances.get(&id).ok_or("no such canvas")?;
             let mut fields = inst.surface.arguments();
             let accepts_rest = inst.surface.rest_arguments();
+            if (!fields.is_empty() || accepts_rest) && fields.len() != inst.arity {
+                return Err(format!(
+                    "surface `{}` registers arity {} but declares {} arguments",
+                    inst.name,
+                    inst.arity,
+                    fields.len()
+                ));
+            }
             let mut rest = Vec::new();
             if changed {
                 if names.is_none() {
@@ -77,15 +85,15 @@ impl Module {
                     }
                 }
             } else {
-                if fields.is_empty() && !accepts_rest {
-                    return Ok(values);
-                }
-                if values.len() > fields.len() {
+                if values.len() > inst.arity {
                     return Err(format!(
                         "expected at most {} surface arguments, got {}",
-                        fields.len(),
+                        inst.arity,
                         values.len()
                     ));
+                }
+                if fields.is_empty() && !accepts_rest {
+                    return Ok(values);
                 }
                 for ((_, target), value) in fields.iter_mut().zip(values) {
                     *target = value;

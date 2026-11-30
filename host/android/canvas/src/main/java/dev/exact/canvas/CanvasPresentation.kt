@@ -1,5 +1,18 @@
 package dev.exact.canvas
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.Rect
+import android.graphics.RenderNode
+import android.os.Handler
+import android.view.PixelCopy
+import android.view.Surface
+import android.view.SurfaceView
+import android.view.View
+
 /** Readiness of one window attachment. A discarded picture shows the fallback until a fresh frame arrives. */
 internal class CanvasPresentation {
     var ready = false
@@ -7,6 +20,8 @@ internal class CanvasPresentation {
     var awaitingFrame = false
         private set
     var failed = false
+    var taped = false
+        private set
     private var submitted: Long? = null
 
     fun attach() {
@@ -17,6 +32,13 @@ internal class CanvasPresentation {
     fun clear() {
         ready = false
         submitted = null
+    }
+
+    fun freeze() {
+        clear()
+        awaitingFrame = false
+        failed = false
+        taped = true
     }
 
     fun discard() {
@@ -55,4 +77,53 @@ internal class CanvasPresentation {
         clear()
         return true
     }
+}
+
+internal fun drawBitmapFit(c: Canvas, bmp: Bitmap?, w: Int, h: Int, src: Rect, dst: Rect, paint: Paint) {
+    if (bmp == null) c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+    else {
+        src.set(0, 0, bmp.width, bmp.height); dst.set(0, 0, w, h)
+        c.drawBitmap(bmp, src, dst, paint)
+    }
+}
+
+internal fun drawCanvasSnapshot(
+    node: RenderNode,
+    w: Int,
+    h: Int,
+    bmp: Bitmap?,
+    src: Rect,
+    dst: Rect,
+    paint: Paint,
+) {
+    if (w <= 0 || h <= 0) return
+    node.setPosition(0, 0, w, h)
+    val c = node.beginRecording(w, h)
+    drawBitmapFit(c, bmp, w, h, src, dst, paint)
+    node.endRecording()
+}
+
+internal fun applyCanvasFrameRate(view: View, surface: Surface?, fps: Float) {
+    if (view is SurfaceView && surface != null && surface.isValid && android.os.Build.VERSION.SDK_INT >= 30) {
+        try {
+            // AOSP's RefreshRateSelector suppresses touch boost for Default votes; a canvas cap keeps its rate.
+            surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+        } catch (_: IllegalArgumentException) {}
+    } else if (android.os.Build.VERSION.SDK_INT >= 35) {
+        view.requestedFrameRate = if (fps > 0f) fps else View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+    }
+}
+
+internal fun copySurface(id: Int, view: SurfaceView, w: Int, h: Int, handler: Handler, done: (Bitmap?) -> Unit) {
+    val bitmap = Bitmap.createBitmap(w.coerceAtLeast(1), h.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+    val finished: (Int) -> Unit = { result ->
+        if (result == PixelCopy.SUCCESS) done(bitmap)
+        else {
+            bitmap.recycle()
+            android.util.Log.w("exact", "canvas $id snapshot failed: $result; waiting for a fresh buffer")
+            done(null)
+        }
+    }
+    try { PixelCopy.request(view, bitmap, finished, handler) }
+    catch (_: IllegalArgumentException) { finished(PixelCopy.ERROR_SOURCE_INVALID) }
 }

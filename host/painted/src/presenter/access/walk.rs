@@ -119,7 +119,7 @@ impl<D: DataSource> Presenter<D> {
         let id = node.id;
         // An open popover is drawn in the top layer: it is walked after the
         // page, under no clip or scroll of its page ancestors.
-        if b.top == Some(id) {
+        if b.top.contains(&id) {
             return;
         }
         if self.access_excluded(&node) {

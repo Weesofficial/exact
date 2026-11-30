@@ -983,6 +983,9 @@ extension Presenter {
             }
             let target: UIResponder = node.textArea ?? node.field ?? node, caret = pressCaret(in: node)
             autofocused(node) // the app's focus now, as Tab's and focus(id)'s
+            #if !os(tvOS)
+            session?.view?.installKeyboardProbe()
+            #endif
             let took = target.becomeFirstResponder()
             HostLog.note(session, took ? "focus: autofocus #\(node.id)" : "focus: autofocus #\(node.id) not applied: its view declined the focus")
             if took {

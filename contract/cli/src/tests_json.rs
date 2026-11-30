@@ -305,6 +305,10 @@ fn step_json(step: &Step, s: &mut String) {
         Step::Reload { .. } => s.push_str("{\"op\":\"reload\""),
         Step::Close { .. } => s.push_str("{\"op\":\"close\""),
         Step::Back { .. } => s.push_str("{\"op\":\"back\""),
+        Step::Session { label, .. } => {
+            s.push_str("{\"op\":\"session\",\"label\":");
+            q(label, s);
+        }
         Step::BeforeData { .. } => s.push_str("{\"op\":\"before-data\""),
         Step::FailFetch { prefix, times, .. } => {
             s.push_str("{\"op\":\"fail-fetch\",\"prefix\":");
@@ -952,6 +956,40 @@ fn rotate_names_the_interface_orientation() {
         assert!(
             crate::tests(&format!("test \"turn\"\n  rotate {invalid}\n")).is_err(),
             "{invalid}"
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_session_step_names_the_label_the_driver_switches_to() {
+    // expo/exact#2342: a link's `target` window is read in the same test.
+    let parsed = crate::tests(
+        "test \"settings\" on macos\n  session settings\n  session \"window-2\"\n  session main\n",
+    )
+    .unwrap();
+    let json: serde_json::Value = serde_json::from_str(&crate::tests_json(&parsed)).unwrap();
+    assert_eq!(
+        json[0]["steps"],
+        serde_json::json!([
+            {"op":"session", "label":"settings", "line":2},
+            {"op":"session", "label":"window-2", "line":3},
+            {"op":"session", "label":"main", "line":4},
+        ])
+    );
+    let e = crate::tests("test \"t\"\n  session\n").unwrap_err();
+    assert!(
+        e.message.starts_with("`session` takes a session's label"),
+        "{e}"
+    );
+    for bad in [
+        "  session \"\"",
+        "  session main extra",
+        "  perf\n    session settings",
+    ] {
+        assert!(
+            crate::tests(&format!("test \"t\"\n{bad}\n")).is_err(),
+            "{bad}"
         );
     }
 }

@@ -662,6 +662,7 @@ pub(crate) const FRAME_LATENCY: u32 = if cfg!(target_os = "android") { 4 } else 
 
 struct Instance {
     name: String,
+    arity: usize,
     factory: Factory,
     surface: Box<dyn Surface>,
     messages: Vec<String>,
@@ -971,19 +972,20 @@ impl Module {
         if let Some(error) = self.refused.get(name).cloned() {
             return self.fail(error);
         }
-        let Some((_, _, factory)) = self.registry.surfaces.iter().find(|(n, _, _)| *n == name)
+        let Some((_, arity, factory)) = self.registry.surfaces.iter().find(|(n, _, _)| *n == name)
         else {
             return self.fail(format!("no surface named `{name}` in this module"));
         };
         let mut surface = factory();
         let (wake, waker) = wake::WakeState::new();
         surface.set_waker(waker);
-        self.insert(name, *factory, surface, wake, None)
+        self.insert(name, *arity, *factory, surface, wake, None)
     }
 
     fn insert(
         &mut self,
         name: &str,
+        arity: usize,
         factory: Factory,
         mut surface: Box<dyn Surface>,
         wake: wake::WakeState,
@@ -1015,6 +1017,7 @@ impl Module {
             id,
             Instance {
                 name: name.into(),
+                arity,
                 factory,
                 surface,
                 messages: Vec::new(),

@@ -1,8 +1,157 @@
 #if os(iOS)
 import UIKit
 import XCTest
+import ExactCore
 @testable import ExactKit
 @testable import ExactNavigation
+
+final class FoldLaunchIOSTests: XCTestCase {
+    func testSelectedPlanBootsAfterSeparateScreenAndFoldReports() throws {
+        try withSelectedPlan(label: "fold-launch-retry") { session in
+            let runtime = session.runtime
+            let size = CGSize(width: 390, height: 844)
+            let rects = try Segments.even(viewport: size, cols: 2, rows: 1, gap: 10)
+            let fold = ViewportFold(posture: "folded", cols: 2, rows: 1, rects: rects)
+            // Queue each report between preparing the first tree and checking it for commit.
+            runtime.topLayer = nil
+            var reports = [
+                { _ = runtime.view(Runtime.ViewChange(screen: size)) },
+                { _ = runtime.segments(fold) },
+            ]
+            runtime.observeBatch = { _, batch in
+                if !reports.isEmpty, batch.ops.contains(where: { $0.op == .roots }) {
+                    Owner.shared.post(reports.removeFirst())
+                }
+            }
+            let batch = session.boot(size: size)
+            XCTAssertNil(batch.error)
+            XCTAssertTrue(reports.isEmpty)
+            XCTAssertEqual(Set(batch.ops.filter { $0.op == .create }.compactMap { $0.props["testId"] }), ["left-pane", "right-pane"])
+        }
+    }
+
+    func testReloadYieldsAndCommitsAtTheResizedViewport() throws {
+        try withReloadSession { session, view in
+            let generation = session.generation
+            let runtime = session.runtime
+            runtime.topLayer = nil
+            // Move the running clock between prepare and commit on three successive attempts.
+            var times: [Double] = [100, 200, 300]
+            runtime.observeBatch = { _, batch in
+                if !times.isEmpty, batch.ops.contains(where: { $0.op == .roots }) {
+                    let time = times.removeFirst()
+                    Owner.shared.post { _ = runtime.advance(now: time) }
+                }
+            }
+            let resized = CGSize(width: 600, height: 700)
+            var committedWidth: CGFloat?
+            session.onApplyForTests = { batch in
+                if let root = batch.ops.first(where: { $0.op == .roots })?.ids.first,
+                   let frame = batch.ops.first(where: { $0.op == .frame && $0.id == root }) {
+                    committedWidth = CGFloat(frame.w)
+                }
+            }
+            let mainTurn = expectation(description: "main queue runs before the replacement commits")
+            DispatchQueue.main.async {
+                XCTAssertEqual(session.generation, generation)
+                view.frame.size = resized
+                view.fit()
+                XCTAssertEqual(session.presenter.viewportSize, resized)
+                mainTurn.fulfill()
+            }
+            DevMenu.reload()
+            XCTAssertEqual(session.generation, generation)
+            XCTAssertEqual(session.state, .ready)
+            wait(for: [mainTurn], timeout: 2)
+            waitFor("the selected reload to commit", cap: 5) { session.generation > generation }
+            XCTAssertTrue(times.isEmpty)
+            XCTAssertEqual(session.generation, generation + 1)
+            XCTAssertEqual(session.state, .ready)
+            XCTAssertNil(ExactApp.shared.replacements.reason)
+            XCTAssertEqual(committedWidth, resized.width)
+        }
+    }
+
+    func testReloadLeavesTheHeldUpdateInPlaceUntilItApplies() throws {
+        try withReloadSession { session, _ in
+            let queue = ExactApp.shared.replacements
+            let generation = session.generation
+            let completion = expectation(description: "the held update applies")
+            var canApply = false
+            XCTAssertEqual(queue.submit(token: 2306, attempt: {
+                canApply ? .applied : .held("requests")
+            }, finished: { result in
+                XCTAssertEqual(result, .applied)
+                completion.fulfill()
+            }), .held("requests"))
+
+            DevMenu.reload()
+            XCTAssertEqual(queue.reason, "requests")
+            XCTAssertEqual(session.generation, generation)
+            XCTAssertEqual(session.state, .ready)
+            canApply = true
+            queue.changed()
+            wait(for: [completion], timeout: 2)
+            XCTAssertNil(queue.reason)
+        }
+    }
+
+    private func withReloadSession(_ run: (ExactSession, ExactView) throws -> Void) throws {
+        try withSelectedPlan(label: "selected-reload") { session in
+            let size = CGSize(width: 390, height: 844)
+            let view = ExactView(session: session)
+            view.frame = CGRect(origin: .zero, size: size)
+            view.fit(boot: false)
+            session.clock = 0
+            XCTAssertNil(session.boot(size: size).error)
+            let previousMenuSession = DevMenu.session, previousPlanPath = DevMenu.planPath
+            DevMenu.session = session
+            DevMenu.planPath = nil
+            defer { DevMenu.session = previousMenuSession; DevMenu.planPath = previousPlanPath }
+            try run(session, view)
+        }
+    }
+
+    private func withSelectedPlan(label: String, run: (ExactSession) throws -> Void) throws {
+        let app = ExactApp.shared
+        let plan = try fixturePlan("LAUNCH_FOLD")
+        let previous = app.lastPlan.map { ExactGeneration(plan: $0, assets: app.resolver, token: app.selectedToken, module: app.lastModule) }
+        app.installInitial(ExactGeneration(plan: plan, assets: app.resolver))
+        let session = app.makeSession(label: label)
+        defer {
+            session.runtime.observeBatch = nil
+            session.destroy()
+            if let previous { app.installInitial(previous) }
+            else {
+                app.installInitial(ExactGeneration(plan: plan, assets: app.resolver, token: 1))
+                _ = app.fallBackFromInitial(reason: "fixture finished")
+            }
+        }
+        try run(session)
+    }
+
+    func testABookFoldIsInTheFirstBatchFromAUIKitView() throws {
+        let plan = try fixturePlan("LAUNCH_FOLD")
+        let session = ExactApp.shared.makeSession(label: "fold-launch")
+        defer { session.destroy() }
+        let view = ExactView(session: session)
+        let size = CGSize(width: 390, height: 844)
+        view.frame = CGRect(origin: .zero, size: size)
+        let rects = try Segments.even(viewport: size, cols: 2, rows: 1, gap: 10)
+        XCTAssertNil(view.prefer(ViewportFold(posture: "folded", cols: 2, rows: 1, rects: rects)))
+
+        // Fit the view without starting its baked plan so the fixture can be the first boot.
+        view.fit(boot: false)
+        XCTAssertFalse(session.booted)
+        var firstTree: Set<String>?
+        session.onApplyForTests = { batch in
+            guard firstTree == nil, batch.ops.contains(where: { $0.op == .roots }) else { return }
+            firstTree = Set(batch.ops.filter { $0.op == .create }.compactMap { $0.props["testId"] })
+        }
+        XCTAssertNil(session.boot(plan: plan, size: size).error)
+        XCTAssertEqual(firstTree, ["left-pane", "right-pane"])
+    }
+}
 
 /// A fold under UIKit's size transition: the app is laid out once, in UIKit's layout after the size class changed.
 extension SplitIOSTests {

@@ -5,7 +5,7 @@ impl<D: DataSource> Presenter<D> {
     /// The open surface for the agent's `state`: what it is, the authored
     /// node, what it says, and each row's node and box in the window.
     pub fn surface_json(&self) -> serde_json::Value {
-        if self.alert.is_some() {
+        if self.surface().is_none() && !self.alerts.is_empty() {
             return self.alert_json();
         }
         let Some(shown) = self.surface() else {

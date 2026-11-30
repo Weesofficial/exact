@@ -246,7 +246,7 @@ final class HeaderSearchResults: UIViewController {
         }
         // The keys change the results' scroller's inset, not their frame, as a UIKit search results controller's
         // view keeps its frame while its list insets for the keyboard: hiding the keys only uncovers rows the list
-        // already laid out (`SearchClearance.fit`). Results with no scroller to inset end above the keys.
+        // already laid out (`SearchClearance.fit`). Results with no scroller at their foot end above the keys.
         var frame = safe
         frame.size.height -= clearance.fit(root, in: view, allocation: frame, occupancy: occupancy, policy: policy, enabled: true)
         if mount.frame != frame { mount.frame = frame }

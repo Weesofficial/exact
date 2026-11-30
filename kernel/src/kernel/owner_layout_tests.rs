@@ -219,27 +219,49 @@ fn a_box_that_becomes_an_owner_in_the_same_block_moves_a_covered_boxs_bottom() {
 }
 
 #[test]
-fn an_owner_beside_a_scroller_leaves_it_the_covered_boxs_bottom() {
-    // 2, covered, holds the scroller 3 the platform insets at its bottom and the owner 4, laid
-    // out in its own block, out of 2's flow: in either order 3 is 2's last box in flow and
-    // takes its bottom clearance
-    for owner_last in [true, false] {
-        let mut k = Kernel::with_monospace();
-        k.set_owner_layout(true);
-        let mut ops = create(1..=4);
-        ops.push(style(1, &[(StyleId::Height, "844")]));
-        let scroll = [(StyleId::OverflowY, "scroll"), (StyleId::Height, "100")];
-        ops.push(style(3, &scroll));
-        let order: &[ViewId] = if owner_last { &[3, 4] } else { &[4, 3] };
-        ops.extend([children(1, &[2]), children(2, order)]);
-        ops.push(Op::AttachRoot { id: 1 });
-        k.apply(0, 1, &ops).unwrap();
-        k.set_host_cover(2, Some(HostCover::Edges(BAND))).unwrap();
-        k.set_host_block(4, Some(block())).unwrap();
-        k.set_host_cover(3, Some(HostCover::Inset([0.0, 34.0])))
-            .unwrap();
-        y(&mut k, 3);
-        assert_eq!(laid_padding(&k, 2)[2], 0.0, "owner last {owner_last}");
+fn a_box_in_its_own_block_beside_a_scroller_leaves_it_the_covered_boxs_bottom() {
+    // 2, covered, holds the scroller 3 the platform insets at its bottom and 4, which its host
+    // gives a block and so is out of 2's layout (`block.rs`), with the owner layout on or off: in
+    // either order 3 is 2's last box in flow and takes its bottom clearance, also where 4 gains
+    // its block after a layout, as a search's results do when UIKit's results controller takes
+    // them, and 2 keeps that clearance again once a last 4 gives its block back
+    for on in [true, false] {
+        for owner_last in [true, false] {
+            for later in [false, true] {
+                let mut k = Kernel::with_monospace();
+                k.set_owner_layout(on);
+                let mut ops = create(1..=4);
+                ops.push(style(1, &[(StyleId::Height, "844")]));
+                let scroll = [(StyleId::OverflowY, "scroll"), (StyleId::Height, "100")];
+                ops.push(style(3, &scroll));
+                let order: &[ViewId] = if owner_last { &[3, 4] } else { &[4, 3] };
+                ops.extend([children(1, &[2]), children(2, order)]);
+                ops.push(Op::AttachRoot { id: 1 });
+                k.apply(0, 1, &ops).unwrap();
+                k.set_host_cover(2, Some(HostCover::Edges(BAND))).unwrap();
+                k.set_host_cover(3, Some(HostCover::Inset([0.0, 34.0])))
+                    .unwrap();
+                let facts =
+                    format!("owner layout {on}, owner last {owner_last}, block later {later}");
+                if later {
+                    y(&mut k, 3);
+                    let kept = if owner_last { BAND[2] } else { 0.0 };
+                    assert_eq!(laid_padding(&k, 2)[2], kept, "{facts}, before the block");
+                }
+                k.set_host_block(4, Some(block())).unwrap();
+                y(&mut k, 3);
+                assert_eq!(laid_padding(&k, 2)[2], 0.0, "{facts}");
+                if owner_last {
+                    k.set_host_block(4, None).unwrap();
+                    y(&mut k, 3);
+                    assert_eq!(
+                        laid_padding(&k, 2)[2],
+                        BAND[2],
+                        "{facts}, the block given back"
+                    );
+                }
+            }
+        }
     }
 }
 

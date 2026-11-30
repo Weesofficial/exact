@@ -257,7 +257,7 @@ mod tests {
         .unwrap();
         let update = runner.take_surface_updates().remove(0);
         static REGISTRY: exact_gpu::Registry = exact_gpu::Registry {
-            surfaces: &[("arena", 0, || Box::<Defaults>::default())],
+            surfaces: &[("arena", 3, || Box::<Defaults>::default())],
             shaders: &[],
         };
         let mut module = exact_gpu::Module::new(&REGISTRY);

@@ -1,12 +1,12 @@
 // Copyright 2025 the Parley Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use crate::BoundingBox;
 use crate::editing::Cursor;
 #[cfg(feature = "accesskit")]
 use crate::layout::LayoutAccessibility;
 use crate::layout::{Affinity, BreakReason, Cluster, Layout, LineItem};
 use crate::style::Brush;
+use crate::BoundingBox;
 
 use alloc::vec::Vec;
 use core::ops::Range;

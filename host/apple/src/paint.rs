@@ -151,7 +151,7 @@ impl<D: DataSource> Host<D> {
                 self.now_ms / 1000.0,
             ) {
                 self.retire_paint(retired, &mut batch);
-                self.svg.all_dirty();
+                self.svg.dirty_in_subtree(self.runner.kernel(), view);
                 self.present(&mut batch, false);
             }
         }

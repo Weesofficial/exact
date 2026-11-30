@@ -84,6 +84,111 @@ fn a_committed_candidate_takes_the_primed_insets() {
     assert_eq!(top(&bridge), 0.0);
 }
 
+const FOLD_PAGE: &str = r#"shape Viewport
+  horizontalViewportSegments: number
+component App
+  resource viewport = exactViewport() as shape Viewport
+  view
+    column width="100vw" padding-top="env(safe-area-inset-top)"
+      if viewport.horizontalViewportSegments == 2
+        box width="env(viewport-segment-width 1 0)" height=10 testId="second-panel"
+"#;
+
+fn tell_window(bridge: &mut Bridge<NoData>) {
+    let mut geometry = vec![
+        7_u32,
+        600f32.to_bits(),
+        844f32.to_bits(),
+        47f32.to_bits(),
+        0,
+        0,
+        0,
+        0,
+        0,
+        20,
+    ];
+    geometry.extend([[12f32.to_bits(), 0, 0, 0]; 5].into_iter().flatten());
+    let geometry: Vec<_> = geometry.into_iter().flat_map(u32::to_le_bytes).collect();
+    bridge.input_write(&geometry);
+    bridge.view(geometry.len());
+}
+
+fn tell_fold(bridge: &mut Bridge<NoData>) {
+    let rects = [0f32, 0., 185., 844., 195., 0., 195., 844.];
+    bridge.input_write(&rects.map(f32::to_le_bytes).concat());
+    bridge.segments(1, 2, 1, 2);
+}
+
+fn assert_folded_layout(bridge: &Bridge<NoData>) {
+    let host = bridge.host.as_ref().unwrap();
+    assert_eq!(host.runner().viewport().fold.cols, 2);
+    let kernel = host.runner().kernel();
+    assert_eq!(kernel.env().screen, Some((600., 844.)));
+    assert_eq!(kernel.env().regions, Some([[12., 0., 0., 0.]; 5]));
+    let node = kernel.find_by_test_id("second-panel")[0];
+    let frame = kernel.node_by_key(node).unwrap().frame;
+    assert_eq!((frame.y, frame.width), (47., 195.));
+}
+
+#[test]
+fn the_first_layout_reads_the_scenes_window_and_fold() {
+    let plan = contract::compile(FOLD_PAGE).unwrap().encode();
+    let mut bridge = Bridge::<NoData>::new();
+    tell_window(&mut bridge);
+    tell_fold(&mut bridge);
+    boots(&mut bridge, &plan);
+    assert_folded_layout(&bridge);
+    boots(&mut bridge, &plan);
+    let host = bridge.host.as_ref().unwrap();
+    assert_eq!(host.runner().viewport().fold, exact_runner::Fold::FLAT);
+    assert!(host
+        .runner()
+        .kernel()
+        .find_by_test_id("second-panel")
+        .is_empty());
+}
+
+#[test]
+fn a_window_or_fold_report_after_prepare_is_kept_for_the_first_commit() {
+    let plan = contract::compile(FOLD_PAGE).unwrap().encode();
+    let mut bridge = Bridge::<NoData>::new();
+    let prepare = |bridge: &mut Bridge<NoData>| {
+        bridge.input_write(&plan);
+        bridge.prepare_plan(plan.len(), NoData, Hooks::none(), 390.0, 844.0);
+        assert!(bridge.prepared.is_some());
+    };
+
+    prepare(&mut bridge);
+    tell_window(&mut bridge);
+    let reply = bridge.check_prepared();
+    let batch: serde_json::Value =
+        serde_json::from_slice(bridge.output_bytes(reply as usize)).unwrap();
+    assert_eq!(batch["pending"], true);
+    assert!(bridge.host.is_none());
+
+    prepare(&mut bridge);
+    tell_fold(&mut bridge);
+    let reply = bridge.commit_plan();
+    let batch: serde_json::Value =
+        serde_json::from_slice(bridge.output_bytes(reply as usize)).unwrap();
+    assert_eq!(batch["pending"], true);
+    assert!(bridge.host.is_none());
+
+    prepare(&mut bridge);
+    tell_window(&mut bridge);
+    tell_fold(&mut bridge);
+    let reply = bridge.commit_plan();
+    let batch: serde_json::Value =
+        serde_json::from_slice(bridge.output_bytes(reply as usize)).unwrap();
+    assert!(batch["error"].is_null(), "{}", batch["error"]);
+    assert!(batch["ops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|op| { op["op"] == "create" && op["props"]["testId"] == "second-panel" }));
+    assert_folded_layout(&bridge);
+}
+
 const REM: &str = r#"component App
   view
     column testId="first" height="2rem"

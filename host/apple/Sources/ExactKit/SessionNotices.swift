@@ -195,7 +195,11 @@ extension ExactSession {
         unreported.remove(id)
         guard dark != viewDark[id] ?? session else { return }
         viewDark[id] = dark == session ? nil : dark
-        pendingViewDark.append((id, dark))
+        if let index = pendingViewDark.firstIndex(where: { $0.0 == id }) {
+            pendingViewDark[index] = (id, dark)
+        } else {
+            pendingViewDark.append((id, dark))
+        }
     }
 
     #if os(iOS) || os(tvOS)

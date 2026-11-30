@@ -358,8 +358,8 @@ fn scroller_insets_bottom(arena: &NodeArena, slot: u32) -> bool {
                 // A popover or fixed box is out of flow (`style::top_layer`, LLP 1083.001).
                 && !crate::style::top_layer::layout_position(arena, c).is_out_of_flow()
                 && !arena.cover(c).is_some_and(HostCover::replaces)
-                // An owner's root under the owner layout is laid out in its own block, out of flow
-                && !owner_root(arena, c)
+                // A box its host gave a block is laid out there, out of its parent's layout (`block.rs`)
+                && !super::block::owns(arena, c)
         };
         let Some(&last) = arena.children(at).iter().rev().find(flowing) else {
             return false;

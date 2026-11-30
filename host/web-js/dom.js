@@ -65,6 +65,7 @@ class Node {
   }
   removeChild(n) { const i = this.childNodes.indexOf(n); if (i >= 0) this.childNodes.splice(i, 1); n.parentNode = null; return n; }
   remove() { this.parentNode?.removeChild(this); }
+  contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; }
   appendChild(n) { this.insertBefore(n, null); return n; }
   replaceChildren(...nodes) { for (const c of this.childNodes) c.parentNode = null; this.childNodes = []; this.append(...nodes); }
   before(...nodes) { for (const n of nodes) this.parentNode.insertBefore(n, this); }
@@ -203,7 +204,6 @@ class Element extends Node {
     const target = unescapeCssAttr(m[1]);
     return this.getElementsByTagName('*').find(el => el.getAttribute('data-exact-id') === target) ?? null;
   }
-  contains() { return false; }
   // A tag and attributes only (`[a]`, `[a=v]`, `[a~=v]`, the value quoted or not), comma-separated: rt.js `on` asks
   // whether a press is native, and navigation.js `markBars` reads a header as `barItems` does.
   matches(sel) {
@@ -565,7 +565,13 @@ export function createDocument(shell = '') {
     createTextNode: t => new Text(t), createComment: () => new Comment(), createDocumentFragment: () => new Fragment(),
     getElementById: id => (id === 'exact-root' ? root : id ? root.getElementsByTagName('*').find(e => e.getAttribute('id') === id) ?? null : null), // navigation.js `opens` names a popover or dialog
     querySelector: sel => (/meta\[name="description"\]/.test(sel) ? head.childNodes.find(m => m.getAttribute?.('name') === 'description') ?? null : null),
-    querySelectorAll: () => [],
+    querySelectorAll: sel => {
+      if (typeof sel === 'string' && sel.startsWith('#') && !/[\s>+~,[.:]/.test(sel.slice(1).replace(/\\./g, ''))) {
+        const id = unescapeCssAttr(sel.slice(1));
+        return body.getElementsByTagName('*').filter(e => e.getAttribute('id') === id);
+      }
+      return [];
+    },
     root, rootHTML: () => root.childNodes.map(c => c.html()).join(''),
     /** Marks the hero `<img>` (`heroIn`) at high priority, first among its attributes as document.rs writes it, and
      * returns its preload, which makes the `<img>`'s request: its URL, `crossorigin` and priority, as

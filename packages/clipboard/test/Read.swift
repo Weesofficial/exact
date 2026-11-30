@@ -14,9 +14,12 @@ struct ReadTests {
         defer { board.releaseGlobally() }
 
         func call(_ name: String) -> [String: Any] {
-            var answer: [String: Any] = [:]
+            var answer: [String: Any]?
             module.later(name, [:], preferred: nil) { answer = $0 }
-            return answer
+            precondition(answer == nil, "clipboard \(name) must run off the main thread (#2302)")
+            let end = Date(timeIntervalSinceNow: 10)
+            while answer == nil && Date() < end { _ = RunLoop.main.run(mode: .default, before: end) }
+            return answer!
         }
         func check(_ items: [NSPasteboardItem], _ strings: [String]) {
             board.clearContents()

@@ -176,7 +176,7 @@ export function ownMut(g, make, then) {
     }
     const n = m.wait?.length ?? 0;
     if (n) say(`forgot ${n} waiting send${n === 1 ? "" : "s"} (${m.name})`);
-    Object.assign(m, { ticket: null, tickets: [], wait: m.queue ? [] : m.wait, stall: null, then: null, due: Infinity, next: Infinity });
+    Object.assign(m, { gone: true, ticket: null, tickets: [], unsent: [], wait: m.queue ? [] : m.wait, stall: null, then: null, due: Infinity, next: Infinity });
     drop(m);
     const k = Mutations.indexOf(m);
     if (k >= 0) Mutations.splice(k, 1);

@@ -260,6 +260,10 @@ pub(crate) trait Erased {
     fn clear_presentation(&mut self) {
         self.clear();
     }
+    fn begin_presentation(&mut self) {
+        self.clear_presentation();
+    }
+    fn finish_presentation(&mut self) {}
     fn retained_bytes(&self) -> usize {
         0
     }
@@ -301,6 +305,12 @@ impl<C: Data> Erased for Storage<C> {
     }
     fn clear_presentation(&mut self) {
         self.raw.clear_presentation();
+    }
+    fn begin_presentation(&mut self) {
+        self.raw.begin_presentation();
+    }
+    fn finish_presentation(&mut self) {
+        self.raw.finish_presentation();
     }
     fn clear(&mut self) {
         self.raw.erase_all();

@@ -854,8 +854,9 @@ public final class ExactSession {
     public func boot(size: CGSize) -> Batch { boot(size: size, fallbackSize: nil) }
 
     @discardableResult
-    func boot(size: CGSize, fallbackSize: (() -> CGSize)?) -> Batch {
-        var size = size
+    func boot(size: CGSize?, fallbackSize: (() -> CGSize)?) -> Batch {
+        if booted, let plan = app.lastPlan { return reloadSelectedPlan(plan, size: size) }
+        var size = size ?? presenter.viewportSize
         let t = CACurrentMediaTime()
         ApplyProfile.begin(); ExactLaunch.shared.bootEntered(self)
         openStartLocation()
@@ -865,10 +866,14 @@ public final class ExactSession {
             // A selected launch can crash in runner/font/asset preparation.
             // Record the attempt first; an integrity refusal clears it below.
             if app.selectedToken != 0 { app.lifecycle?.generationStarted(app, token: app.selectedToken) }
-            if let candidate = prepare(bytes, resolver: app.resolver, token: app.selectedToken, module: app.lastModule, size: size), let batch = commit(candidate) {
-                presentCommitted(batch, label: "selected")
-                _ = ApplyProfile.end() // only the baked boot's first batch is profiled
-                return batch
+            while let candidate = prepare(bytes, resolver: app.resolver, token: app.selectedToken, module: app.lastModule, size: size) {
+                if let batch = commit(candidate) {
+                    presentCommitted(batch, label: "selected")
+                    _ = ApplyProfile.end() // only the baked boot's first batch is profiled
+                    return batch
+                }
+                guard modulePending, !requestsPending else { break }
+                size = fallbackSize?() ?? size // a newer window or fold report: refit the same generation
             }
             let reason = app.resolver.refusal ?? "initial plan refused"
             if !app.fallBackFromInitial(reason: reason) {
@@ -1384,6 +1389,15 @@ public final class ExactSession {
     var displayModeOverride: UInt32?
     public func resize(_ size: CGSize) { guard booted, state != .destroyed else { return }; apply(runtime.resize(width: size.width, height: size.height)) }
     public func insets(top: CGFloat, right: CGFloat, bottom: CGFloat, left: CGFloat) { guard booted, state != .destroyed else { return }; apply(runtime.insets(top: top, right: right, bottom: bottom, left: left)) }
+    func primeView(_ geometry: Runtime.ViewChange, fold: ViewportFold, displayScale: Double) -> Bool {
+        guard !booted, state != .destroyed else { return false }
+        let view = runtime.view(geometry)
+        let segments = runtime.segments(fold)
+        _ = runtime.setRootFontSize(PageFacts.rootFontSize)
+        _ = runtime.setDisplayScale(displayScale)
+        if view.error == nil, let screen = geometry.screen { screenSize = screen }
+        return view.error == nil && segments.error == nil
+    }
     /// What changed of the view (`Runtime.ViewChange`); the window's size is what every viewport unit resolves against everywhere (LLP 1075.003 §9.11).
     /// `fold`: a fold on the kernel's grid whose rects go with the change (a keyboard's), kept as `segments` keeps one.
     func view(_ change: Runtime.ViewChange, fold: ViewportFold? = nil) {

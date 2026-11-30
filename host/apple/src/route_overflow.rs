@@ -141,10 +141,12 @@ impl<D: DataSource> Host<D> {
     }
 
     fn route_overflow_window(&self) -> Option<(f32, f32)> {
-        // The native view reports the window before keyboard avoidance.
+        // The native view reports the window before keyboard avoidance. The
+        // window may be wider than the page, which shares it with a sidebar
+        // or a detail's pane (LLP 1115.002 D8.2 item 7).
         let window = self.runner.kernel().env().screen?;
-        (same_size(self.viewport, window) && self.runner.viewport().keyboard_height == 0.0)
-            .then_some(window)
+        ((self.viewport.1 - window.1).abs() <= 0.5 && self.runner.viewport().keyboard_height == 0.0)
+            .then_some(self.viewport)
     }
 
     /// Whether the nearest scroller above the route's visible overflow, an

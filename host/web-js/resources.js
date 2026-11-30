@@ -1,7 +1,7 @@
 // Resources and mutations (LLP 1016): a resource's value, the arguments it settled with and its one ticket in flight;
 // a mutation's slot and its newest-winning, queued or parallel tickets; each request's reply lands in its own commit.
 import { sendRequest } from './request-send.js';
-import { takeSourceFault } from '../web/faults.js';
+import { takeSourceFault, takeSourceAnswer } from '../web/faults.js';
 import {
   conforms,
   eq,
@@ -145,6 +145,8 @@ function ask(source, args, name, mutation, forced, owner = mutation) {
   if (!data.reserved?.[source]) {
     const fault = takeSourceFault(source);
     if (fault !== null) throw Object.assign(new Error(fault), { code: 'error', reason: '', sourceFault: true });
+    const answered = takeSourceAnswer(source);
+    if (answered !== null) return { v: answered.value };
   }
   let a;
   try {
@@ -791,6 +793,8 @@ export function mut(name, slot, refreshes, type, mode) {
     queue: mode === 1,
     parallel: mode === 2,
     tickets: [],
+    unsent: [],
+    waiting: false,
     sends: 0,
     concluded: 0,
     pend,
@@ -799,9 +803,10 @@ export function mut(name, slot, refreshes, type, mode) {
   // an assignment or a newer send forgets nothing (LLP 1092 D4, LLP 1161.000 D4); `out`: `t` is no longer in flight,
   // whether `m` is still pending
   const keeps = () => !!(m.wait || m.parallel),
+    pendingNow = () => !!(m.ticket || m.tickets.length || m.unsent.length || m.wait?.length),
     out = t => {
       m.tickets = m.tickets.filter(x => x !== t);
-      return m.tickets.length > 0 || !!m.wait?.length;
+      return m.tickets.length > 0 || m.unsent.length > 0 || !!m.wait?.length;
     };
   // a send's reply landed or it failed without one: whether its outcome reaches the slot and the failure, as no later
   // send has concluded (D4)
@@ -859,7 +864,7 @@ export function mut(name, slot, refreshes, type, mode) {
           if (!o.more) W(pend, out(t));
         } else {
           if (!o.more) m.ticket = null;
-          W(pend, !!m.wait?.length);
+          W(pend, !!(m.unsent.length || m.wait?.length));
         }
         Ov.land(m, p.v, t.write);
         // a reply concluding after a later send's leaves the slot (LLP 1161.000 D4)
@@ -880,21 +885,65 @@ export function mut(name, slot, refreshes, type, mode) {
         if (m.parallel) write(pend.n, out(t));
         else {
           m.ticket = null;
-          write(pend.n, !!m.wait?.length);
+          write(pend.n, !!(m.unsent.length || m.wait?.length));
         }
         m.ended(t.write);
       },
     );
+  const armReady = () => {
+    Out.push(() => {
+      if (m.waiting || !m.unsent.length || m.gone) return;
+      m.waiting = true;
+      data.ready(() => {
+        m.waiting = false;
+        drainUnsent();
+      });
+    });
+  };
+  const drainUnsent = () => {
+    while (!m.gone && m.unsent.length) {
+      const entry = m.unsent[0];
+      entry.stillWaiting = false;
+      const ok = Origin.run(
+        entry.askOrigin,
+        () =>
+          Invocation.run(
+            entry.invocation,
+            () =>
+              commit(() => {
+                if (m.gone || m.unsent[0] !== entry) return;
+                m.unsent = m.unsent.slice(1);
+                M(m, entry.source, entry.args, entry);
+              }, `data ready ${name}`),
+          ),
+        entry.input,
+      );
+      if (entry.stillWaiting) break;
+      if (ok === false) {
+        const e = Refused;
+        m.unsent = m.unsent.filter(x => x !== entry);
+        if (concludes(entry))
+          write(fail.n, [e?.reason || failureCode(e), String(e?.message ?? e), e?.reason || '']);
+        write(pend.n, pendingNow());
+        m.ended(entry.write);
+        say(`send ${name} failed: ${e?.message ?? e}; it ends unsent`);
+        Origin.run(entry.askOrigin, () => Invocation.run(entry.invocation, () => recommit(() => {}, `a failed queued send`)), entry.input);
+      }
+    }
+  };
   Object.assign(m, {
     // A queue's or a parallel mutation's assignment forgets nothing (LLP 1092 D4, LLP 1161.000 D4).
     forget(undo) {
       undo?.push([fail.n, fail.n.v]);
       write(fail.n, null);
-      if (m.ticket && !keeps()) {
-        Invocation.letGo(m.ticket, true);
-        say(`forget ticket ${m.ticket.id} (${name})`);
-        m.ticket = null;
-        undo.push([pend.n, pend.n.v]);
+      if (!keeps() && (m.ticket || m.unsent.length)) {
+        if (m.ticket) {
+          Invocation.letGo(m.ticket, true);
+          say(`forget ticket ${m.ticket.id} (${name})`);
+          m.ticket = null;
+        }
+        m.unsent = [];
+        undo?.push([pend.n, pend.n.v]);
         write(pend.n, false);
       }
       if (!keeps()) shown(Ov.endPending(m), undo);
@@ -906,31 +955,35 @@ export function mut(name, slot, refreshes, type, mode) {
       return !!re;
     },
     send(source, args, undo, own) {
+      const retrying = own && typeof own === 'object' ? own : null;
       // the 65th in flight refuses (LLP 1161.000 D2); `at`, its place in send order
-      if (m.parallel && m.tickets.length >= BOUND) throw new Refusal(`QueueFull { mutation: ${JSON.stringify(name)} }`);
-      const at = m.parallel ? ++m.sends : 0;
+      if (!retrying && m.parallel && m.tickets.length + m.unsent.length >= BOUND)
+        throw new Refusal(`QueueFull { mutation: ${JSON.stringify(name)} }`);
+      const at = retrying ? retrying.send : m.parallel ? ++m.sends : 0;
       // its write shows from here (a queue's next was accepted as it began to wait)
       if (!own) shown(Ov.accept(m, source, args), undo);
       // A queue's send waits unless the mutation is free; `own` is a `next`'s, whose ask refusing drops it
       // (LLP 1092 D3).
       if (m.wait && !own && Sched.hold(m, source, args, undo)) return;
+      const writeId = retrying ? retrying.write : Ov.asked(m);
       undo.push([fail.n, fail.n.v]);
       write(fail.n, null);
       let a;
       try {
         a = ask(source, args, name, m);
-        if (!a || !('v' in a || a.req || a.promise || a.stream)) throw new Refusal(`${name}: its source is not ready`);
-        if ('v' in a && type && !conforms(a.v, type, [0], m.checked))
+        if (a && !('v' in a || a.req || a.promise || a.stream))
+          throw new Refusal(`${name}: its source is not ready`);
+        if (a && 'v' in a && type && !conforms(a.v, type, [0], m.checked))
           throw new Refusal(`${name}: the answer does not conform to its shape`);
       } catch (e) {
         if (e instanceof Refusal || e?.refuse || e?.kind === 'UnknownSource') {
-          if (own) Sched.own = e;
+          if (own === true) Sched.own = e;
           throw e;
         }
-        m.forget(undo);
-        m.ended(Ov.asked(m));
+        if (!retrying) m.forget(undo);
+        m.ended(writeId);
         undo.push([pend.n, pend.n.v]);
-        write(pend.n, m.tickets.length > 0 || !!m.wait?.length);
+        write(pend.n, pendingNow());
         concludes({ send: at });
         const reason = failureReason(e);
         undo.push([fail.n, fail.n.v]);
@@ -938,18 +991,56 @@ export function mut(name, slot, refreshes, type, mode) {
         say(`send ${name} failed: ${e?.message ?? e}; it ends unsent`);
         return;
       }
+      // A send made before its data module has loaded waits for `data.ready`, pending, as the runner's `unsent`
+      // does (commit.rs), instead of refusing the whole action.
+      if (!a) {
+        m.requests--;
+        if (retrying) {
+          retrying.stillWaiting = true;
+          m.unsent = [retrying, ...m.unsent];
+        } else {
+          const entry = {
+            source,
+            args,
+            write: writeId,
+            send: at,
+            invocation: Invocation.id,
+            askOrigin: Origin.now(),
+            input: Origin.input,
+          };
+          if (!keeps()) {
+            if (m.ticket) {
+              Invocation.letGo(m.ticket, true);
+              say(`forget ticket ${m.ticket.id} (${name})`);
+              m.ticket = null;
+            }
+            m.unsent = [entry];
+          } else {
+            m.unsent = [...m.unsent, entry];
+          }
+        }
+        undo.push([pend.n, pend.n.v]);
+        write(pend.n, true);
+        armReady();
+        return;
+      }
       Out.push(...(a.effects ?? []));
       if ('v' in a) {
         m.checked = a.v;
-        Ov.land(m, a.v);
+        Ov.land(m, a.v, writeId);
         // answered at once, it replaces one still in flight (newest wins): the older reply is not wanted
-        m.forget(undo);
-        concludes({ send: at });
-        landWrite(a.v, undo);
-        // a queue: pending while one waits
-        if (m.wait && pend.n.v !== !!m.wait.length) {
+        if (!retrying) m.forget(undo);
+        else if (!keeps() && m.ticket) {
+          Invocation.letGo(m.ticket, true);
+          say(`forget ticket ${m.ticket.id} (${name})`);
+          m.ticket = null;
+        }
+        if (concludes({ send: at })) landWrite(a.v, undo);
+        // update pending (e.g. a queue or parallel send with more still waiting/in flight)
+        const still = pendingNow();
+        if (pend.n.v !== still) {
           undo.push([pend.n, pend.n.v]);
-          write(pend.n, !!m.wait.length);
+          write(pend.n, still);
         }
       } else {
         const t = {
@@ -965,7 +1056,7 @@ export function mut(name, slot, refreshes, type, mode) {
           promise: a.promise,
           call: a.call,
           stream: a.stream,
-          write: Ov.asked(m),
+          write: writeId,
           send: at,
         };
         if (t.call) t.call.ticket = t;
@@ -973,6 +1064,7 @@ export function mut(name, slot, refreshes, type, mode) {
         else {
           Invocation.letGo(m.ticket, true);
           m.ticket = t;
+          if (!keeps()) m.unsent = [];
         }
         undo.push([pend.n, pend.n.v]);
         write(pend.n, true);

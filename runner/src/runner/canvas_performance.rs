@@ -49,11 +49,14 @@ impl<D: DataSource> Runner<D> {
                 records.remove(name);
             }
         }
-        self.replace_fact(
-            |r| &mut r.canvas_performance,
-            records,
-            SOURCE,
-            |r, _, _| r.recommit(which, &format!("canvas performance {name}")),
-        )
+        let shown = !self.page.hidden;
+        self.as_shown(shown, |r| {
+            r.replace_fact(
+                |r| &mut r.canvas_performance,
+                records,
+                SOURCE,
+                |r, _, _| r.recommit(which, &format!("canvas performance {name}")),
+            )
+        })
     }
 }

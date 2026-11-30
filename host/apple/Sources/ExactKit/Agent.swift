@@ -229,7 +229,7 @@ public final class Agent {
             target = routes.first?.1
         }
         guard let target else {
-            reply(["error": wanted.map { "no session \($0)" } ?? "no session"])
+            reply(["error": wanted.map { "no session \($0)" } ?? "no session", "sessions": routes.map(\.0)])
             return
         }
         forwarded = true

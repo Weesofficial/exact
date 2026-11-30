@@ -246,8 +246,7 @@ export async function openStdio({ host, plan, world, size, app, appServerUrl, en
     clearTimeout(readyTimeout);
     if (!ready.ready) throw new Error('unexpected first line: ' + JSON.stringify(ready));
     if (ready.error) throw new Error(bootRefusal(ready.error));
-    // The sample host routes by label: the session the caller named, and
-    // `s.session = "b"` moves every later request to another.
+    // An Apple host routes by label: the session the caller named, and `s.use("b")` moves every later request to another.
     const state = { session: session ?? null };
     const heldButton = mouseContact();
     const heldWheel = { open: null }; // a `wheel … hold` not yet released (LLP 1142 D3)
@@ -264,6 +263,8 @@ export async function openStdio({ host, plan, world, size, app, appServerUrl, en
     };
     return {
       host, touches, touch, reader: android && bin.endsWith('.apk'), boot: ready.boot, hostLines, gpuMs: () => null, sessions: ready.sessions ?? null, state, plan,
+      // What input a drive holds down that another session's requests would release in the wrong one.
+      holding: () => heldWheel.open ? 'a wheel is held: `tap <target> wheel 0 0 release` lifts it first' : heldButton.held ? 'the mouse button is held: tap up first' : null,
       background: device ? ms => backgroundIOS(lines, ms, a.id, bundle => activateIOS(['devicectl', 'device', 'process', 'launch', '--device', ph.udid], bundle)) : undefined,
       ask, reveal: (id) => ask({ op: 'reveal', id }),
       async input(id, kind, opts) {

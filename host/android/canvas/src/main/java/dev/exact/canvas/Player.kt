@@ -1020,8 +1020,20 @@ internal class Player(private val fonts: Map<Int, Font>) {
                         c.save()
                         if (square) c.clipRect(rect) else { path.rewind(); path.addRoundRect(rect, radii, Path.Direction.CW); c.clipPath(path) }
                         current.mapRect(backdropBounds, rect)
-                        val m = Matrix(); m.setTranslate(Math.round(backdropBounds.left).toFloat(), Math.round(backdropBounds.top).toFloat())
-                        placed(node, Math.round(backdropBounds.left).toFloat(), Math.round(backdropBounds.top).toFloat())
+                        current.getValues(values)
+                        val m = Matrix()
+                        val plain = values[1] == 0f && values[3] == 0f && values[0] > 0f && values[4] > 0f &&
+                            Math.abs(backdropBounds.width() - node.width) < 1f &&
+                            Math.abs(backdropBounds.height() - node.height) < 1f
+                        val x = Math.round(backdropBounds.left).toFloat()
+                        val y = Math.round(backdropBounds.top).toFloat()
+                        if (plain) m.setTranslate(x, y) else {
+                            m.set(current); m.preTranslate(rect.left, rect.top)
+                            if (node.width > 0 && node.height > 0 && rect.width() > 0f && rect.height() > 0f) {
+                                m.preScale(rect.width() / node.width, rect.height() / node.height)
+                            }
+                        }
+                        placed(node, x, y)
                         c.setMatrix(m)
                         c.drawRenderNode(node)
                         c.restore()

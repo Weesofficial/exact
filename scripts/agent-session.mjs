@@ -261,17 +261,64 @@ export async function open({
     return bakedPlans(bin, bakeOutput(a));
   };
   const sourceMaps = sourceMapReaders(mapLocator ? [mapLocator] : carrier.host !== 'web' ? baked() : []);
+  // Each session's journal cursors, by label, while the drive reads another (`use`).
+  const journals = new Map();
   const s = {
     carrier,
     launchFacts: facts,
     host: carrier.host,
-    /** The sample host's sessions by label, and which one the next request goes to (`s.session = "b"`). */
+    /** The labels a sample host announced at launch. */
     sessions: carrier.sessions ?? null,
+    /** The label of the session requests go to: the one `use` chose, else the host's first (`main`, a sample host's
+     * first pane, an attached window's). */
     get session() {
-      return carrier.state?.session ?? null;
+      return carrier.state?.session ?? carrier.attached?.session ?? carrier.sessions?.[0] ?? 'main';
     },
-    set session(label) {
-      if (carrier.state) carrier.state.session = label;
+    /** `session <label>`: every later request goes to the session `label` names, a Mac window's name (`main`, a
+     * link's `target`, `window-<n>`) or a sample host's pane. The host is asked first, so an unknown label is refused
+     * naming the labels it has. The driver's clock and journal cursors follow the session. */
+    async use(label) {
+      if (typeof label !== 'string' || !label)
+        throw new MalformedOperation("session <label>: one label, a window's name (main, settings) or window-<n>");
+      if (carrier.attached)
+        throw new Error(`session ${label}: this connection reads the window the person approved, and no other`);
+      if (carrier.host === 'web')
+        throw new Error(`session ${label}: a web drive reads one tab and does not follow the tab a target= link opens`);
+      const holding = s.contact ? 'a contact is down: tap up or tap cancel first'
+        : s.held ? `a drag's finger is down (${s.held}): let the drag end first`
+        : carrier.holding?.();
+      if (holding) throw new Error(`session ${label}: ${holding}`);
+      const routes = ['macos', 'host', 'ios', 'host-ios'].includes(carrier.host);
+      if (!routes && label !== 'main')
+        throw new Error(`session ${label}: the ${carrier.host} host has one window, main`);
+      const r = await carrier.ask({ op: 'tags' }, routes ? label : undefined);
+      if (r?.error) {
+        const kind = ['host', 'host-ios'].includes(carrier.host) ? 'session' : 'window', labels = r.sessions ?? s.sessions;
+        throw Object.assign(new Error(/^no session\b/.test(r.error)
+          ? `session ${label}: no ${kind} has that label${labels?.length ? `; this app's ${kind}s are ${labels.join(', ')}` : ''}`
+          : r.error.startsWith(`session ${label}:`) ? r.error : `session ${label}: ${r.error}`), { reply: r });
+      }
+      journals.set(s.session, { logCursor: s.logCursor, logGeneration: s.logGeneration, storagePeek: s.storagePeek });
+      if (routes) carrier.state.session = label;
+      Object.assign(s, journals.get(label) ?? { logCursor: 0, logGeneration: undefined, storagePeek: undefined });
+      s.pendingRequests = [];
+      if (Number.isFinite(r.clock)) s.now = r.clock;
+      return { session: label, ...r };
+    },
+    /** `f(label)` in each session of `labels` in turn, and the drive back in the one it was in. A session whose
+     * window has closed is passed over; any other refusal of a switch is the caller's to hear. The results, concatenated. */
+    async across(labels, f) {
+      const home = s.session, out = [];
+      const gone = (e) => { if (!/^no session\b/.test(e?.reply?.error ?? '')) throw e; return false; };
+      try {
+        for (const label of labels) {
+          if (label !== s.session && !(await s.use(label).then(() => true, gone))) continue;
+          out.push(...(await f(label)));
+        }
+      } finally {
+        if (s.session !== home) await s.use(home).catch(gone);
+      }
+      return out;
     },
     /** Milliseconds from launch to the first frame. */
     boot: carrier.boot,

@@ -998,7 +998,7 @@ impl<D: DataSource> Runner<D> {
             wakes: Default::default(),
             calls: Default::default(),
             presence: seams::PresenceState(seams.presence.state()),
-            module_target: None,
+            module_target: crate::time::launch_module_target(),
             seams,
             delivery,
             viewport,

@@ -3,16 +3,18 @@ import AppKit
 import XCTest
 @testable import ExactKit
 
-/// `window-controls-overlay` (LLP 1039 D8): the page draws its own title row
-/// under the window's empty unified toolbar, and a click on a button in that
-/// row presses the button, as one below the title bar does.
+/// The page's own title row (LLP 1039 D8), under `viewport-fit="cover"` or
+/// `window-controls-overlay`'s empty unified toolbar: a click on what the page
+/// puts there presses it, as one below the title bar does.
 final class TitleRowTapMacTests: XCTestCase {
-    private final class DragWindow: NSWindow {
+    private final class DragWindow: ExactDrivenWindow {
         var drags = 0
         override func performDrag(with event: NSEvent) { drags += 1 }
     }
 
-    private static let plan: Result<Data, Error> = Result {
+    /// The app with its title row; `cover` says `viewport-fit="cover"`, which the overlay does not need.
+    private static let plans = [false: Result { try plan(cover: false) }, true: Result { try plan(cover: true) }]
+    private static func plan(cover: Bool) throws -> Data {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -21,20 +23,24 @@ final class TitleRowTapMacTests: XCTestCase {
           state top = 0
           state below = 0
           state doubles = 0
+          state painted = 0
           action pressTop
             top = top + 1
+          action pressPainted
+            painted = painted + 1
           action pressBelow
             below = below + 1
           action double
             doubles = doubles + 1
           view
-            main width="100%" height="100%" display="flex" flex-direction="column"
+            main \(cover ? #"viewport-fit="cover" "# : "")width="100%" height="100%" display="flex" flex-direction="column"
               row margin-left="env(titlebar-area-x, 0px)" height="env(titlebar-area-height, 52px)" align-items="center" justify-content="space-between"
                 button press=pressTop testId="left"
                   text `left ${top}`
                 box dblclick=double testId="listener" width=120 height=30 align-items="center" justify-content="center"
                   box testId="inside" width=40 height=20
                 box app-region="no-drag" testId="fixed" width=24 height=22
+                box press=pressPainted testId="painted" width=40 height=20 background-color="#34a853"
                 button press=pressTop testId="right"
                   text `right ${top}`
               button press=pressBelow testId="below"
@@ -54,9 +60,10 @@ final class TitleRowTapMacTests: XCTestCase {
         return try Data(contentsOf: dir.appendingPathComponent("app.plan"))
     }
 
-    /// The window ExactMac's `coverChrome` makes for the overlay, showing
-    /// the plan; the caller closes it and destroys the session.
-    private func mount() throws -> (NSWindow, ExactSession) {
+    /// The window ExactMac's `coverChrome` makes for the overlay, or without
+    /// `overlay` for `viewport-fit="cover"` alone, showing the plan; the caller
+    /// closes it and destroys the session.
+    private func mount(overlay: Bool = true) throws -> (NSWindow, ExactSession) {
         _ = NSApplication.shared
         let session = ExactApp.shared.makeSession(label: "title-row-tap")
         let window = DragWindow(contentRect: NSRect(x: 100, y: 100, width: 900, height: 600),
@@ -65,12 +72,14 @@ final class TitleRowTapMacTests: XCTestCase {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.titlebarSeparatorStyle = .none
-        window.toolbar = NSToolbar(identifier: "title-row-tap")
-        window.toolbarStyle = .unified
+        if overlay {
+            window.toolbar = NSToolbar(identifier: "title-row-tap")
+            window.toolbarStyle = .unified
+        }
         let view = ExactView(session: session)
-        view.controlsOverlay = true
+        view.controlsOverlay = overlay
         window.contentView = view
-        XCTAssertNil(session.boot(plan: try Self.plan.get(), size: CGSize(width: 900, height: 600)).error)
+        XCTAssertNil(session.boot(plan: try XCTUnwrap(Self.plans[!overlay]).get(), size: CGSize(width: 900, height: 600)).error)
         window.orderFront(nil)
         view.layoutSubtreeIfNeeded()
         view.syncInsets()
@@ -129,6 +138,42 @@ final class TitleRowTapMacTests: XCTestCase {
         NSApp.sendEvent(try click(.leftMouseDown))
         if let up = NSApp.nextEvent(matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true) { NSApp.sendEvent(up) }
         XCTAssertEqual(slot("top"), "3", "the application's click pressed")
+    }
+
+    /// In a window without a toolbar AppKit gives the window server the title bar as the region
+    /// that moves the window, less the controls under it, so a person's press on a box the page
+    /// paints there may move the window and reach no node. The agent's tap is sent inside the
+    /// application and presses either way; its reply says where that region holds the click
+    /// (expo/exact#2340).
+    func testATapUnderATitleBarWithoutAToolbarSaysWhereAClickMayMoveTheWindow() throws {
+        func taps(overlay: Bool, _ expected: [(id: String, windowDrag: Bool)]) throws {
+            let (window, session) = try mount(overlay: overlay)
+            defer { window.close(); session.destroy() }
+            func node(_ id: String) throws -> NodeView { try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == id }) }
+            let painted = try node("painted")
+            let middle = painted.convert(NSPoint(x: painted.bounds.midX, y: painted.bounds.midY), to: nil)
+            XCTAssertGreaterThan(middle.y, window.contentLayoutRect.maxY, "the painted box is under the title bar")
+            // AppKit reckons the region at a display
+            let end = Date().addingTimeInterval(2)
+            repeat {
+                window.displayIfNeeded()
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            } while !overlay && !TitleBarAreaMac.windowServerMoves(window, at: middle) && Date() < end
+            guard TitleBarAreaMac.movingRegion(of: window) != nil else {
+                throw XCTSkip("AppKit keeps no record of the region that moves the window in the form read here")
+            }
+            for (id, windowDrag) in expected {
+                let reply = session.agentInstance.tap(["op": "tap", "id": Int(try node(id).id)])
+                XCTAssertEqual(reply["delivery"] as? String, "platform", "\(reply)")
+                XCTAssertEqual(reply["windowDrag"] as? Bool ?? false, windowDrag, "overlay \(overlay), \(id): \(reply)")
+            }
+            let state = try JSONSerialization.jsonObject(with: Data(session.agent(#"{"op":"state"}"#).utf8)) as? [String: Any]
+            XCTAssertEqual(((state?["slots"] as? [String: Any])?["painted"]).map { "\($0)" }, "1", "the tap pressed the painted box")
+        }
+        // The platform's button is a control, which AppKit leaves out of the region; a box below the title bar is no part of it
+        try taps(overlay: false, [("painted", true), ("left", false), ("below", false)])
+        // Under the tall row's toolbar a person's press reaches the page, and nothing is said
+        try taps(overlay: true, [("painted", false), ("left", false)])
     }
 
     func testADragRegionIncludesChildrenAndANoDragButtonKeepsItsPress() throws {

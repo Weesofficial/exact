@@ -171,19 +171,40 @@ impl<D: DataSource> Runner<D> {
             if self.device_answers(source) {
                 continue;
             }
+            let provisional = |s: &ResourceState| {
+                s.placeholder
+                    || self.holds_kept(i, s)
+                    || (resource.store_reader && s.value.is_compiled())
+            };
             if resource.stale {
-                if !pending.iter().any(|p| p == name) {
-                    pending.push(name.to_string());
+                let Some(state) = resource.state.as_ref().filter(|s| !provisional(s)) else {
+                    if !pending.iter().any(|p| p == name) {
+                        pending.push(name.to_string());
+                    }
+                    continue;
+                };
+                if let Some((args, value)) = self.saved_answer(i, state) {
+                    if !self.delivery.production {
+                        urls.push(resource.render_urls.clone());
+                    }
+                    answers.push((name.to_string(), source.to_string(), args, value));
+                    open.push(answers.len() - 1);
+                    if self.asks_on_store_change(i) {
+                        readers.push(answers.len() - 1);
+                    }
+                    if let Some(o) = self.owned_row(i) {
+                        instances.push((answers.len() - 1, o.path.clone()));
+                    }
                 }
                 continue;
             }
-            let state = (resource.state.as_ref()).filter(|s| !resource.pending && !s.placeholder);
+            let state = resource.state.as_ref().filter(|s| !provisional(s));
             if let Some((args, value)) = state.and_then(|s| self.saved_answer(i, s)) {
                 if !self.delivery.production {
                     urls.push(resource.render_urls.clone());
                 }
                 answers.push((name.to_string(), source.to_string(), args, value));
-                if open_rows[i] {
+                if open_rows[i] || resource.pending || resource.failed_args.is_some() {
                     open.push(answers.len() - 1);
                 }
                 if self.asks_on_store_change(i) {

@@ -447,4 +447,28 @@ class FieldsTest {
         view.keyboard(0, 1)
         assertFalse("WebView guard prevented hosted focus steal on keyboard(0, 1)", text.isFocused)
     }
+
+    @Test fun clippingAFieldPortOnScrollDoesNotRequestLayout() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val fields = Fields(activity)
+        val root = FrameLayout(activity).apply { addView(fields, FrameLayout.LayoutParams(400, 800)) }
+        activity.setContentView(root)
+        fields.told(statement(listOf(Told(1, 20f, 100f, 200f, 48f, 1, clip = floatArrayOf(0f, 80f, 400f, 600f)))))
+        root.measure(android.view.View.MeasureSpec.makeMeasureSpec(400, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(800, android.view.View.MeasureSpec.EXACTLY))
+        root.layout(0, 0, 400, 800)
+        val port = fields.getChildAt(0) as FrameLayout
+        assertFalse("clean baseline before scroll clipping", fields.isLayoutRequested)
+        assertEquals(200, port.width)
+        assertEquals(48, port.height)
+
+        // Scroll the field partially across the top clip edge: port shrinks without requesting a ViewRootImpl layout.
+        fields.told(statement(listOf(Told(1, 20f, 60f, 200f, 48f, 1, clip = floatArrayOf(0f, 80f, 400f, 600f)))))
+        assertFalse("port resize during scroll clip must not request layout", fields.isLayoutRequested)
+        assertFalse("root must not request layout", root.isLayoutRequested)
+        assertEquals(200, port.width)
+        assertEquals(28, port.height)
+        assertEquals(80f, port.translationY, 0f)
+        assertEquals(-20f, port.getChildAt(0).translationY, 0f)
+    }
 }

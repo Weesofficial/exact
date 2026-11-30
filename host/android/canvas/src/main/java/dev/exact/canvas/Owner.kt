@@ -597,7 +597,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         android.os.Trace.beginSection("exact native frame")
         val started = System.nanoTime()
         val fresh = Native.frame(vsync)
-        val picture = Native.presentToken()
+        val picture = if (fresh != null) Native.presentToken() else 0L
         late = System.nanoTime() - started > frameNanos
         android.os.Trace.endSection()
         val told = Native.scrollers()

@@ -17,6 +17,7 @@ struct Descriptor {
     drop_in_place: unsafe fn(*mut u8),
     write: unsafe fn(*mut u8, &mut dyn Writer),
     read_new: unsafe fn(*mut u8, &mut dyn Reader) -> Result<(), DataError>,
+    equal: unsafe fn(*mut u8, *mut u8) -> bool,
     moving: unsafe fn(*mut u8, Now) -> bool,
     settle: unsafe fn(*mut u8, Now) -> Option<u64>,
 }
@@ -39,10 +40,160 @@ impl Descriptor {
                 unsafe { p.cast::<C>().write(value) };
                 Ok(())
             },
+            equal: |a, b| unsafe { data_equal(&*a.cast::<C>(), &*b.cast::<C>()) },
             moving: |p, now| unsafe { &*p.cast::<C>() }.moving(now),
             settle: |p, now| unsafe { &*p.cast::<C>() }.settle_tick(now),
         }
     }
+}
+
+trait ByteSink {
+    fn push(&mut self, bytes: &[u8]);
+}
+struct RecordSink {
+    stack: [u8; 256],
+    len: usize,
+    heap: Vec<u8>,
+}
+impl RecordSink {
+    fn new() -> Self {
+        Self {
+            stack: [0; 256],
+            len: 0,
+            heap: Vec::new(),
+        }
+    }
+    fn as_slice(&self) -> &[u8] {
+        if self.heap.is_empty() {
+            &self.stack[..self.len]
+        } else {
+            &self.heap
+        }
+    }
+}
+impl ByteSink for RecordSink {
+    fn push(&mut self, bytes: &[u8]) {
+        if self.heap.is_empty() && self.len + bytes.len() <= self.stack.len() {
+            self.stack[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+            self.len += bytes.len();
+        } else {
+            if self.heap.is_empty() {
+                self.heap.reserve(self.len + bytes.len());
+                self.heap.extend_from_slice(&self.stack[..self.len]);
+            }
+            self.heap.extend_from_slice(bytes);
+        }
+    }
+}
+struct CompareSink<'a> {
+    expected: &'a [u8],
+    pos: usize,
+    equal: bool,
+}
+impl ByteSink for CompareSink<'_> {
+    fn push(&mut self, bytes: &[u8]) {
+        if !self.equal {
+            return;
+        }
+        let end = self.pos + bytes.len();
+        if end > self.expected.len() || &self.expected[self.pos..end] != bytes {
+            self.equal = false;
+        } else {
+            self.pos = end;
+        }
+    }
+}
+struct CanonicalWriter<S>(S);
+impl<S: ByteSink> Writer for CanonicalWriter<S> {
+    fn unit(&mut self) {
+        self.0.push(&[0]);
+    }
+    fn boolean(&mut self, value: bool) {
+        self.0.push(&[1 + u8::from(value)]);
+    }
+    fn number(&mut self, value: crate::data::Number) {
+        match value {
+            crate::data::Number::Unsigned(n) => {
+                self.0.push(&[3]);
+                self.0.push(&n.to_le_bytes());
+            }
+            crate::data::Number::Signed(n) => {
+                self.0.push(&[4]);
+                self.0.push(&n.to_le_bytes());
+            }
+            crate::data::Number::F32(n) => {
+                self.0.push(&[5]);
+                self.0.push(&crate::data::f32_bits(n).to_le_bytes());
+            }
+            crate::data::Number::F64(n) => {
+                self.0.push(&[6]);
+                self.0.push(&crate::data::f64_bits(n).to_le_bytes());
+            }
+        }
+    }
+    fn bytes(&mut self, value: crate::data::Bulk<'_>) {
+        self.0.push(&[8 + value.kind() as u8]);
+        self.0.push(&(value.byte_len() as u64).to_le_bytes());
+        value.write_bytes(|chunk| self.0.push(chunk));
+    }
+    fn string(&mut self, value: &str) {
+        self.0.push(&[7]);
+        self.0.push(&(value.len() as u64).to_le_bytes());
+        self.0.push(value.as_bytes());
+    }
+    fn begin_seq(&mut self, len: usize) {
+        self.0.push(&[12]);
+        self.0.push(&(len as u64).to_le_bytes());
+    }
+    fn item(&mut self) {
+        self.0.push(&[13]);
+    }
+    fn end_seq(&mut self) {
+        self.0.push(&[14]);
+    }
+    fn begin_struct(&mut self) {
+        self.0.push(&[15]);
+    }
+    fn field(&mut self, name: &str) {
+        self.0.push(&[16]);
+        self.0.push(&(name.len() as u64).to_le_bytes());
+        self.0.push(name.as_bytes());
+    }
+    fn key(&mut self, name: &str) {
+        self.0.push(&[17]);
+        self.0.push(&(name.len() as u64).to_le_bytes());
+        self.0.push(name.as_bytes());
+    }
+    fn end_struct(&mut self) {
+        self.0.push(&[18]);
+    }
+    fn variant(&mut self, name: &str, index: u32) {
+        self.0.push(&[19]);
+        self.0.push(&index.to_le_bytes());
+        self.0.push(&(name.len() as u64).to_le_bytes());
+        self.0.push(name.as_bytes());
+    }
+    fn end_variant(&mut self) {
+        self.0.push(&[20]);
+    }
+    fn option(&mut self, some: bool) {
+        self.0.push(&[21 + u8::from(some)]);
+    }
+    fn end_option(&mut self) {
+        self.0.push(&[23]);
+    }
+}
+fn data_equal<C: Data>(a: &C, b: &C) -> bool {
+    let mut rec = CanonicalWriter(RecordSink::new());
+    a.write(&mut rec);
+    let expected = rec.0.as_slice();
+    let mut cmp = CanonicalWriter(CompareSink {
+        expected,
+        pos: 0,
+        equal: true,
+    });
+    b.write(&mut cmp);
+    cmp.0.equal && cmp.0.pos == expected.len()
 }
 
 pub(super) struct Bytes {
@@ -101,6 +252,8 @@ pub(crate) struct RawStorage {
     rows: Vec<Cell<u64>>,
     runs: Vec<Cell<u64>>,
     pub(super) mask: Vec<u64>,
+    staged_mask: Vec<u64>,
+    staging: bool,
     len: usize,
     pub(super) holds: Holds,
     revision: Cell<u64>,
@@ -122,6 +275,8 @@ impl RawStorage {
             rows: vec![],
             runs: vec![],
             mask: vec![],
+            staged_mask: vec![],
+            staging: false,
             len: 0,
             holds: Holds::default(),
             revision: Cell::new(0),
@@ -151,6 +306,12 @@ impl RawStorage {
     #[inline]
     pub(crate) fn has(&self, index: usize) -> bool {
         self.mask
+            .get(index / 64)
+            .is_some_and(|word| word & (1 << (index % 64)) != 0)
+    }
+    #[inline]
+    fn has_staged(&self, index: usize) -> bool {
+        self.staged_mask
             .get(index / 64)
             .is_some_and(|word| word & (1 << (index % 64)) != 0)
     }
@@ -309,8 +470,8 @@ impl RawStorage {
     }
     // Consumes a matching initialized value. Its source becomes uninitialized.
     pub(super) unsafe fn insert(&mut self, index: usize, value: *mut u8) {
-        self.edited();
         if self.has(index) {
+            self.edited();
             self.mark_page(index / PAGE);
             self.mark_row(index);
             // SAFETY: disjoint initialized values of the descriptor's type. Swap
@@ -321,6 +482,31 @@ impl RawStorage {
             }
             return;
         }
+        if self.staging && self.has_staged(index) {
+            let word = index / 64;
+            let bit = 1u64 << (index % 64);
+            let slot = self.ptr(index);
+            // SAFETY: `staged_mask` owns an initialized value at `slot`, and
+            // `value` is a disjoint initialized value of the same descriptor.
+            let unchanged = unsafe { (self.desc.equal)(slot, value) };
+            if unchanged {
+                self.staged_mask[word] &= !bit;
+                self.mask[word] |= bit;
+                self.len += 1;
+                unsafe { (self.desc.drop_in_place)(value) };
+            } else {
+                self.edited();
+                self.mark_page(index / PAGE);
+                self.mark_row(index);
+                unsafe { (self.desc.swap)(slot, value) };
+                self.staged_mask[word] &= !bit;
+                self.mask[word] |= bit;
+                self.len += 1;
+                unsafe { (self.desc.drop_in_place)(value) };
+            }
+            return;
+        }
+        self.edited();
         self.membership = self.membership.wrapping_add(1);
         let page = index / PAGE;
         if page >= self.pages.len() {
@@ -396,10 +582,11 @@ impl RawStorage {
             + (self.generations.capacity()
                 + self.rows.capacity()
                 + self.runs.capacity()
-                + self.mask.capacity())
+                + self.mask.capacity()
+                + self.staged_mask.capacity())
                 * 8
     }
-    pub(crate) fn clear_presentation(&mut self) {
+    fn reclaim_empty_pages(&mut self) {
         // Reclaim after 60 completed empty presents. Metadata stays bounded by
         // the highest entity index, while component payload pages are released.
         for i in 0..self.pages.len() {
@@ -412,8 +599,44 @@ impl RawStorage {
                 self.pages[i] = None;
             }
         }
+    }
+    pub(crate) fn clear_presentation(&mut self) {
+        self.finish_presentation();
+        self.reclaim_empty_pages();
         self.retaining = true;
         self.erase_all();
+        self.retaining = false;
+    }
+    pub(crate) fn begin_presentation(&mut self) {
+        self.finish_presentation();
+        self.reclaim_empty_pages();
+        self.staged_mask.clear();
+        self.staged_mask.extend_from_slice(&self.mask);
+        self.mask.fill(0);
+        self.len = 0;
+        self.staging = true;
+        self.retaining = true;
+    }
+    pub(crate) fn finish_presentation(&mut self) {
+        if !self.staging {
+            return;
+        }
+        self.staging = false;
+        for word in 0..self.staged_mask.len() {
+            while self.staged_mask[word] != 0 {
+                let index = word * 64 + self.staged_mask[word].trailing_zeros() as usize;
+                self.staged_mask[word] &= !(1 << (index % 64));
+                self.edited();
+                self.membership = self.membership.wrapping_add(1);
+                self.mark_page(index / PAGE);
+                self.mark_row(index);
+                self.counts[index / PAGE] -= 1;
+                // SAFETY: removing the staged bit transfers ownership to this drop.
+                // If it panics, later walks cannot touch the partially dropped value.
+                unsafe { (self.desc.drop_in_place)(self.ptr(index)) };
+                self.clear_slot(index);
+            }
+        }
         self.retaining = false;
     }
     /// Erase every present row, visiting only the mask's set bits.
@@ -564,6 +787,15 @@ impl Drop for RawStorage {
             // SAFETY: each presence bit owns one initialized value; no lease
             // survives the owner. Bytes subsequently deallocates the pages.
             unsafe { (self.desc.drop_in_place)(self.ptr(index)) };
+        }
+        for (word, &bits) in self.staged_mask.iter().enumerate() {
+            let mut bits = bits;
+            while bits != 0 {
+                let index = word * 64 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                // SAFETY: each staged bit owns one initialized value disjoint from `mask`.
+                unsafe { (self.desc.drop_in_place)(self.ptr(index)) };
+            }
         }
     }
 }

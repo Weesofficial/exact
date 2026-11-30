@@ -7,7 +7,7 @@
 // (js/bake/src/resident.rs `ENV`); the web build and the scripts import it from here.
 import fs, { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { dirname, extname, isAbsolute, normalize, relative, resolve, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
 import { dlopen, FFIType } from 'bun:ffi';
 import { createRequire } from 'node:module';
@@ -683,4 +683,108 @@ export function bakedSettingChanges(bin, app, { launch = null } = {}) {
   const record = boundSettings(bin);
   if (!record) return [`${bin}.settings.json (none, or another build's)`];
   return settingChanges(record.env, process.env, app.dir, { launch }).map(({ name }) => `import.meta.env.${name}`);
+}
+
+const STAGE_SOURCE = /\.[cm]?[jt]sx?$/;
+const STAGE_DECLARATION = /\.d\.[cm]?ts$/;
+const STAGE_SPECIFIER = /(?:\bfrom|\bimport|\brequire|\bmodule|\b(?:types|path)\s*=)(?:\s|\(|\/\*[\s\S]*?\*\/|\/\/[^\n]*)*(['"])([^'"\r\n]+)\1/g;
+const STAGE_EXTS = ['.ts', '.tsx', '.d.ts', '.mts', '.d.mts', '.cts', '.d.cts', '.js', '.jsx', '.mjs', '.cjs'];
+const STAGE_ALIAS = {
+  '.js': ['.ts', '.tsx', '.d.ts', '.js'],
+  '.jsx': ['.tsx', '.d.ts', '.jsx'],
+  '.mjs': ['.mts', '.d.mts', '.mjs'],
+  '.cjs': ['.cts', '.d.cts', '.cjs'],
+};
+
+function resolveStageTarget(stage, candidate) {
+  const inside = file => {
+    const rel = relative(stage, file);
+    if (!rel || isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep)) return null;
+    if (rel.split(sep).includes('node_modules')) return null;
+    try { return statSync(file).isFile() ? file : null; } catch { return null; }
+  };
+  const direct = inside(candidate);
+  if (direct) return direct;
+  const ext = extname(candidate);
+  if (Object.hasOwn(STAGE_ALIAS, ext)) {
+    const stem = candidate.slice(0, -ext.length);
+    for (const alt of STAGE_ALIAS[ext]) {
+      const hit = inside(stem + alt);
+      if (hit) return hit;
+    }
+  }
+  for (const suffix of STAGE_EXTS) {
+    const hit = inside(candidate + suffix);
+    if (hit) return hit;
+  }
+  for (const suffix of STAGE_EXTS) {
+    const hit = inside(join(candidate, 'index' + suffix));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** Staged `node_modules` mirrors and the captured source files whose bare imports
+ * need declarations staged (#2374). When `app.ts` or `__exact_entry.ts` exists,
+ * walks only files reachable from the entry (plus ambient `*.d.ts` files included
+ * by `__exact_tsconfig.json`) so unrelated files inside mounted `typescript.sources`
+ * folders do not pull in conflicting package declarations. */
+export function stagedSourceFiles(stage) {
+  const mirrors = [], all = [], declarations = [];
+  const walk = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory() && entry.name === 'node_modules') mirrors.push(path);
+      else if (entry.isDirectory()) walk(path);
+      else if (entry.isFile() && STAGE_SOURCE.test(entry.name)) {
+        if (STAGE_DECLARATION.test(entry.name)) declarations.push(path);
+        if (!entry.name.startsWith('__exact_') && path !== resolve(stage, 'app.js')) all.push(path);
+      }
+    }
+  };
+  walk(stage);
+  const entry = resolve(stage, '__exact_entry.ts'), app = resolve(stage, 'app.ts');
+  if (!existsSync(entry) && !existsSync(app)) return { mirrors, files: all };
+  let paths = {};
+  try { paths = JSON.parse(readFileSync(resolve(stage, '__exact_tsconfig.json'), 'utf8')).compilerOptions?.paths ?? {}; } catch { /* no tsconfig */ }
+  const patterns = Object.entries(paths).map(([key, targets]) => {
+    const star = key.indexOf('*');
+    return { key, star, prefix: star < 0 ? key : key.slice(0, star), suffix: star < 0 ? '' : key.slice(star + 1), targets: Array.isArray(targets) ? targets : [] };
+  });
+  const seen = new Set(), queue = [];
+  const add = file => { if (file && !seen.has(file)) { seen.add(file); queue.push(file); } };
+  if (existsSync(entry)) add(entry);
+  if (existsSync(app)) add(app);
+  for (const d of declarations) add(d);
+  try {
+    const inputs = JSON.parse(readFileSync(resolve(stage, '__exact_inputs.json'), 'utf8'));
+    for (const [rel] of inputs.modules ?? []) {
+      const hit = resolveStageTarget(stage, resolve(stage, rel));
+      if (hit && STAGE_SOURCE.test(hit)) add(hit);
+    }
+  } catch { /* no recorded inputs yet */ }
+  while (queue.length) {
+    const file = queue.shift();
+    let text;
+    try { text = readFileSync(file, 'utf8'); } catch { continue; }
+    const dir = dirname(file);
+    for (const [, , spec] of text.matchAll(STAGE_SPECIFIER)) {
+      if (spec.startsWith('./') || spec.startsWith('../')) {
+        const hit = resolveStageTarget(stage, resolve(dir, spec));
+        if (hit && STAGE_SOURCE.test(hit)) add(hit);
+        continue;
+      }
+      for (const pat of patterns) {
+        if (pat.star < 0 ? spec !== pat.key : !(spec.startsWith(pat.prefix) && spec.endsWith(pat.suffix) && spec.length >= pat.prefix.length + pat.suffix.length)) continue;
+        const mid = pat.star < 0 ? '' : spec.slice(pat.prefix.length, spec.length - pat.suffix.length);
+        for (const target of pat.targets) {
+          const hit = resolveStageTarget(stage, resolve(stage, pat.star < 0 ? target : target.replace('*', mid)));
+          if (hit && STAGE_SOURCE.test(hit)) { add(hit); break; }
+        }
+        break;
+      }
+    }
+  }
+  const files = [...seen].filter(path => !basename(path).startsWith('__exact_') && path !== resolve(stage, 'app.js'));
+  return { mirrors, files };
 }

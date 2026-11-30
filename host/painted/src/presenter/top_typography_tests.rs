@@ -242,6 +242,27 @@ fn the_dialog_and_the_menu_keep_materials_metrics() {
         (20.0, 48.0),
         "never under the status bar"
     );
+    // When no candidate fits (narrow or short window), clamp inside both far edges and margins.
+    assert_eq!(
+        look::place(
+            (180.0, 100.0, 40.0, 40.0),
+            (200.0, 220.0),
+            (260.0, 320.0),
+            (40.0, 20.0),
+            exact_kernel::Direction::Ltr
+        ),
+        (60.0, 80.0)
+    );
+    assert_eq!(
+        look::place(
+            (10.0, 20.0, 20.0, 20.0),
+            (200.0, 260.0),
+            (260.0, 320.0),
+            (40.0, 20.0),
+            exact_kernel::Direction::Ltr
+        ),
+        (10.0, 40.0)
+    );
 }
 
 #[test]

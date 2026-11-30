@@ -233,6 +233,8 @@ package final class Presenter {
     package var keyboardPolicy: String { interactiveWidget ?? "resizes-content" }
     /// The keyboard guide's top in window coordinates for this session's current layout.
     package var keyboardTop: CGFloat?
+    /// Latest shown keyboard end frame in screen coordinates, used as a fallback until `keyboardLayoutGuide` populates (#2308).
+    package var keyboardEndFrame: CGRect?
     /// A reveal of the focused editor an interactive keyboard drag held (`keyboardDragEnded`).
     var revealOwed = false
     /// The first root, as of the last batch.
@@ -290,13 +292,15 @@ package final class Presenter {
         let c = NotificationCenter.default
         c.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         c.addObserver(self, selector: #selector(keyboardSettled(_:)), name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+        c.addObserver(self, selector: #selector(keyboardHidden(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
         #endif
     }
 
     #if !os(tvOS)
     /// Use notifications for animation timing; read geometry from the guide at layout.
     @objc func keyboardChanged(_ n: Notification) {
-        if let screen = n.object as? UIScreen, screen !== viewport.window?.screen { return }
+        if let screen = n.object as? UIScreen, let current = viewport.window?.screen, screen !== current { return }
+        updateKeyboardEndFrame(from: n)
         HostLog.note(session, {
             let end = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
             let shown = end.height > 0 && end.minY < (viewport.window?.screen.bounds.height ?? .infinity)
@@ -621,6 +625,9 @@ package final class Presenter {
         }
         #if os(iOS)
         target.headerSearch?.keepEditing()
+        #endif
+        #if !os(tvOS)
+        session?.view?.installKeyboardProbe()
         #endif
         guard responder.becomeFirstResponder() else {
             session?.log("focus \"\(name)\" refused: UIKit did not accept first responder")

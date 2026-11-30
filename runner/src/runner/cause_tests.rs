@@ -613,3 +613,46 @@ fn a_calls_work_sets_no_locale_or_mode() {
     assert_eq!(r.resolved_locale(), "fr");
     assert_ne!(r.modes(), modes);
 }
+
+/// Surface records and canvas performance snapshots arriving while the page
+/// shows run as the app's (`CallOrigin::App`), and as device origin while
+/// hidden (expo/exact#2350, LLP 1133.023 D7a).
+#[test]
+fn surface_and_canvas_performance_reports_follow_page_visibility() {
+    const PROBE: &str = "shape Shot\n  shot: string\n\nshape Perf\n  fps: option<number>\n\ncomponent App\n  resource surface = exactSurface(\"probe\") as shape Shot\n  resource perf = exactCanvasPerformance(\"probe\") as shape Perf\n  mutation m as shape number\n  task onShot when surface.shot != \"\" key=surface.shot\n    after(1, sendShot)\n  task onPerf when perf.fps != none key=match perf.fps { case some(v) => `${v}`, case none => \"\" }\n    after(1, sendPerf)\n  action sendShot\n    send m = save(1)\n  action sendPerf\n    send m = save(2)\n  view\n    column testId=\"root\"\n      text surface.shot\n";
+    let (mut r, _) = boot_with(PROBE, "root");
+    r.take_requests();
+
+    r.set_surface_record("probe", Some(r#"{"shot":"s1"}"#))
+        .unwrap();
+    r.advance(2.0).unwrap();
+    let sent = r.take_requests();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].request.reach.origin, CallOrigin::App);
+
+    r.set_canvas_performance("probe", Some(r#"{"fps":60}"#))
+        .unwrap();
+    r.advance(5.0).unwrap();
+    let sent = r.take_requests();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].request.reach.origin, CallOrigin::App);
+
+    let mut hidden = r.page();
+    hidden.hidden = true;
+    r.set_page(hidden).unwrap();
+    r.take_requests();
+
+    r.set_surface_record("probe", Some(r#"{"shot":"s2"}"#))
+        .unwrap();
+    r.advance(10.0).unwrap();
+    let sent = r.take_requests();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].request.reach.origin, CallOrigin::Device);
+
+    r.set_canvas_performance("probe", Some(r#"{"fps":30}"#))
+        .unwrap();
+    r.advance(15.0).unwrap();
+    let sent = r.take_requests();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].request.reach.origin, CallOrigin::Device);
+}

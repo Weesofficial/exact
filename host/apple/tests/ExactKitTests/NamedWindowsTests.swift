@@ -31,6 +31,31 @@ final class NamedWindowsTests: XCTestCase {
         session.presenter.views.values.compactMap { $0.props["testId"] }.filter { $0.hasPrefix("route-") }.sorted()
     }
 
+    /// LLP 1030.004 D3: the carrier sends a request to the window its label names, which is how a
+    /// drive's `session <label>` reads a second window, and a label no window has is refused with
+    /// the labels there are (expo/exact#2342).
+    func testTheCarrierRoutesARequestByItsWindowsLabelAndNamesTheLabelsWhenNoneMatches() throws {
+        let main = try boot(Delegate()), compose = try boot(Delegate(), window: (name: "compose", at: "/compose"))
+        defer { main.destroy(); compose.destroy() }
+        let pipe = Pipe(), saved = Agent.out, savedRoutes = Agent.routes
+        Agent.out = pipe.fileHandleForWriting
+        Agent.routes = [("main", main), ("compose", compose)]
+        defer { Agent.out = saved; Agent.routes = savedRoutes }
+        func ask(_ request: String) throws -> [String: Any] {
+            let done = expectation(description: request)
+            Agent.handle(request) { done.fulfill() }
+            wait(for: [done], timeout: 5)
+            let line = try XCTUnwrap(String(data: pipe.fileHandleForReading.availableData, encoding: .utf8)?.split(separator: "\n").last)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+        }
+        func location(_ reply: [String: Any]) -> String? { (reply["navigation"] as? [String: Any])?["url"] as? String }
+        XCTAssertEqual(location(try ask(#"{"op":"state","session":"compose"}"#)), "/compose", "the labelled window's state")
+        XCTAssertEqual(location(try ask(#"{"op":"state"}"#)), "/", "unlabelled, the first window's")
+        let refused = try ask(#"{"op":"tree","session":"settings"}"#)
+        XCTAssertEqual(refused["error"] as? String, "no session settings")
+        XCTAssertEqual(refused["sessions"] as? [String], ["main", "compose"])
+    }
+
     func testATargetOpensTheWindowItNamesOnEveryPressPath() throws {
         let delegate = Delegate()
         let session = try boot(delegate)

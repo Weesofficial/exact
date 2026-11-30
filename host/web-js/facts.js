@@ -236,7 +236,7 @@ export function safeAreaUnsettled(readers) {
 }
 
 // Replaced with string literals by build.mjs for both the page and its renderer.
-export const deliveryFacts = { stream: "embedded", seq: 0, embeddedSeq: 0, staged: false, sunset: "", interpreted: [], compatibilityId: "", version: globalThis.__exactVersion ?? "", buildNumber: globalThis.__exactBuildNumber ?? "", production: globalThis.__exactProduction ?? false, L: "0", E: [] };
+export const deliveryFacts = { stream: "embedded", seq: 0, embeddedSeq: 0, staged: false, sunset: "", interpreted: [], compatibilityId: "", version: globalThis.__exactVersion ?? "", buildNumber: globalThis.__exactBuildNumber ?? "", production: globalThis.__exactProduction ?? false, refusedReason: "", refusedSeq: 0, L: "0", E: [] };
 export function delivery(readers) {
   (data.reserved ??= {}).exactDelivery = (_, a, name) => {
     const [fields, baked] = readers[name];

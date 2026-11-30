@@ -429,26 +429,35 @@ impl<G: Game> Sim<G> {
     }
     // Presentation runs at a tick boundary and must leave the entity table alone.
     pub(crate) fn present(world: &mut World, args: &G::Args) {
-        // A rebuild by construction: nothing a previous present wrote survives,
-        // so a restored world and a continuous one present the same state.
-        world.clear_presentation();
+        struct Finish<'a>(&'a mut World);
+        impl Drop for Finish<'_> {
+            fn drop(&mut self) {
+                self.0.finish_presentation();
+            }
+        }
+        // A rebuild by construction: nothing a previous present wrote is visible
+        // to `G::present`, while rows re-inserted with equal values leave
+        // presentation revisions untouched so resting worlds stay idle.
+        world.begin_presentation();
+        let guard = Finish(world);
         // Every simulation write panics while presenting (World::sim_writes);
         // these are the records a present could still append to unnoticed.
         let before = (
-            world.entities_revision(),
-            world.journal_next(),
-            world.messages.borrow().len(),
-            world.published_pending.get(),
+            guard.0.entities_revision(),
+            guard.0.journal_next(),
+            guard.0.messages.borrow().len(),
+            guard.0.published_pending.get(),
         );
-        world.presenting.set(true);
-        G::present(&mut crate::Present::new(world), args);
-        world.presenting.set(false);
+        guard.0.presenting.set(true);
+        G::present(&mut crate::Present::new(guard.0), args);
+        guard.0.presenting.set(false);
         let after = (
-            world.entities_revision(),
-            world.journal_next(),
-            world.messages.borrow().len(),
-            world.published_pending.get(),
+            guard.0.entities_revision(),
+            guard.0.journal_next(),
+            guard.0.messages.borrow().len(),
+            guard.0.published_pending.get(),
         );
+        drop(guard);
         assert_eq!(
             before, after,
             "Game::present changed simulation records (entities, journal, messages, publications)"

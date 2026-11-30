@@ -1319,14 +1319,13 @@ impl<D: DataSource + Default> CanvasHost<D> {
             p.display_frame()
         }?;
         p.display_complete(&frame);
-        let wanted = p.present_wanted() || !self.launch.done();
-        if !self.launch.done() {
-            self.launch.recorded();
-        }
+        let launching = !self.launch.done();
         self.presents.painted(
             frame.carried(),
-            wanted,
-            !self.launch.done()
+            p.present_wanted(),
+            p.host().engine().held_latest(),
+            launching,
+            launching
                 && !p.module_pending()
                 && crate::launch_marks::items(&p.host().runner().outstanding()).is_empty(),
         );

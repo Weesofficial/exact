@@ -44,7 +44,7 @@ impl catalog::Catalog {
     pub(super) fn use_density(&mut self, density: f32) {
         if self.density != density {
             self.density = density;
-            self.layout = context(&self.files, density);
+            self.layout = context(&self.files, density, &self.locale);
         }
     }
 }
@@ -68,8 +68,9 @@ impl TextEngine {
 pub(super) fn context(
     files: &Arc<HashMap<u64, Arc<Path>>>,
     density: f32,
+    locale: &str,
 ) -> parley::LayoutContext<u32> {
-    let mut layout = parley::LayoutContext::new();
+    let mut layout = super::sa_breaks::layout_context(locale);
     if let Some(reader) = READER.get() {
         let files = files.clone();
         layout.set_advance_measure(Some(Arc::new(move |run| {
@@ -78,6 +79,36 @@ pub(super) fn context(
         })));
     }
     layout
+}
+
+pub(super) fn line_breaks(text: &str, locale: &str) -> Vec<usize> {
+    let Some(reader) = READER.get() else {
+        return Vec::new();
+    };
+    let units = reader
+        .vm
+        .attach_current_thread(|env| -> jni::errors::Result<Vec<usize>> {
+            let jtext = env.new_string(text)?;
+            let jlocale = env.new_string(locale)?;
+            let raw = env
+                .call_static_method(
+                    &reader.class,
+                    jni_str!("lineBreaks"),
+                    jni_sig!("(Ljava/lang/String;Ljava/lang/String;)[I"),
+                    &[JValue::Object(&jtext), JValue::Object(&jlocale)],
+                )?
+                .l()?;
+            let array = JIntArray::cast_local(env, raw)?;
+            let len = array.len(env)?;
+            let mut out = vec![0i32; len];
+            array.get_region(env, 0, &mut out)?;
+            Ok(out
+                .into_iter()
+                .filter_map(|p| usize::try_from(p).ok())
+                .collect())
+        })
+        .unwrap_or_default();
+    exact_textflow::utf16_words(text, units)
 }
 
 impl Reader {

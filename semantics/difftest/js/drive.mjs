@@ -73,11 +73,16 @@ Object.assign(NodeProto, {
     if (listeners?.includes(f)) listeners.splice(listeners.indexOf(f), 1);
   },
   contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; },
+  getRootNode() { let n = this; while (n.parentNode) n = n.parentNode; return n; },
   getElementsByClassName(names) {
     const classes = names.split(/\s+/).filter(Boolean), found = [];
     const walk = n => { for (const c of n.childNodes) { if (c.nodeType === 1 && classes.every(k => c.classList.contains(k))) found.push(c); walk(c); } };
     walk(this); return found;
   },
+});
+Object.defineProperty(NodeProto, 'ownerDocument', {
+  get() { const r = this.getRootNode(); return r.nodeType === 9 ? r : null; },
+  configurable: true,
 });
 Object.defineProperties(ElementProto, {
   type: { get() { return this.getAttribute('type') ?? ''; }, configurable: true },
@@ -85,8 +90,11 @@ Object.defineProperties(ElementProto, {
   parentElement: { get() { return this.parentNode?.nodeType === 1 ? this.parentNode : null; }, configurable: true },
 });
 Object.assign(ElementProto, {
-  closest() { return null; }, focus() {}, blur() {}, click() {}, scrollTo() {},
+  querySelectorAll(sel) { return this.getElementsByTagName('*').filter(el => el.matches(sel)); },
+  closest(sel) { for (let e = this; e; e = e.parentElement) if (e.matches(sel)) return e; return null; },
+  focus() {}, blur() {}, click() {}, scrollTo() {},
   getBoundingClientRect() { return { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }; },
+  getClientRects() { return []; },
 });
 // A `<style>`'s sheet, as much as lower.js's arms sheet uses: each rule one nested
 // rule's declarations, kept unread, since a drive observes no style.
@@ -218,12 +226,17 @@ async function build(compiler, dir, file) {
   const r = await Bun.build({ entrypoints: [resolve(dir, 'entry.js')], format: 'iife', target: 'browser', define: { 'import.meta.url': '"http://difftest.invalid/app.js"', 'import.meta.exactPageAdmits': 'undefined' } })
     .catch(e => { throw new Error((e.errors ?? [e]).map(String).join('\n')); });
   if (!r.success) throw new Error(r.logs.map(String).join('\n'));
-  return { code: await r.outputs[0].text() };
+  const cssPath = resolve(dir, 'app.css');
+  return { code: await r.outputs[0].text(), css: existsSync(cssPath) ? readFileSync(cssPath, 'utf8') : '' };
 }
 
 // ---------------------------------------------------------------- one case
-async function drive(code, c, hostSources) {
-  const document = createDocument();
+async function drive(code, c, hostSources, css = '') {
+  const document = createDocument(css);
+  const hiddenClasses = new Set();
+  for (const rule of css.matchAll(/\.([\w-]+)\{([^}]+)\}/g)) {
+    if (/(?:^|;)display:none(?:;|$)/.test(rule[2])) hiddenClasses.add(rule[1]);
+  }
   // The page's storage: the device's store at launch (LLP 1116 D5), which
   // persist.js reads as a slot is made and writes after each commit.
   const storage = windowScoped => {
@@ -246,9 +259,12 @@ async function drive(code, c, hostSources) {
       DOCUMENT_POSITION_DISCONNECTED: 1, DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_FOLLOWING: 4,
       DOCUMENT_POSITION_CONTAINS: 8, DOCUMENT_POSITION_CONTAINED_BY: 16, DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC: 32 },
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }),
-    getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    getComputedStyle: el => {
+      const display = el?.style?.getPropertyValue('display') || (el?.classList?.some(k => hiddenClasses.has(k)) ? 'none' : '');
+      return { getPropertyValue: k => k === 'display' ? display : (el?.style?.getPropertyValue(k) ?? ''), display };
+    },
     // No network replies land in a drive: declared fetch requests stay pending, as the runner leaves unanswered RequestOuts pending.
-    setTimeout, clearTimeout, queueMicrotask, performance, structuredClone, console: quiet, fetch: () => new Promise(() => {}), URL, URLSearchParams, TextEncoder, TextDecoder,
+    setTimeout, clearTimeout, queueMicrotask, performance, structuredClone, console: quiet, fetch: () => new Promise(() => {}), URL, URLSearchParams, TextEncoder, TextDecoder, Headers, Request, Response, AbortController, AbortSignal,
     Event: class {}, CustomEvent: class {},
     // No browser layout runs here; symbol projection's observer has nothing to report.
     MutationObserver: class { observe() {} disconnect() {} },
@@ -417,7 +433,10 @@ async function drive(code, c, hostSources) {
       const run = e.parentElement?.hasAttribute('data-exact-text') && e.parentElement.getAttribute('markup') !== 'markdown';
       // A live `time`'s text is a host presentation the runner's observation leaves out (observe.rs).
       const liveTime = e.localName === 'time' && e.hasAttribute('datetime');
-      const text = !liveTime && (e.hasAttribute('data-exact-text') || e.localName === 'option' || svgText || run) && (e.$source != null || !e.childElementCount)
+      // A paragraph of inline runs has no text of its own: its runs carry it (agent.js `record`, `run`),
+      // including when every run region is currently empty (its region anchors are comment nodes).
+      const hasRuns = e.childElementCount > 0 || (e.$unset === undefined && !e.textContent && e.childNodes.some(c => c.nodeType === 8));
+      const text = !liveTime && (e.hasAttribute('data-exact-text') || e.localName === 'option' || svgText || run) && (e.$source != null || !hasRuns)
         ? (e.$unset ? '-' : quote(e.$source ?? e.textContent)) : '-';
       out.push(`view ${quote(id)} ${text}`);
     }, true);
@@ -497,7 +516,7 @@ for (const c of batch.cases) {
   let result;
   try {
     const b = await build(batch.compiler, batch.work, c.file);
-    result = b.outside !== undefined ? b : await drive(b.code, c, c.hostSources);
+    result = b.outside !== undefined ? b : await drive(b.code, c, c.hostSources, b.css);
   } catch (e) { result = { error: String(e?.stack ?? e) }; }
   process.stdout.write(JSON.stringify(result) + '\n');
 }

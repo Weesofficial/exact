@@ -506,6 +506,6 @@ mod tests;
 
 impl super::Walk<'_, '_> {
     pub(super) fn draws_alert_elsewhere(&self, node: &NodeRef<'_>) -> bool {
-        self.alert == Some(node.key) && self.dialog != Some(node.id)
+        self.alerts.contains(&node.key) && self.dialog != Some(node.id)
     }
 }

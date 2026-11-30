@@ -516,7 +516,11 @@ fn animations(style: &exact_kernel::StyleProps, keyframes: &mut SortedMap<String
         for a in style.animation.0.iter().chain(&style.rare.exit_animation.0) {
             let name = (link.name)(a, press);
             if keyframes.get(&name).is_none() {
-                let rule = format!("@keyframes {}{{{}}}", name, (link.body)(a, press));
+                let rule = format!(
+                    "@keyframes {}{{{}}}",
+                    css::keyframes_rule_name(&name),
+                    (link.body)(a, press)
+                );
                 keyframes.insert(name, rule);
             }
         }

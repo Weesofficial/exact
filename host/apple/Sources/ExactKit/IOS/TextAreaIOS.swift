@@ -121,6 +121,9 @@ final class TextField: UITextField {
     /// is shown instead (x2apps codeedit #2).
     override func becomeFirstResponder() -> Bool {
         if owner?.keepsFocus(from: self) == true { return false } // a prevented pointerdown's touch (LLP 1005 §3)
+        #if !os(tvOS)
+        owner?.presenter?.session?.view?.installKeyboardProbe()
+        #endif
         let selections = owner?.presenter?.fieldSelections
         let ok = selections?.quietly { super.becomeFirstResponder() } ?? super.becomeFirstResponder()
         if ok, let owner { selections?.focused(owner) }
@@ -366,6 +369,9 @@ package final class TextArea: UITextView {
     }
     package override func becomeFirstResponder() -> Bool {
         if owner?.keepsFocus(from: self) == true { return false } // a prevented pointerdown's touch (LLP 1005 §3)
+        #if !os(tvOS)
+        owner?.presenter?.session?.view?.installKeyboardProbe()
+        #endif
         let wasFirst = isFirstResponder
         let focused = super.becomeFirstResponder()
         // Read-only selection has no editing-began delegate callback.

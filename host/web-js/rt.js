@@ -605,7 +605,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
     undo = [],
     saved = Resources.map(r => r.save()),
     // by mutation: an instance's come and go with it (each.js `ownMut`)
-    held = Mutations.map(m => [m, m.ticket, m.tickets, m.concluded]),
+    held = Mutations.map(m => [m, m.ticket, m.tickets, m.unsent, m.concluded, m.sends]),
     store = Store.save(),
     queued = Sched?.save(),
     writes = Ov.save();
@@ -653,7 +653,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
     }
     // new list members end through their refusal callbacks (each.js)
     Resources.forEach((r, k) => k < saved.length && r.restore(saved[k]));
-    for (const [m, ...h] of held) [m.ticket, m.tickets, m.concluded] = h;
+    for (const [m, ...h] of held) [m.ticket, m.tickets, m.unsent, m.concluded, m.sends] = h;
     Sched?.restore(queued);
     Ov.restore(writes);
     Store.restore(store);

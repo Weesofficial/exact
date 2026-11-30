@@ -93,6 +93,46 @@ extension NodeView {
 }
 
 extension ExactSession {
+    func reload() -> Batch { boot(size: nil, fallbackSize: nil) }
+
+    func reloadSelectedPlan(_ plan: Data, size: CGSize?) -> Batch {
+        guard !app.transaction else {
+            return Batch(ops: [], timers: false, motion: false, clock: nil, error: "a replacement is already committing")
+        }
+        var batch = Batch(ops: [], timers: false, motion: false, clock: nil, error: nil, pending: true)
+        guard !app.replacements.holdsUpdate else { return batch }
+        let selected = app.selectedToken
+        // This reload does not own a delivery candidate.
+        let result = app.replacements.submit(token: 0, now: true, session: self, attempt: { [weak self] in
+            guard let self, state != .destroyed else { return .refused("the session ended") }
+            guard let candidate = prepare(plan, resolver: app.resolver, token: selected, size: size) else {
+                if requestsPending { return .held("requests") }
+                if modulePending { return .held("module") }
+                return .refused(preparationError ?? "the selected plan was not prepared")
+            }
+            guard let committed = commit(candidate) else {
+                if requestsPending { return .held("requests") }
+                if modulePending {
+                    // The live runner changed during preparation. Try again on the next run-loop turn.
+                    app.replacements.changed()
+                    return .held("state changed")
+                }
+                return .refused("the selected plan was not committed")
+            }
+            batch = committed
+            presentCommitted(committed, label: "selected")
+            return .applied
+        }, finished: { result in
+            if case .ended(.refused, let reason) = result {
+                fputs("exact: reload refused: \(reason)\n", stderr)
+            }
+        })
+        if case .refused(let reason) = result {
+            return Batch(ops: [], timers: false, motion: false, clock: nil, error: reason)
+        }
+        return batch
+    }
+
     /// Only a retained native editor can finish the input method's marked text.
     func displacedCompositions(_ batch: Batch) -> Set<ObjectIdentifier> {
         #if os(macOS)
@@ -159,6 +199,7 @@ package final class ReplacementQueue {
     }
     unowned let app: ExactApp
     private var candidate: Candidate?
+    var holdsUpdate: Bool { candidate.map { $0.token != 0 } ?? false }
     private var latestSubmission: UUID?
     /// What the held candidate waits for, and since when.
     private(set) var reason: String?
@@ -179,9 +220,10 @@ package final class ReplacementQueue {
 
     /// Apply now, or keep `attempt` until no interaction holds it and try it
     /// then. A held candidate it replaces is superseded.
-    func submit(token: UInt64, now: Bool = false, producer: AnyObject? = nil, checkMarked: ((NodeView) -> Bool)? = nil, attempt: @escaping () -> ExactApplyResult,
+    func submit(token: UInt64, now: Bool = false, producer: AnyObject? = nil, session: ExactSession? = nil, checkMarked: ((NodeView) -> Bool)? = nil, attempt: @escaping () -> ExactApplyResult,
                 finished: @escaping (ReplacementCompletion) -> Void) -> ExactApplyResult {
-        let next = Candidate(token: token, now: now, producer: producer.map(ObjectIdentifier.init), sessions: app.sessions.map(WeakSession.init), checkMarked: checkMarked, attempt: attempt, finished: finished)
+        let sessions = session.map { [$0] } ?? app.sessions
+        let next = Candidate(token: token, now: now, producer: producer.map(ObjectIdentifier.init), sessions: sessions.map(WeakSession.init), checkMarked: checkMarked, attempt: attempt, finished: finished)
         let old = take()
         latestSubmission = next.id
         candidate = next

@@ -1,4 +1,4 @@
-//! A candidate may commit only while its carried source is still current.
+//! A candidate may commit only while its carried state and launch geometry are current.
 use super::*;
 impl<D: DataSource> Bridge<D> {
     pub(super) fn preparation_refusal(&mut self) -> Option<u32> {
@@ -15,7 +15,7 @@ impl<D: DataSource> Bridge<D> {
             (None, None) => true,
             _ => false,
         };
-        if !matches {
+        if !matches || candidate.geometry != self.launch_layout.geometry {
             self.discard_plan();
             return Some(self.emit("{\"ops\":[],\"pending\":true}".into()));
         }

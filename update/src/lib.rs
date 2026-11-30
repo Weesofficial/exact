@@ -66,8 +66,8 @@ pub use envelope::{
     StreamCard,
 };
 pub use store::{
-    head_url, AssetSet, Check, Embedded, EmbeddedAsset, Generation, PreparedSelection, Selection,
-    SelectionRefusal, Staged, Status, Store, Trust,
+    head_url, refusal::Refusal, AssetSet, Check, Embedded, EmbeddedAsset, Generation,
+    PreparedSelection, Selection, SelectionRefusal, Staged, Status, Store, Trust,
 };
 
 /// The store's record codec (LLP 1030 D1, D9), the one declaration: the bake

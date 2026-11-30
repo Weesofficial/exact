@@ -42,6 +42,8 @@ component App
 A choice made in Settings reaches `main` at once: the windows share one store.
 Drive it with `bun exact.mjs agent macos "type root key Meta+," state`, which
 lists the `settings` window rooted at `/settings`.
+`session settings` sends the ops after it to that window:
+`bun exact.mjs agent macos "type root key Meta+," "session settings" tree "screenshot settings.png window"`.
 
 What to know:
 

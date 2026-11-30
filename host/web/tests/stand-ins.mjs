@@ -17,7 +17,7 @@ export function stageHostHelpers(dir) {
 }
 // Names whose do-nothing function would break their caller: `router.js` spreads `launchVisits()`'s list, and
 // mount.js iterates `checkpointFaults()`'s.
-const VALUES = { 'navigation.js': { launchVisits: '() => []' }, 'faults.js': { checkpointFaults: '() => []', takeSourceFault: '() => null' } };
+const VALUES = { 'navigation.js': { launchVisits: '() => []' }, 'faults.js': { checkpointFaults: '() => []', takeSourceFault: '() => null', takeSourceAnswer: '() => null' } };
 
 /** `file` of host/web-js as a stage holds it: its imports of the web host's modules (`../web/…`) point beside it, where
  * the stage puts each as it does a sibling, real or a stand-in. A module that only forwards the web host's module of

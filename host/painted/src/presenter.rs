@@ -411,7 +411,7 @@ pub struct Presenter<D: DataSource> {
     hosted: hosted::State,
     /// The top layer's open surface, where a shell makes windows (D10).
     top: top::State,
-    alert: Option<alert::Open>,
+    alerts: Vec<alert::Open>,
     /// The routes it places itself: sheets, and pushes and pops crossing.
     stage: stage::State,
     /// The shell's top app bar and navigation bar, where it has them (D11).
@@ -762,7 +762,7 @@ impl<D: DataSource> Presenter<D> {
             requests: Default::default(),
             hosted: Default::default(),
             top: Default::default(),
-            alert: None,
+            alerts: Vec::new(),
             stage: Default::default(),
             bars: Default::default(),
             access: Default::default(),
@@ -1340,7 +1340,7 @@ impl<D: DataSource> Presenter<D> {
 
     fn hit_with_visibility(&mut self, x: f32, y: f32, mode: PaintHit) -> Option<ViewId> {
         // Under an open surface of the top layer the page is inert.
-        if !self.display.contains(x, y) || (self.top_open() && self.alert.is_none()) {
+        if !self.display.contains(x, y) || self.shape_surface_open() {
             return None;
         }
         self.boxes();

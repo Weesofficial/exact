@@ -192,14 +192,7 @@ pub fn place<E>(
             history.scroll = Some(scroll);
             placement
         } else {
-            let origin = overflowed(
-                current.outer,
-                current.placement.origin,
-                current.sides,
-                then,
-                rtl,
-                viewport,
-            );
+            let origin = overflowed(current.outer, current.placement.origin, rtl, viewport);
             Placement {
                 origin: (origin.0 - shift.0, origin.1 - shift.1),
                 ..current.placement
@@ -337,18 +330,7 @@ fn at(side: i8, low: f32, high: f32, length: f32, end: f32) -> f32 {
     }
 }
 
-fn overflowed(
-    rect: Rect,
-    point: (f32, f32),
-    sides: (i8, i8),
-    anchor: Rect,
-    rtl: bool,
-    viewport: (f32, f32),
-) -> (f32, f32) {
-    fn limit(side: i8, low: f32, high: f32, end: f32) -> (f32, f32) {
-        let area = band(side, low, high, end);
-        (0f32.min(area.0), end.max(area.1))
-    }
+fn overflowed(rect: Rect, point: (f32, f32), rtl: bool, viewport: (f32, f32)) -> (f32, f32) {
     fn shifted(at: f32, length: f32, range: (f32, f32), start_high: bool) -> f32 {
         if start_high {
             at.max(range.0).min(range.1 - length)
@@ -356,18 +338,8 @@ fn overflowed(
             at.min(range.1 - length).max(range.0)
         }
     }
-    let x = shifted(
-        rect.0,
-        rect.2,
-        limit(sides.0, anchor.0, anchor.0 + anchor.2, viewport.0),
-        rtl,
-    );
-    let y = shifted(
-        rect.1,
-        rect.3,
-        limit(sides.1, anchor.1, anchor.1 + anchor.3, viewport.1),
-        false,
-    );
+    let x = shifted(rect.0, rect.2, (0., viewport.0), rtl);
+    let y = shifted(rect.1, rect.3, (0., viewport.1), false);
     (point.0 + x - rect.0, point.1 + y - rect.1)
 }
 
@@ -643,6 +615,31 @@ mod tests {
                 bounds
             ),
             (-100., 0.)
+        );
+        // An anchor scrolled past the viewport edge still clamps an overflowing popover into [0, viewport].
+        assert_eq!(
+            place(
+                "bottom span-right",
+                "none",
+                false,
+                [0.; 4],
+                (-60., 180., 20., 20.),
+                size,
+                bounds
+            ),
+            (0., 150.)
+        );
+        assert_eq!(
+            place(
+                "bottom span-right",
+                "none",
+                false,
+                [0.; 4],
+                (340., 180., 20., 20.),
+                size,
+                bounds
+            ),
+            (220., 150.)
         );
     }
 }
