@@ -77,10 +77,12 @@ export function afterPaintPieces(load, o) {
     console.error("exact: after-paint pieces:", error);
   });
   // @ref LLP 1055 D7: CSS animations need no piece — the browser runs them
-  // from one `@keyframes` rule per name in a stylesheet the page owns.
+  // from one `@keyframes` rule per name in a stylesheet the page owns. A name
+  // CSS reserves as an identifier is a string, as `exact_web::css::keyframes_rule_name` writes it.
   const keyframes = (name, body) => {
     const sheet = (document.getElementById("exact-keyframes") ?? document.head.appendChild(Object.assign(document.createElement("style"), { id: "exact-keyframes" }))).sheet;
-    sheet.insertRule(`@keyframes ${CSS.escape(name)}{${body}}`, sheet.cssRules.length);
+    const prelude = /^(none|initial|inherit|unset|revert|revert-layer|default)$/i.test(name) ? `"${name}"` : CSS.escape(name);
+    sheet.insertRule(`@keyframes ${prelude}{${body}}`, sheet.cssRules.length);
   };
   // `use`: the call needs its piece; otherwise it only reconciles what uses made.
   const call = (piece, name, use = true) => (...args) => {

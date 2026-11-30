@@ -86,6 +86,30 @@ fn each_rule_reaches_the_page_once_before_the_declaration_naming_it() {
     assert!(rules(&on).is_empty(), "sent once: {on}");
 }
 
+/// A keyframes name CSS reserves as an identifier, a CSS-wide keyword or
+/// `default` (CSS Values 4 §4.2), names its rule as a string: the browser
+/// drops `@keyframes revert{…}` as invalid, so the animation, which plays
+/// natively, would not play on the page. `animation` already quotes it.
+#[test]
+fn a_reserved_keyframes_name_is_a_string_in_its_rule() {
+    exact_web::link(exact_web_capabilities::ALL);
+    for name in ["revert", "inherit", "initial", "unset", "default"] {
+        let source = format!(
+            "keyframes {name}\n  to opacity=0\ncomponent App\n  view\n    text \"a\" animation=\"'{name}' 1s\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (host, first) = Host::boot(&plan.encode(), NoData, Default::default(), "/").unwrap();
+        assert!(
+            first.contains(&format!("running \\\"{name}\\\";")),
+            "{first}"
+        );
+        assert_eq!(
+            host.document().unwrap().keyframes,
+            format!("@keyframes \"{name}\"{{100%{{opacity:0;}}}}"),
+        );
+    }
+}
+
 #[test]
 fn prefetched_animations_are_paused_until_a_reveal_restates_their_css() {
     use exact_runner::{CollectionFeedback, CollectionFill, RowMeasurement};

@@ -798,7 +798,8 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     for row in &plan.keyframes {
         if let Ok(frames) = exact_motion::Keyframes::parse(plan.str(row.css)) {
             let text = exact_web::css::rotation_keyframes_css(&frames);
-            let _ = write!(css, "@keyframes {}{{{text}}}", plan.str(row.name));
+            let name = exact_web::css::keyframes_rule_name(plan.str(row.name));
+            let _ = write!(css, "@keyframes {name}{{{text}}}");
             // A pressable node plays the copy that also animates
             // `--exact-scale` (exact_web::css::keyframes_name).
             if text.contains("scale:") || text.contains("translate:") {
