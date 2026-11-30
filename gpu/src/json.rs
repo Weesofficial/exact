@@ -103,6 +103,10 @@ impl Parser<'_> {
         loop {
             self.ws();
             if self.s.get(self.i) == Some(&b']') {
+                // Only an empty list closes here; after a comma, a value is due.
+                if !items.is_empty() {
+                    return Err(format!("trailing comma at {}", self.i));
+                }
                 self.i += 1;
                 break;
             }
@@ -585,5 +589,31 @@ mod color_tests {
         ] {
             assert!(parse_bindings(bad).is_err(), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod grammar_tests {
+    use super::*;
+
+    /// A list ends at its last value, as an object does: JSON has no
+    /// trailing comma.
+    #[test]
+    fn a_trailing_comma_in_a_list_is_refused() {
+        assert_eq!(parse_values("[]").unwrap(), vec![]);
+        assert_eq!(parse_values("[ 1 , 2 ]").unwrap().len(), 2);
+        for bad in ["[1,]", "[1, ]", "[[1,],2]", "[,]"] {
+            assert!(parse_values(bad).is_err(), "{bad}");
+            assert!(parse_bindings(bad).is_err(), "{bad}");
+        }
+        assert!(parse_bindings(r#"{"a":[1,]}"#).is_err());
+        let buttons = ["0"; 17].join(",");
+        let pad = |list: &str| {
+            format!(
+                r#"{{"t":"pad","index":0,"connected":true,"standard":true,"buttons":[{list}],"axes":[0,0,0,0],"at":1}}"#
+            )
+        };
+        assert!(parse_input(&pad(&buttons)).is_ok());
+        assert!(parse_input(&pad(&format!("{buttons},"))).is_err());
     }
 }
