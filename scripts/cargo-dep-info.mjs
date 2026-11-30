@@ -646,13 +646,14 @@ export const sourcePath = (path, platform = process.platform) => platform === 'w
 /** The dep-info Cargo writes beside binary `product`: `<name>.d`, beside
  * `<name>` or `<name>.exe` alike. */
 export const depInfoOf = (product) => product.replace(/\.exe$/i, '') + '.d';
-/** The package directory of a source a dep-info lists: the path before its
- * last `src` component, by either separator. null outside one, and for a build
- * script's output, whose path has a `src` only when a folder above it is named so. */
+/** The package directory of a source a dep-info lists: the nearest folder above
+ * it holding a `Cargo.toml`, since a `src` in the checkout's own path names no
+ * package (expo/exact#2309). null outside one, and for a build script's output. */
 export function crateDir(file) {
   if (buildScriptDir(file)) return null;
-  const at = Math.max(file.lastIndexOf('/src/'), file.lastIndexOf('\\src\\'));
-  return at < 0 ? null : file.slice(0, at);
+  for (let dir = dirname(resolve(file)); dir !== dirname(dir); dir = dirname(dir))
+    if (existsSync(resolve(dir, 'Cargo.toml'))) return dir;
+  return null;
 }
 /** The build script directory of a file under its `out/`, in either
  * Cargo layout and by either separator. null for others. */

@@ -2,10 +2,10 @@
 // including crates whose name starts with `lib`, Windows DLL/import-lib pairs, and MSVC `.lib` staticlibs.
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
-import { unitDepInfo } from './cargo-dep-info.mjs';
+import { fresh, unitDepInfo } from './cargo-dep-info.mjs';
 
 function makeCase(fn) {
   const root = mkdtempSync(resolve(tmpdir(), 'exact-dep-info-'));
@@ -85,5 +85,27 @@ test('unitDepInfo ignores Windows .dll.lib import libraries when resolving a cop
     assert.equal(unitDepInfo(message, root, metadata), expected);
     // Ensure dirname import isn't unused if extended.
     assert.equal(dirname(expected), out);
+  });
+});
+
+test('a checkout under a folder named src is fresh after its build, and stale after an edit (expo/exact#2309)', () => {
+  makeCase((root) => {
+    // A package whose dep-info lists a file with no `src` of its own (its build script).
+    const pkg = resolve(root, 'src/ws/k');
+    mkdirSync(resolve(pkg, 'src'), { recursive: true });
+    writeFileSync(resolve(pkg, 'Cargo.toml'), '[package]\nname = "k"\n\n[workspace]\n');
+    const build = resolve(pkg, 'build.rs'), lib = resolve(pkg, 'src/lib.rs');
+    writeFileSync(build, 'fn main() {}');
+    writeFileSync(lib, '');
+    const past = new Date(Date.now() - 60_000);
+    for (const f of [resolve(pkg, 'Cargo.toml'), build, lib]) utimesSync(f, past, past);
+    const bin = resolve(pkg, 'target/debug/k'), dep = `${bin}.d`;
+    mkdirSync(dirname(bin), { recursive: true });
+    writeFileSync(bin, 'binary');
+    writeFileSync(dep, `${bin}: ${build} ${lib}\n`);
+    assert.equal(fresh(bin, dep), true);
+    const later = new Date(Date.now() + 60_000);
+    utimesSync(build, later, later);
+    assert.equal(fresh(bin, dep), false);
   });
 });
