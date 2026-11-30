@@ -177,7 +177,11 @@ impl Parser<'_> {
                                 b'r' => out.push('\r'),
                                 b't' => out.push('\t'),
                                 b'u' => {
-                                    let hex = self.s.get(self.i..self.i + 4).ok_or("bad \\u")?;
+                                    let hex = self
+                                        .s
+                                        .get(self.i..self.i + 4)
+                                        .filter(|h| h.iter().all(u8::is_ascii_hexdigit))
+                                        .ok_or("bad \\u")?;
                                     self.i += 4;
                                     let code = u32::from_str_radix(
                                         std::str::from_utf8(hex).map_err(|_| "bad \\u")?,
@@ -192,6 +196,7 @@ impl Parser<'_> {
                                         let hex = self
                                             .s
                                             .get(self.i..self.i + 4)
+                                            .filter(|h| h.iter().all(u8::is_ascii_hexdigit))
                                             .ok_or("bad surrogate pair")?;
                                         self.i += 4;
                                         let low = u32::from_str_radix(
@@ -584,6 +589,30 @@ mod color_tests {
             r#"[{"color":[0,0,0,1],"extra":0}]"#,
         ] {
             assert!(parse_bindings(bad).is_err(), "{bad}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod escape_tests {
+    use super::*;
+
+    /// `\u` takes exactly four hex digits, in a pair's low half too: a sign
+    /// is not a digit, though `from_str_radix` reads one.
+    #[test]
+    fn a_unicode_escape_is_four_hex_digits() {
+        assert_eq!(parse_values(r#"["A"]"#).unwrap(), [Value::str("A")]);
+        assert_eq!(
+            parse_values(r#"["😀"]"#).unwrap(),
+            [Value::str("\u{1f600}")]
+        );
+        for bad in [
+            r#"["\u+041"]"#,
+            r#"["\u-041"]"#,
+            r#"["\ud83d\u+e00"]"#,
+            r#"["\u004"]"#,
+        ] {
+            assert!(parse_values(bad).is_err(), "{bad}");
         }
     }
 }
