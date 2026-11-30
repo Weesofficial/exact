@@ -202,6 +202,10 @@ impl Atlas {
                 "atlas entry exceeds device texture limit".into(),
             ));
         }
+        let channels = self.format.channels() as usize;
+        if size.contains(&0) || pixels.len() != size[0] as usize * size[1] as usize * channels {
+            return Err(Error::Invalid("atlas entry length".into()));
+        }
         let completed = device.completed()?;
         let mut busy = std::collections::HashSet::new();
         // The pages an unfinished draw samples that the device can still append to:
@@ -296,7 +300,6 @@ impl Atlas {
             );
             (id, [0, 0], padded)
         };
-        let channels = self.format.channels() as usize;
         let mut upload = vec![0; padded[0] as usize * padded[1] as usize * channels];
         for (y, row) in pixels.chunks_exact(size[0] as usize * channels).enumerate() {
             let start = ((y + self.padding as usize) * padded[0] as usize + self.padding as usize)
@@ -410,6 +413,29 @@ mod tests {
         assert_eq!(replacement.texture, kept.texture);
         assert!(!atlas.contains(&[1]) && !atlas.contains(&[2]));
         assert_eq!(atlas.stats().overflow_textures, 0);
+    }
+
+    #[test]
+    fn pixels_that_do_not_fill_the_entry_exactly_are_refused() {
+        let mut device = Wgpu::new().expect("native adapter");
+        for mut atlas in [Atlas::paths(), Atlas::glyphs(), Atlas::ramps()] {
+            let channels = atlas.format.channels() as usize;
+            atlas.begin(&mut device).unwrap();
+            // Short of a row, two rows over, and no columns at all.
+            for (key, size, length) in [(1, [4, 4], 12), (2, [4, 4], 24), (3, [0, 4], 0)] {
+                let pixels = vec![255; length * channels];
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    atlas
+                        .insert(&mut device, vec![key], size, &pixels)
+                        .map(|_| ())
+                }));
+                assert!(
+                    matches!(result, Ok(Err(Error::Invalid(_)))),
+                    "{size:?} from {length} pixels"
+                );
+                assert!(!atlas.contains(&[key]));
+            }
+        }
     }
 
     #[test]

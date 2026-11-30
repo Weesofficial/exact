@@ -110,6 +110,10 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
     // suggestedName, startIn)`. The optional `apple.message` follows
     // `startIn`, which gets a `none` slot when only the message is supplied.
     let start_in = named("startIn");
+    if name == "showFile" {
+        let path = args.iter().find(|a| !matches!(a, Expr::NamedArg(..)));
+        return vec![path, named("title")];
+    }
     if name == "saveFile" {
         let mut positional = args.iter().filter(|a| !matches!(a, Expr::NamedArg(..)));
         let id = positional.next();

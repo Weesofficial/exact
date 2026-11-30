@@ -3,7 +3,7 @@ use sha2::{Digest, Sha256};
 use std::io::Cursor;
 
 const MOST_PIXELS: u64 = 64_000_000;
-const MOST_FILE: usize = 64 * 1024 * 1024;
+pub(super) const MOST_FILE: usize = 64 * 1024 * 1024;
 
 /// A sanitized PNG and, when its colours permit it, a Windows bitmap.
 #[derive(Debug)]
@@ -19,6 +19,15 @@ impl Image {
     /// Decode frame zero of a PNG's animation (skipping a separate default
     /// image), bounded before decoding, and retain its colour interpretation.
     pub fn decode(source: &[u8]) -> Result<Self, String> {
+        Self::decode_png(source, true)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn pasted_png(source: &[u8]) -> Result<Vec<u8>, String> {
+        Self::decode_png(source, false).map(|image| image.png)
+    }
+
+    fn decode_png(source: &[u8], offer_bitmap: bool) -> Result<Self, String> {
         if source.len() > MOST_FILE {
             return Err("image/png is over 64 MiB".into());
         }
@@ -135,7 +144,8 @@ impl Image {
             output.source_chromaticities = None;
             output.srgb = Some(source.srgb.unwrap_or(png::SrgbRenderingIntent::Perceptual));
         }
-        let dib = if output.icc_profile.is_none()
+        let dib = if offer_bitmap
+            && output.icc_profile.is_none()
             && (output.srgb.is_some()
                 || (output.source_gamma.is_none() && output.source_chromaticities.is_none()))
         {
@@ -156,15 +166,7 @@ impl Image {
         } else {
             &rgba
         };
-        let mut png = Vec::new();
-        {
-            let mut encoder =
-                png::Encoder::with_info(&mut png, output).map_err(|e| e.to_string())?;
-            encoder.set_compression(png::Compression::Fast);
-            let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-            writer.write_image_data(pixels).map_err(|e| e.to_string())?;
-            writer.finish().map_err(|e| e.to_string())?;
-        }
+        let png = encode(output, pixels)?;
         Ok(Self {
             png,
             dib,
@@ -186,7 +188,7 @@ impl Image {
     }
 }
 
-fn pixel_bytes(width: u32, height: u32) -> Result<usize, String> {
+pub(super) fn pixel_bytes(width: u32, height: u32) -> Result<usize, String> {
     if width == 0 || height == 0 || width > i32::MAX as u32 || height > i32::MAX as u32 {
         return Err("not a PNG".into());
     }
@@ -197,6 +199,28 @@ fn pixel_bytes(width: u32, height: u32) -> Result<usize, String> {
         ));
     }
     Ok(pixels as usize * 4)
+}
+
+fn encode(info: png::Info<'_>, pixels: &[u8]) -> Result<Vec<u8>, String> {
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::with_info(&mut png, info).map_err(|e| e.to_string())?;
+    encoder.set_compression(png::Compression::Fast);
+    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+    writer.write_image_data(pixels).map_err(|e| e.to_string())?;
+    writer.finish().map_err(|e| e.to_string())?;
+    Ok(png)
+}
+
+/// GDI returns top-down BGRX. The unused high byte carries no alpha.
+#[cfg(any(windows, test))]
+pub(super) fn bitmap_png(width: u32, height: u32, mut pixels: Vec<u8>) -> Result<Vec<u8>, String> {
+    for p in pixels.as_chunks_mut::<4>().0 {
+        p.swap(0, 2);
+        p[3] = 255;
+    }
+    let mut info = png::Info::with_size(width, height);
+    info.color_type = png::ColorType::Rgba;
+    encode(info, &pixels)
 }
 
 /// Packed BITMAPV5HEADER, then bottom-up BGRA rows with premultiplied alpha,

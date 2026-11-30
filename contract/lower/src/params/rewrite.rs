@@ -25,7 +25,7 @@ fn row(tag: &str, name: &str) -> bool {
     use crate::tags::AttrTarget;
     // A state part's row is a row (LLP 1121 D8, stage 8 F: a param read only
     // by `:active` is reached).
-    let name = contract_syntax::state::state_of(name).map_or(name, |(_, row)| row);
+    let name = contract_syntax::media::base_attr(name);
     matches!(
         crate::tags::attr(name),
         Some(AttrTarget::Styles(_) | AttrTarget::Shorthand | AttrTarget::Flex)

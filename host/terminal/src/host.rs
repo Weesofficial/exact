@@ -537,6 +537,16 @@ impl<D: DataSource> Host<D> {
                         layer_ops.push(ById::Opened(id.text().to_string(), opened));
                     }
                 }
+                ("showFile", _) => {
+                    let req = exact_runner::show_file::ShowFile::from_args(&command.args);
+                    let _ = exact_runner::show_file::arm(
+                        &mut self.runner,
+                        req,
+                        command.source,
+                        false,
+                        false,
+                    );
+                }
                 _ => {}
             }
         }

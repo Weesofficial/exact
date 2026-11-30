@@ -18,6 +18,7 @@ mod drag;
 mod expr;
 mod keyframes;
 mod layout_step;
+mod media;
 mod media_session;
 mod midi;
 mod migration;
@@ -770,6 +771,8 @@ impl Parser {
                 p.part(&format!("`{owner}`"), true, &mut attrs)
             } else if p.at_state() {
                 p.state_part(&format!("`{owner}`"), true, &mut attrs)
+            } else if p.at_media() {
+                p.media_part(&format!("`{owner}`"), &mut attrs)
             } else {
                 attrs.extend(p.literal_line(&owner)?);
                 Ok(())
@@ -1144,6 +1147,12 @@ impl Parser {
             return self.err(
                 "syntax-state",
                 "a state part (`:disabled`) goes under its node, before the node's children",
+            );
+        }
+        if self.at_media() {
+            return self.err(
+                "syntax-media",
+                "`@media` goes inside a `style` or under a view element, before the element's children",
             );
         }
         let (word, span) = match self.peek_kind().clone() {

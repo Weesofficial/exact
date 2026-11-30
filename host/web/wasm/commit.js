@@ -849,6 +849,32 @@ function apply(batch) {
                 url
               }).filter(([, v]) => v != null))).then(() => "share: shared", (e) => e?.name === "AbortError" ? "share: dismissed" : `share: refused: ${e?.name ?? e}`).then(log);
             }
+          } else if (op.name === "showFile") {
+            // LLP 1069.012: runner validates `app:/` + `fs.read` or holds under agent;
+            // open an opener-severed tab synchronously only for passive inline extensions.
+            const [path, title] = op.args ?? [], ruling = JSON.parse(readOut(host.wasm.exact_command(writeIn(JSON.stringify({
+              command: "showFile",
+              path,
+              title,
+              source: op.source,
+              agent: agentMode
+            })))));
+            if (ruling.present) {
+              const base = String(ruling.path ?? "").split("/").pop() || "";
+              const ext = base.includes(".") ? base.toLowerCase().split(".").pop() : "";
+              const passive = /^(pdf|txt|log|md|markdown|csv|tsv|json|yaml|yml|css|png|jpe?g|gif|webp|avif|bmp|ico|mp3|wav|m4a|ogg|flac|mp4|webm|mov|m4v)$/.test(ext);
+              let tab = null;
+              if (passive && typeof globalThis.open === "function") {
+                tab = globalThis.open("", "_blank");
+                if (tab) { try { tab.opener = null; } catch {} }
+              }
+              const p = picker().then((m) => m.showFile(ruling.path, ruling.title, tab)).then(log, (e) => {
+                try { tab?.close?.(); } catch {}
+                log(`showFile: refused: ${e?.message ?? e}`);
+              });
+              inflight.add(p);
+              p.finally(() => inflight.delete(p));
+            }
           } else if (/^(navigate|traverseHistory|stopLoading|captureScreenshot)$/.test(op.name) || op.name === "reload" && op.args?.[0] != null) {
             frameNav().then((m) => m.command(op.name, op.args ?? [], log, [...views.values()].filter((e) => e instanceof HTMLIFrameElement && !retiredViews.has(e))));
           } else if (op.name === "openDevTools") {

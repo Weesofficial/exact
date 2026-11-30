@@ -100,7 +100,7 @@ mod device;
 mod device_links;
 mod document;
 pub use device::{Hold, HoldAnswer};
-pub use device_links::{AuthLinks, DeviceLinks, PickerLinks};
+pub use device_links::{AuthLinks, DeviceLinks, PickerLinks, ShareLinks};
 pub mod picker;
 pub use picker::{Picked, PickerRequest, PICKED};
 mod dated;

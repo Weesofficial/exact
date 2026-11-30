@@ -300,6 +300,21 @@ pub fn needed(plan: &Plan, parts: &[Option<exact_web::host::template::Parts>]) -
                         )
                         .is_some()
                 })
+            || plan
+                .media_for(exact_plan::NodesId(i as u32))
+                .iter()
+                .any(|m| {
+                    m.bindings.iter().map(|b| plan.binding(b)).any(|b| {
+                        binding_with_props(
+                            plan,
+                            NodeType::from_wire(plan.nodes.get(i).unwrap().node_type).unwrap(),
+                            &b,
+                            Some(&[]),
+                            |_| String::new(),
+                        )
+                        .is_some()
+                    })
+                })
     })
 }
 
@@ -425,6 +440,7 @@ pub fn runtime(plan: &Plan) -> String {
         plan.nodes
             .iter()
             .flat_map(|n| n.bindings.iter())
+            .chain(plan.media.iter().flat_map(|m| m.bindings.iter()))
             .map(|b| plan.binding(b))
             .any(|b| b.kind == BindingKind::Style && b.id == id as u16)
     };

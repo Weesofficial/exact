@@ -418,14 +418,14 @@ fn answer_hold<D: DataSource>(
     }
     match runner.answer_hold(ticket, &reply) {
         Ok(hold) => {
-            // A share has nothing to deliver but its journal line (LLP
-            // 1069.003 D2), so every host's answer is this one.
-            if let ("share", crate::HoldAnswer::Choice(c), Some((_, answered))) = (
-                hold.capability.as_str(),
-                &reply,
-                runner.device_links().share,
-            ) {
-                answered(runner, c, refused.as_deref());
+            // A share or showFile has nothing to deliver but its journal line
+            // (LLP 1069.003 D2, LLP 1069.012 D2), so every host's answer is this one.
+            if let (crate::HoldAnswer::Choice(c), Some(s)) = (&reply, runner.device_links().share) {
+                match hold.capability.as_str() {
+                    "share" => (s.share_answered)(runner, c, refused.as_deref()),
+                    "showFile" => (s.show_file_answered)(runner, c, refused.as_deref()),
+                    _ => {}
+                }
             }
             let mut s = format!("{{\"ticket\":{ticket},\"capability\":");
             quote(&hold.capability, &mut s);

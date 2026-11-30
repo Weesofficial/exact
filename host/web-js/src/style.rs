@@ -298,19 +298,7 @@ pub fn project(
     for i in each_rows(plan, sites) {
         repeated[i] = true;
     }
-    let bound = |i: usize, only_text: bool| {
-        plan.nodes
-            .get(i)
-            .unwrap()
-            .bindings
-            .iter()
-            .map(|b| plan.binding(b))
-            .any(|b| {
-                literal(plan, plan.code(b.expr)).is_none()
-                    && !(only_text && b.kind == BindingKind::Prop && b.id == PropId::Text as u16)
-                    && (only_text || b.kind == BindingKind::Style)
-            })
-    };
+    let bound = |i: usize, only_text: bool| crate::media::has_dynamic_or_media(plan, i, only_text);
     let parents = {
         let mut p = vec![None; plan.nodes.len()];
         for (i, c) in tree.iter().enumerate() {
@@ -360,6 +348,7 @@ pub fn project(
             bound_press,
         )
         .ok_or("a view the kernel lost")?;
+        crate::media::populate(plan, i, &mut parts)?;
         if kernel
             .node(view(i))
             .is_some_and(|n| n.style.rare.animation_trigger == exact_kernel::AnimationTrigger::None)

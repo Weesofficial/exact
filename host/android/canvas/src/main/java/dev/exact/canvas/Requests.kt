@@ -113,6 +113,7 @@ internal class Requests(private val activity: ExactActivity) {
                     HAPTIC -> haptic(words[body])
                     COPY -> copy(string(words, body).first)
                     SHARE -> share(id, words, body, i)
+                    SHOW_FILE -> showFile(id, words, body)
                     BACK -> back(words[body] != 0)
                     PAD_INPUT -> padInput = words[body] != 0
                     // The second word, from D8 on: the hosted field the keyboard is for (0: one exact2 paints).
@@ -144,8 +145,8 @@ internal class Requests(private val activity: ExactActivity) {
                     continue
                 }
                 Log.w(TAG, "request $id kind $kind: $e")
-                // A share answers whether or not its sheet was up: one refused before it opened is waited for too.
-                if (kind == FILES || kind == SHARE) { sharing.remove(id); Exact.answer(id, e.message ?: e.javaClass.simpleName) }
+                // A share or showFile answers whether or not its sheet was up: one refused before it opened is waited for too.
+                if (kind == FILES || kind == SHARE || kind == SHOW_FILE) { sharing.remove(id); Exact.answer(id, e.message ?: e.javaClass.simpleName) }
             }
         }
     }
@@ -282,6 +283,24 @@ internal class Requests(private val activity: ExactActivity) {
         activity.startActivity(Intent.createChooser(send, null, chosen.intentSender))
     }
 
+    /** `showFile(path, title=)` (LLP 1069.012): open an `app:/` file in Android's viewer via the unexported
+     * `Files` content provider with `FLAG_GRANT_READ_URI_PERMISSION`. */
+    private fun showFile(id: Int, w: IntArray, at: Int) {
+        val (path, next) = string(w, at)
+        val (title, _) = string(w, next)
+        val uri = Files.uri(activity, path, title)
+            ?: return Exact.answer(id, "$path could not be read: the app has no such file")
+        val view = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, Files.type(path))
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            activity.startActivity(view)
+            Exact.answer(id, "opened")
+        } catch (_: android.content.ActivityNotFoundException) {
+            Exact.answer(id, "no app can open this file type")
+        }
+    }
+
     /** A node's drag out of the app ([DragOut]): the node, its box and the finger in the view's pixels, 1 when an
      * assistive service started it, its text and URL, its files' count and each file as the node names it and the
      * name it is offered under, then its formatted text and its pictures (LLP 1094.000 D19). */
@@ -410,6 +429,7 @@ internal class Requests(private val activity: ExactActivity) {
         const val DRAG = 23
         const val ACTIVITY = 24
         const val VIDEO_PICTURE = 25
+        const val SHOW_FILE = 26
         private fun pictureTarget(words: IntArray, at: Int) = MediaAllocation(words[at], words[at + 1], words[at + 2],
             (words[at + 3].toLong() and 0xffffffffL) or (words[at + 4].toLong() shl 32))
         /** How long after the activity is in front again a share sheet's choice is still waited for. */

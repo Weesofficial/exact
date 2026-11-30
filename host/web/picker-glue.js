@@ -278,6 +278,43 @@ globalThis.exact.picker = function install(host) {
       if (typeof navigator.canShare !== 'function' || !navigator.canShare(members)) return 'share: refused: this browser cannot share these files';
       return navigator.share(members).then(() => 'share: shared', e => e?.name === 'AbortError' ? 'share: dismissed' : `share: refused: ${e?.name ?? e}`);
     },
+    /** `showFile(path, title=)` (LLP 1069.012 D3): read `app:/` bytes and either
+     * navigate the synchronously opened, opener-severed `tab` to a strictly
+     * allowlisted passive inline MIME Blob URL (PDF, plain text, raster image,
+     * audio, video) or force an `application/octet-stream` `<a download>` for
+     * active/scriptable/unknown types (.html, .htm, .xhtml, .svg, .xml, etc.). */
+    async showFile(path, title, tab) {
+      let blob;
+      try {
+        blob = (await appFile(path, host.appId)).blob;
+      } catch (e) {
+        try { tab?.close?.(); } catch {}
+        return `showFile: refused: ${e?.message ?? e}`;
+      }
+      const base = path.split('/').pop() || 'file';
+      const safeMime = passiveInlineMime(base);
+      if (safeMime && tab) {
+        const url = URL.createObjectURL(new Blob([blob], { type: safeMime }));
+        try {
+          if (typeof tab.location?.replace === 'function') tab.location.replace(url);
+          else tab.location.href = url;
+        } catch {
+          try { tab.location = url; } catch {}
+        }
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        return 'showFile: opened';
+      }
+      try { tab?.close?.(); } catch {}
+      const cleanName = (typeof title === 'string' && title.trim() ? title.trim() : base)
+        .replace(/[/\\\x00-\x1f\x7f]/g, '_');
+      const url = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = cleanName && cleanName !== '.' && cleanName !== '..' ? cleanName : base;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      return 'showFile: opened';
+    },
     /** The element's own `change`: what the person chose. */
     change: (el, id) => el.files?.length ? deliver(id, [...el.files], since()).finally(() => { el.value = ''; }) : Promise.resolve(),
     cancel: (id) => since()(id, 27, ''),
@@ -309,4 +346,42 @@ function typeFor(name) {
     bmp: 'image/bmp', ico: 'image/vnd.microsoft.icon',
     svg: 'image/svg+xml', mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', ogg: 'audio/ogg', mp4: 'video/mp4', mov: 'video/quicktime', m4v: 'video/x-m4v', webm: 'video/webm', pdf: 'application/pdf', html: 'text/html', htm: 'text/html', xhtml: 'application/xhtml+xml', xml: 'application/xml', json: 'application/json', md: 'text/markdown', markdown: 'text/markdown', txt: 'text/plain', log: 'text/plain', csv: 'text/csv', tsv: 'text/tab-separated-values', css: 'text/css', yaml: 'application/yaml', yml: 'application/yaml' };
   return Object.hasOwn(types, ext) ? types[ext] : 'application/octet-stream';
+}
+
+// Strictly passive inline MIME allowlist for `showFile` (LLP 1069.012 D3).
+// Excludes .html, .htm, .xhtml, .svg, .xml, scripts, and unknown types to prevent
+// same-origin Blob XSS.
+const PASSIVE_INLINE_MIME = {
+  pdf: 'application/pdf',
+  txt: 'text/plain;charset=utf-8',
+  log: 'text/plain;charset=utf-8',
+  md: 'text/plain;charset=utf-8',
+  markdown: 'text/plain;charset=utf-8',
+  csv: 'text/plain;charset=utf-8',
+  tsv: 'text/plain;charset=utf-8',
+  json: 'text/plain;charset=utf-8',
+  yaml: 'text/plain;charset=utf-8',
+  yml: 'text/plain;charset=utf-8',
+  css: 'text/plain;charset=utf-8',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  m4a: 'audio/mp4',
+  ogg: 'audio/ogg',
+  flac: 'audio/flac',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  m4v: 'video/x-m4v',
+};
+function passiveInlineMime(name) {
+  const ext = name.includes('.') ? name.toLowerCase().split('.').pop() : '';
+  return Object.hasOwn(PASSIVE_INLINE_MIME, ext) ? PASSIVE_INLINE_MIME[ext] : null;
 }

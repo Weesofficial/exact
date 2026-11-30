@@ -199,3 +199,63 @@ pub(super) fn save_file_args(
         shapes,
     )
 }
+
+/// `showFile(path, title=)` (LLP 1069.012 D1): one positional string `path`
+/// and an optional named `title=` (a string or `Option<string>`).
+pub(super) fn show_file_args(
+    args: &[Expr],
+    scope: &Scope,
+    shapes: &Shapes,
+    span: Span,
+) -> Result<(), TypeError> {
+    const USAGE: &str =
+        "`showFile` takes an `app:/` path string and an optional `title=`: `showFile(\"app:/cache/plan.pdf\", title=\"Plan.pdf\")`";
+    let mut path: Option<&Expr> = None;
+    let mut title: Option<&Expr> = None;
+    for arg in args {
+        match arg {
+            Expr::NamedArg(name, value, at) => {
+                if name != "title" {
+                    return err(
+                        "type-show-file-argument",
+                        format!("`showFile` has no argument `{name}`; it takes a path and optional `title=`"),
+                        *at,
+                    );
+                }
+                if title.is_some() {
+                    return err("type-show-file-argument", "`title=` is given twice", *at);
+                }
+                title = Some(value.as_ref());
+            }
+            other => {
+                if path.is_some() {
+                    return err("type-show-file-argument", USAGE, other.span());
+                }
+                path = Some(other);
+            }
+        }
+    }
+    let Some(path) = path else {
+        return err("type-show-file-argument", USAGE, span);
+    };
+    let pt = infer(path, scope, shapes)?;
+    if Ty::String.unify(&pt).is_none() {
+        return err(
+            "type-show-file-argument",
+            format!("`showFile`'s path is a string, not `{pt}`"),
+            path.span(),
+        );
+    }
+    if let Some(title) = title {
+        let tt = infer(title, scope, shapes)?;
+        let opt_str = Ty::Option(Box::new(Ty::String));
+        if Ty::String.unify(&tt).is_none() && opt_str.unify(&tt).is_none() {
+            return err(
+                "type-show-file-argument",
+                format!("`showFile`'s `title=` is a string, not `{tt}`"),
+                title.span(),
+            );
+        }
+    }
+    Ok(())
+}

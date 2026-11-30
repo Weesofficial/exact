@@ -186,6 +186,9 @@ fn inspect(attrs: &[Attr], styles: &[StyleDecl], mut cases: Vec<Case>) -> Option
         .chain(attrs.iter().map(|a| (a, None)))
         .filter(|(a, _)| a.name != "class")
     {
+        if contract_syntax::media::media_of(&a.name).is_some() {
+            continue;
+        }
         let (state, name) =
             contract_syntax::state::state_of(&a.name).unwrap_or(("", a.name.as_str()));
         if name.starts_with("border") {

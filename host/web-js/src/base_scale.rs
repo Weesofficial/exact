@@ -104,7 +104,17 @@ fn reads(plan: &Plan) -> Vec<&'static str> {
         .looks
         .iter()
         .map(|l| (l.bindings, plan.nodes.get(l.node.0 as usize).unwrap().arm));
-    for (range, arm) in plan.nodes.iter().map(|n| (n.bindings, n.arm)).chain(looks) {
+    let media = plan
+        .media
+        .iter()
+        .map(|m| (m.bindings, plan.nodes.get(m.node.0 as usize).unwrap().arm));
+    for (range, arm) in plan
+        .nodes
+        .iter()
+        .map(|n| (n.bindings, n.arm))
+        .chain(looks)
+        .chain(media)
+    {
         for b in range.iter() {
             arms[b.0 as usize] = arm;
         }

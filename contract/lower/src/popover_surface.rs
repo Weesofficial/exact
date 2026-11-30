@@ -15,7 +15,7 @@ use contract_syntax::{Attr, Expr, Span};
 /// in any state (`:hover background-color` and `:active background-color`
 /// are authored surfaces too).
 fn surface(name: &str) -> bool {
-    let name = contract_syntax::state::state_of(name).map_or(name, |(_, row)| row);
+    let name = contract_syntax::media::base_attr(name);
     name.starts_with("background") && !matches!(name, "background-clip" | "background-attachment")
         || name == "box-shadow"
         || name.starts_with("border") && !name.ends_with("radius")

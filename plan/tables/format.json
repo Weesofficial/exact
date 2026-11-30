@@ -912,6 +912,32 @@
       ]
     },
     {
+      "name": "media",
+      "_comment": "@ref LLP 1048.003 D3 (reopened 2026-11-30, expo/exact#2256): width media rules on a node, in node order then source cascade order (a plan with no `@media` rules has 0 rows). `flags` bits: 0 = has min, 1 = min inclusive, 2 = has max, 3 = max inclusive; `min_px`/`max_px` hold CSS px bounds (0 when unset); `bindings` hold literal CSS style rows composed over the node's static base styles when viewport width matches.",
+      "fields": [
+        {
+          "name": "node",
+          "codec": "idx:nodes"
+        },
+        {
+          "name": "flags",
+          "codec": "u8"
+        },
+        {
+          "name": "min_px",
+          "codec": "f64"
+        },
+        {
+          "name": "max_px",
+          "codec": "f64"
+        },
+        {
+          "name": "bindings",
+          "codec": "range:bindings"
+        }
+      ]
+    },
+    {
       "name": "handlers",
       "fields": [
         {

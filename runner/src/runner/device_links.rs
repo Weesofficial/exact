@@ -63,12 +63,43 @@ impl<D: DataSource> PickerLinks<D> {
     };
 }
 
+/// `share(…)` (LLP 1069.003) and `showFile(…)` (LLP 1069.012): their rulings
+/// and hold answers, linked together under `Capability::Share`.
+pub struct ShareLinks<D: DataSource> {
+    /// `share` command ruling (`exact_command`).
+    pub share: CommandLink<D>,
+    /// `share` hold answer journal line.
+    pub share_answered: AnswerLink<D>,
+    /// `showFile` command ruling (`exact_command`).
+    pub show_file: CommandLink<D>,
+    /// `showFile` hold answer journal line.
+    pub show_file_answered: AnswerLink<D>,
+}
+
+impl<D: DataSource> Clone for ShareLinks<D> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<D: DataSource> Copy for ShareLinks<D> {}
+
+impl<D: DataSource> ShareLinks<D> {
+    /// Linked [`crate::share`] and [`crate::show_file`] entries.
+    pub const LINKED: ShareLinks<D> = ShareLinks {
+        share: crate::share::request::<D>,
+        share_answered: crate::share::answered::<D>,
+        show_file: crate::show_file::request::<D>,
+        show_file_answered: crate::show_file::answered::<D>,
+    };
+}
+
 /// What a runner links of the device capabilities.
 pub struct DeviceLinks<D: DataSource> {
     /// `openAuthSession` (LLP 1069.006).
     pub auth: Option<AuthLinks<D>>,
-    /// `share(…)` (LLP 1069.003): its ruling, and an answer to its hold.
-    pub share: Option<(CommandLink<D>, AnswerLink<D>)>,
+    /// `share(…)` (LLP 1069.003) and `showFile(…)` (LLP 1069.012).
+    pub share: Option<ShareLinks<D>>,
     /// `saveFile` (LLP 1069.010 D3) and the file pickers (D2): their rulings.
     pub documents: Option<(CommandLink<D>, CommandLink<D>)>,
     /// `input type="file"` and `showPicker` (LLP 1069.002).
@@ -102,7 +133,7 @@ impl<D: DataSource> DeviceLinks<D> {
     /// Every device capability.
     pub const ALL: DeviceLinks<D> = DeviceLinks {
         auth: Some(AuthLinks::LINKED),
-        share: Some((crate::share::request::<D>, crate::share::answered::<D>)),
+        share: Some(ShareLinks::LINKED),
         documents: Some((
             crate::save_file::request::<D>,
             crate::file_pickers::request::<D>,

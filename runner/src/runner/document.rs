@@ -15,7 +15,13 @@ impl<D: DataSource> Runner<D> {
             .tree
             .as_ref()
             .ok_or(DocTreeError::Unsupported("a runner with no tree"))?
-            .document(&self.plan, &self.sites, &self.ids.theme, self.fonts.clone())?;
+            .document(
+                &self.plan,
+                &self.sites,
+                &self.ids.theme,
+                self.fonts.clone(),
+                self.viewport.width,
+            )?;
         self.fold_live_times(&mut doc);
         // A drag carries what a commit admits (`admit_drag_files`); a
         // detached runner builds no prop op, so nothing journals a refusal.

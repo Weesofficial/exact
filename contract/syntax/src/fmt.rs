@@ -279,6 +279,20 @@ impl<'a> Layout<'a> {
                 self.ty(ty);
             }
         }
+        for line in &self.by_line {
+            if line
+                .first()
+                .is_some_and(|&i| self.tokens[i].kind == TokenKind::Punct("@media"))
+            {
+                for pair in line.windows(2) {
+                    if matches!(self.tokens[pair[0]].kind, TokenKind::Number(_))
+                        && matches!(&self.tokens[pair[1]].kind, TokenKind::Ident(u) if u == "px")
+                    {
+                        self.attached.insert(self.tokens[pair[1]].span);
+                    }
+                }
+            }
+        }
         for style in file
             .styles
             .iter()
@@ -478,15 +492,17 @@ impl<'a> Layout<'a> {
                         // the element's head.
                         // A continuation after such a block keeps its own
                         // line: the head ends at the block.
+                        let is_block =
+                            |a: &Attr| a.name.starts_with(':') || a.name.starts_with("@media ");
                         let block = attrs
                             .iter()
-                            .filter(|a| a.name.starts_with(':'))
+                            .filter(|a| is_block(a))
                             .map(|a| a.span.line)
                             .min();
-                        let (parts, head): (Vec<Attr>, Vec<Attr>) =
-                            attrs.iter().cloned().partition(|a| {
-                                a.name.starts_with(':') || block.is_some_and(|b| a.span.line >= b)
-                            });
+                        let (parts, head): (Vec<Attr>, Vec<Attr>) = attrs
+                            .iter()
+                            .cloned()
+                            .partition(|a| is_block(a) || block.is_some_and(|b| a.span.line >= b));
                         self.attributes.extend(parts.iter().map(|a| a.span));
                         self.header(*span, &head, false, last_positional);
                     }

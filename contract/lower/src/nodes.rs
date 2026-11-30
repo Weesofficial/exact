@@ -528,6 +528,9 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
+        let (non_media, media_blocks, class_len) =
+            crate::media_rules::extract(expanded, class_len)?;
+        let expanded = non_media.as_slice();
         let states =
             self.fold_states(expanded, target, &class_fallbacks, class_len, scope, locals)?;
         let expanded = states.as_ref().map_or(expanded, |s| s.attrs.as_slice());
@@ -1230,6 +1233,8 @@ impl Lowerer<'_> {
             };
             look_rows.push((state, bindings));
         }
+        let media_rows =
+            self.lower_media_blocks(tag, &media_blocks, &bindings, scope, locals, &font)?;
         let id = self.b.node(
             t.node_type as u8,
             parent,
@@ -1244,6 +1249,9 @@ impl Lowerer<'_> {
         }
         if !look_rows.is_empty() {
             self.b.set_looks(id, &look_rows);
+        }
+        if !media_rows.is_empty() {
+            self.b.set_media(id, &media_rows);
         }
         if let Some(sites) = &mut self.sites {
             debug_assert_eq!(sites.nodes.len(), id.0 as usize);

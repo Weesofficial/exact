@@ -62,6 +62,9 @@ pub enum Request {
     /// Show the system's share sheet with this. Answered `shared` or
     /// `dismissed`, or with why it could not be shown.
     Share(Share),
+    /// Open an `app:/` file for reading in the platform viewer (LLP 1069.012).
+    /// Answered `opened`, or with why it could not be shown.
+    ShowFile(exact_runner::show_file::ShowFile),
     /// Whether system Back has somewhere to go in the app (LLP 1115.001
     /// D6): the shell takes Back only while it has, so that Back at the
     /// first screen leaves with the system's own animation.
@@ -192,6 +195,7 @@ impl Request {
             Request::Drag(_) => 23,
             Request::Activity(_) => 24,
             Request::VideoPictureInPicture(_) => 25,
+            Request::ShowFile(_) => 26,
         }
     }
 }
@@ -261,6 +265,8 @@ pub(super) enum Waiting {
     },
     /// The share sheet: its outcome is a journal line (LLP 1069.003 D2).
     Share,
+    /// Platform file preview: its outcome is a journal line (LLP 1069.012 D2).
+    ShowFile,
     Auth {
         ticket: u64,
         opened: bool,
@@ -396,6 +402,10 @@ fn encode(id: u32, request: &Request, out: &mut Vec<i32>) {
             for file in &share.files {
                 string(out, file);
             }
+        }
+        Request::ShowFile(show) => {
+            string(out, &show.path);
+            string(out, &show.title);
         }
         Request::Back(goes) | Request::KeepScreenOn(goes) | Request::PadInput(goes) => {
             out.push(i32::from(*goes));
@@ -1107,6 +1117,13 @@ impl<D: DataSource> Presenter<D> {
                 None | Some("dismissed") => "share: dismissed".to_string(),
                 Some(reason) => format!("share: refused: {reason}"),
             }),
+            // Outcome is a journal line (LLP 1069.012 D2).
+            Waiting::ShowFile => self.host.log(match answer {
+                Some("opened") => "showFile: opened".to_string(),
+                Some("closed") => "showFile: closed".to_string(),
+                None | Some("dismissed") => "showFile: dismissed".to_string(),
+                Some(reason) => format!("showFile: refused: {reason}"),
+            }),
             // A choice is the person's, as a select's row is: `input`, then
             // `change`. A dismissed picker changes nothing.
             Waiting::Pick(node) => match answer {
@@ -1407,6 +1424,32 @@ impl<D: DataSource> Presenter<D> {
         {
             let id = self.request(Request::Share(share));
             self.requests.waiting.insert(id, Waiting::Share);
+        }
+    }
+
+    /// `showFile(path, title=)` (LLP 1069.012): Android shell `ACTION_VIEW` via
+    /// `Files`, desktop carrier viewer (Windows), or `unavailable` on Linux.
+    pub(super) fn show_file(&mut self, args: &[exact_plan::Value], source: Option<ViewId>) {
+        let req = exact_runner::show_file::ShowFile::from_args(args);
+        let (agent, shell) = (self.agent, self.requests.shell);
+        let available = shell || self.file_viewer.is_some();
+        let runner = self.host.runner_mut();
+        if let exact_runner::show_file::Arm::Present(show) =
+            exact_runner::show_file::arm(runner, req, source, agent, available)
+        {
+            if shell {
+                let id = self.request(Request::ShowFile(show));
+                self.requests.waiting.insert(id, Waiting::ShowFile);
+            } else if let Some(viewer) = self.file_viewer.take() {
+                let roots = self.host.app_roots();
+                let grants = self.host.grants();
+                let outcome = viewer(&show.path, &show.title, roots.as_ref(), &grants);
+                self.file_viewer = Some(viewer);
+                match outcome {
+                    Ok(()) => self.host.log("showFile: opened"),
+                    Err(reason) => self.host.log(format!("showFile: refused: {reason}")),
+                }
+            }
         }
     }
 

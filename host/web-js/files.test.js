@@ -20,7 +20,7 @@ const GRANTS = createGrantSet(JSON.parse('{"version":1,"entries":[[1,"fs.read \\
 mock.module('./admission.js', () => ({ appGrantSet: () => GRANTS, coversPath }));
 
 const rt = await import('./rt.js');
-const { accepts, deliveredType, tokens, holds } = await import('./files.js');
+const { accepts, deliveredType, tokens, holds, answer } = await import('./files.js');
 
 test('held document and export validators accept fully qualified Windows paths', () => {
   const source = readFileSync(new URL('./files.js', import.meta.url), 'utf8');
@@ -532,4 +532,149 @@ test('agent TIFF and Markdown picks deliver the type admitted by their names', a
     dispatch: (id, kind, payload) => sent.push(payload), log() {}});
   await picker.answer(1, ['scan.tiff', 'scan.TIF', 'notes.markdown'].map(name => ({name, bytes: btoa('fixture')})));
   expect(sent[0].split('\n').map(line => line.split('\t')[2])).toEqual(['image/tiff', 'image/tiff', 'text/markdown']);
+});
+
+// LLP 1069.012: `showFile(path, title=)` holds under the agent (`tap @t closed|cancel`),
+// enforces `app:/` + `fs.read`, opens ONLY strictly allowlisted passive MIME types in an
+// opener-severed tab synchronously on dispatch, and forces `<a download>` with
+// `application/octet-stream` for active/scriptable/unknown types (.html, .svg, .xml, etc.)
+// to prevent same-origin Blob XSS.
+test('showFile holds under the agent, enforces fs.read, and accepts closed/cancel', async () => {
+  for (const old of holds()) await answer({ op: 'tap', ticket: old.ticket, choice: 'cancel' });
+  rt.journal.length = 0;
+  globalThis.Element ??= class {};
+  rt.Hosts.showFile('app:/data/a b/plan.pdf', 'Q4 Plan');
+  const h1 = holds().at(-1);
+  expect(h1.device).toEqual({
+    capability: 'showFile',
+    args: { path: 'app:/data/a b/plan.pdf', title: 'Q4 Plan', anchor: null },
+  });
+  expect((await answer({ op: 'type', ticket: h1.ticket, text: 'x' })).error).toContain('answered by tap, not type');
+  expect((await answer({ op: 'tap', ticket: h1.ticket, choice: 'shared' })).error).toContain('cancel or closed');
+  const closed = await answer({ op: 'tap', ticket: h1.ticket, choice: 'closed' });
+  expect(closed.answered).toBe('closed');
+  expect(rt.journal.at(-1)).toContain('showFile: closed');
+
+  // Basename default when title is omitted, answered with cancel.
+  rt.Hosts.showFile('app:/data/a b/notes.txt', null);
+  const h2 = holds().at(-1);
+  expect(h2.device.args.title).toBe('notes.txt');
+  const cancelled = await answer({ op: 'tap', ticket: h2.ticket, choice: 'cancel' });
+  expect(cancelled.answered).toBe('cancel');
+  expect(rt.journal.at(-1)).toContain('showFile: dismissed');
+
+  // Refusals: missing grant, non-app:/ path, traversal.
+  const before = rt.journal.length;
+  rt.Hosts.showFile('app:/data/a/secret.pdf', null);
+  rt.Hosts.showFile('/etc/passwd', null);
+  rt.Hosts.showFile('app:/data/a b/../secret.pdf', null);
+  expect(rt.journal.slice(before).map(l => l.replace(/^t=\d+ /, ''))).toEqual([
+    "showFile: refused: app:/data/a/secret.pdf is outside the app's fs.read grants",
+    'showFile: refused: /etc/passwd is not a plain app:/ path',
+    'showFile: refused: app:/data/a b/../secret.pdf is not a plain app:/ path',
+  ]);
+});
+
+test('showFile opens passive inline MIME types in an opener-severed tab and forces download for HTML/SVG/XML/unknown', async () => {
+  // Verify the passive inline allowlist agrees across files.js, picker-glue.js, and commit.js.
+  const filesSrc = readFileSync(new URL('./files.js', import.meta.url), 'utf8');
+  const glueSrc = readFileSync(new URL('../web/picker-glue.js', import.meta.url), 'utf8');
+  const commitSrc = readFileSync(new URL('../web/wasm/commit.js', import.meta.url), 'utf8');
+  const filesExts = new Function(glueDeclarations(filesSrc, ['PASSIVE_INLINE_EXT']) + '; return [...PASSIVE_INLINE_EXT].sort();')();
+  const glueMap = new Function(glueDeclarations(glueSrc, ['PASSIVE_INLINE_MIME']) + '; return PASSIVE_INLINE_MIME;')();
+  expect(filesExts).toEqual(Object.keys(glueMap).sort());
+  const commitRegex = /const passive = \/(\^\([^)]+\)\$)\/\.test\(ext\)/.exec(commitSrc)?.[1];
+  expect(commitRegex).toBeTruthy();
+  const re = new RegExp(commitRegex);
+  for (const ext of filesExts) expect(re.test(ext), ext).toBe(true);
+  for (const dangerous of ['html', 'htm', 'xhtml', 'svg', 'xml', 'js', 'mjs', 'exe', 'bin']) {
+    expect(filesExts.includes(dangerous), dangerous).toBe(false);
+    expect(Object.hasOwn(glueMap, dangerous), dangerous).toBe(false);
+    expect(re.test(dangerous), dangerous).toBe(false);
+  }
+
+  // Exercise picker-glue.js `showFile` end-to-end with picked app:/ files, Blob URLs, tabs, and <a>.
+  globalThis.exact ??= {};
+  const prevDoc = globalThis.document;
+  const prevCreate = URL.createObjectURL;
+  const prevRevoke = URL.revokeObjectURL;
+  const blobs = [], downloads = [];
+  globalThis.document = {
+    createElement: tag => {
+      const el = { tag, href: '', download: '', click() { downloads.push({ href: el.href, download: el.download }); } };
+      return el;
+    },
+  };
+  URL.createObjectURL = blob => {
+    const id = `blob:test/${blobs.length}`;
+    blobs.push({ id, type: blob.type, size: blob.size });
+    return id;
+  };
+  URL.revokeObjectURL = () => {};
+  try {
+    await import(`../web/picker-glue.js?showfile=${Date.now()}`);
+    const api = globalThis.exact.picker({
+      appId: 'test.showfile',
+      dispatch() {},
+      pickedPath: async name => `app:/tmp/picked/${name}`,
+      log() {},
+    });
+    await api.answer(1, [
+      { name: 'plan.pdf', bytes: btoa('%PDF') },
+      { name: 'readme.md', bytes: btoa('# Hello') },
+      { name: 'photo.png', bytes: btoa('PNG') },
+      { name: 'xss.svg', bytes: btoa('<svg onload=alert(1)/>') },
+      { name: 'page.html', bytes: btoa('<script>alert(1)</script>') },
+      { name: 'feed.xml', bytes: btoa('<x/>') },
+      { name: 'raw.bin', bytes: btoa('BIN') },
+    ]);
+
+    // Passive allowlisted types navigate the pre-opened tab with strict passive MIME.
+    for (const [path, wantType] of [
+      ['app:/tmp/picked/plan.pdf', 'application/pdf'],
+      ['app:/tmp/picked/readme.md', 'text/plain;charset=utf-8'],
+      ['app:/tmp/picked/photo.png', 'image/png'],
+    ]) {
+      let replaced = null, closed = false;
+      const tab = { opener: null, location: { replace: u => { replaced = u; } }, close: () => { closed = true; } };
+      expect(await api.showFile(path, 'Title', tab)).toBe('showFile: opened');
+      expect(closed).toBe(false);
+      expect(replaced).toBe(blobs.at(-1).id);
+      expect(blobs.at(-1).type).toBe(wantType);
+    }
+    expect(downloads.length).toBe(0);
+
+    // Active/scriptable/unknown types NEVER navigate a tab — even if a tab were passed,
+    // it is closed and the file downloads as application/octet-stream.
+    for (const path of [
+      'app:/tmp/picked/xss.svg',
+      'app:/tmp/picked/page.html',
+      'app:/tmp/picked/feed.xml',
+      'app:/tmp/picked/raw.bin',
+    ]) {
+      let replaced = null, closed = false;
+      const tab = { location: { replace: u => { replaced = u; } }, close: () => { closed = true; } };
+      expect(await api.showFile(path, null, tab)).toBe('showFile: opened');
+      expect(replaced).toBeNull();
+      expect(closed).toBe(true);
+      expect(blobs.at(-1).type).toBe('application/octet-stream');
+      expect(downloads.at(-1).download).toBe(path.split('/').pop());
+    }
+
+    // Popup blocker fallback (`tab === null`) on PDF downloads safely as octet-stream.
+    const dlBefore = downloads.length;
+    expect(await api.showFile('app:/tmp/picked/plan.pdf', 'Plan.pdf', null)).toBe('showFile: opened');
+    expect(downloads.length).toBe(dlBefore + 1);
+    expect(downloads.at(-1).download).toBe('Plan.pdf');
+
+    // Missing file closes pre-opened tab and returns refusal.
+    let closedMissing = false;
+    const missingTab = { location: { replace() {} }, close: () => { closedMissing = true; } };
+    expect(await api.showFile('app:/cache/missing.pdf', null, missingTab)).toBe('showFile: refused: this page has no app files');
+    expect(closedMissing).toBe(true);
+  } finally {
+    globalThis.document = prevDoc;
+    URL.createObjectURL = prevCreate;
+    URL.revokeObjectURL = prevRevoke;
+  }
 });

@@ -71,6 +71,7 @@ const REFUSED: &[&str] = &[
     "requestPermission",
     "saveFile",
     "share",
+    "showFile",
     "showDirectoryPicker",
     "showOpenFilePicker",
     "showPicker",

@@ -57,6 +57,7 @@ mod keyframes;
 mod lint;
 mod live_time;
 mod media;
+mod media_rules;
 mod menu_rows;
 mod menus;
 mod metrics;
@@ -566,6 +567,19 @@ fn lower_body(
     // Styles: rows only, literal only (the parser holds the second), by name.
     for s in &file.styles {
         for a in &s.attrs {
+            if let Some((query, row)) = contract_syntax::media::media_of(&a.name) {
+                if !media_rules::is_admitted_style(row, &a.value) {
+                    l.errors.push(LowerError {
+                        id: "lower-media-attr",
+                        message: format!(
+                            "`{row}` cannot be used inside `@media {query}` in `style {}`: `@media` sets CSS style properties only",
+                            s.name
+                        ),
+                        span: a.span,
+                    });
+                }
+                continue;
+            }
             // A state part's row is checked as the row it is; which rows a
             // state takes is the fold's (`states`, LLP 1121 D8).
             let name =

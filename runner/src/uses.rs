@@ -861,7 +861,7 @@ fn code_uses(plan: &Plan, mut command_capability: impl FnMut(&str) -> Option<Cap
                 }
             } else if let Some(name) = command_name(plan, &i) {
                 match name {
-                    "share" => uses = uses.with(Capability::Share),
+                    "share" | "showFile" => uses = uses.with(Capability::Share),
                     "showPicker" => uses = uses.with(Capability::Picker),
                     "requestPermission" => uses = uses.with(Capability::Documents),
                     name if DOCUMENT_PICKERS.contains(&name) => {

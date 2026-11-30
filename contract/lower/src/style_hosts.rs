@@ -57,13 +57,14 @@ fn sets(row: StyleId, value: &Expr) -> bool {
 /// The rows an attribute writes, a state part's (`:hover filter`) being the
 /// row it names.
 fn rows(a: &Attr) -> Vec<StyleId> {
-    match contract_syntax::state::state_of(&a.name) {
-        Some((_, row)) => match crate::tags::attr(row) {
-            Some(crate::tags::AttrTarget::Styles(ids)) => ids.to_vec(),
-            _ => Vec::new(),
-        },
-        None => crate::tags::rows(a),
+    let base = contract_syntax::media::base_attr(&a.name);
+    if base != a.name {
+        return crate::tags::rows(&Attr {
+            name: base.to_string(),
+            ..a.clone()
+        });
     }
+    crate::tags::rows(a)
 }
 
 /// Every undrawn row, once a row, scope and reason, naming each target.

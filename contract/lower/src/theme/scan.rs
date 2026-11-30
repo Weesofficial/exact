@@ -46,8 +46,8 @@ pub(crate) fn colour_codec(row: StyleId) -> bool {
 /// An attribute that may hold a colour: a colour row, or a shorthand
 /// (`border`, `outline`, `background`) that sets one.
 fn colour_attr(name: &str) -> bool {
-    // A state part's row (LLP 1121 D8) is the row it is.
-    let name = contract_syntax::state::state_of(name).map_or(name, |(_, row)| row);
+    // A state part's row (LLP 1121 D8) or `@media` row is the row it is.
+    let name = contract_syntax::media::base_attr(name);
     match crate::tags::attr(name) {
         Some(crate::tags::AttrTarget::Styles(rows)) => rows.iter().any(|r| colour_codec(*r)),
         Some(crate::tags::AttrTarget::Shorthand) => true,
@@ -842,7 +842,7 @@ impl Read {
 /// (`rows::Left`).
 fn leave(left: &mut super::rows::Left, a: &Attr) {
     leave_expr(left, &a.value);
-    let name = contract_syntax::state::state_of(&a.name).map_or(a.name.as_str(), |(_, row)| row);
+    let name = contract_syntax::media::base_attr(&a.name);
     let style = a.name == "atomFaces"
         || matches!(
             crate::tags::attr(name),
@@ -866,7 +866,7 @@ fn leave_expr(left: &mut super::rows::Left, e: &Expr) {
 
 /// An attribute that sets a row a length or number token may name.
 fn measure_attr(name: &str) -> bool {
-    let name = contract_syntax::state::state_of(name).map_or(name, |(_, row)| row);
+    let name = contract_syntax::media::base_attr(name);
     match crate::tags::attr(name) {
         Some(crate::tags::AttrTarget::Styles(rows)) => rows.iter().any(|r| {
             use exact_kernel::style::theme::{admits, Kind};

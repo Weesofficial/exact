@@ -300,7 +300,7 @@ fn is_svg(tag: &str) -> bool {
 /// longhands among them), `font`, an SVG element's `transform`, or one of
 /// the attributes.
 fn deny_rows(tag: &str, svg: bool, a: &Attr) -> Vec<String> {
-    let row = contract_syntax::state::state_of(&a.name).map_or(a.name.as_str(), |(_, row)| row);
+    let row = contract_syntax::media::base_attr(&a.name);
     if ATTRS.contains(&row) || row == "font" || ROWS.contains(&row) {
         return vec![row.to_string()];
     }

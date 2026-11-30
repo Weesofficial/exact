@@ -94,6 +94,32 @@ pub fn mint(real: &Path, owner: u64) -> Option<String> {
     mint_as(real, owner, true)
 }
 
+/// A document grant held for the lifetime of a host's temporary file.
+pub struct Temporary {
+    number: u64,
+    path: String,
+}
+
+impl Temporary {
+    /// Mint a handle for a newly created temporary file. The caller owns the file.
+    pub fn new(real: &Path, owner: u64) -> Option<Self> {
+        let path = mint_as(real, owner, false)?;
+        let number = number(&path)?;
+        Some(Self { number, path })
+    }
+
+    /// The document path the app can read.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+}
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        table().entries.remove(&self.number);
+    }
+}
+
 /// A path a host checked as spelled, free of links, with its folder (for a
 /// file, its parent) held open and its leaf seen through that folder as no
 /// link: what [`mint_checked`] enters without reading the file system

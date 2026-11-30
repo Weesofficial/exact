@@ -67,7 +67,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/device.rs", "Presenter::set_device Presenter::set_text_scale"],
     ["painted:host/painted/src/presenter/field_scroll.rs", "Presenter::set_caret_visible Presenter::set_caret_opacity"],
     ["painted:host/painted/src/presenter/hosted.rs", "Presenter::reader_fields"],
-    ["painted:host/painted/src/presenter/links.rs", "Presenter::inline_run_at Presenter::run_link_target Presenter::set_url_opener"],
+    ["painted:host/painted/src/presenter/links.rs", "Presenter::inline_run_at Presenter::run_link_target Presenter::set_file_viewer Presenter::set_url_opener"],
     ["painted:host/painted/src/presenter/palette.rs", "Presenter::accent_seed Presenter::set_palette"],
     ["painted:host/painted/src/presenter/pointer.rs", "Presenter::set_pointer_kind"],
     ["painted:host/painted/src/presenter/preferences.rs",
@@ -765,7 +765,8 @@ export const classifications = [
     ["apple:host/apple/src/abi/exports.rs", "exact_share exact_share_land"],
     ["painted:host/painted/src/canvas/jni_keys.rs", "Java_dev_exact_canvas_Native_share"],
     ["painted:host/painted/src/canvas/keys.rs", "CanvasHost::share"],
-    ["painted:host/painted/src/presenter/requests.rs", "Presenter::share"],
+    ["painted:host/painted/src/presenter/requests.rs", "Presenter::share Presenter::show_file"],
+    ["runner:runner/src/show_file.rs", "ShowFile::from_args ShowFile::from_json ShowFile::summary arm basename request"],
   ]),
   group("shared tokens", ["one-shot"], "share token in the live router; copying may outlive the initiating view", "UI-owned",
     "runner/src/runner/picker/shared.rs:596-630 updates only a token accepted by router.share. Copied files can survive, but this completion targets the current router token.", [
@@ -1238,6 +1239,7 @@ export const classifications = [
     ["painted:host/painted/src/presenter/contact/candidate.rs", "Presenter::depth"],
     ["painted:host/painted/src/presenter/contact/mouse.rs", "Presenter::mouse_click_target"],
     ["painted:host/painted/src/presenter/control.rs", "Presenter::click_control Presenter::dispatch_control_press Presenter::menu_geometry Presenter::menu_press Presenter::set_control_value Presenter::size_controls"],
+    ["painted:host/painted/src/presenter/clipboard.rs", "Presenter::clipboard_listener"],
     ["painted:host/painted/src/presenter/edit_menu.rs", "Presenter::make_edit_menu Presenter::menu_field"],
     ["painted:host/painted/src/presenter/events.rs",
       "Presenter::blur_command Presenter::contextmenu Presenter::focus_and_reveal Presenter::focus_command Presenter::focus_fixup Presenter::focus_refusal Presenter::key_event " +

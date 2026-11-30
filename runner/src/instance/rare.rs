@@ -22,6 +22,8 @@ pub(super) struct Rare {
     /// The bindings, by `BindingsId`, whose last evaluation trapped
     /// (`trapped.rs`): unset and journaled once.
     pub(super) trapped: Vec<u32>,
+    /// Last evaluated match bits for this node's `Plan.media` rules (LLP 1048.003 D3).
+    pub(super) media_mask: Vec<bool>,
 }
 
 /// What the core asks of a list node's engine. Only the engine implements

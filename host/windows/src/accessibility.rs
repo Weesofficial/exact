@@ -23,6 +23,7 @@ pub(super) enum Event {
     /// not it ended the App, which a nested loop may hold.
     Exit,
     ModalWake,
+    PasteWarning(String),
     Timer(std::sync::Arc<crate::timers::Fired>),
     Access(accesskit_winit::Event),
     TrayAccess(accesskit::ActionRequest),

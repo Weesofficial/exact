@@ -7,6 +7,7 @@ impl<D: DataSource> Runner<D> {
         let mut update = Update::new(self.env(&[], &[]), &self.sites, ids);
         update.fonts = Some(self.fonts.clone());
         update.roles = Some(self.roles());
+        update.viewport_width = self.viewport.width;
         update
     }
 

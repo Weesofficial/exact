@@ -1197,6 +1197,37 @@ impl PlanBuilder {
         }
     }
 
+    /// Node `id`'s width media rules (LLP 1048.003 D3), in source cascade order.
+    pub fn set_media(&mut self, id: NodesId, media: &[(u8, f64, f64, Vec<BindingsRow>)]) {
+        for (flags, min_px, max_px, bindings) in media {
+            let bstart = self.plan.bindings.len() as u32;
+            self.plan.bindings.to_mut().extend_from_slice(bindings);
+            self.plan.media.push(MediaRow {
+                node: id,
+                flags: *flags,
+                min_px: *min_px,
+                max_px: *max_px,
+                bindings: BindingsRange {
+                    start: bstart,
+                    len: bindings.len() as u32,
+                },
+            });
+        }
+    }
+
+    /// Whether `code` is a single literal constant (`Number`, `Bool`, `Str`, or `None`) + `Return`.
+    pub fn is_literal_code(&self, code: Code) -> bool {
+        let bytes = self.plan.read_code(self.plan.code(code)).0;
+        let ret = Opcode::Return as u8;
+        match bytes.first().copied() {
+            Some(op) if op == Opcode::Number as u8 => bytes.len() == 10 && bytes[9] == ret,
+            Some(op) if op == Opcode::Str as u8 => bytes.len() == 6 && bytes[5] == ret,
+            Some(op) if op == Opcode::Bool as u8 => bytes.len() == 3 && bytes[2] == ret,
+            Some(op) if op == Opcode::None as u8 => bytes.len() == 2 && bytes[1] == ret,
+            _ => false,
+        }
+    }
+
     /// Replace a slot's initializer (declared first, filled once every id exists).
     pub fn set_slot_init(&mut self, id: SlotsId, init: Code) {
         self.plan.slots[id.0 as usize].init = init;

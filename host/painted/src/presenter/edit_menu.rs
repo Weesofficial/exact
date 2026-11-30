@@ -32,12 +32,14 @@ pub struct EditMenu {
     value: String,
     selection: FieldSelection,
     enabled: u16,
+    /// Whether Paste can deliver clipboard files to an authored listener.
+    pub paste_files: bool,
     /// Menu anchor in logical viewport coordinates.
     pub point: (f32, f32),
 }
 impl EditMenu {
     /// Whether the field permits this command. The shell also checks whether
-    /// the clipboard offers text before enabling Paste.
+    /// the clipboard offers content before enabling Paste.
     pub fn enabled(&self, action: EditAction) -> bool {
         self.enabled & (1 << action as u32) != 0
     }
@@ -253,6 +255,7 @@ impl<D: DataSource> Presenter<D> {
             value,
             selection,
             enabled,
+            paste_files: self.clipboard_listener(id, EventKind::Paste).is_some(),
             point,
         }
     }

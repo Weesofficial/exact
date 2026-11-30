@@ -558,6 +558,22 @@ impl Lexer {
                     pos = end;
                     continue;
                 }
+                if c == '@'
+                    && trimmed[pos..].starts_with("@media")
+                    && !bytes
+                        .get(pos + 6)
+                        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+                {
+                    out.push(Token {
+                        kind: TokenKind::Punct("@media"),
+                        span: Span {
+                            end_col: col_of(pos + 6).col,
+                            ..span
+                        },
+                    });
+                    pos += 6;
+                    continue;
+                }
                 let mut matched = None;
                 for p in PUNCT {
                     if trimmed[pos..].starts_with(p) {

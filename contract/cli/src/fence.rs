@@ -295,6 +295,7 @@ fn command_moves(name: &str) -> Option<&'static str> {
         | "requestPictureInPicture"
         | "exitPictureInPicture"
         | "share"
+        | "showFile"
         | "saveFile"
         | "showOpenFilePicker"
         | "showDirectoryPicker"

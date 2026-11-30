@@ -5,6 +5,7 @@
 use crate::tags::{self, AttrTarget};
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::class::{self as syntax_class, ClassError, ClassLeaf};
+use contract_syntax::media::{media_attr, media_of};
 use contract_syntax::state::state_of;
 use contract_syntax::{Attr, Expr, Node, Span};
 use std::collections::BTreeSet;
@@ -183,7 +184,11 @@ fn build_row_expr(tree: &Expr, lookup: &impl Fn(&str) -> Option<Expr>) -> Expr {
 /// attributes together: each that writes a row another name among `both`
 /// writes in the same state layer, as one attribute a row ([`longhands`]).
 fn by_row(style: &[Attr], both: &[&Attr]) -> Vec<Attr> {
-    let layer = |a: &Attr| state_of(&a.name).map(|(s, _)| s.to_string());
+    let layer = |a: &Attr| {
+        state_of(&a.name)
+            .map(|(s, _)| format!(":{s}"))
+            .or_else(|| media_of(&a.name).map(|(q, _)| format!("@media {q}")))
+    };
     style
         .iter()
         .flat_map(|a| {
@@ -214,9 +219,17 @@ fn longhands(a: &Attr) -> Option<Vec<Attr>> {
             _ => false,
         }
     }
-    let (state, name) = match state_of(&a.name) {
-        Some((s, row)) => (Some(s), row),
-        None => (None, a.name.as_str()),
+    enum Qual<'a> {
+        Base,
+        State(&'a str),
+        Media(&'a str),
+    }
+    let (qual, name) = if let Some((s, row)) = state_of(&a.name) {
+        (Qual::State(s), row)
+    } else if let Some((q, row)) = media_of(&a.name) {
+        (Qual::Media(q), row)
+    } else {
+        (Qual::Base, a.name.as_str())
     };
     let ids = crate::anatomy::rows_of(a);
     let values: Vec<Expr> = match tags::attr_valued(name, &a.value)? {
@@ -243,9 +256,10 @@ fn longhands(a: &Attr) -> Option<Vec<Attr>> {
                 .iter()
                 .find(|(_, _, t)| matches!(t, AttrTarget::Styles(rows) if *rows == [*id]))?
                 .0;
-            let name = match state {
-                Some(s) => contract_syntax::state::state_attr(&format!(":{s}"), longhand),
-                None => longhand.to_string(),
+            let name = match qual {
+                Qual::State(s) => contract_syntax::state::state_attr(&format!(":{s}"), longhand),
+                Qual::Media(q) => media_attr(q, longhand),
+                Qual::Base => longhand.to_string(),
             };
             Some(Attr {
                 name,
@@ -275,7 +289,7 @@ impl Lowerer<'_> {
                 let class = self.class_rows(attrs).ok().flatten().map(|(_, rows)| rows);
                 let rows = attrs.iter().chain(class.iter().flatten());
                 let positioned = |a: &Attr| {
-                    a.name == "position"
+                    media_of(&a.name).map_or(a.name.as_str(), |(_, row)| row) == "position"
                         && !matches!(&a.value, Expr::Str(v, _) if v == "static" || v == "relative" || v == "sticky" || v == "fixed")
                 };
                 let moves = |a: &Attr| {

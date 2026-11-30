@@ -130,12 +130,18 @@ impl<D: DataSource> Runner<D> {
     ) -> Result<Option<CommitReceipt>, RunnerError> {
         let geometry = crate::viewport::Geometry::of(&self.kernel);
         let changed = self.viewport_geometry != geometry;
+        let media_changed = self
+            .plan
+            .media_matches_differ(self.viewport.width, viewport.width);
         let previous = std::mem::replace(&mut self.viewport_geometry, geometry);
         let result = self.replace_fact(
             |r| &mut r.viewport,
             viewport,
             SOURCE,
             |r, _, mut readers| {
+                if media_changed {
+                    r.ids.media_changed = true;
+                }
                 if changed && readers.is_empty() {
                     readers = r
                         .resource_rows()
@@ -143,10 +149,16 @@ impl<D: DataSource> Runner<D> {
                         .filter_map(|(i, row)| (r.plan.str(row.source) == SOURCE).then_some(i))
                         .collect();
                 }
-                r.recommit(readers, why)
+                let receipt = r.recommit(readers, why)?;
+                if media_changed && receipt.is_none() {
+                    r.commit_again(Vec::new(), why).map(Some)
+                } else {
+                    Ok(receipt)
+                }
             },
         );
         if result.is_err() {
+            self.ids.media_changed = false;
             previous.restore(&mut self.kernel);
             self.viewport_geometry = previous;
         }

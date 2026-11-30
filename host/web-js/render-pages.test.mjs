@@ -598,3 +598,36 @@ component App
     expect(readFileSync(resolve(dist, 'detail/index.html'), 'utf8')).toContain('narrow');
   });
 }, 120000);
+
+// #2256 Phase 2: authored CSS width `@media` emits static CSS in render=build HTML with zero
+// exactViewport() warning and survives page-style pruning.
+test('render=build emits static @media CSS without exactViewport() warning', async () => {
+  const source = `routes nav
+  home "/" render=build activate=never
+
+style Shell
+  display="flex"
+  flex-direction="column"
+  padding=12
+  @media (min-width: 900px)
+    flex-direction="row"
+    padding=32
+
+component App
+  view
+    main class=Shell testId="shell"
+      @media (600px <= width < 900px)
+        padding=24
+      text "Responsive"
+`;
+  await builtPages(source, null, ({ status, output, dist }) => {
+    expect(status, output).toBe(0);
+    expect(output).not.toContain('read exactViewport()');
+    const html = readFileSync(resolve(dist, 'index.html'), 'utf8');
+    expect(html).toContain('data-exact-media="1"');
+    expect(html).toContain('@media (min-width:900px)');
+    expect(html).toContain('flex-direction:row');
+    expect(html).toContain('@media (min-width:600px) and (width < 900px)');
+    expect(html).toContain('padding-left:24px');
+  });
+}, 120000);

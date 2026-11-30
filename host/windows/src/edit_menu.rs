@@ -5,7 +5,6 @@ use std::ptr;
 use windows_sys::Win32::{
     Foundation::{HWND, POINT},
     Graphics::Gdi::ClientToScreen,
-    System::DataExchange::IsClipboardFormatAvailable,
     UI::WindowsAndMessaging::*,
 };
 
@@ -44,7 +43,7 @@ pub(super) fn show(hwnd: isize, spec: &EditMenu, scale: f32) -> Result<Option<Ed
             }
             let available = spec.enabled(*action)
                 && (*action != EditAction::Paste
-                    || crate::clipboard::paste_available(|| IsClipboardFormatAvailable(13) != 0));
+                    || crate::clipboard::paste_available(spec.paste_files));
             let label: Vec<u16> = label.encode_utf16().chain(Some(0)).collect();
             if AppendMenuW(
                 menu.0,

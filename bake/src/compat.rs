@@ -584,6 +584,7 @@ pub(crate) fn commands_digest() -> String {
     for name in contract_syntax::HOST_COMMANDS {
         let shape = match *name {
             "share" => "3",
+            "showFile" => "2",
             "stopSounds" => "1",
             "setSounds" => "5",
             "playSounds" => "1:4|5|6",

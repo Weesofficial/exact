@@ -230,6 +230,7 @@ fn check_test_tickets(
     }
     const BUILTIN_HOST_TICKETS: &[&str] = &[
         "share",
+        "showFile",
         "auth",
         "presence",
         "pick",

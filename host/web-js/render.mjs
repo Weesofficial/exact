@@ -774,7 +774,7 @@ if (import.meta.main) {
         const routeName = pageRoute(p, routes)?.name ?? p.location;
         if (page.viewport && !warnedViewport.has(routeName)) {
           warnedViewport.add(routeName);
-          console.warn(`warning: route \`${routeName}\` is render=build and read exactViewport(); static HTML bakes the build-time viewport (${PAGE.width}x${PAGE.height}) until hydration. Prefer CSS responsive layout (responsive-columns recipe), or declare the route render=cached, render=request, or render=client`);
+          console.warn(`warning: route \`${routeName}\` is render=build and read exactViewport(); static HTML bakes the build-time viewport (${PAGE.width}x${PAGE.height}) until hydration. Prefer \`@media (min-width: ...)\` or fluid CSS (responsive-columns recipe), or declare the route render=cached, render=request, or render=client`);
         }
         docs.push({ location: canonical(p.location), notfound: p.notfound, status: page.status, robots: page.robots });
         origin ??= page.origin;

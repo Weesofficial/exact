@@ -16,6 +16,8 @@ import UIKit
 package protocol ShareHosting: AnyObject {
     /// `share(title, text, url, files)`, from the input on `source`.
     func share(_ session: ExactSession, _ args: [Any], source: UInt32?)
+    /// `showFile(path, title=)` (LLP 1069.012), from the input on `source`.
+    func showFile(_ session: ExactSession, _ args: [Any], source: UInt32?)
     /// Before the boot: a received share becomes the launch location.
     func claimCold(_ session: ExactSession)
     /// Once storage is configured: the cold share's files land, and the
@@ -57,6 +59,9 @@ package final class NoShare: ShareHosting {
     package init() {}
     package func share(_ session: ExactSession, _ args: [Any], source: UInt32?) {
         session.log("share: refused: this build links no share sheet")
+    }
+    package func showFile(_ session: ExactSession, _ args: [Any], source: UInt32?) {
+        session.log("showFile: refused: this build links no file preview")
     }
     package func claimCold(_ session: ExactSession) {}
     package func land(_ session: ExactSession) {}

@@ -146,6 +146,8 @@ struct Em<'a> {
     classes: Vec<String>,
     /// Each distinct set of state looks (LLP 1121 D8), `data-exact-looks` index plus one.
     looks: Vec<Vec<(u8, String)>>,
+    /// Deduplicated width media rule sets (LLP 1048.003 D3), `data-exact-media` index plus one.
+    media_rules: crate::media::Table,
     /// Whether a node's own style holds a pressed paint (`input::unused`).
     press_paint: bool,
     /// Where each class and each set of looks is in `classes` and `looks`.
@@ -275,6 +277,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         repeated_nodes: sites::repeated_nodes(plan, &sites),
         classes: Vec::new(),
         looks: Vec::new(),
+        media_rules: Default::default(),
         press_paint: false,
         class_at: HashMap::new(),
         looks_at: HashMap::new(),
@@ -774,6 +777,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     }
     css.push('}');
     css.push_str(&root_canvas);
+    css.push_str(&em.media_rules.css());
     for (i, looks) in em.looks.iter().enumerate() {
         let at = format!("[data-exact-looks=\"{}\"]", i + 1);
         css.push_str(&exact_web::host::template::look_rules(&at, looks));
@@ -959,6 +963,9 @@ impl Em<'_> {
                 }
             };
             attrs.push(("data-exact-looks".into(), (at + 1).to_string()));
+        }
+        if let Some(id) = self.media_rules.intern(&parts.media, i == self.sites.root) {
+            attrs.push(("data-exact-media".into(), id.to_string()));
         }
         if let Some(id) = self.exact_id(i) {
             attrs.push(("data-exact-id".into(), id));

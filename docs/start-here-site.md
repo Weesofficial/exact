@@ -152,9 +152,10 @@ for public reads that send no cookies. See [web sessions](recipes/web-sessions.m
 
 A `render=build` page is rendered once at build time at the default viewport (390×844), so
 reading `exactViewport()` in a `render=build` route bakes mobile markup into the static HTML
-until hydration. Prefer CSS responsive layout (`responsive-columns` recipe) on static routes, or
-declare routes that branch on `exactViewport()` as `render=cached`, `render=request`, or
-`render=client`.
+until hydration. Use `@media (min-width: 900px)` blocks (on a `style` or directly under an
+element, for literal CSS style properties — LLP 1048.003 D3) or fluid CSS (`responsive-columns`
+recipe) on static routes, or declare routes that branch on `exactViewport()` as `render=cached`,
+`render=request`, or `render=client`.
 
 ## CSS that is not here
 

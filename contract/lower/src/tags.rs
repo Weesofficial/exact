@@ -388,8 +388,8 @@ pub fn prop_ty(prop: PropId) -> PropTy {
 }
 /// Whether an attribute sets style rows.
 pub fn style(name: &str) -> bool {
-    // A state part's row (`:disabled opacity`, LLP 1121 D8) is the row it is.
-    let name = contract_syntax::state::state_of(name).map_or(name, |(_, row)| row);
+    // A state part's row (`:disabled opacity`, LLP 1121 D8) or `@media` row is the row it is.
+    let name = contract_syntax::media::base_attr(name);
     matches!(
         attr(name),
         Some(AttrTarget::Styles(_) | AttrTarget::Flex | AttrTarget::Shorthand)

@@ -824,27 +824,44 @@ fn lint_components(
                                 errors.extend(dataset::refused(a));
                                 continue;
                             }
-                            // A state part's row (`:hover opacity`, LLP 1121 D8): one
-                            // its state takes, checked as the row the fold lowers it to.
+                            // A state part's row (`:hover opacity`, LLP 1121 D8) or `@media` row.
                             let row;
-                            let a = match contract_syntax::state::state_of(&a.name) {
-                                Some((state, name)) => {
-                                    let written = contract_syntax::Attr {
-                                        name: name.to_string(),
-                                        ..a.clone()
-                                    };
-                                    if let Some(e) = crate::states::refusal(state, &written, false)
-                                    {
-                                        errors.push(e);
-                                        continue;
-                                    }
-                                    row = contract_syntax::Attr {
-                                        name: crate::states::checked_as(state, name),
-                                        ..written
-                                    };
-                                    &row
+                            let a = if let Some((state, name)) =
+                                contract_syntax::state::state_of(&a.name)
+                            {
+                                let written = contract_syntax::Attr {
+                                    name: name.to_string(),
+                                    ..a.clone()
+                                };
+                                if let Some(e) = crate::states::refusal(state, &written, false) {
+                                    errors.push(e);
+                                    continue;
                                 }
-                                None => a,
+                                row = contract_syntax::Attr {
+                                    name: crate::states::checked_as(state, name),
+                                    ..written
+                                };
+                                &row
+                            } else if let Some((query, name)) =
+                                contract_syntax::media::media_of(&a.name)
+                            {
+                                if !crate::media_rules::is_admitted_style(name, &a.value) {
+                                    errors.push(LowerError {
+                                        id: "lower-media-attr",
+                                        message: format!(
+                                            "`{name}` cannot be used inside `@media {query}`: `@media` sets CSS style properties only"
+                                        ),
+                                        span: a.span,
+                                    });
+                                    continue;
+                                }
+                                row = contract_syntax::Attr {
+                                    name: name.to_string(),
+                                    ..a.clone()
+                                };
+                                &row
+                            } else {
+                                a
                             };
                             let check = |a: &contract_syntax::Attr| match tags::attr_valued(
                                 &a.name, &a.value,

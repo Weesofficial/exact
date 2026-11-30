@@ -1210,11 +1210,13 @@ fn for_data_bind_keeps_source_signatures_without_ui_tables_or_strings() {
 /// `routes.external_fallback`, header `routes_external` and
 /// `routes_external_fallback`; LLP 1038 D2/D8, expo/exact#2250): every
 /// plan-reading host rebuilds for it.
+/// Width media rules (`media` table; LLP 1048.003 D3, expo/exact#2256):
+/// every plan-reading host rebuilds for it.
 /// The digest covers all of `tables/format.json`, including comments.
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x00da_3449_9c12_602f,
+        FORMAT_DIGEST, 0x0ef3_c85c_ba7b_164a,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

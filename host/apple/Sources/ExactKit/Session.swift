@@ -1283,6 +1283,7 @@ public final class ExactSession {
                     continue
                 }
                 if name == "share" { app.deliver { [weak self] in if let self { shareHost.share(self, args, source: source) } }; continue }
+                if name == "showFile" { app.deliver { [weak self] in if let self { shareHost.showFile(self, args, source: source) } }; continue }
                 if name == "postMessage" {
                     let text = args.first as? String ?? "", surface = args.count > 1 ? args[1] as? String ?? "" : "", iframe = args.count > 2 && args[2] as? String == "iframe"
                     app.deliver { [weak self] in self?.post(text, to: surface, iframe: iframe) }

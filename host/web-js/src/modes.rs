@@ -237,6 +237,9 @@ impl Modes {
                 for (_, look) in &mut p.looks {
                     *look = self.substitute(look);
                 }
+                for (_, decls) in &mut p.media {
+                    *decls = self.substitute(decls);
+                }
                 p.props.retain(|_, v| {
                     *v = self.substitute(v);
                     true
@@ -247,6 +250,14 @@ impl Modes {
             if let Some(p) = parts[i].as_mut() {
                 self.type_rows(plan, &node, p);
                 self.math_rows(plan, &node, p)?;
+                for (m, (_, decls)) in plan
+                    .media_for(exact_plan::NodesId(i as u32))
+                    .iter()
+                    .zip(&mut p.media)
+                {
+                    self.type_rows_in(plan, m.bindings.iter(), decls);
+                    self.math_rows_in(plan, m.bindings.iter(), decls)?;
+                }
                 self.boundary(plan, &node, p);
             }
         }
@@ -260,12 +271,19 @@ impl Modes {
     /// is found by its property: a token reaches a text with no element
     /// children only (`forma-inherited-axis`), whose own rows these are.
     fn type_rows(&self, plan: &Plan, node: &exact_plan::NodesRow, p: &mut Parts) {
+        self.type_rows_in(plan, node.bindings.iter(), &mut p.css);
+    }
+
+    fn type_rows_in(
+        &self,
+        plan: &Plan,
+        bindings: impl Iterator<Item = exact_plan::BindingsId>,
+        target: &mut String,
+    ) {
         if self.types.is_empty() {
             return;
         }
-        let rows: Vec<_> = node
-            .bindings
-            .iter()
+        let rows: Vec<_> = bindings
             .map(|b| plan.binding(b))
             .filter(|b| b.kind == BindingKind::Style)
             .collect();
@@ -284,8 +302,8 @@ impl Modes {
             let Some((.., prop)) = self.types.iter().find(|(n, i, _)| n == name && *i == id) else {
                 continue;
             };
-            if let Some((_, _, at)) = spans(&p.css).into_iter().rev().find(|(n, ..)| *n == css) {
-                p.css.replace_range(at, &format!("var({prop})"));
+            if let Some((_, _, at)) = spans(target).into_iter().rev().find(|(n, ..)| *n == css) {
+                target.replace_range(at, &format!("var({prop})"));
             }
         }
     }
@@ -302,7 +320,16 @@ impl Modes {
         node: &exact_plan::NodesRow,
         p: &mut Parts,
     ) -> Result<(), String> {
-        for b in node.bindings.iter().map(|b| plan.binding(b)) {
+        self.math_rows_in(plan, node.bindings.iter(), &mut p.css)
+    }
+
+    fn math_rows_in(
+        &self,
+        plan: &Plan,
+        bindings: impl Iterator<Item = exact_plan::BindingsId>,
+        target: &mut String,
+    ) -> Result<(), String> {
+        for b in bindings.map(|b| plan.binding(b)) {
             if b.kind != BindingKind::Style {
                 continue;
             }
@@ -332,10 +359,10 @@ impl Modes {
                 continue;
             };
             let prop = crate::style::css_property(id);
-            let Some((.., at)) = spans(&p.css).into_iter().rev().find(|(n, ..)| *n == prop) else {
+            let Some((.., at)) = spans(target).into_iter().rev().find(|(n, ..)| *n == prop) else {
                 return Err(format!("`{prop}=\"{text}\"`: the JS target writes no `{prop}` declaration to hold it; write the token's value, or a token for the whole expression in the design"));
             };
-            p.css.replace_range(at, &css);
+            target.replace_range(at, &css);
         }
         Ok(())
     }
@@ -845,6 +872,9 @@ fn written(parts: &[Option<Parts>]) -> String {
         }
         for (_, look) in &p.looks {
             out.push_str(look);
+        }
+        for (_, decls) in &p.media {
+            out.push_str(decls);
         }
     }
     out

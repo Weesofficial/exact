@@ -1041,7 +1041,7 @@ fn refusal(a: &Attr, why: Why, literal: &str, span: Span, tokens: &Tokens) -> Lo
 fn kinds(a: &Attr) -> Vec<forma::Kind> {
     use exact_kernel::style::theme::{admits, Kind as K};
     use forma::Kind as T;
-    let name = contract_syntax::state::state_of(&a.name).map_or(a.name.as_str(), |(_, row)| row);
+    let name = contract_syntax::media::base_attr(&a.name);
     if crate::motion::is_row(name) {
         return vec![T::Duration, T::Easing];
     }

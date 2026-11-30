@@ -6,11 +6,12 @@
 //! host's CSS, with font-relative lengths retained for the browser to resolve
 //! ([`crate::css::css_text_relative`]).
 
-use super::{browser_kernel, font_names, host_css, in_button, props_for, svg_props, tag_for};
+use super::{browser_kernel, host_css, in_button, props_for, svg_props, tag_for};
 use exact_kernel::{Kernel, SortedMap, ViewId};
 use exact_plan::Plan;
 
 pub use super::element::{attribute_rows, attributes_by_data, tags_by_data};
+pub use super::fonts::font_names;
 // A node's state looks as page rules (LLP 1121 D8), for the JS target's sheet.
 use super::mode::looks;
 pub use super::mode::looks::{
@@ -31,6 +32,9 @@ pub struct Parts {
     /// Its host-known state looks' declarations (LLP 1121 D8), for
     /// [`look_rules`].
     pub looks: Vec<(u8, String)>,
+    /// Authored width media rules `(canonical_query, css_declarations)` in
+    /// source cascade order (LLP 1048.003 D3).
+    pub media: Vec<(String, String)>,
 }
 
 /// The kernel the web host keeps: no layout engine.
@@ -98,5 +102,6 @@ pub fn parts_with(
         looks: looks::declarations(node.looks(), |l| {
             crate::css::css_text_relative(l, &font_names(plan)).0
         }),
+        media: Vec::new(),
     })
 }

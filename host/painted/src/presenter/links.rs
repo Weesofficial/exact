@@ -8,11 +8,22 @@
 use super::*;
 
 pub(super) type UrlOpener = Box<dyn Fn(&str) -> Result<(), String>>;
+pub(super) type FileViewer =
+    Box<dyn Fn(&str, &str, Option<&[std::path::PathBuf; 3]>, &str) -> Result<(), String>>;
 
 impl<D: DataSource> Presenter<D> {
     /// Use the window's default browser, mail app or dialer for external links.
     pub fn set_url_opener(&mut self, open: impl Fn(&str) -> Result<(), String> + 'static) {
         self.url_opener = Some(Box::new(open));
+    }
+
+    /// Use the desktop carrier's native file previewer for `showFile(path, title=)` (LLP 1069.012).
+    pub fn set_file_viewer(
+        &mut self,
+        open: impl Fn(&str, &str, Option<&[std::path::PathBuf; 3]>, &str) -> Result<(), String>
+            + 'static,
+    ) {
+        self.file_viewer = Some(Box::new(open));
     }
 
     /// The target a press at `(x, y)` on `hit` follows: the link run under

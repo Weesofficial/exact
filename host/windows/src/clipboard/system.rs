@@ -1,21 +1,74 @@
 //! Win32 ownership and memory transfer (LLP 1133.006 D5).
 //! https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setclipboarddata
 #![allow(unsafe_code)]
+use super::{image, substituting, Contents, PastedImages};
 use windows_sys::Win32::{
     Foundation::{GlobalFree, HGLOBAL, HWND},
+    Graphics::Gdi::{
+        GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+        DIB_RGB_COLORS,
+    },
     System::{DataExchange::*, Memory::*},
     UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, GetWindowThreadProcessId,
-        PostThreadMessageW, TranslateMessage, HWND_MESSAGE, MSG, WM_QUIT,
+        MessageBoxW, PostThreadMessageW, TranslateMessage, HWND_MESSAGE, MB_ICONWARNING, MSG,
+        WM_QUIT,
     },
 };
 
 const UNICODE_TEXT: u32 = 13;
+const BITMAP_FORMAT: u32 = 2; // CF_BITMAP, including Windows' synthesis from CF_DIB and CF_DIBV5.
+fn png_format() -> u32 {
+    // SAFETY: the format name is a NUL-terminated literal.
+    unsafe { RegisterClipboardFormatW(windows_sys::w!("PNG")) }
+}
+
+fn has_image() -> bool {
+    let png = png_format();
+    // SAFETY: availability can be queried without opening the board.
+    unsafe {
+        (png != 0 && IsClipboardFormatAvailable(png) != 0)
+            || IsClipboardFormatAvailable(BITMAP_FORMAT) != 0
+    }
+}
+
+pub(super) fn paste_available(with_files: bool) -> bool {
+    // SAFETY: availability can be queried without opening the board.
+    unsafe { IsClipboardFormatAvailable(UNICODE_TEXT) != 0 || with_files && has_image() }
+}
+
+pub(crate) fn show_paste_warning(hwnd: isize, message: &str) {
+    let message: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: the window loop calls this with its live HWND outside the app borrow.
+    unsafe {
+        MessageBoxW(
+            hwnd as HWND,
+            message.as_ptr(),
+            windows_sys::w!("Paste image"),
+            MB_ICONWARNING,
+        );
+    }
+}
+
+enum Picture {
+    Png(Vec<u8>),
+    Bitmap(u32, u32, Vec<u8>),
+}
+
+impl Picture {
+    fn png(self) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Png(bytes) => super::Image::pasted_png(&bytes),
+            Self::Bitmap(width, height, pixels) => image::bitmap_png(width, height, pixels),
+        }
+    }
+}
 pub(crate) struct Clipboard {
     hwnd: isize,
     owner: Option<std::thread::JoinHandle<()>>,
+    pasted: PastedImages,
+    warnings: Option<winit::event_loop::EventLoopProxy<crate::accessibility::Event>>,
 }
-use super::substituting;
 thread_local! {
     static WINDOW: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
 }
@@ -56,9 +109,17 @@ fn error() -> String {
     format!("Windows clipboard: {}", std::io::Error::last_os_error())
 }
 impl Clipboard {
-    pub(crate) fn new(hwnd: isize) -> Self {
+    pub(crate) fn new(
+        hwnd: isize,
+        warnings: winit::event_loop::EventLoopProxy<crate::accessibility::Event>,
+    ) -> Self {
         WINDOW.with(|w| w.set(hwnd));
-        Self { hwnd, owner: None }
+        Self {
+            hwnd,
+            owner: None,
+            pasted: PastedImages::default(),
+            warnings: Some(warnings),
+        }
     }
 
     pub(crate) fn headless() -> Result<Self, String> {
@@ -106,6 +167,8 @@ impl Clipboard {
                 Ok(Self {
                     hwnd,
                     owner: Some(owner),
+                    pasted: PastedImages::default(),
+                    warnings: None,
                 })
             }
             Err(error) => {
@@ -123,12 +186,9 @@ impl Clipboard {
         Ok(Open)
     }
 }
-impl exact_painted::presenter::clipboard::Clipboard for Clipboard {
-    fn read_text(&mut self) -> Result<Option<String>, String> {
-        if substituting() {
-            return Ok(super::PRIVATE.with(|b| b.borrow().text.clone()));
-        }
-        let _open = self.open()?;
+
+impl Open {
+    fn text(&self) -> Result<Option<String>, String> {
         // SAFETY: the clipboard remains open; GlobalSize bounds the UTF-16
         // slice. Unlock before closing, and never free the clipboard's memory.
         unsafe {
@@ -154,6 +214,135 @@ impl exact_painted::presenter::clipboard::Clipboard for Clipboard {
             Ok(Some(text))
         }
     }
+    /// The clipboard's PNG, else its bitmap; with `bitmap_only`, its bitmap.
+    fn image(&self, bitmap_only: bool) -> Result<Option<Picture>, String> {
+        let png = png_format();
+        // SAFETY: `self` keeps the clipboard open. Neither HGLOBAL nor the
+        // clipboard's bitmap belongs to the caller.
+        unsafe {
+            if !bitmap_only && png != 0 && IsClipboardFormatAvailable(png) != 0 {
+                let memory = GetClipboardData(png);
+                if !memory.is_null() {
+                    let len = GlobalSize(memory);
+                    if (1..=image::MOST_FILE).contains(&len) {
+                        let data = GlobalLock(memory).cast::<u8>();
+                        if !data.is_null() {
+                            let bytes = std::slice::from_raw_parts(data, len).to_vec();
+                            GlobalUnlock(memory);
+                            return Ok(Some(Picture::Png(bytes)));
+                        }
+                    }
+                }
+            }
+            if IsClipboardFormatAvailable(BITMAP_FORMAT) == 0 {
+                return if !bitmap_only && png != 0 && IsClipboardFormatAvailable(png) != 0 {
+                    Err("The pasted PNG could not be read or exceeds 64 MiB.".into())
+                } else {
+                    Ok(None)
+                };
+            }
+            let handle = GetClipboardData(BITMAP_FORMAT);
+            if handle.is_null() {
+                return Err(error());
+            }
+            let mut bitmap = BITMAP::default();
+            let size = size_of::<BITMAP>() as i32;
+            if GetObjectW(handle, size, (&mut bitmap as *mut BITMAP).cast()) != size {
+                return Err(error());
+            }
+            let width =
+                u32::try_from(bitmap.bmWidth).map_err(|_| "Invalid pasted bitmap width.")?;
+            let height =
+                u32::try_from(bitmap.bmHeight).map_err(|_| "Invalid pasted bitmap height.")?;
+            let mut pixels = vec![0; image::pixel_bytes(width, height)?];
+            let mut info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: bitmap.bmWidth,
+                    biHeight: -bitmap.bmHeight,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let screen = GetDC(std::ptr::null_mut());
+            if screen.is_null() {
+                return Err(error());
+            }
+            let lines = GetDIBits(
+                screen,
+                handle,
+                0,
+                height,
+                pixels.as_mut_ptr().cast(),
+                &mut info,
+                DIB_RGB_COLORS,
+            );
+            ReleaseDC(std::ptr::null_mut(), screen);
+            if lines != bitmap.bmHeight {
+                return Err(error());
+            }
+            Ok(Some(Picture::Bitmap(width, height, pixels)))
+        }
+    }
+}
+
+impl exact_painted::presenter::clipboard::Clipboard for Clipboard {
+    fn read_text(&mut self) -> Result<Option<String>, String> {
+        if substituting() {
+            Ok(super::PRIVATE.with(|b| b.borrow().text.clone()))
+        } else {
+            self.open()?.text()
+        }
+    }
+
+    fn read_paste(&mut self, with_files: bool) -> Result<Contents, String> {
+        if substituting() {
+            return self.pasted.read_private(with_files);
+        }
+        let open = self.open()?;
+        let text = open
+            .text()
+            .map(|text| text.filter(|text| !text.is_empty() || !has_image()));
+        // A full window keeps no more images, so it converts none.
+        let full = with_files && self.pasted.full();
+        let picture = match (with_files, full) {
+            (false, _) => Ok(None),
+            (true, true) if has_image() => Err(super::PASTED_LIMIT.to_owned()),
+            (true, true) => Ok(None),
+            (true, false) => open.image(false),
+        };
+        drop(open);
+        let mut png = picture.and_then(|picture| picture.map(Picture::png).transpose());
+        if png.is_err() && with_files && !full {
+            // A PNG this host refuses (over its size or pixel limit, or with
+            // colour it cannot keep) can come with a bitmap it can read.
+            // Decoding happens after the clipboard closes, so open it again.
+            if let Ok(Some(bitmap)) = self.open().and_then(|open| open.image(true)) {
+                if let Ok(bitmap) = bitmap.png() {
+                    png = Ok(Some(bitmap));
+                }
+            }
+        }
+        let text = match text {
+            Ok(text) => text,
+            Err(_) if !matches!(png, Ok(None)) => None,
+            Err(error) => return Err(error),
+        };
+        let paste = self.pasted.offer(
+            text,
+            png.as_ref()
+                .map(|png| png.as_deref())
+                .map_err(String::clone),
+        );
+        if let (Some(warnings), Err(warning)) = (&self.warnings, &paste) {
+            let _ = warnings.send_event(crate::accessibility::Event::PasteWarning(warning.clone()));
+        }
+        paste
+    }
+
     fn write_text(&mut self, text: &str) -> Result<(), String> {
         super::write(
             super::Item {
@@ -217,9 +406,7 @@ pub(super) fn write(item: &super::Item) -> Result<(), String> {
     // Chromium, so consumers that choose the first recognized type keep alpha.
     let mut formats = Vec::new();
     if let Some(image) = &item.image {
-        let name: Vec<u16> = "PNG".encode_utf16().chain(Some(0)).collect();
-        // SAFETY: NUL-terminated format name, copied by Windows.
-        let png = unsafe { RegisterClipboardFormatW(name.as_ptr()) };
+        let png = png_format();
         if png == 0 {
             return Err(error());
         }

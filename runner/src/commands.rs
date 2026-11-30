@@ -62,8 +62,12 @@ pub fn request<D: DataSource>(runner: &mut Runner<D>, json: &str) -> String {
     let links = runner.device_links();
     match field_str(json, "command").as_deref() {
         Some("share") => match links.share {
-            Some((request, _)) => request(runner, json),
+            Some(s) => (s.share)(runner, json),
             None => error("share is not linked into this artifact"),
+        },
+        Some("showFile") => match links.share {
+            Some(s) => (s.show_file)(runner, json),
+            None => error("showFile is not linked into this artifact"),
         },
         Some("saveFile") => match links.documents {
             Some((save, _)) => save(runner, json),

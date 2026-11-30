@@ -7,9 +7,117 @@ pub use image::Image;
 #[cfg(windows)]
 mod system;
 #[cfg(windows)]
-pub(crate) use system::Clipboard;
+pub(crate) use system::{show_paste_warning, Clipboard};
 
 use std::cell::RefCell;
+
+#[cfg(any(windows, test))]
+use exact_painted::presenter::clipboard::Paste as Contents;
+
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct PastedImages {
+    files: Vec<(exact_data::documents::Temporary, PasteFolder)>,
+    bytes: usize,
+}
+
+#[cfg(any(windows, test))]
+const MAX_PASTED_IMAGES: usize = 128;
+#[cfg(any(windows, test))]
+const MAX_PASTED_BYTES: usize = 256 * 1024 * 1024;
+#[cfg(any(windows, test))]
+const PASTED_LIMIT: &str =
+    "This window has reached its pasted image limit. Attach the image as a file or reopen the window.";
+
+#[cfg(any(windows, test))]
+struct PasteFolder(std::path::PathBuf);
+
+#[cfg(any(windows, test))]
+impl PasteFolder {
+    fn create() -> std::io::Result<Self> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("exact-paste-{}-{stamp}-{id}", std::process::id()));
+        std::fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+}
+
+#[cfg(any(windows, test))]
+impl Drop for PasteFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(any(windows, test))]
+impl PastedImages {
+    /// Whether no image can be kept, so a paste need not convert one.
+    fn full(&self) -> bool {
+        self.files.len() >= MAX_PASTED_IMAGES || self.bytes >= MAX_PASTED_BYTES
+    }
+
+    fn read_private(&mut self, with_files: bool) -> Result<Contents, String> {
+        PRIVATE.with(|board| {
+            let board = board.borrow();
+            self.offer(
+                board
+                    .text
+                    .clone()
+                    .filter(|text| !text.is_empty() || board.image.is_none()),
+                Ok(board
+                    .image
+                    .as_ref()
+                    .filter(|_| with_files)
+                    .map(|image| image.png.as_slice())),
+            )
+        })
+    }
+
+    fn offer(
+        &mut self,
+        text: Option<String>,
+        png: Result<Option<&[u8]>, String>,
+    ) -> Result<Contents, String> {
+        // Some image producers offer an empty text format too. A passive paste
+        // listener must never turn that into deletion of the selected text.
+        let text = text.filter(|text| !text.is_empty() || matches!(png, Ok(None)));
+        let file = png.and_then(|png| png.map(|png| self.keep(png)).transpose());
+        let files = match file {
+            Ok(file) => file.into_iter().collect(),
+            Err(_) if text.is_some() => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        Ok(Contents { text, files })
+    }
+
+    fn keep(&mut self, png: &[u8]) -> Result<String, String> {
+        use std::io::Write;
+        if png.len() > image::MOST_FILE {
+            return Err("The pasted image exceeds 64 MiB. Try a smaller image.".into());
+        }
+        if self.files.len() >= MAX_PASTED_IMAGES || png.len() > MAX_PASTED_BYTES - self.bytes {
+            return Err(PASTED_LIMIT.into());
+        }
+        let folder = PasteFolder::create().map_err(|error| error.to_string())?;
+        let path = folder.0.join("image.png");
+        std::fs::File::create_new(&path)
+            .and_then(|mut file| file.write_all(png))
+            .map_err(|error| error.to_string())?;
+        let document = exact_data::documents::Temporary::new(&path, 0)
+            .ok_or("Could not open the pasted image as a document.")?;
+        let handle = document.path().to_owned();
+        self.files.push((document, folder));
+        self.bytes += png.len();
+        Ok(handle)
+    }
+}
 
 /// One validated clipboard item. Preparing it does not change the clipboard.
 #[derive(Default)]
@@ -93,7 +201,7 @@ pub(crate) fn run_headless<D: exact_runner::DataSource + Default>(
     started: std::time::Instant,
 ) -> i32 {
     let adapter: Box<dyn exact_painted::presenter::clipboard::Clipboard> = if substituting() {
-        Box::new(Memory)
+        Box::<Memory>::default()
     } else {
         #[cfg(windows)]
         match Clipboard::headless() {
@@ -109,19 +217,21 @@ pub(crate) fn run_headless<D: exact_runner::DataSource + Default>(
     exact_painted::app::run_headless::<D>(config, started, Some(adapter))
 }
 
-/// Whether the editor's Paste has text to insert: under the agent's memory
-/// board, that board's text, which the paste reads (`Memory`, and
-/// `Clipboard::read_text` while substituting); otherwise `system`, whether
-/// the Windows clipboard has text.
+/// Ask the clipboard used by the editor's Paste.
 #[cfg(windows)]
-pub(crate) fn paste_available(system: impl FnOnce() -> bool) -> bool {
-    paste_from(substituting(), system)
+pub(crate) fn paste_available(with_files: bool) -> bool {
+    paste_from(substituting(), with_files, || {
+        system::paste_available(with_files)
+    })
 }
 
 #[cfg(any(windows, test))]
-fn paste_from(substituting: bool, system: impl FnOnce() -> bool) -> bool {
+fn paste_from(substituting: bool, with_files: bool, system: impl FnOnce() -> bool) -> bool {
     match substituting {
-        true => PRIVATE.with(|board| board.borrow().text.is_some()),
+        true => PRIVATE.with(|board| {
+            let board = board.borrow();
+            board.text.is_some() || with_files && board.image.is_some()
+        }),
         false => system(),
     }
 }
@@ -137,11 +247,15 @@ fn substituting() -> bool {
 }
 
 #[cfg(any(windows, test))]
-struct Memory;
+#[derive(Default)]
+struct Memory(PastedImages);
 #[cfg(any(windows, test))]
 impl exact_painted::presenter::clipboard::Clipboard for Memory {
     fn read_text(&mut self) -> Result<Option<String>, String> {
         Ok(PRIVATE.with(|board| board.borrow().text.clone()))
+    }
+    fn read_paste(&mut self, with_files: bool) -> Result<Contents, String> {
+        self.0.read_private(with_files)
     }
     fn write_text(&mut self, text: &str) -> Result<(), String> {
         write(
@@ -163,6 +277,136 @@ impl Drop for Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_paste_provides_a_document_without_changing_the_selected_text() {
+        use exact_painted::{presenter::PainterChoice, Presenter};
+        let plan = contract::compile(
+            r#"component App
+  state received = ""
+  action pasted(e: ClipboardEvent)
+    if e.files.length > 0
+      received = e.files.join("")
+      if e.text != ""
+        preventDefault()
+  view
+    column paste=pasted width=240
+      textarea value="seed" testId="editor" width=200 height=64
+      input value=received aria-label="Received document" testId="received" width=200 height=32
+"#,
+        )
+        .unwrap()
+        .encode();
+        let (mut p, warning) = Presenter::boot_with(
+            &plan,
+            (),
+            (240., 180.),
+            1.,
+            Default::default(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(warning.is_none(), "{warning:?}");
+        p.set_clipboard(Box::<Memory>::default());
+        let [editor, received] = ["editor", "received"].map(|name| {
+            let k = p.host().kernel();
+            k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
+        });
+        let chord = |p: &mut Presenter<()>, code, key| {
+            for (code, key, down) in [
+                ("ControlLeft", "Control", true),
+                (code, key, true),
+                (code, key, false),
+                ("ControlLeft", "Control", false),
+            ] {
+                crate::keyboard::press(p, (code, key), None, down, false);
+            }
+        };
+        let value = |p: &mut Presenter<()>, id| {
+            p.access_tree()
+                .0
+                .into_iter()
+                .find(|node| node.view == id)
+                .unwrap()
+                .value
+        };
+        p.tap(editor).unwrap();
+        chord(&mut p, "KeyA", "a");
+        let pixel = [40, 20, 10, 255];
+        let png = image::bitmap_png(1, 1, vec![pixel[2], pixel[1], pixel[0], 0]).unwrap();
+        let mut paths = Vec::new();
+        for text in [None, Some(String::new()), Some("canceled".to_owned())] {
+            write(
+                Item {
+                    text,
+                    image: Some(Image::decode(&png).unwrap()),
+                },
+                true,
+            )
+            .unwrap();
+            assert!(paste_from(true, true, || false));
+            chord(&mut p, "KeyV", "v");
+            assert_eq!(value(&mut p, editor), "seed");
+            let handle = value(&mut p, received);
+            assert!(
+                paths.iter().all(|(_, earlier)| *earlier != handle),
+                "each paste delivers its own document"
+            );
+            assert!(
+                handle.starts_with("doc:/") && handle.ends_with("/image.png"),
+                "{handle}"
+            );
+            let watch = exact_data::documents::watch_topic(&handle, false);
+            let path = exact_data::documents::watched(&watch, 0).unwrap().real;
+            let mut reader =
+                png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).unwrap()))
+                    .read_info()
+                    .unwrap();
+            let mut pixels = [0; 4];
+            reader.next_frame(&mut pixels).unwrap();
+            assert_eq!(pixels, pixel);
+            paths.push((path, handle));
+        }
+        write(
+            Item {
+                text: Some("plain".into()),
+                image: None,
+            },
+            true,
+        )
+        .unwrap();
+        chord(&mut p, "KeyV", "v");
+        assert_eq!(value(&mut p, editor), "plain");
+        drop(p);
+        for (path, handle) in paths {
+            assert!(!path.exists());
+            assert!(exact_data::documents::resolve(&handle, 0).is_err());
+        }
+    }
+
+    #[test]
+    fn refusing_another_image_keeps_earlier_grants_until_the_window_closes() {
+        let png = image::bitmap_png(1, 1, vec![0; 4]).unwrap();
+        let mut clipboard = Memory::default();
+        let first = clipboard.0.keep(&png).unwrap();
+        clipboard.0.bytes = MAX_PASTED_BYTES;
+        let warning = clipboard
+            .0
+            .offer(Some(String::new()), Ok(Some(&png)))
+            .err()
+            .unwrap();
+        assert!(warning.contains("pasted image limit"));
+        let plain = clipboard
+            .0
+            .offer(Some("plain".into()), Ok(Some(&png)))
+            .unwrap();
+        assert!(plain.files.is_empty());
+        assert_eq!(plain.text.as_deref(), Some("plain"));
+        assert!(exact_data::documents::resolve(&first, 0).is_ok());
+        assert!(clipboard.0.full());
+        drop(clipboard);
+        assert!(exact_data::documents::resolve(&first, 0).is_err());
+    }
 
     #[cfg(windows)]
     #[test]
@@ -189,7 +433,7 @@ mod tests {
         )
         .unwrap();
         assert!(warning.is_none(), "{warning:?}");
-        p.set_clipboard(Box::new(Memory));
+        p.set_clipboard(Box::<Memory>::default());
         let [first, second, editor] = ["first", "second", "editor"].map(|name| {
             let k = p.host().kernel();
             k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
@@ -245,15 +489,18 @@ mod tests {
     #[test]
     fn paste_is_offered_from_the_board_the_editor_pastes_from() {
         PRIVATE.with(|board| *board.borrow_mut() = Item::default());
-        assert!(!paste_from(true, || true), "nothing copied in the app");
+        assert!(
+            !paste_from(true, false, || true),
+            "nothing copied in the app"
+        );
         let copied = Item {
             text: Some("copied".into()),
             image: None,
         };
         write(copied, true).unwrap();
-        assert!(paste_from(true, || false), "an in-app copy");
-        assert!(paste_from(false, || true));
-        assert!(!paste_from(false, || false));
+        assert!(paste_from(true, false, || false), "an in-app copy");
+        assert!(paste_from(false, false, || true));
+        assert!(!paste_from(false, false, || false));
         PRIVATE.with(|board| *board.borrow_mut() = Item::default());
     }
 }

@@ -884,6 +884,9 @@ pub(super) fn check_command(
     if name == "share" {
         return share_args(args, scope, shapes, span);
     }
+    if name == "showFile" {
+        return pickers::show_file_args(args, scope, shapes, span);
+    }
     if name == "saveFile" {
         return pickers::save_file_args(args, scope, shapes, span);
     }

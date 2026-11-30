@@ -748,6 +748,24 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<Event> for Window<D> 
         if matches!(event, Event::Exit) {
             return events.exit();
         }
+        if let Event::PasteWarning(message) = &event {
+            let app = self.app.borrow();
+            if app.ended {
+                return;
+            }
+            let raw = app
+                .window
+                .as_ref()
+                .and_then(|window| window.window_handle().ok());
+            let Some(RawWindowHandle::Win32(raw)) = raw.map(|handle| handle.as_raw()) else {
+                return;
+            };
+            let modal = app.modal.clone();
+            drop(app);
+            let _entered = modal.enter();
+            crate::clipboard::show_paste_warning(raw.hwnd.get(), message);
+            return;
+        }
         self.app.borrow_mut().user_event(events, event);
     }
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {

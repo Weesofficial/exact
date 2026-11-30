@@ -316,6 +316,28 @@ impl<D: DataSource> Presenter<D> {
                 );
             }
         }
+        // A drag can leave focus on the canvas. The copy belongs to the
+        // selected content, so look for its handler along that ancestry.
+        if let Some(target) = self
+            .host
+            .kernel()
+            .node_by_key(self.mouse_selection.order[0])
+            .and_then(|node| self.clipboard_listener(node.id, EventKind::Copy))
+        {
+            let from = self.commands.len();
+            let error = self.host.dispatch_at(
+                target,
+                Event::Clipboard(EventKind::Copy, String::new(), Vec::new()),
+                self.host.now(),
+            );
+            if let Some(error) = error.or(self.after_commit()) {
+                self.host.log(error);
+                return true;
+            }
+            if self.prevented_since(from) {
+                return true;
+            }
+        }
         if let Err(e) = self.clipboard.as_mut().unwrap().write_text(&text) {
             self.host.log(e);
         }

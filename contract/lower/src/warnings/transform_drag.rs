@@ -245,7 +245,9 @@ impl StaticStyle {
         let boxed = crate::box_transform::lower(tag, false, rows).ok().flatten();
         let attrs = boxed.as_deref().unwrap_or(rows);
         for attr in attrs {
-            if contract_syntax::state::state_of(&attr.name).is_some() {
+            if contract_syntax::state::state_of(&attr.name).is_some()
+                || contract_syntax::media::media_of(&attr.name).is_some()
+            {
                 continue;
             }
             match crate::shorthands::style_values(&attr.name, &attr.value) {
@@ -261,9 +263,12 @@ impl StaticStyle {
                 }
             }
         }
-        // A state part may replace a base row at runtime, regardless of source order.
+        // A state part or `@media` block may replace a base row at runtime, regardless of source order.
         for attr in attrs {
-            if let Some((_, name)) = contract_syntax::state::state_of(&attr.name) {
+            let qualified = contract_syntax::state::state_of(&attr.name)
+                .map(|(_, name)| name)
+                .or_else(|| contract_syntax::media::media_of(&attr.name).map(|(_, name)| name));
+            if let Some(name) = qualified {
                 let row = Attr {
                     name: name.into(),
                     ..attr.clone()

@@ -92,6 +92,26 @@ impl Reads {
                 (ResourcesId(i as u32), names)
             })
             .collect();
+        if let Some(width_fact) = FIELDS.iter().position(|f| *f == "width") {
+            for row in &plan.media {
+                if row.flags & exact_plan::MEDIA_HAS_MIN != 0 {
+                    let op = if row.flags & exact_plan::MEDIA_MIN_INCLUSIVE != 0 {
+                        Opcode::Ge
+                    } else {
+                        Opcode::Gt
+                    };
+                    reads.compared(width_fact, op, Constant::Number(row.min_px));
+                }
+                if row.flags & exact_plan::MEDIA_HAS_MAX != 0 {
+                    let op = if row.flags & exact_plan::MEDIA_MAX_INCLUSIVE != 0 {
+                        Opcode::Le
+                    } else {
+                        Opcode::Lt
+                    };
+                    reads.compared(width_fact, op, Constant::Number(row.max_px));
+                }
+            }
+        }
         if fields.is_empty() {
             return reads;
         }

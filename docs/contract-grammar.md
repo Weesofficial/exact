@@ -224,6 +224,20 @@ A part on another native control, or (for `:active`, `:hover` and
 row beside the same paint's `-exact-press-` row is `lower-state-press-paint`.
 The node's block wins over its class's, row by row.
 
+A width media block (`@media`, LLP 1048.003 D3) overrides static style rows at
+layout-viewport width breakpoints, inside a `style` declaration or under a view
+element before its children (never nested, and never inside a `:state` part):
+`@media (min-width: 900px)`, `@media (max-width: 899px)`, `@media (min-width: 600px) and (max-width: 1199px)`,
+or Media Queries Level 4 ranges (`@media (width >= 900px)`, `@media (600px <= width < 1200px)`).
+Widths are non-negative `px` (or unitless `0`). Only literal style rows (theme
+tokens and `unset` included) are admitted; a non-style attribute, a computed
+value, or a `@media` row that collides with a computed base binding for the same
+style property is refused (`lower-media-dynamic`). Matching blocks compose in
+source order (`class=` before the node's own), over static base rows and under
+`:hover`, `:focus-visible`, and `:active`. On the web JS target they emit
+static `@media` CSS rules with zero hydration flash; native hosts re-evaluate
+them when the viewport crosses a breakpoint.
+
 A length attribute's string is CSS's own text, read by the kernel: a px or
 other absolute length, a percentage, a viewport length, `auto`,
 `env(safe-area-inset-*)`, `env(viewport-segment-* x y)`,

@@ -272,7 +272,7 @@ pub(crate) fn literal(
 /// splits it (`padding="0 space.md"` per side, `border`'s colour alone);
 /// a value lowering can't split is judged whole.
 fn knob_values(a: &Attr) -> Vec<Expr> {
-    let name = contract_syntax::state::state_of(&a.name).map_or(a.name.as_str(), |(_, row)| row);
+    let name = contract_syntax::media::base_attr(&a.name);
     let rows = super::rows_of(a);
     if !rows.iter().copied().any(knob) {
         return Vec::new();

@@ -360,6 +360,11 @@ impl Deps {
                 binding_arms[b.0 as usize] = plan.node(look.node).arm;
             }
         }
+        for media in &plan.media {
+            for b in media.bindings.iter() {
+                binding_arms[b.0 as usize] = plan.node(media.node).arm;
+            }
+        }
         let mut deps = Deps {
             layout: Some(layout),
             bindings: plan

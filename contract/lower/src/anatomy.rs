@@ -107,7 +107,13 @@ fn native(tag: &str, rows: &[&Attr], control: bool) -> bool {
 /// layer (`class::rows`' rule, by longhand: a node's `margin` overrides a
 /// class's `margin-top`).
 pub(crate) fn surviving<'a>(class: &'a [Attr], own: &[Attr]) -> Vec<&'a Attr> {
-    let layer = |a: &Attr| contract_syntax::state::state_of(&a.name).map(|(s, _)| s.to_string());
+    let layer = |a: &Attr| {
+        contract_syntax::state::state_of(&a.name)
+            .map(|(s, _)| format!(":{s}"))
+            .or_else(|| {
+                contract_syntax::media::media_of(&a.name).map(|(q, _)| format!("@media {q}"))
+            })
+    };
     class
         .iter()
         .filter(|a| {
@@ -195,7 +201,7 @@ fn classes(attrs: &[Attr]) -> Vec<(&str, Span)> {
 /// The style rows an attribute writes, a state part's as its row's
 /// (`:disabled background-color` is `background-color`'s).
 pub(crate) fn rows_of(a: &Attr) -> Vec<StyleId> {
-    let row = contract_syntax::state::state_of(&a.name).map_or(a.name.as_str(), |(_, row)| row);
+    let row = contract_syntax::media::base_attr(&a.name);
     tags::rows(&Attr {
         name: row.to_string(),
         ..a.clone()

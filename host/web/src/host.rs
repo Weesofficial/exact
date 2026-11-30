@@ -32,7 +32,7 @@ mod outcome;
 pub use outcome::outcome_from;
 mod scale;
 pub(crate) use fonts::{decode_plan, plan_font_catalog};
-use fonts::{font_catalog, font_faces, font_names, font_names_for_runner};
+use fonts::{font_catalog, font_faces, font_names_for_runner};
 pub use scale::PageGeometry;
 #[path = "document.rs"]
 pub mod document;

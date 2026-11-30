@@ -135,6 +135,18 @@ transparency keeps the light launch colour or the top-left RGB. Still out:
 separate `exact_icon_round.xml` / `${appRoundIcon}`, and legacy pre-API-26 density mipmaps
 (dead weight at `minSdk >= 29`).
 
+**Show file preview (`showFile`, Charlie, 2026-11-30, #2221; LLP 1069.012).**
+`showFile(path, title=)` joins Contract's core host commands beside `share` and
+`saveFile` for opening an `fs.read`-checked `app:/` file in the platform's
+viewer (`QLPreviewController` over a scratch copy on iOS, `QLPreviewView` in an
+owned `NSWindow` on macOS, `Intent.ACTION_VIEW` via `Files` `ContentProvider` on
+Android, `Launcher.LaunchFileAsync` over a passive extension allowlist on
+Windows, strictly allowlisted passive inline MIME tab or `<a download>` on the
+web, and `unavailable` on tvOS, Linux, and Terminal), held under the agent as
+`tap @t closed` with journal-only outcome. Still out: `doc:/` handles,
+multi-file preview, macOS `QLPreviewPanel` HUD mode, and readable completion
+facts.
+
 **Expanded (Charlie, 2026-10-11, events ruling):** `keycapture=` admits DOM
 capture-phase key dispatch for the coding-agent desktop app's early shortcuts;
 `focusin`/`focusout` admit bubbling subtree focus observation for the clipped

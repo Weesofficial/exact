@@ -243,7 +243,7 @@ const PLAIN: &[&str] = &[
 /// as `-exact-layout-transition` and `-exact-symbol-effect`), a scroll
 /// offset.
 fn holding_attr(name: &str) -> bool {
-    let name = contract_syntax::state::state_of(name).map_or(name, |(_, row)| row);
+    let name = contract_syntax::media::base_attr(name);
     let name = name.strip_prefix("-exact-").unwrap_or(name);
     exact_plan::EventKind::from_name(name).is_some()
         || matches!(

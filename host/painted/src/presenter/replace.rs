@@ -138,6 +138,7 @@ impl<D: DataSource> Presenter<D> {
             window_active: _,
             clipboard: _,
             url_opener: _,
+            file_viewer: _,
             window_focuser: _,
             window_hider: _,
             window_closer: _,

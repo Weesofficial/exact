@@ -229,6 +229,7 @@ impl Tree {
         sites: &SiteIndex,
         theme: &ThemeIndex,
         fonts: Rc<RefCell<bridge::RuntimeFonts>>,
+        viewport_width: f64,
     ) -> Result<DocTree, DocTreeError> {
         if self.portals.is_some() {
             // The fold writes each node under its declared parent; only the
@@ -241,6 +242,7 @@ impl Tree {
             sites,
             theme,
             fonts,
+            viewport_width,
             doc: DocTree::default(),
             shared: vec![None; plan.nodes.len()],
         };
@@ -265,6 +267,7 @@ struct Build<'p> {
     sites: &'p SiteIndex,
     theme: &'p ThemeIndex,
     fonts: Rc<RefCell<bridge::RuntimeFonts>>,
+    viewport_width: f64,
     doc: DocTree,
     /// Each plan node's rows when every style binding it has reads nothing:
     /// one allocation for all its instances.
@@ -578,6 +581,14 @@ impl Build<'_> {
         if let Some(style) = shared {
             return Ok((style, props));
         }
+        super::media::fold_into_doc(
+            plan,
+            n.node,
+            self.viewport_width,
+            self.sites,
+            &self.fonts,
+            &mut patch,
+        );
         if !patch.relative.is_empty() {
             // The kernel resolves `rem` and `em` against inherited font
             // sizes; the fold doesn't.

@@ -39,7 +39,8 @@ impl FontFace {
     }
 }
 
-pub(super) fn font_names(plan: &Plan) -> Vec<String> {
+/// CSS font-family stack names declared by `plan`, in stack-index order.
+pub fn font_names(plan: &Plan) -> Vec<String> {
     crate::css::font_family_names(plan)
 }
 

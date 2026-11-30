@@ -38,6 +38,7 @@ mod lower_tests;
 mod measures;
 #[cfg(test)]
 mod measures_tests;
+mod media;
 mod modes;
 #[cfg(test)]
 mod modes_tests;

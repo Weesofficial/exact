@@ -14,7 +14,7 @@ fn attr<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a Expr> {
 }
 
 fn property(a: &Attr) -> &str {
-    contract_syntax::state::state_of(&a.name).map_or(&a.name, |(_, row)| row)
+    contract_syntax::media::base_attr(&a.name)
 }
 
 pub(super) fn visible(attrs: &[Attr]) -> bool {

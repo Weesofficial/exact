@@ -90,9 +90,10 @@ export async function answer(req) {
   const at = Holds.findIndex(h => h.ticket === req.ticket);
   if (at < 0) return null;
   const h = Holds[at], value = req.op === 'type' ? String(req.text ?? '') : null;
-  if (value == null && req.choice !== 'cancel' && !(h.capability === 'share' && req.choice === 'shared'))
-    return { error: `@${h.ticket} (${h.capability}): tap takes cancel${h.capability === 'share' ? ' or shared' : ''}, not ${req.choice}` };
-  const why = value != null ? h.check?.(value) ?? (h.capability === 'share' ? 'answered by tap, not type' : null) : null;
+  const tapChoice = h.capability === 'share' ? 'shared' : h.capability === 'showFile' ? 'closed' : null;
+  if (value == null && req.choice !== 'cancel' && !(tapChoice && req.choice === tapChoice))
+    return { error: `@${h.ticket} (${h.capability}): tap takes cancel${tapChoice ? ` or ${tapChoice}` : ''}, not ${req.choice}` };
+  const why = value != null ? h.check?.(value) ?? (tapChoice ? 'answered by tap, not type' : null) : null;
   if (why) return { error: `@${h.ticket} (${h.capability}): ${why}` };
   Holds.splice(at, 1); inflight.n--;
   const n = value == null ? 0 : (h.capability === 'pick' ? paths(value) : documentPaths(value)).length;
@@ -204,6 +205,42 @@ Hosts.share = (title, text, url, files) => {
   if (files.length) return void counted(glue().then(m => m.share({ title, text, url }, files.map(path => ({ path })))).then(say, e => refuse(e?.name ?? e)));
   navigator.share(Object.fromEntries(Object.entries({ title, text, url }).filter(([, v]) => v != null)))
     .then(() => 'share: shared', e => e?.name === 'AbortError' ? 'share: dismissed' : `share: refused: ${e?.name ?? e}`).then(say);
+};
+
+// ---------------------------------------------------------------- showFile (show_file.rs)
+// Strictly passive inline extensions opened in an opener-severed tab synchronously
+// inside dispatch; all active/unknown types (.html, .htm, .xhtml, .svg, .xml, etc.)
+// skip `window.open` and download as `application/octet-stream` (LLP 1069.012 D3).
+const PASSIVE_INLINE_EXT = new Set([
+  'pdf', 'txt', 'log', 'md', 'markdown', 'csv', 'tsv', 'json', 'yaml', 'yml', 'css',
+  'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'ico',
+  'mp3', 'wav', 'm4a', 'ogg', 'flac',
+  'mp4', 'webm', 'mov', 'm4v',
+]);
+Hosts.showFile = (path, title) => {
+  const refuse = why => say(`showFile: refused: ${why}`);
+  if (typeof path !== 'string') return refuse('path must be a string');
+  if (title != null && typeof title !== 'string') return refuse('title= must be a string');
+  const rest = path.startsWith('app:/') ? path.slice(5).split('/') : [];
+  if (rest.length < 2 || !['data', 'cache', 'tmp'].includes(rest[0]) || rest.some(p => !p || p === '.' || p === '..' || p.includes('\0')))
+    return refuse(`${path} is not a plain app:/ path`);
+  if (!coversPath(appGrantSet(), 'fs.read', path)) return refuse(`${path} is outside the app's fs.read grants`);
+  const base = rest.at(-1), resolvedTitle = title ? title : base;
+  const source = globalThis.event?.currentTarget, anchor = source instanceof Element ? viewId(source) : null;
+  if (clock.agent) {
+    return hold('showFile', null, { path, title: resolvedTitle, anchor }, (_, req) => {
+      say(req.choice === 'closed' ? 'showFile: closed' : 'showFile: dismissed');
+    });
+  }
+  let tab = null;
+  if (PASSIVE_INLINE_EXT.has(extension(base)) && typeof globalThis.open === 'function') {
+    tab = globalThis.open('', '_blank');
+    if (tab) { try { tab.opener = null; } catch {} }
+  }
+  counted(glue().then(m => m.showFile(path, resolvedTitle, tab)).then(say, e => {
+    try { tab?.close?.(); } catch {}
+    refuse(e?.message ?? e);
+  }));
 };
 
 // ---------------------------------------------------------------- the document pickers (file_pickers.rs)
