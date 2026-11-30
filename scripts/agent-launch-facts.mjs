@@ -1,4 +1,5 @@
 // Launch facts shared by the agent CLI, programmatic driver and test runner.
+import { randomInt } from 'node:crypto';
 import { fixtureResponse, fixtureStream, parseFaults } from '../host/web/faults.js';
 
 export const AGENT_EPOCH = '2026-01-01T00:00:00Z';
@@ -57,7 +58,10 @@ export function withEpoch(href, epoch) {
 }
 
 export function launchFacts({seed, locale, formatLocale, timeZone, epoch, platform, failFetch, substitutes, restoreSubstitutes, env = {}}) {
-  seed = Number(seed ?? env.EXACT_AGENT_SEED ?? 1);
+  // `new`: a seed of this launch's own, drawn here once (as `--epoch now` reads the clock), for a drive against
+  // a backend that remembers the ids a client made; `logs` names it, so `--seed <it>` replays the drive.
+  seed = seed ?? env.EXACT_AGENT_SEED ?? 1;
+  seed = seed === 'new' ? randomInt(2 ** 32) : Number(seed);
   // An ISO date, Unix milliseconds or `now` (the machine's clock, read here, once); hosts are told milliseconds.
   epoch = String(epoch ?? env.EXACT_AGENT_EPOCH ?? AGENT_EPOCH);
   epoch = epoch === 'now' ? Date.now() : /^\d+$/.test(epoch) ? Number(epoch) : /^\d{4}-\d\d-\d\d(T|$)/.test(epoch) ? Date.parse(epoch) : NaN;
@@ -65,7 +69,7 @@ export function launchFacts({seed, locale, formatLocale, timeZone, epoch, platfo
   locale = locale ?? env.EXACT_AGENT_LOCALE ?? 'en-US';
   timeZone = timeZone ?? env.EXACT_AGENT_TIME_ZONE ?? 'UTC';
   // Below 2^32, as every host draws it (LLP 1116.005 D5): refused, not wrapped.
-  if (!Number.isSafeInteger(seed) || seed < 0 || seed >= 2 ** 32) throw new Error('seed: a whole number from 0 through 2^32 - 1 (4294967295)');
+  if (!Number.isSafeInteger(seed) || seed < 0 || seed >= 2 ** 32) throw new Error('seed: a whole number from 0 through 2^32 - 1 (4294967295), or new');
   // Refuse malformed drive input before starting a process on any host.
   locale = Intl.getCanonicalLocales(locale)[0];
   if (!locale) throw new Error('locale: a BCP 47 language tag');

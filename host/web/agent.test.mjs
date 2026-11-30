@@ -495,6 +495,12 @@ test('launch setup supplies fixed defaults and carries CLI overrides to every ho
   expect(spring(7200000)).toEqual([Date.UTC(2026, 2, 8, 9), -420]);
   for (const epoch of ['-1', 'yesterday', 'NOW', 'now ']) expect(() => launchFacts({epoch})).toThrow('epoch:');
   expect(launchFacts({env:launchEnvironment(facts)})).toEqual(facts);
+  // `new` draws a seed of the launch's own, once, and the environment carries the drawn number (expo/exact#2307).
+  expect(parseFlags(['ios', '--seed', 'new', 'tree']).flags.seed).toBe('new');
+  const drawn = launchFacts({seed:'new'});
+  expect(Number.isSafeInteger(drawn.seed) && drawn.seed >= 0 && drawn.seed < 2 ** 32).toBe(true);
+  expect(launchFacts({env:launchEnvironment(drawn)}).seed).toBe(drawn.seed);
+  expect(new Set(Array.from({length: 8}, () => launchFacts({seed:'new'}).seed)).size).toBeGreaterThan(1);
   const params = new URLSearchParams({agent:'1', ...facts});
   const report = placeReporter(params, new Proxy({}, {get() { throw new Error('agent read the platform'); }}));
   expect([report(), report()]).toEqual(Array(2).fill(['fr-CA', 'America/Toronto', 4294967295, ''].join('\0')));

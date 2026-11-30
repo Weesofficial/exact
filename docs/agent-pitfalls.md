@@ -1211,13 +1211,17 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   Drive a new package once (`agent web "clock data" logs`) before building on
   it. (LLP 1157 §1, 2026-11-10.)
 
-- **A drive against a real Convex deployment: the second launch's
-  writes do nothing.** A mutation replies ok and the data does not change.
-  Cause: under the driver `crypto.getRandomValues` is seeded on every host
-  (`--seed`, 1 by default), so every launch draws the same session
-  id, and Convex answers a request id it has seen from that session with the
-  first answer, without running it; `logs` says the draws are seeded. Fix: a new `--seed` for each launch
-  (`agent macos --seed 7 …`), or drive against the stand-in
+- **A drive against a real backend: the second launch's writes are refused
+  or do nothing.** A server that deduplicates on an id the client made (an
+  `Idempotency-Key`, a request id, a client mutation id) refuses it as reused
+  (a 409 or 422) or answers with its first answer; on Convex a mutation replies
+  ok and the data does not change. Cause: under the driver
+  `crypto.randomUUID` and `crypto.getRandomValues` are seeded on every host
+  (`--seed`, 1 by default), so every launch draws the same ids (Convex: the same
+  session id, whose request ids it has seen); `logs` says the draws are seeded
+  and names the seed. Fix: `--seed new` (a seed of the launch's own) or a new
+  `--seed <n>` for each launch (`agent macos --seed new …`), or, for Convex,
+  drive against the stand-in
   (`bun exact.mjs docs convex live queries`). A launch outside the driver draws
   the system's entropy. (LLP 1157 §6, 2026-11-10.)
 

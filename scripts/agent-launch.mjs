@@ -608,7 +608,7 @@ export function parseFlags(argv) {
     // Android: the app on the Canvas reader (its APK), or the Linux host under adb shell (`--headless`, which an `exact new` app's `agent android` passes).
     else if (argv[i] === '--reader') flags.reader = true;
     else if (argv[i] === '--headless') flags.reader = false;
-    else if (argv[i] === '--seed') flags.seed = Number(value());
+    else if (argv[i] === '--seed') { const v = value(); flags.seed = v === 'new' ? v : Number(v); }
     else if (argv[i] === '--locale') flags.locale = value();
     else if (argv[i] === '--format-locale') flags.formatLocale = value();
     else if (argv[i] === '--time-zone') flags.timeZone = value();
