@@ -141,7 +141,7 @@ pub(super) fn request(
             stack.extend(n.children().into_iter().rev().filter(|id| {
                 kernel
                     .node(*id)
-                    .is_some_and(|n| n.node_type == NodeType::Text)
+                    .is_some_and(|n| n.node_type == NodeType::Text && n.is_shown_run())
             }));
         }
     }

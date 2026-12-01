@@ -134,3 +134,21 @@ fn visibility_hidden_and_collapse_excluded_while_visible_descendants_and_refs_su
     assert!(!p.access_act(live_slider.id, act::BACKWARD, 0.0, 0.0));
     assert_eq!(p.host.runner().slot("level"), Some(&Value::Number(40.0)));
 }
+
+/// A `display: none` run is no part of its paragraph's words, and the runs
+/// after it keep theirs.
+#[test]
+fn a_hidden_run_leaves_the_words_after_it() {
+    const SRC: &str = r#"component App
+  view
+    column width=320 height=600 align-items="flex-start"
+      text
+        text "One "
+        text "two " display="none"
+        text "three"
+"#;
+    let mut p = boot(SRC, (320., 600.), 0);
+    let shown = statement(&mut p);
+    let names: Vec<&str> = shown.nodes.iter().map(|n| n.name.as_str()).collect();
+    assert!(names.contains(&"One three"), "{names:?}");
+}

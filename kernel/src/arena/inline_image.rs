@@ -61,3 +61,13 @@ impl NodeArena {
         );
     }
 }
+
+impl crate::NodeRef<'_> {
+    /// Whether this text makes runs in its paragraph's
+    /// [`text_runs`](crate::NodeRef::text_runs) ([`NodeArena::is_shown_run`]).
+    /// A host that walks a paragraph's texts in step with its runs skips one
+    /// that does not, and the texts inside it.
+    pub fn is_shown_run(&self) -> bool {
+        self.arena.is_shown_run(self.slot)
+    }
+}

@@ -658,7 +658,8 @@ fn run_paints(
             out.push(RunPaint { id: node.id, style });
             return;
         }
-        for child in node.child_nodes().filter(|n| n.node_type == NodeType::Text) {
+        let children = node.child_nodes();
+        for child in children.filter(|n| n.node_type == NodeType::Text && n.is_shown_run()) {
             let mut next = style;
             if child.style.mask.has(exact_kernel::StyleId::TextColor) {
                 next.fg = rgb(child.style.text_color.resolve(scene.dark));

@@ -191,6 +191,38 @@ fn a_role_colour_is_carried_unresolved_and_a_fixed_one_as_light_and_dark() {
     assert!(tree.contains("\"weight\":600"), "{tree}");
 }
 
+/// A `display: none` run makes no run, so the run after it keeps its own
+/// colour.
+#[test]
+fn a_hidden_run_takes_no_colour_from_the_next() {
+    let widget = contract::Widget {
+        requires_secrets: false,
+        kind: "card".into(),
+        title: None,
+        description: None,
+        families: vec!["systemSmall".into()],
+        watch_families: vec![],
+        component: "Card".into(),
+        props: "Props".into(),
+        refresh: "refresh".into(),
+        preview: serde_json::json!({"title": ""}),
+        configuration: None,
+    };
+    let src = "shape Props\n  title: string\ncomponent Card\n  props\n    title: string\n  view\n    column\n      text\n        text \"ab \"\n        text \"cd \" display=\"none\" color=\"#ff0000\"\n        text \"ef\" color=\"#0000ff\"\n";
+    let plan = contract::snapshot::compile(src, &widget).unwrap().encode();
+    let root = render_one(&plan, "card", None, None, (158.0, 158.0));
+    let mut found = Vec::new();
+    collect(&root, &mut found);
+    let line = found
+        .iter()
+        .find(|l| l["text"] == "ab ef")
+        .expect(&root.to_string());
+    assert_eq!(
+        line["runs"][1]["color"]["l"],
+        i64::from(0xff0000ffu32 as i32)
+    );
+}
+
 #[test]
 fn caltrain_refresh_returns_a_timeline_within_its_budget() {
     let plan = entry_plan("caltrain", "next-trains");

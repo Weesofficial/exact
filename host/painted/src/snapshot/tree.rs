@@ -317,7 +317,7 @@ fn run_colors(kernel: &Kernel, n: &NodeRef<'_>, out: &mut Vec<ColorValue>) {
         let Some(child) = kernel.node(child) else {
             continue;
         };
-        if child.node_type == NodeType::Text {
+        if child.node_type == NodeType::Text && child.is_shown_run() {
             run_colors(kernel, &child, out);
         } else if child.inline_box().is_some() {
             out.push(ColorValue::Fixed(exact_kernel::style::Color(0)));

@@ -354,4 +354,21 @@ mod tests {
         host.set_scheme(false);
         assert!(host.engine.quiescent());
     }
+
+    /// A `display: none` run makes no run, so its paragraph paints none for
+    /// it and the run after it keeps its own inline edges.
+    #[test]
+    fn a_paragraph_paints_no_hidden_run() {
+        let (host, boot) = opacity_host(
+            "component App\n  view\n    column\n      text\n        text \"ab\"\n        text \"cd\" display=\"none\" testId=\"hidden\"\n        text \"ef\" padding-left=4 testId=\"after\"\n",
+        );
+        let ops: serde_json::Value = serde_json::from_str(&boot).unwrap();
+        let ops = ops.get("ops").unwrap_or(&ops).as_array().unwrap();
+        let runs: Vec<_> = (ops.iter().filter(|op| op["op"] == "paragraph"))
+            .flat_map(|op| op["runs"].as_array().unwrap())
+            .collect();
+        let run = |name| runs.iter().find(|r| r["id"] == test_view(&host, name));
+        assert_eq!(run("hidden"), None);
+        assert_eq!(run("after").unwrap()["props"]["inlineEdges"], "4 0");
+    }
 }

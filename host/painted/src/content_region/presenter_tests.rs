@@ -1450,3 +1450,32 @@ fn moving_exclusions_publish_owned_fragments_and_keep_original_run_metadata() {
         .glyphs_with_runs()
         .any(|(_, _, run)| run == 1));
 }
+
+/// A `display: none` run makes no run: a region captures the runs either
+/// side of it, each from its own leaf.
+#[test]
+fn a_region_paragraph_captures_no_hidden_run() {
+    let _service = crate::content_region::test_service();
+    let mut p = region_from(
+        r##"component App
+  view
+    column width=400 height=500
+      view id="owner" width=400 height=200 overflow-x="hidden" overflow-y="hidden"
+        view id="content" width=400 height=200
+          text testId="paragraph" font-size=16
+            text "ab "
+            text "cd " display="none"
+            text "ef" testId="after"
+        text "Preparing content" id="pending" position="absolute"
+"##,
+    );
+    p.frame();
+    ready(&mut p);
+    p.frame();
+    let key = p.host.kernel().node(id(&p, "paragraph")).unwrap().key;
+    let snapshot = p.host.content_region().unwrap().text_snapshot(key).unwrap();
+    let after = p.host.kernel().node(id(&p, "after")).unwrap().key;
+    let leaves: Vec<_> = snapshot.runs.iter().map(|r| r.leaf).collect();
+    assert_eq!(leaves.len(), 2);
+    assert_eq!(leaves[1], after);
+}

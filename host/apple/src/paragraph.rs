@@ -280,9 +280,10 @@ impl<D: DataSource> Host<D> {
                     continue;
                 };
                 // Non-text controls are never absorbed into a paragraph; an
-                // image in its text is a run of its box (LLP 1011.002).
+                // image in its text is a run of its box (LLP 1011.002); a
+                // `display: none` text and what is inside it make no run.
                 let inline = run.inline_box();
-                if !run.is_inline_run() && inline.is_none() {
+                if !run.is_inline_run() && inline.is_none() || !run.is_shown_run() {
                     continue;
                 }
                 let mut props = props_for(&run);

@@ -168,7 +168,7 @@ impl Capture<'_> {
                 if let Some(child) = self
                     .kernel
                     .node(id)
-                    .filter(|n| n.node_type == NodeType::Text)
+                    .filter(|n| n.node_type == NodeType::Text && n.is_shown_run())
                 {
                     self.walk(&child)?;
                 }

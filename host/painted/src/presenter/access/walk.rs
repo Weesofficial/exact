@@ -751,7 +751,9 @@ impl<D: DataSource> Presenter<D> {
             if node.props.str(PropId::Text).is_some() {
                 out.push((hidden || !visible, label));
             } else {
-                for child in node.child_nodes().filter(|n| n.node_type == NodeType::Text) {
+                let children = node.child_nodes();
+                for child in children.filter(|n| n.node_type == NodeType::Text && n.is_shown_run())
+                {
                     collect(kernel, &child, hidden, include_hidden, label, out);
                 }
             }

@@ -1249,6 +1249,28 @@ fn an_inline_background_reaches_over_its_padding_and_not_its_margin() {
     );
 }
 
+/// A `display: none` run makes no run, so the one after it keeps its own
+/// colour and background.
+#[test]
+fn a_hidden_run_takes_no_colour_or_background_from_the_next() {
+    let p = fixture(
+        "      text testId=\"paragraph\"\n        text \"ab\"\n        text \"cd\" display=\"none\" background-color=\"#ff0000\"\n        text \"ef\" color=\"#0000ff\" background-color=\"#00ff00\"\n",
+    );
+    let kernel = p.host().kernel();
+    let node = kernel.node_by_key(kernel.find_by_test_id("paragraph")[0]);
+    let node = node.unwrap();
+    let mut palette = Vec::new();
+    text_palette(kernel, &node, false, None, &mut palette);
+    let colors: Vec<_> = palette.iter().skip(1).map(|run| run.color).collect();
+    assert_eq!(colors, [[0, 0, 255, 255]]);
+    let backgrounds = text_backgrounds(kernel, &node, false, None);
+    let fills: Vec<_> = backgrounds
+        .iter()
+        .map(|b| b.as_ref().map(|b| b.color))
+        .collect();
+    assert_eq!(fills, [None, Some([0, 255, 0, 255])]);
+}
+
 #[test]
 fn a_clipping_text_keeps_its_own_glyphs_inside_its_padding_box() {
     // CSS Overflow 3 §3: `overflow: hidden` clips the box's own inline

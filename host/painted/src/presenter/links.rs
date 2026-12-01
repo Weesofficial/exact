@@ -329,7 +329,8 @@ fn inline_sources(node: &exact_kernel::NodeRef<'_>) -> Vec<ViewId> {
         if node.props.str(PropId::Text).is_some() {
             out.push(node.id);
         } else {
-            for child in node.child_nodes().filter(|n| n.node_type == NodeType::Text) {
+            let children = node.child_nodes();
+            for child in children.filter(|n| n.node_type == NodeType::Text && n.is_shown_run()) {
                 collect(&child, out);
             }
         }
@@ -460,6 +461,41 @@ component App
         for (dx, id) in [-0.25, 0.25].into_iter().zip(ids) {
             assert_eq!(p.hit(x + dx / 2.625, y), Some(id));
         }
+    }
+
+    /// A `display: none` run makes no run: the run after it is its own
+    /// link's, not the hidden one's.
+    #[test]
+    fn a_link_after_a_hidden_run_is_hit_as_itself() {
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(
+                r#"component App
+  view
+    column
+      text font-size=16 testId="line"
+        text "A " href="/first"
+        text "gone " href="/hidden" display="none"
+        text "B" href="/second" testId="second"
+"#,
+            ),
+            (),
+            (200., 100.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.frame();
+        let k = p.host.kernel();
+        let node = k.node_by_key(k.find_by_test_id("line")[0]).unwrap();
+        let second = k.node_by_key(k.find_by_test_id("second")[0]).unwrap().id;
+        let paragraph = p.paragraph(node.id).unwrap();
+        let line = paragraph.layout_runs().next().unwrap();
+        let g = line.glyphs.iter().find(|g| g.run(line.run_base) == 1);
+        let g = g.unwrap();
+        let (x, y) = (g.x + g.w / 2., paragraph.baselines()[0] - 4.);
+        assert_eq!(p.hit(node.frame.x + x, node.frame.y + y), Some(second));
     }
 
     #[test]

@@ -92,7 +92,7 @@ pub(crate) fn text_palette(
             let Some(child) = kernel.node(child) else {
                 continue;
             };
-            if child.node_type == NodeType::Text {
+            if child.node_type == NodeType::Text && child.is_shown_run() {
                 text_palette(kernel, &child, dark, reveal, out);
             } else if child.inline_box().is_some() {
                 // An image's run (LLP 1011.002): a box, no glyphs.
@@ -193,7 +193,7 @@ fn collect_backgrounds(
             if child.inline_box().is_some() {
                 out.push(None); // an image's run paints its own box
             }
-            if child.node_type == NodeType::Text {
+            if child.node_type == NodeType::Text && child.is_shown_run() {
                 // A hidden box contributes no background; a visible ancestor
                 // still covers its characters.
                 // Inside another's, its own paints over that one, each box

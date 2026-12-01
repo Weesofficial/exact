@@ -288,6 +288,34 @@ fn a_region_run_says_whether_its_colour_is_fixed() {
         );
     }
 }
+/// A `display: none` text in a region's paragraph makes no run, so its
+/// request carries the runs either side of it, each with its own leaf.
+#[test]
+fn a_region_request_leaves_out_a_hidden_run() {
+    let source = r##"component App
+  view
+    column width="100%" height="100%"
+      view id="owner" width="100%" height=400 flex-shrink=0 overflow-x="hidden" overflow-y="hidden"
+        view id="content" width="100%" height="100%"
+          text
+            text "ab"
+            text "cd" display="none"
+            text "ef" color="#0000ff"
+        text "Preparing" id="pending"
+"##;
+    let plan = contract::compile(source).unwrap().encode();
+    let measurer = Box::new(MonospaceMeasurer::default());
+    let launch = exact_runner::time::Launch::NONE;
+    let (h, _) =
+        Host::boot_region(&plan, Data, measurer, 600., 800., registration(), launch).unwrap();
+    let (id, _) = h.pending_region_request().unwrap();
+    let wire: serde_json::Value =
+        serde_json::from_str(&h.region_request_json(id).unwrap()).unwrap();
+    let runs = wire["runs"].as_array().unwrap();
+    let texts: Vec<_> = runs.iter().map(|r| r["text"].as_str().unwrap()).collect();
+    assert_eq!(texts, ["ab", "ef"]);
+    assert_eq!(runs[1]["color"], serde_json::json!([0, 0, 255, 255]));
+}
 #[test]
 fn stale_bad_metrics_drop_only_their_owner_and_cannot_publish() {
     let (mut h, _, _) = fixture(registration()).unwrap();
