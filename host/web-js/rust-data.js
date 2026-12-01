@@ -335,7 +335,7 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
   // Beside app.ts, each source goes to the module its name gives (ts-data.js `install`): one the crate's RUST_SOURCES
   // lists to Rust, even when Rust calls it unknown, as natively; every other to app.ts.
   const owns = data.rustSources;
-  data.answer = ts ? (source, args, store, target, mutation, forced, owner) => owns.has(source) ? rust(source, args, store, target, mutation, forced, owner) : ts(source, args, store, target, mutation, forced) : rust;
+  data.answer = ts ? (source, args, store, target, mutation, forced, owner) => owns.has(source) ? rust(source, args, store, target, mutation, forced, owner) : ts(source, args, store, target, mutation, forced, owner) : rust;
   // A stream's messages that arrived together (request-send.js): each parsed in order (LLP 1016.000 D4), the last
   // one's answer theirs; one that answers with a request (the stream asked again) ends them there.
   // A two-way socket's `open` or frame is its own mapper's turn (LLP 1016.003 D4): it may send on that socket.

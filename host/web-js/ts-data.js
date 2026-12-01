@@ -641,6 +641,7 @@ export function install(data, rustSources = null, modules = null) {
     Object.defineProperty(e, 'status', { value: 501, enumerable: true });
     return Promise.reject(e);
   };
+  const authCall = () => answering.call ?? (answering.promiseCall?.name !== undefined ? answering.promiseCall : null) ?? activeCall();
   __AUTH_INSTALL__
   // A module's `kept(source, args, value)` is given the answers its page was
   // rendered with, once, before it is first asked: they are its own answers,
@@ -659,22 +660,22 @@ export function install(data, rustSources = null, modules = null) {
       }
     }
   };
-  const ts = (name, args, store, target, mutation = false, forced) => {
+  const ts = (name, args, store, target, mutation = false, forced, owner = null) => {
     if (!seeded) seed();
     const types = sourceTypes[name], [params, result] = types ?? [[], 'u'];
     // The store as the module sees it (LLP 1018): a read marks the answer.
     const seen = createSecretFacade(store, tsGrantSet, kept);
     // A call that read the store and then threw read it too: its resource is a store reader (LLP 1146 §2.3).
     threwRead = false; threwClock = false; threwWatches = null;
-    try { return answerWith(name, args, target, mutation, types, params, result, seen, forced); } catch (e) { threwRead = !!seen.read; throw e; }
+    try { return answerWith(name, args, target, mutation, types, params, result, seen, forced, owner); } catch (e) { threwRead = !!seen.read; throw e; }
   };
-  const answerWith = (name, args, target, mutation, types, params, result, seen, forced) => {
+  const answerWith = (name, args, target, mutation, types, params, result, seen, forced, owner) => {
     // A kept key's work is counted on its answer as an ordinary fetch is (LLP 1016.000 D9).
     for (const name of ['key', 'keepKey', 'exclusive']) { const op = seen[name]; seen[name] = (...a) => ordinary(() => op(...a)); }
     asking = target ?? name; watching = name;
     for (const sources of moduleWatched.values()) sources.delete(name);
     // The origin of the commit that asked it (LLP 1133.002 D12), which a fetch it makes carries (LLP 1133.036 D6).
-    const call = answering.call = { stream: null, mutation, forced, name: target ?? name, turn: true, input: mutation && rt.Origin.input === true, origin: rt.Origin.now(), invocation: rt.Invocation?.id ?? 0, watches: new Set() }, target_ = target ?? name;
+    const call = answering.call = { stream: null, mutation, forced, owner, name: target ?? name, turn: true, input: mutation && rt.Origin.input === true, origin: rt.Origin.now(), invocation: rt.Invocation?.id ?? 0, watches: new Set() }, target_ = target ?? name;
     if (call.origin !== 'app') answering.untraced.add(call);
     // What the source sent goes once the commit that asked it stands: an answer in flight's (a resource's, or a mutation's that
     // answers with a promise) whatever it then answers, a refused commit saying so (LLP 1016.000 D7, amended 2026-10-18).
@@ -729,7 +730,7 @@ export function install(data, rustSources = null, modules = null) {
   // routes them natively.
   data.uploads = ledger; // the uploads a resource asks are asked once (LLP 1016.000 D10)
   const rust = data.rustSources = rustSources && new Set(rustSources);
-  data.answer = rust ? (name, args, store, target, mutation, forced) => rust.has(name) ? null : ts(name, args, store, target, mutation, forced) : ts;
+  data.answer = rust ? (name, args, store, target, mutation, forced, owner) => rust.has(name) ? null : ts(name, args, store, target, mutation, forced, owner) : ts;
   // An overlay (`overlay.js`): what a resource shows while writes affect it, in overlay mode; `undefined` without one,
   // and for a Rust source, whose overlay is the Rust module's.
   overlaying.say = line => rt.journal.push(`t=${rt.clock.now} ${line}`);

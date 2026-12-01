@@ -288,6 +288,7 @@ static NSMutableDictionary *inventory(UIWindow *window, BOOL settling) {
   for (NSNumber *b in w->imageBytes.allValues) imageBytes += b.doubleValue;
   double viewportPixels = w->viewport.size.width * w->viewport.size.height * w->scale * w->scale;
   return [@{
+    @"style": window.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? @"dark" : @"light",
     @"visited": @(w->visited), @"mounted": @(w->mounted), @"layers": @(w->layers), @"animating": @(w->animating), @"held": @(w->held),
     @"bounds": @(round(w->bounds)), @"boundsPerViewport": @(viewportPixels > 0 ? rounded(w->bounds / viewportPixels, 0.001) : 0),
     @"kinds": kinds, @"features": features,
@@ -392,15 +393,18 @@ static void settle(NSDictionary *request, NSDictionary *previous, uint64_t wakes
 }
 
 /// `{"op":"idle"}`: wait, reading no tree, until the main run loop woke only for this check and the app reports no
-/// work pending, twice in a row 100 ms apart, or 5 s pass; then `{"k":"idle", settled, tries, pending}`
+/// work pending, twice in a row 100 ms apart, or 5 s pass; then `{"k":"idle", settled, tries, pending, style}`, `style`
+/// the window's appearance
 static void idle(uint64_t wakes, NSInteger quiet, double deadline, NSInteger tries) {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     dispatch_async(dispatch_get_main_queue(), ^{
       NSInteger pending = pendingWork();
       NSInteger now = FeelWakes() - wakes == 1 && pending <= 0 ? quiet + 1 : 0;
       if (now >= 2 || CACurrentMediaTime() > deadline) {
+        UIWindow *window = appWindow();
         FeelEmit(FeelJSON(@{@"k": @"idle", @"t": @(CACurrentMediaTime()), @"settled": @(now >= 2), @"tries": @(tries),
-                            @"pending": pendingJSON(pending)}));
+                            @"pending": pendingJSON(pending),
+                            @"style": window.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? @"dark" : @"light"}));
         return;
       }
       idle(FeelWakes(), now, deadline, tries + 1);

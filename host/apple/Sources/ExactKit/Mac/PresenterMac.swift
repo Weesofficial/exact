@@ -1386,10 +1386,10 @@ package final class Presenter {
         tables.children(id, want)
         dataTables.children(id, want)
         let mounted = want.filter { !dialogs.owns($0) && !menus.owns($0) && !blocks.owns($0) && !tables.owns($0, in: id) && ($0.superview as? DataTableCell)?.home !== parent && !flightHost.isFlying($0) }
-        placeChildren(want, mounted: mounted, in: container, reparented: &reparented, leaving: leaving)
+        placeChildren(want, mounted: mounted, in: container, under: parent, reparented: &reparented, leaving: leaving)
     }
 
-    private func placeChildren(_ want: [NodeView], mounted: [NodeView], in container: NSView, reparented: inout Set<UInt32>, leaving: Set<UInt32>? = nil) {
+    private func placeChildren(_ want: [NodeView], mounted: [NodeView], in container: NSView, under parent: NodeView? = nil, reparented: inout Set<UInt32>, leaving: Set<UInt32>? = nil) {
         let wanted = Set(want.map { ObjectIdentifier($0) })
         for child in NodeView.structural(container.subviews) where !wanted.contains(ObjectIdentifier(child)) && !isLeaving(child) && !teardown.holds(child) {
             guard let node = child as? NodeView, leaving?.contains(node.id) != true else { continue }
@@ -1399,7 +1399,7 @@ package final class Presenter {
         for child in mounted where child.superview !== container {
             reparented.insert(child.id)
             child.rejoinUnderHold()
-            child.prepareToMount()
+            child.prepareToMount(under: parent)
             container.addSubview(child)
             regrid(child)
         }

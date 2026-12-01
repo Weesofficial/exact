@@ -162,6 +162,20 @@ final class StagedApplyMacTests: XCTestCase {
         XCTAssertTrue(plan.afterReveal.isEmpty && p.afterBatchWork.isEmpty, "the hatch's build ran with the reveal")
     }
 
+    /// A prepared view knows the node it mounted under (`inKeptRow` asks),
+    /// whether it was built under a live parent or attached under a large one.
+    func testAPreparedViewKnowsTheNodeItMountedUnder() throws {
+        let p = Presenter()
+        show(p.viewport)
+        p.apply(wireBatch(tree))
+        let plan = try XCTUnwrap(p.stagePlan(replacement()))
+        XCTAssertTrue(plan.large.contains(9100))
+        while !plan.preparedAll { p.prepare(plan, until: .infinity) }
+        let top = try XCTUnwrap(plan.made[9100])
+        XCTAssertTrue(top.mountParent === p.views[9001], "built under a live parent")
+        XCTAssertTrue(plan.made[9200]?.mountParent === top, "attached under a large one")
+    }
+
     func testABatchLeavesAStagedOneAloneOnlyWhereItTouchesNothingThatOneTouches() throws {
         let p = Presenter()
         show(p.viewport)

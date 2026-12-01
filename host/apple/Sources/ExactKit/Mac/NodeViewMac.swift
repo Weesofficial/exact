@@ -64,6 +64,12 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     var textRasterFailed = false
     var textRasterPending = false
     var textRasterUsesStrips = false
+    /// The node this one was last mounted under (`prepareToMount(under:)`),
+    /// which `inKeptRow` asks; nil where a mount named none, and once the
+    /// node leaves its container.
+    weak var mountParent: NodeView?
+    /// `inKeptRow` as of a mount epoch (`NodeView.mountEpoch`).
+    var keptRowCache: (epoch: UInt64, kept: Bool)?
     var flowShapes: [TextFlowShape] = []
     var columnRecord: ColumnRecord?  // LLP 1093 D7: fragments or columns
     var cachedTextLayout: (width: CGFloat, paragraph: Paragraph)?
@@ -1092,7 +1098,10 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         pressMoves &+= 1
         super.viewDidMoveToSuperview()
         overflowClipGeometryChanged()
-        if superview == nil { boxFilter?.remove() } else if boxFilter != nil { renderFilter() }
+        if superview == nil {
+            boxFilter?.remove()
+            if mountParent != nil { mountParent = nil; NodeView.mountEpoch &+= 1 }
+        } else if boxFilter != nil { renderFilter() }
         paintOrderMoved()
         syncDisabledLook() // a list's row is known by where it is mounted (PressLookMac.swift)
         if window != nil { retintSubtree() } // and its tint by what is above it (NodeColorMac.swift)

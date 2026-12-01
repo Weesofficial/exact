@@ -161,6 +161,13 @@ impl WordBoundary {
             self.0 = Some(last);
         }
     }
+
+    /// An inline box's run text, past which no word runs on: Chrome's
+    /// `LayoutText::PreviousCharacter` stops at an atomic inline.
+    pub(crate) fn inline_box(&mut self) -> Cow<'static, str> {
+        self.push(crate::text::inline_box::INLINE_BOX_TEXT);
+        crate::text::inline_box::INLINE_BOX_TEXT.into()
+    }
 }
 
 /// The first letter of each word in titlecase, everything else untouched.
@@ -445,5 +452,38 @@ mod tests {
             assert_eq!(t(Capitalize, text), want, "{text}");
         }
         assert_eq!(Capitalize.apply("web", "日本"), "Web");
+    }
+
+    /// Chrome 156's innerText of `hel<img>lo` under `text-transform:
+    /// capitalize` is `HelLo`: an image ends the word before it, as
+    /// `LayoutText::PreviousCharacter` stops at an atomic inline.
+    #[test]
+    fn capitalize_starts_a_word_after_an_image_in_the_text() {
+        let mut arena = crate::arena::NodeArena::new();
+        let p = arena.alloc(1, crate::NodeType::Text).unwrap();
+        let r1 = arena.alloc(2, crate::NodeType::Text).unwrap();
+        let img = arena.alloc(3, crate::NodeType::Image).unwrap();
+        let r2 = arena.alloc(4, crate::NodeType::Text).unwrap();
+        arena.set_children(p, vec![r1, img, r2]);
+        for slot in [r1, img, r2] {
+            arena.set_parent(slot, Some(p));
+        }
+        arena.set_prop(r1, crate::PropId::Text, "hel".into());
+        arena.set_prop(r2, crate::PropId::Text, "lo".into());
+        arena
+            .style_mut(p)
+            .set_dynamic(
+                crate::StyleId::TextTransform,
+                &crate::style::StyleValue::Text("capitalize".into()),
+            )
+            .unwrap();
+        let mut runs = Vec::new();
+        arena.text_runs(p, &mut runs);
+        let texts: Vec<&str> = runs.iter().map(|r| &*r.text).collect();
+        assert_eq!(
+            texts,
+            ["Hel", crate::text::inline_box::INLINE_BOX_TEXT, "Lo"]
+        );
+        assert_eq!(arena.shown_text(r2).as_deref(), Some("Lo"));
     }
 }

@@ -686,15 +686,25 @@ extension NavigationHost {
     /// take the whole view, where `env()` is 0 but the screen's insets are not.
     /// Whether any changed.
     func reportLocalInsets() -> Bool {
-        var wanted: [UInt32?: [CGFloat]] = [:]
+        var wanted: [UInt32?: [CGFloat]] = [:], borrowed: Set<UInt32> = []
         for c in controllers.values where presenter.views[c.node.id] === c.node {
-            let last = localInsets.wanted[c.node.id]
+            // What UIKit last gave the route: nothing while it holds insets it borrowed arriving (`arrivingInsets`)
+            let last = localInsets.borrowed.contains(c.node.id) ? nil : localInsets.wanted[c.node.id]
             let stack = stackTransition(for: c)
             let moving = stack != nil || c.navigationController?.transitionCoordinator != nil
             let presenting = c.inPresentation && stack == nil
             let view = c.surface
             guard view.window != nil, c.node.window != nil, !c.safeAreaNeedsLayout, last == nil || !moving || c.appearing || presenting else {
-                wanted[c.node.id] = last
+                // A route written to a stack UIKit has yet to place it in borrows the insets of the route that stack
+                // shows, the safe area UIKit gives it there (`RouteController.arriving`): its content lays out where
+                // it will rest, and UIKit's first measure once it places the route changes nothing
+                if last == nil, view.window == nil, let insets = arrivingInsets(c) {
+                    wanted[c.node.id] = insets
+                    borrowed.insert(c.node.id)
+                } else {
+                    wanted[c.node.id] = localInsets.wanted[c.node.id]
+                    if localInsets.borrowed.contains(c.node.id) { borrowed.insert(c.node.id) }
+                }
                 continue
             }
             let box = c.node.convert(c.node.bounds, to: view)
@@ -719,8 +729,14 @@ extension NavigationHost {
             let safe = ExactView.agentSize == nil ? view.safeAreaInsets : .zero
             wanted[nil] = [safe.top, safe.right, safe.bottom, safe.left]
         }
-        defer { localInsets.wanted = wanted }
+        defer { localInsets.wanted = wanted; localInsets.borrowed = borrowed }
         return localInsets.wanted != wanted
+    }
+
+    /// The local insets of the route shown in the stack `route` is written to (`RouteController.arriving`).
+    private func arrivingInsets(_ route: RouteController) -> [CGFloat]? {
+        guard let shown = route.arriving?.stackRoutes.last as? RouteController, shown !== route else { return nil }
+        return localInsets.wanted[shown.node.id]
     }
 
     func padsTop(_ route: RouteController) -> Bool {

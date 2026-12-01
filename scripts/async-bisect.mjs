@@ -56,11 +56,19 @@ export function newFailures(before, now) {
   });
 }
 
+/** Whether `failures` say the scroll render bench's check could not finish the case whose regression `f` names, so they
+ * say nothing of it (LLP 1144 D7, `--check`) */
+export function unmeasuredCase(failures, f) {
+  const m = /^(\S+): REGRESSION (\S+)$/.exec(f);
+  return !!m && failures.includes(`${m[1]}: UNFINISHED ${m[2]}`);
+}
+
 /** The same failure names at a probe: other compile failures, timeouts and omitted steps obstruct attribution. */
 export function probeOutcomes(result, wanted) {
   return Object.fromEntries(wanted.map(f => {
     const check = result.checks[f.split(': ', 1)[0]], o = over(f);
     if (holds(result.failures, f)) return [f, 'fail'];
+    if (unmeasuredCase(result.failures, f)) return [f, 'unknown'];
     // The row over its ceiling by a distance it did not name says nothing of this step.
     if (o && result.failures.includes(o.row)) return [f, 'unknown'];
     return [f, check && !check.skipped && check.complete ? 'pass' : 'unknown'];

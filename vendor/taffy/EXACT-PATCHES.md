@@ -2638,3 +2638,28 @@ algorithm and, where it applies, Chrome 159) and
 `kernel/tests/it/fixtures/browser_intrinsic.tsv` against Chrome 159: a
 percentage height under the column's height that reaches a ratio, and a
 nested wrapping column.
+
+## Patch 85: a grid with no items keeps its explicit tracks
+
+`TaffyView::compute_child_layout` dispatched a `display: grid` node without
+children as a leaf, so a grid with `grid-template-rows: 22px 30px` and no
+items was 0 tall, and one with `grid-template-columns: 40px 10px` in a
+shrinking flex column was as narrow as its padding. CSS Grid 1 §7.1: the
+explicit grid's tracks exist whether or not items fill them, and Chrome sizes
+an empty grid to its tracks and gaps. A childless grid without a measure
+context now runs the grid algorithm; a measured leaf (a text) keeps its
+measure.
+
+**Held by** `kernel/tests/it/browser_cases.rs::a_grid_with_no_items_keeps_its_explicit_tracks`.
+
+## Patch 86: an inset-modified containing block is never negative
+
+`solve_axis` gave an absolutely positioned box's auto margins
+`area - start - end - size - margins` even when the insets alone left less
+than nothing of the containing block. CSS Position 3 §4.1 reduces the inset
+that gives way until the inset-modified containing block is empty, so a
+50px box with `top: 0; bottom: 130px; margin-top: auto` in a 100px block
+sits at -50, as in Chrome, not at -80. Only the free space the auto margins
+share changes; the offset still comes from the inset that holds.
+
+**Held by** `kernel/tests/it/browser_cases.rs::auto_margins_share_an_inset_modified_containing_block_no_smaller_than_zero`.

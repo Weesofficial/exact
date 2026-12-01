@@ -55,6 +55,18 @@ final class TextRasterMacTests: XCTestCase {
         XCTAssertTrue(next.textRaster === pixels, "layers share immutable pixels")
     }
 
+    /// A rebound row's label shows none of the old item's pixels: they go
+    /// at its `renew`, and the new item's first pixels come as it shows.
+    func testARenewedLabelKeepsNoneOfTheOldItemsPixels() throws {
+        let p = fixture()
+        let label = try XCTUnwrap(p.views[2])
+        XCTAssertTrue(p.textRasters.ensure(label, urgent: true))
+        XCTAssertNotNil(label.textRaster)
+        p.renew(2)
+        XCTAssertNil(label.textRaster, "the old item's label is not shown under the new")
+        XCTAssertNil(label.textRasterKey)
+    }
+
     private func pixels(_ surface: IOSurface) -> Data {
         CapturePixels.bytes(TextRasterImage(surface, frame: .zero, covered: .zero, headroom: 0))
     }

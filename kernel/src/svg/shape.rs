@@ -222,9 +222,18 @@ pub fn view_box_transform(
     if vb.width <= 0.0 || vb.height <= 0.0 {
         return None;
     }
-    let mut words = preserve.unwrap_or("xMidYMid meet").split_whitespace();
-    let align = words.next().unwrap_or("xMidYMid");
-    let slice = words.next() == Some("slice");
+    // `<align> [meet | slice]?`; anything else is invalid and takes the
+    // default, as Chrome does.
+    const ALIGN: [&str; 10] = [
+        "none", "xMinYMin", "xMidYMin", "xMaxYMin", "xMinYMid", "xMidYMid", "xMaxYMid", "xMinYMax",
+        "xMidYMax", "xMaxYMax",
+    ];
+    let words: Vec<&str> = preserve.unwrap_or("").split_whitespace().collect();
+    let (align, slice) = match words.as_slice() {
+        [a] if ALIGN.contains(a) => (*a, false),
+        [a, m @ ("meet" | "slice")] if ALIGN.contains(a) => (*a, *m == "slice"),
+        _ => ("xMidYMid", false),
+    };
     let (mut sx, mut sy) = (width / vb.width, height / vb.height);
     if align != "none" {
         let s = if slice { sx.max(sy) } else { sx.min(sy) };

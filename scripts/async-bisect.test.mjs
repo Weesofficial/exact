@@ -31,7 +31,7 @@ test('only a finished probe can clear a failure; a failure it found still counts
   expect(probeOutcomes({ failures: [], checks: { test: { complete: true, status: 1 } } }, ['test: absent'])).toEqual({ 'test: absent': 'pass' });
 });
 
-import { checkout, withLaneEdits, run as runCheck, failureSelection, nothing, probeSteps, extraChecks, checks, fullCoverage, hostFullCoverage, shouldRunFull, nextFullState, gatedOutcome, covers, failureAffected, failures, retainSkippedFailures } from './async.mjs';
+import { checkout, withLaneEdits, run as runCheck, failureSelection, nothing, probeSteps, extraChecks, checks, fullCoverage, hostFullCoverage, shouldRunFull, nextFullState, gatedOutcome, covers, failureAffected, failures, owners, retainSkippedFailures, scrollRenderProbe, unfinishedAttribution, unfinishedStreak } from './async.mjs';
 import { Store, fingerprint } from './async-inputs.mjs';
 import { stoppedEarly } from './known.mjs';
 
@@ -342,4 +342,88 @@ test('difftest failure extraction captures ACCOUNTING, UNDECODED, OPCODES, EXPAN
     expect(paired).toContain('difftest: DIVERGE other');
     expect(paired).toContain(expected);
   }
+});
+
+test('the scroll render bench\'s check runs hourly in the Exact app, daily whole, and a probe only its failing cases', () => {
+  const step = (selection) => checks('abc', null, { ...nothing(), ...selection }).find(([n]) => n === 'scroll-render');
+  expect(step({})).toBeUndefined();
+  expect(step({ scrollRender: true }).slice(2)).toEqual([['bench/scroll-render/run.mjs', 'run', '--check', '--hourly', '--apps', 'exact'], { hangMs: 60 * 60 * 1000 }]);
+  expect(step({ scrollRender: true, full: true }).slice(2)).toEqual([['bench/scroll-render/run.mjs', 'run', '--check'], { hangMs: 2 * 60 * 60 * 1000 }]);
+  expect(step({ scrollRender: true, full: true, scrollRenderCases: ['text-list', 'walk'], scrollRenderTwin: true }).slice(2))
+    .toEqual([['bench/scroll-render/run.mjs', 'run', '--check', '--cases', 'text-list', '--walk'], { hangMs: 60 * 60 * 1000 }]);
+  // Exact's alone where no failure was found in both apps; the walk's case where only the walk failed; the hourly set
+  // where only the check's own names did
+  expect(scrollRenderProbe(['text-list'], false)).toEqual(['--cases', 'text-list', '--apps', 'exact']);
+  expect(scrollRenderProbe(['walk'], true)).toEqual(['--cases', 'mixed', '--walk']);
+  expect(scrollRenderProbe(['controls', 'calibration'], true)).toEqual(['--cases', 'calibration']);
+  expect(scrollRenderProbe(['controls'], false)).toEqual(['--hourly', '--apps', 'exact']);
+});
+
+test('the bench\'s check names a failure by kind and case, and owns it by case and by the apps that found it', () => {
+  const log = 'ratio · mixed: Exact over UIKit layers 2.3\nREGRESSION text-list: at 0: layers is 92, not 91\nREGRESSION text-list: at 1063: layers is 93, not 92\n'
+    + 'UNFINISHED runtime: baselines are for iPhone-Duo on iOS-27-1 (24A94425)\nREPORTED mixed: not admitted to the baseline\n';
+  const found = failures('scroll-render', log, 1);
+  expect(found).toEqual(['scroll-render: REGRESSION text-list', 'scroll-render: UNFINISHED runtime']);
+  expect(owners('scroll-render', log, found, ['run', '--check', '--hourly', '--apps', 'exact']))
+    .toEqual({ 'scroll-render: REGRESSION text-list': ['bench:scroll-render:text-list'], 'scroll-render: UNFINISHED runtime': ['bench:scroll-render:runtime'] });
+  const daily = owners('scroll-render', log, found, ['run', '--check']);
+  expect(daily[found[0]]).toEqual(['bench:scroll-render:text-list', 'bench:scroll-render:twin']);
+  const hourly = covers('scroll-render', { ...nothing(), scrollRender: true });
+  expect(hourly).toContain('bench:scroll-render:text-list');
+  expect(hourly).toContain('bench:scroll-render:runtime');
+  expect(hourly).not.toContain('bench:scroll-render:walk');
+  expect(hourly).not.toContain('bench:scroll-render:pictures-hlg');
+  expect(covers('scroll-render', { ...nothing(), full: true, scrollRender: true })).toBeNull();
+  // A probe reruns the failing cases, in both apps where both found one
+  const narrowed = failureSelection({ ...nothing(), full: true, scrollRender: true }, [found[0]], daily);
+  expect([narrowed.scrollRenderCases, narrowed.scrollRenderTwin]).toEqual([['text-list'], true]);
+  expect(covers('scroll-render', narrowed)).toEqual(['bench:scroll-render:text-list', 'bench:scroll-render:twin']);
+  // Any commit the bench reads may have broken a case only the daily run checks; one it does not read cannot
+  const known = new Set(['bench:scroll-render']);
+  expect(failureAffected({ ...nothing(), ids: ['bench:scroll-render'] }, ['bench:scroll-render:walk'], known, 'scroll-render')).toBe(true);
+  expect(failureAffected({ ...nothing(), ids: [] }, ['bench:scroll-render:walk'], known, 'scroll-render')).toBe(false);
+});
+
+test('an hourly run keeps what it did not measure: a daily case, a failure found in both apps, a case it could not finish', () => {
+  const steps = new Set(['scroll-render']), regression = 'scroll-render: REGRESSION text-list';
+  const hourly = (found = []) => ({ full: false, failures: [...found], owners: {},
+    checks: { 'scroll-render': { status: found.length ? 1 : 0, complete: true, covers: covers('scroll-render', { ...nothing(), scrollRender: true }) } } });
+  const kept = (previous, owner, result) => { retainSkippedFailures([previous], result, { [previous]: owner }, steps); return result.failures.includes(previous); };
+  expect(kept('scroll-render: REGRESSION walk', ['bench:scroll-render:walk'], hourly())).toBe(true);
+  expect(kept(regression, ['bench:scroll-render:text-list', 'bench:scroll-render:twin'], hourly())).toBe(true);
+  expect(kept(regression, ['bench:scroll-render:text-list'], hourly())).toBe(false);
+  expect(kept(regression, ['bench:scroll-render:text-list'], hourly(['scroll-render: UNFINISHED text-list']))).toBe(true);
+  // Only what this run found holds a regression back, not an unfinished line it kept
+  const both = hourly(), unfinished = 'scroll-render: UNFINISHED text-list';
+  retainSkippedFailures([unfinished, regression], both, { [unfinished]: ['bench:scroll-render:text-list', 'bench:scroll-render:twin'], [regression]: ['bench:scroll-render:text-list'] }, steps);
+  expect(both.failures).toEqual([unfinished]);
+  // An hourly run that finds a failure found in both apps again keeps it the twin's
+  const again = hourly([regression]);
+  again.owners[regression] = ['bench:scroll-render:text-list'];
+  retainSkippedFailures([regression], again, { [regression]: ['bench:scroll-render:text-list', 'bench:scroll-render:twin'] }, steps);
+  expect(again.owners[regression]).toEqual(['bench:scroll-render:text-list', 'bench:scroll-render:twin']);
+  // At a probe, a case it could not finish is unknown, and another case it finished is not
+  const probe = { checks: { 'scroll-render': { status: 1, complete: true } }, failures: ['scroll-render: UNFINISHED text-list'] };
+  expect(probeOutcomes(probe, [regression, 'scroll-render: REGRESSION mixed'])).toEqual({ [regression]: 'unknown', 'scroll-render: REGRESSION mixed': 'pass' });
+});
+
+test('an unfinished case is named with its range, never bisected', () => {
+  expect(unfinishedAttribution(['scroll-render: UNFINISHED text-list', 'scroll-render: REGRESSION mixed'], 'a', 'b'))
+    .toEqual({ 'scroll-render: UNFINISHED text-list': { unresolved: 'a probe that could not finish', good: 'a', bad: 'b' } });
+});
+
+test('a case the bench found unfinished on three of its runs in a row is due a line, once', () => {
+  const unmeasured = 'scroll-render: UNFINISHED text-list', runtime = 'scroll-render: UNFINISHED runtime';
+  let counts = {};
+  const dues = [];
+  // Found, found, kept by a run that did not measure it, found, found
+  for (const found of [true, true, false, true, true]) {
+    const streak = unfinishedStreak(counts, { failures: [unmeasured, runtime] }, new Set(found ? [unmeasured, runtime] : []));
+    counts = streak.counts;
+    dues.push(streak.due);
+  }
+  expect(dues).toEqual([[], [], [], [unmeasured], []]);
+  expect(Object.keys(counts)).toEqual([unmeasured], 'a runtime the baseline is not for has its one issue already');
+  // A run that measured it ends the streak
+  expect(unfinishedStreak({ [unmeasured]: 2 }, { failures: [] }, new Set()).counts).toEqual({});
 });

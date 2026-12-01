@@ -295,3 +295,96 @@ fn a_blended_reference_samples_its_external_source_and_transitive_children() {
         &k.node(ink).unwrap()
     ));
 }
+
+/// LLP 1055.000 D7: a gradient or pattern in `objectBoundingBox` units on a
+/// line with no width, or a pattern tile with no area, is not rendered, so
+/// the paint's fallback colour paints, as Chrome 156 and Firefox draw it
+/// (a vertical line `stroke="url(#g) #00ff00"` is green). Without a
+/// fallback nothing paints.
+#[test]
+fn a_server_that_is_not_rendered_paints_the_fallback() {
+    use NodeType::*;
+    let mut d = Doc::new();
+    let svg = d.node(
+        Svg,
+        &[(StyleId::Width, "100"), (StyleId::Height, "100")],
+        &[],
+    );
+    let grad = d.node(SvgLinearGradient, &[], &[(PropId::Id, "g")]);
+    let s0 = d.node(SvgStop, &[(StyleId::StopColor, "#ff0000")], &[]);
+    let s1 = d.node(
+        SvgStop,
+        &[(StyleId::StopColor, "#0000ff")],
+        &[(PropId::Offset, "1")],
+    );
+    d.children(grad, &[s0, s1]);
+    let cell = |d: &mut Doc| {
+        d.node(
+            SvgRect,
+            &[
+                (StyleId::Width, "100"),
+                (StyleId::Height, "100"),
+                (StyleId::Fill, "#ff0000"),
+            ],
+            &[],
+        )
+    };
+    let boxed = d.node(
+        SvgPattern,
+        &[(StyleId::Width, "0.5"), (StyleId::Height, "0.5")],
+        &[(PropId::Id, "p")],
+    );
+    let c = cell(&mut d);
+    d.children(boxed, &[c]);
+    let flat = d.node(
+        SvgPattern,
+        &[(StyleId::Width, "0"), (StyleId::Height, "10")],
+        &[(PropId::Id, "z"), (PropId::PatternUnits, "userSpaceOnUse")],
+    );
+    let c = cell(&mut d);
+    d.children(flat, &[c]);
+    let line = |d: &mut Doc, stroke: &str| {
+        d.node(
+            SvgLine,
+            &[(StyleId::Stroke, stroke), (StyleId::StrokeWidth, "10")],
+            &[
+                (PropId::X1, "10"),
+                (PropId::Y1, "10"),
+                (PropId::X2, "10"),
+                (PropId::Y2, "90"),
+            ],
+        )
+    };
+    let gradient = line(&mut d, "url(#g) #00ff00");
+    let pattern = line(&mut d, "url(#p) #00ff00");
+    let bare = line(&mut d, "url(#g)");
+    let tile = d.node(
+        SvgRect,
+        &[
+            (StyleId::Width, "20"),
+            (StyleId::Height, "20"),
+            (StyleId::Fill, "url(#z) #00ff00"),
+        ],
+        &[],
+    );
+    d.children(svg, &[grad, boxed, flat, gradient, pattern, bare, tile]);
+    let k = d.kernel(&[svg], 400.0);
+    let s = resolve(&k, svg);
+    let shape = |id: u32| match &find(&s.items, id).unwrap().kind {
+        Kind::Shape(sh) => sh.clone(),
+        _ => unreachable!(),
+    };
+    let green = exact_kernel::ColorValue::Fixed(exact_kernel::Color(0x00ff_00ff));
+    for (id, what) in [(gradient, "gradient"), (pattern, "pattern")] {
+        let stroke = shape(id).stroke.expect(what);
+        assert_eq!(stroke.color, green, "{what}");
+        assert!(
+            stroke.server.is_none() && stroke.pattern.is_none(),
+            "{what}"
+        );
+    }
+    let fill = shape(tile).fill.expect("a tile with no area");
+    assert_eq!(fill.color, green);
+    assert!(fill.pattern.is_none());
+    assert!(shape(bare).stroke.is_none(), "no fallback: nothing");
+}

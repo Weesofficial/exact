@@ -195,9 +195,13 @@ impl<'a> Walk<'a> {
                     if let Some((first, _, frame, armed)) =
                         earlier.iter().find(|(_, g, _, _)| !exclusive(g, guard))
                     {
+                        // A lifted child's names as it wrote them.
+                        let shown = contract_syntax::inline::calls::shown;
+                        let written = target.as_str();
+                        let target = shown(target);
                         let reaches = match mutation {
                             Some(m) => match &m.then {
-                                Some((then, _)) => format!("`then {then}`"),
+                                Some((then, _)) => format!("`then {}`", shown(then)),
                                 None => format!("`{target}`"),
                             },
                             None => format!("`{target}`"),
@@ -206,7 +210,7 @@ impl<'a> Walk<'a> {
                         // The fix names `queue` (LLP 1092 D6) unless the
                         // action also assigns the slot: a reply it means to
                         // drop, which a queue would land anyway (D4).
-                        let fix = if self.assigns.contains(target.as_str()) {
+                        let fix = if self.assigns.contains(written) {
                             "send once, or use a mutation per request".to_string()
                         } else {
                             format!("send once, use a mutation per request, or declare `mutation {target} … queue` to run both in order")
@@ -224,7 +228,7 @@ impl<'a> Walk<'a> {
                                     made_in(action, self.frame, *span)
                                 )
                             };
-                            let fix = if self.assigns.contains(target.as_str()) {
+                            let fix = if self.assigns.contains(written) {
                                 "send once, make the sends arms of one `if … else if`, or use a mutation per request".to_string()
                             } else {
                                 format!("send once, make the sends arms of one `if … else if`, use a mutation per request, or declare `mutation {target} … queue` to run both in order")
@@ -461,6 +465,7 @@ impl<'a> Both<'a> {
             return;
         }
         let action = contract_syntax::inline::calls::shown(self.action);
+        let target = contract_syntax::inline::calls::shown(target);
         let (first_where, this_where) = (
             made_in(action, *frame, *first),
             made_in(action, self.frame, at),

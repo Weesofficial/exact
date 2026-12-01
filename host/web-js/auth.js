@@ -6,7 +6,7 @@
 // reports; under the agent the request is held (D7) and `tap @t cancel` or
 // `type @t <callback URL>` answers it (agent.js). Bundled only for an app
 // whose grants name `auth.session`, `auth.apple` or `auth.google`.
-import { journal, clock, nextTicket, Origin, Invocation } from "./rt.js";
+import { journal, clock, nextTicket, Origin, Invocation, LetGo } from "./rt.js";
 import { trimGrant, grantWords } from "./admission.js";
 import { loadOnce } from '../web/load-once.js';
 
@@ -127,12 +127,57 @@ function summary(s) {
 const fixtureOrigin = () => { const o = clock.agent && typeof location === "object" ? new URL(globalThis.performance?.getEntriesByType?.("navigation")[0]?.name ?? location.href).searchParams.get("authFixture") : null; return o && /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(o) ? o : null; };
 
 // ---------------------------------------------------------------- sessions
-/** Live sessions: { ticket, target, session, done(status, body), held }. */
+/** Live sessions: { ticket, target, call, session, prepared, done(status, body), release, close, held }. */
 const Live = [];
 let Glue = null;
 const loads = {};
 const loadAuth = () => loadOnce(loads, 'auth', () => import('./auth-glue.js').then(() => Glue = globalThis.exact.authHost), error => say(`auth: unavailable: ${error.message}`));
+
+/** Whether a data-source answer call still owns a live ticket in the runtime. */
+function callLive(call) {
+  if (!call) return true;
+  if (call.settled || call.stood === false) return false;
+  const t = call.ticket;
+  if (!t) return true;
+  const o = t.owner;
+  return !!o && !o.gone && (o.parallel ? o.tickets.includes(t) : o.ticket === t);
+}
+
+/** An abandoned auth promise never settles (LLP 1069.006 D3/D4), so close its ticket and release call bookkeeping directly. */
+function retireCall(call) {
+  if (!call) return;
+  const t = call.ticket;
+  if (t) {
+    t.closed = true;
+    if (t.waiting) {
+      t.waiting = false;
+      call.recount?.();
+    }
+  }
+  call.abandon?.();
+}
+
+/** Drop a live session without settling its promise (superseded or its owning call was let go). */
+function drop(l, currentCall = null) {
+  const at = Live.indexOf(l);
+  if (at < 0) return;
+  Live.splice(at, 1);
+  say(l.held ? `device auth ${l.ticket} retired` : `auth ${l.ticket}: cancelled by supersession`);
+  l.close?.();
+  if (l.prepared) cancelAuthWindow(l.prepared);
+  l.release();
+  if (l.call && l.call !== currentCall) retireCall(l.call);
+}
+
+/** Retire every live session whose owning resource or mutation call has been let go. */
+export function prune() {
+  for (let i = Live.length - 1; i >= 0; i--) {
+    if (Live[i].call && !callLive(Live[i].call)) drop(Live[i]);
+  }
+}
+
 function settle(ticket, status, body) {
+  prune();
   const at = Live.findIndex(l => l.ticket === ticket);
   if (at < 0) return say(`auth ${ticket}: a late completion, dropped`);
   const [l] = Live.splice(at, 1);
@@ -145,7 +190,8 @@ function settle(ticket, status, body) {
 const bent = s => /^\s*https?:/i.test(s) && /[\\\t\n\r]/.test(s);
 
 export function install(grants, target, callOf) {
-  (globalThis.exact ??= {}).auth = { holds, answer };
+  if (LetGo && !LetGo.includes(prune)) LetGo.push(prune);
+  (globalThis.exact ??= {}).auth = { holds, answer, prune };
   globalThis.authCallback = () => location.origin + CALLBACK;
   globalThis.prepareAuthSession = () => prepareAuthWindow();
   globalThis.cancelAuthSession = prepared => { if (typeof prepared === "string" && prepared) cancelAuthWindow(prepared); };
@@ -154,66 +200,93 @@ export function install(grants, target, callOf) {
     requestAnimationFrame(() => setTimeout(loadAuth));
   }
   // Counted on its answer as an ordinary fetch is (ts-fetch.js `ordinary`, LLP 1016.000 D9) until it settles, a
-  // refusal included, or is superseded, whose promise never settles (the runner drops that ticket).
-  globalThis.openAuthSession = (url, o = {}) => start(url, o, target(), s => checkGrants(s, grants));
+  // refusal included, or is superseded or let go, whose promise never settles (the runner drops that ticket).
+  globalThis.openAuthSession = (url, o = {}) => start(url, o, target(), s => checkGrants(s, grants), null, true);
   // An implementation's session (LLP 1133.014 D10 item 3): admitted against what the runtime derives from the app's
   // `auth.apple` and `auth.google` lines (D8), never the app's `auth.session` lines, and never a list the package
   // supplies. It may adopt the window the provider's button opened at the press (D5).
-  globalThis.exact.authSession = { open: ({ url, callback, state, cancelled }) => start(url, { callback, state }, `sign-in ${nextTicket()}`, s => checkDerived(s, grants), cancelled) };
-  function start(url, o, name, check, cancelled) { let release; const prepared = o.prepared; (globalThis.__exact_ordinary ?? (f => f()))(() => new Promise(r => { release = r; })); const session = new Promise((resolve, reject) => {
-    if (typeof o.callback !== "string" || typeof o.state !== "string" || !o.state || (o.logout !== undefined && typeof o.logout !== "boolean") || (o.prepared !== undefined && (typeof o.prepared !== "string" || !o.prepared))) return reject(new TypeError("openAuthSession(url, {callback, state, logout, prepared}): callback is authCallback(), state and prepared non-empty strings and logout a boolean"));
-    const ticket = nextTicket();
-    const done = (status, body) => { if (status === 200) resolve(body); else { const e = new Error(body || "the auth session failed"); Object.defineProperty(e, "status", { value: status, enumerable: true }); reject(e); } };
-    const refuse = (status, why) => { say(`auth ${ticket}: answered ${status}: ${why}`); done(status, why); };
+  globalThis.exact.authSession = { open: ({ url, callback, state, cancelled }) => start(url, { callback, state }, `sign-in ${nextTicket()}`, s => checkDerived(s, grants), cancelled, false) };
+  function start(url, o, name, check, cancelled, owned) {
+    const prepared = o.prepared;
     const active = callOf?.();
-    const originNow = foldOrigin(Origin?.now?.() ?? "app", active?.origin ?? "app");
-    if (originNow !== "app") {
-      const id = Invocation?.id || active?.invocation || 0;
-      if (id) Origin?.personRequired?.(id);
-      return refuse(403, originNow === "action"
-        ? "auth sessions are refused during a background action"
-        : `person-required (${originNow} origin)`);
+    if (owned && ((active && !callLive(active)) || (!active && !name))) {
+      if (typeof prepared === "string" && prepared) cancelAuthWindow(prepared);
+      retireCall(active);
+      return new Promise(() => {});
     }
-    const s = { url: String(url), callback: o.callback, state: o.state, logout: !!o.logout, prepared: o.prepared, ephemeral: !!o.ephemeral };
-    // A browser reads a backslash in an http(s) URL as a slash and drops tabs
-    // and newlines, so such a URL can hide userinfo from parse(): refuse it unechoed.
-    if (bent(s.url)) return refuse(502, "the authorization URL is not a plain http: or https: URL");
-    if (bent(s.callback)) return refuse(502, "the callback is not a scheme:/path or https://host/path");
-    const u = parse(s.url), cb = parse(s.callback);
-    if (!u || !["https", "http"].includes(u.scheme) || u.authority == null) return refuse(502, u ? "the authorization URL is not http: or https:" : "the authorization URL is not absolute");
-    if (u.authority.includes("@")) return refuse(502, "the authorization URL carries userinfo");
-    if (!cb || cb.fragment != null || cb.query != null || (["http", "https"].includes(cb.scheme) && cb.authority == null)) return refuse(502, "the callback is not a scheme:/path or https://host/path");
-    if (cb.authority?.includes("@")) return refuse(502, "the callback carries userinfo");
-    const denied = check(s);
-    if (denied) return refuse(403, denied);
-    // A loopback callback other than the page's own (LLP 1133.005 D9), after the grants as the runner's `arm`:
-    // the popup and its callback page are the web's.
-    if (loopbackCallback(s.callback) && s.callback !== location.origin + CALLBACK) return refuse(501, "a page cannot listen");
-    // One popup per window: the same target's earlier one is superseded;
-    // another target's live one refuses this (409). A page has no loopback
-    // sign-in, which the runner lets wait beside others.
-    for (let i = Live.length - 1; i >= 0; i--) if (Live[i].target === name) { say(`auth ${Live[i].ticket}: cancelled by supersession`); Live[i].close?.(); Live[i].release(); Live.splice(i, 1); }
-    if (Live.length) return refuse(409, "already open");
-    const l = { ticket, target: name, session: s, done, release };
-    Live.push(l);
-    // The implementation's call ended (its task superseded): the session is forgotten, its popup closed.
-    cancelled?.(() => { const at = Live.indexOf(l); if (at < 0) return; Live.splice(at, 1); say(`auth ${ticket}: cancelled by its call's end`); l.close?.(); release(); done(499, "cancelled"); });
-    if (clock.agent) { l.held = true; say(`device auth ${ticket} held (agent)`); return; }
-    if (!Glue || typeof Glue.arm !== "function") { loadAuth(); return settle(ticket, 501, "no system browser on this host"); }
-    say(`auth ${ticket}: opened`);
-    // The glue's words (auth-glue.js `arm`): the runner's `exact_auth`, here.
-    let report = null;
-    Glue.arm({ ticket }, {
-      agent: false, log: say, active: t => Live.some(x => x.ticket === t),
-      call: req => {
-        if (req.op === "arm") return req.popup === false ? (report = [428, "popup blocked"], { settled: true }) : { present: { url: s.url, callback: s.callback, state: s.state, logout: s.logout, prepared: s.prepared } };
-        if (req.op === "done") { const why = req.url != null ? accept(s, req.url) : null; report = req.url != null ? (why ? [502, why] : [200, req.url]) : [req.status, req.message ?? ""]; }
-        return {};
-      },
-      deliver: t => { if (report) settle(t, ...report); },
+    let release;
+    (globalThis.__exact_ordinary ?? (f => f()))(() => new Promise(r => { release = r; }));
+    const session = new Promise((resolve, reject) => {
+      if (typeof o.callback !== "string" || typeof o.state !== "string" || !o.state || (o.logout !== undefined && typeof o.logout !== "boolean") || (o.prepared !== undefined && (typeof o.prepared !== "string" || !o.prepared))) return reject(new TypeError("openAuthSession(url, {callback, state, logout, prepared}): callback is authCallback(), state and prepared non-empty strings and logout a boolean"));
+      const ticket = nextTicket();
+      const done = (status, body) => { if (status === 200) resolve(body); else { const e = new Error(body || "the auth session failed"); Object.defineProperty(e, "status", { value: status, enumerable: true }); reject(e); } };
+      const refuse = (status, why) => { say(`auth ${ticket}: answered ${status}: ${why}`); done(status, why); };
+      const originNow = foldOrigin(Origin?.now?.() ?? "app", active?.origin ?? "app");
+      if (originNow !== "app") {
+        const id = Invocation?.id || active?.invocation || 0;
+        if (id) Origin?.personRequired?.(id);
+        return refuse(403, originNow === "action"
+          ? "auth sessions are refused during a background action"
+          : `person-required (${originNow} origin)`);
+      }
+      const s = { url: String(url), callback: o.callback, state: o.state, logout: !!o.logout, prepared: o.prepared, ephemeral: !!o.ephemeral };
+      // A browser reads a backslash in an http(s) URL as a slash and drops tabs
+      // and newlines, so such a URL can hide userinfo from parse(): refuse it unechoed.
+      if (bent(s.url)) return refuse(502, "the authorization URL is not a plain http: or https: URL");
+      if (bent(s.callback)) return refuse(502, "the callback is not a scheme:/path or https://host/path");
+      const u = parse(s.url), cb = parse(s.callback);
+      if (!u || !["https", "http"].includes(u.scheme) || u.authority == null) return refuse(502, u ? "the authorization URL is not http: or https:" : "the authorization URL is not absolute");
+      if (u.authority.includes("@")) return refuse(502, "the authorization URL carries userinfo");
+      if (!cb || cb.fragment != null || cb.query != null || (["http", "https"].includes(cb.scheme) && cb.authority == null)) return refuse(502, "the callback is not a scheme:/path or https://host/path");
+      if (cb.authority?.includes("@")) return refuse(502, "the callback carries userinfo");
+      const denied = check(s);
+      if (denied) return refuse(403, denied);
+      // A loopback callback other than the page's own (LLP 1133.005 D9), after the grants as the runner's `arm`:
+      // the popup and its callback page are the web's.
+      if (loopbackCallback(s.callback) && s.callback !== location.origin + CALLBACK) return refuse(501, "a page cannot listen");
+      prune();
+      // One popup per window: the same target's earlier one is superseded;
+      // another target's live one refuses this (409). A page has no loopback
+      // sign-in, which the runner lets wait beside others.
+      const ownerCall = owned ? active ?? null : null;
+      for (let i = Live.length - 1; i >= 0; i--) {
+        const sameOwner = Live[i].call?.owner && ownerCall?.owner
+          ? Live[i].call.owner === ownerCall.owner
+          : Live[i].target === name;
+        if (sameOwner) drop(Live[i], ownerCall);
+      }
+      if (Live.length) return refuse(409, "already open");
+      const l = { ticket, target: name, call: ownerCall, session: s, prepared, done, release };
+      Live.push(l);
+      // The implementation's call ended (its task superseded): the session is forgotten, its popup closed.
+      cancelled?.(() => {
+        const at = Live.indexOf(l);
+        if (at < 0) return;
+        Live.splice(at, 1);
+        say(`auth ${ticket}: cancelled by its call's end`);
+        l.close?.();
+        if (l.prepared) cancelAuthWindow(l.prepared);
+        release();
+        done(499, "cancelled");
+      });
+      if (clock.agent) { l.held = true; say(`device auth ${ticket} held (agent)`); return; }
+      if (!Glue || typeof Glue.arm !== "function") { loadAuth(); return settle(ticket, 501, "no system browser on this host"); }
+      say(`auth ${ticket}: opened`);
+      // The glue's words (auth-glue.js `arm`): the runner's `exact_auth`, here.
+      let report = null;
+      l.close = () => Glue?.cancel?.(ticket);
+      Glue.arm({ ticket }, {
+        agent: false, log: say, active: t => { prune(); return Live.some(x => x.ticket === t); },
+        call: req => {
+          if (req.op === "arm") return req.popup === false ? (report = [428, "popup blocked"], { settled: true }) : { present: { url: s.url, callback: s.callback, state: s.state, logout: s.logout, prepared: s.prepared } };
+          if (req.op === "done") { const why = req.url != null ? accept(s, req.url) : null; report = req.url != null ? (why ? [502, why] : [200, req.url]) : [req.status, req.message ?? ""]; }
+          return {};
+        },
+        deliver: t => { if (report) settle(t, ...report); },
+      });
     });
-    l.close = () => {};
-  }); return session.finally(() => { if (prepared) cancelAuthWindow(prepared); release(); }); } // (a rejection still goes unhandled where no one awaits it, as before)
+    return session.finally(() => { if (prepared) cancelAuthWindow(prepared); release(); });
+  } // (a rejection still goes unhandled where no one awaits it, as before)
 }
 
 /** The providers whose sign-in this runtime opens, by authorization origin, and the line that grants a client. */
@@ -235,9 +308,13 @@ function checkDerived(s, grants) {
 }
 
 /** Held requests for the agent's `state` (`pending`, after the network's). */
-export const holds = () => Live.filter(l => l.held).map(l => ({ name: l.target, ticket: l.ticket, device: { capability: "auth", args: summary(l.session) } }));
+export const holds = () => {
+  prune();
+  return Live.filter(l => l.held).map(l => ({ name: l.target, ticket: l.ticket, device: { capability: "auth", args: summary(l.session) } }));
+};
 /** The agent's answer (LLP 1069.007 D4): checked before the hold is spent. */
 export function answer(req) {
+  prune();
   const l = Live.find(x => x.held && x.ticket === req.ticket);
   if (!l) return { error: `not pending: @${req.ticket}` };
   if (req.op === "tap") {

@@ -11,6 +11,9 @@ import CoreGraphics
 package struct LocalInsetsReport {
     /// Top, right, bottom, left, in points.
     package var wanted: [UInt32?: [CGFloat]] = [:]
+    /// The owners whose insets are another's until their container gives them their own: a route UIKit has yet to
+    /// place, which holds those of the route its stack shows.
+    package var borrowed: Set<UInt32> = []
     private var delivered: [UInt32?: [CGFloat]] = [:]
     package init() {}
 

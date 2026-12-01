@@ -49,10 +49,11 @@ export function kindOf(command) {
 }
 
 /** Whether check `name` stopped early in a run with these failures: a crate it built did not compile, a build script
- *  it ran failed, a test binary or file did not run to its end, it hung, or it failed with nothing a pattern names, so
- *  it says nothing of the tests it held. */
+ *  it ran failed, a test binary or file did not run to its end, it hung, it failed with nothing a pattern names, or the
+ *  scroll render bench could not check at all (a case it could not finish says nothing of that case alone:
+ *  `unmeasuredCase`), so it says nothing of the tests it held. */
 export const stoppedEarly = (name, failures) => failures.some((f) => f.startsWith(`${name}: `)
-  && /: exit \d+ \(see log\)$| does not compile$| build script failed$| did not finish$|: an error between tests$| hung( past .*)?$/.test(f));
+  && /: exit \d+ \(see log\)$| does not compile$| build script failed$| did not finish$|: an error between tests$| hung( past .*)?$|: UNFINISHED (?:runtime|bench|baseline|controls)$/.test(f));
 
 /** A lane's note for one commit: what each check ran, the part of it that ran when only a part did (`covers`) and
  *  whether it ran to the end (`complete`), and every failure. */

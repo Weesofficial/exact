@@ -7,7 +7,8 @@ let currentOrigin = "app";
 const personRequired = [];
 const Origin = { now: () => currentOrigin, personRequired: id => personRequired.push(id) };
 const Invocation = { id: 0 };
-mock.module("./rt.js", () => ({ clock, journal, nextTicket: () => ++ticket, Origin, Invocation }));
+const LetGo = [];
+mock.module("./rt.js", () => ({ clock, journal, nextTicket: () => ++ticket, Origin, Invocation, LetGo }));
 const realAuthGlue = await import("../web/auth-glue.js?web-js-auth-test");
 let glueImported = false;
 mock.module("./auth-glue.js", () => {
@@ -402,5 +403,156 @@ test("non-app origins are refused 403 without holding or opening, and tool calls
     currentOrigin = "app";
     Invocation.id = 0;
     active = null;
+  }
+});
+
+test("letting go of a browser auth session closes its popup and clears timers immediately", async () => {
+  const names = ['window', 'navigator', 'location', 'performance', 'BroadcastChannel',
+    'requestAnimationFrame', 'addEventListener', 'removeEventListener', 'setTimeout',
+    'clearTimeout', 'setInterval', 'clearInterval', 'exact'];
+  const saved = names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  const timers = [], popups = [];
+  let timerNumber = 0, listener = null, channel = null, target = 'first', active = null;
+  const timer = (callback, delay, repeat) => {
+    const value = { id: ++timerNumber, callback, delay: Number(delay), repeat, active: true };
+    timers.push(value);
+    return value;
+  };
+  const clear = value => { if (value) value.active = false; };
+  const define = (name, value) => Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  define('setTimeout', (callback, delay = 0) => timer(callback, delay, false));
+  define('clearTimeout', clear);
+  define('setInterval', (callback, delay = 0) => timer(callback, delay, true));
+  define('clearInterval', clear);
+  define('performance', { timeOrigin: 1000, now: () => 0 });
+  define('location', { origin: 'https://app.example', search: '' });
+  define('navigator', { userActivation: { isActive: true } });
+  define('BroadcastChannel', class { constructor() { channel = this; } close() { this.closed = true; } });
+  define('addEventListener', (type, value) => { if (type === 'message') listener = value; });
+  define('removeEventListener', (type, value) => { if (type === 'message' && listener === value) listener = null; });
+  define('requestAnimationFrame', callback => { callback(); return 1; });
+  define('exact', { authHost: realAuthGlue });
+  define('window', { open(url) {
+    const popup = { closed: false, location: { href: String(url) }, close() { this.closed = true; } };
+    popups.push(popup);
+    return popup;
+  } });
+  clock.agent = false;
+  try {
+    install('auth.session https://login.example.com\nauth.callback https://app.example/.exact/auth/callback\nauth.google client-id', () => target, () => active);
+    const loadTimer = timers.find(t => t.active && t.delay === 0);
+    if (loadTimer) { loadTimer.active = false; loadTimer.callback(); }
+    await import('./auth-glue.js');
+    await Promise.resolve();
+
+    const owner = { ticket: null };
+    let settled = false, recounted = 0, abandoned = 0;
+    const call = {
+      origin: 'app',
+      owner,
+      recount: () => { recounted++; },
+      abandon: () => { abandoned++; },
+    };
+    active = call;
+    const first = openAuthSession('https://login.example.com/authorize', { callback: authCallback(), state: 'first' });
+    first.then(() => { settled = true; }, () => { settled = true; });
+    const ticket = { id: 99, owner, waiting: true };
+    call.ticket = ticket;
+    owner.ticket = ticket;
+    const firstPopup = popups.at(-1);
+    expect(firstPopup.closed).toBe(false);
+    expect(timers.filter(t => t.active).length).toBeGreaterThan(0);
+
+    // Supersede the owning mutation without calling openAuthSession.
+    owner.ticket = null;
+    for (const f of LetGo) f();
+
+    expect(firstPopup.closed).toBe(true);
+    expect(channel.closed).toBe(true);
+    expect(listener).toBeNull();
+    expect(timers.filter(t => t.active)).toEqual([]);
+    expect(ticket.closed).toBe(true);
+    expect(ticket.waiting).toBe(false);
+    expect(recounted).toBe(1);
+    expect(abandoned).toBe(1);
+
+    // Late opener or BroadcastChannel delivery cannot resume the old session.
+    channel.onmessage?.({ data: { type: 'exact-auth', url: `${authCallback()}?code=late&state=first` } });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    // Another target can open without hitting a stale 409.
+    target = 'second';
+    active = null;
+    const callback = `${authCallback()}?code=ok&state=second`;
+    const second = openAuthSession('https://login.example.com/authorize', { callback: authCallback(), state: 'second' });
+    listener({ origin: location.origin, source: popups.at(-1), data: { type: 'exact-auth', url: callback } });
+    expect(await second).toBe(callback);
+
+    // Package sign-in cancellation (`exact.authSession.open`) also closes its popup immediately.
+    let cancelPkg = null;
+    const pkg = globalThis.exact.authSession.open({
+      url: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=client-id',
+      callback: authCallback(),
+      state: 'pkg',
+      cancelled: fn => { cancelPkg = fn; },
+    });
+    const pkgPopup = popups.at(-1);
+    expect(pkgPopup.closed).toBe(false);
+    cancelPkg();
+    expect(pkgPopup.closed).toBe(true);
+    expect(timers.filter(t => t.active)).toEqual([]);
+    await expect(pkg).rejects.toMatchObject({ status: 499 });
+  } finally {
+    clock.agent = true;
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  }
+});
+
+test("an unadopted prepared window closes when its auth hold is let go or started after let-go", async () => {
+  const priorWindow = globalThis.window;
+  const priorNavigator = globalThis.navigator;
+  const priorLocation = globalThis.location;
+  const priorExact = globalThis.exact;
+  const popups = [];
+  clock.agent = true;
+  globalThis.window = { open: () => { const p = { closed: false, close() { this.closed = true; } }; popups.push(p); return p; } };
+  globalThis.navigator = { userActivation: { isActive: true } };
+  globalThis.location = new URL('https://app.example/');
+  globalThis.exact = {};
+  let active = null;
+  try {
+    install('auth.session https://login.example.com\nauth.callback https://app.example/.exact/auth/callback', () => 'logout', () => active);
+
+    // Hold with a prepared window, then let go of its owner.
+    const owner = { ticket: null };
+    active = { origin: 'app', owner };
+    const prepared1 = prepareAuthSession();
+    void openAuthSession('https://login.example.com/logout', { callback: authCallback(), state: 's1', logout: true, prepared: prepared1 });
+    const t1 = { id: 1, owner, waiting: true };
+    active.ticket = t1;
+    owner.ticket = t1;
+    expect(holds()).toHaveLength(1);
+    expect(popups[0].closed).toBe(false);
+
+    owner.ticket = null;
+    for (const f of LetGo) f();
+    expect(holds()).toEqual([]);
+    expect(popups[0].closed).toBe(true);
+
+    // Already-let-go call invoking openAuthSession with a prepared window closes it immediately.
+    const prepared2 = prepareAuthSession();
+    expect(popups[1].closed).toBe(false);
+    void openAuthSession('https://login.example.com/logout', { callback: authCallback(), state: 's2', logout: true, prepared: prepared2 });
+    expect(holds()).toEqual([]);
+    expect(popups[1].closed).toBe(true);
+  } finally {
+    globalThis.window = priorWindow;
+    globalThis.navigator = priorNavigator;
+    globalThis.location = priorLocation;
+    globalThis.exact = priorExact;
   }
 });

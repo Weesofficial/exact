@@ -449,6 +449,7 @@ extension NavigationHost {
         let columns = nav.flatMap { n in (split?.detail === n ? split : nil) ?? tabSplits.values.first { $0.detail === n } }
         let detail = columns != nil
         for (index, c) in routes.enumerated() {
+            c.arriving = nav
             // The bar is each route's (LLP 1115.000 D5.2, D5.3): its header,
             // the system Back alone on a pushed route with none of its own
             // (no header, a hidden one, one that is not a bar's), or no bar

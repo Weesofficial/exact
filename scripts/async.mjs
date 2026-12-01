@@ -22,7 +22,8 @@ import { Graph, LANE_DISTS, PARITY, Repo, WEB_APPS, commands, gameAppleLeg, pari
 import { INPUTS, Inputs, Store, checkEnv, decide, outcomeOf } from './async-inputs.mjs';
 import { main as issue } from './issue.mjs';
 import { noteOf, publish, stoppedEarly } from './known.mjs';
-import { bisectAffected, newFailures, probeOutcomes } from './async-bisect.mjs';
+import { bisectAffected, newFailures, probeOutcomes, unmeasuredCase } from './async-bisect.mjs';
+import { HOURLY, WALK_CASE } from '../bench/scroll-render/cases.mjs';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -145,7 +146,7 @@ export function laneSelection(changed, { root = WT, full = false, repo, graphs =
     moduleSeams: ids.has('drive:module-seams'), notificationsWeb: ids.has('drive:notifications-web'),
     extra: extraChecks(hits, glue, repo),
     ios: ids.has('xctest:ios'), iosOnly, touch: ids.has('touch:ios'), tvos: ids.has('compile:tvos'), watchos: ids.has('compile:watchos'),
-    gameApple: ids.has('compile:game-apple'),
+    gameApple: ids.has('compile:game-apple'), scrollRender: ids.has('bench:scroll-render'), scrollRenderCases: null, scrollRenderTwin: false,
   };
 }
 const WEB_AX = ['./host/web/tests/accessibility-tree.test.mjs', './host/web/tests/presence-preload.test.mjs', './host/web/tests/zero-viewport.test.mjs'];
@@ -184,18 +185,63 @@ export function extraChecks(hits, glue, repo) {
 export function everything(root = WT, glue) {
   return { full: true, ids: [], cargo: [], game: true, glue: glue ?? glueTests(root), extra: [], webBuild: true, webAx: true,
     conform: WEB_APPS, parity: PARITY, moduleSeams: true, notificationsWeb: true,
-    ios: true, iosOnly: null, touch: true, tvos: true, watchos: true, gameApple: true };
+    ios: true, iosOnly: null, touch: true, tvos: true, watchos: true, gameApple: true, scrollRender: true, scrollRenderCases: null, scrollRenderTwin: false };
 }
 /** No suite: what runs whatever changed. */
 export const nothing = () => ({ full: false, ids: [], cargo: [], game: false, glue: [], webBuild: false, webAx: false,
   conform: [], parity: [], moduleSeams: false, notificationsWeb: false,
-  ios: false, iosOnly: null, touch: false, tvos: false, watchos: false, gameApple: false, lane: [], extra: [] });
+  ios: false, iosOnly: null, touch: false, tvos: false, watchos: false, gameApple: false, scrollRender: false, scrollRenderCases: null,
+  scrollRenderTwin: false, lane: [], extra: [] });
 /** The checks a selection can leave out: a full run's that no suite's selection runs. */
 export const gated = () => {
   const names = selection => new Set(checks('', null, selection).map(([name]) => name));
   const always = names(nothing());
   return new Set([...names({ ...everything(WT, ['./x.test.mjs']), lane: ['x'] })].filter(name => !always.has(name)));
 };
+/** What the scroll render bench's check names besides its cases, and every run of it checks: a bench that could not
+ * run, a baseline it lacks, a runtime the baseline is not for, and the capture's controls (bench/scroll-render/README.md,
+ * "The check"). The walk's cost and the calibration screen are the daily run's. */
+const SCROLL_RENDER_CHECKS = ['runtime', 'bench', 'baseline', 'controls'];
+/** The owner a failure the bench's check found in both apps also has: an hourly run, Exact's alone, cannot clear it */
+const SCROLL_RENDER_TWIN = 'bench:scroll-render:twin';
+/** How long the bench's check may run before the lane stops it as hung: the hourly set and a probe's cases, or the
+ * whole matrix in both apps */
+const SCROLL_RENDER_HANG_MS = { cases: 60 * 60 * 1000, whole: 2 * 60 * 60 * 1000 };
+
+/** A probe's arguments for the scroll render bench's failing cases (`failing`: case names, `walk` and `calibration`,
+ * and the check's own names, which every run checks): those cases, the walk's cost where it failed, and the hourly set
+ * where only the check's own names did. `twin`: a failure was found in both apps, so the probe runs both. */
+export function scrollRenderProbe(failing, twin) {
+  const walk = failing.includes('walk');
+  const named = [...new Set(failing.filter(c => c !== 'walk' && !SCROLL_RENDER_CHECKS.includes(c)))];
+  const cases = named.length ? ['--cases', named.join(',')] : walk ? ['--cases', WALK_CASE] : ['--hourly'];
+  return [...cases, ...(walk ? ['--walk'] : []), ...(twin ? [] : ['--apps', 'exact'])];
+}
+
+/** The runs in a row each of the scroll render bench's unfinished cases has been found unfinished (`previous`), counted
+ * again with `result`: one its check found this run (`found`) adds a run, one only retained keeps its count, and any
+ * other goes. Those that have just reached `SCROLL_RENDER_STREAK` are due a line, which the lane files as an issue (LLP
+ * 1144 D7). A runtime the baseline is not for, a missing baseline and a bench that cannot run have their one issue
+ * already. */
+export function unfinishedStreak(previous, result, found) {
+  const counts = {}, due = [];
+  for (const f of result.failures) {
+    const name = /^scroll-render: UNFINISHED (\S+)$/.exec(f)?.[1];
+    if (!name || ['runtime', 'baseline', 'bench'].includes(name)) continue;
+    counts[f] = (previous[f] ?? 0) + (found.has(f) ? 1 : 0);
+    if (found.has(f) && counts[f] === SCROLL_RENDER_STREAK) due.push(f);
+  }
+  return { counts, due };
+}
+const SCROLL_RENDER_STREAK = 3;
+
+/** The attribution of each fresh `UNFINISHED` failure of the bench's check: a probe that could not finish, named with
+ * its range (`base` to `sha`) and never bisected (LLP 1144 D7, `--check`) */
+export function unfinishedAttribution(fresh, base, sha) {
+  return Object.fromEntries(fresh.filter(f => f.startsWith('scroll-render: UNFINISHED '))
+    .map(f => [f, { unresolved: 'a probe that could not finish', good: base, bad: sha }]));
+}
+
 /** The suites a check that runs only some of its suites runs (`laneSelection`'s ids), or the iOS XCTest classes
  * (`xctest:ios:<Class>`); null when it runs whole. */
 export function covers(name, selection) {
@@ -207,7 +253,11 @@ export function covers(name, selection) {
   if (name === 'game-vocab') return ['bun:game/vocab.test.mjs'];
   if (name === 'web-ax-test') return WEB_AX.map(f => `bun:${f.slice(2)}`);
   if (name.startsWith('cargo:')) return [name];
+  if (name === 'scroll-render' && selection?.scrollRenderCases) {
+    return [...selection.scrollRenderCases.map(c => `bench:scroll-render:${c}`), ...(selection.scrollRenderTwin ? [SCROLL_RENDER_TWIN] : [])];
+  }
   if (!selection || selection.full) return null;
+  if (name === 'scroll-render') return [...HOURLY, ...SCROLL_RENDER_CHECKS].map(c => `bench:scroll-render:${c}`);
   if (name === 'test' || name === 'lane') return selection.cargo.map(n => `cargo:${n}`);
   if (name === 'ios') return selection.iosOnly?.map(c => `xctest:ios:${c}`) ?? null;
   if (name === 'macos') {
@@ -301,6 +351,11 @@ export function checks(sha, since, selection = {}) {
     // Real touches through the XCTest runner on a simulator (LLP 1080.000 §6):
     // a runner that does not start fails here, never skips.
     ...when(selection.touch, [['ios-touch', 'bun', ['scripts/smoke-touch.mjs', '--build']]]),
+    // What an app hands the render server as it scrolls, held to its baseline (LLP 1144 D7, "The lane"): hourly the
+    // small set in the Exact app alone, daily the whole matrix in both apps, and a probe only the cases that failed
+    ...when(selection.scrollRender, [['scroll-render', 'bun', ['bench/scroll-render/run.mjs', 'run', '--check',
+      ...(selection.scrollRenderCases ? scrollRenderProbe(selection.scrollRenderCases, selection.scrollRenderTwin) : selection.full ? [] : ['--hourly', '--apps', 'exact'])],
+    { hangMs: selection.full && !selection.scrollRenderCases ? SCROLL_RENDER_HANG_MS.whole : SCROLL_RENDER_HANG_MS.cases }]]),
     // tvOS compiles the UIKit presenter's Swift a second time, and an iOS-only
     // name in shared code breaks it (twice on 2026-10-11, seen by hand). Built
     // and signed, installed on nothing (Charlie, 2026-10-12): it needs the tvOS
@@ -409,12 +464,17 @@ const semanticsInputs = () => new Inputs(WT, semanticsEnv(process.env));
  */
 export function retainSkippedFailures(previous, result, owners = {}, steps = TIER === 1 ? gated() : new Set()) {
   if (result.full) return;
-  const found = new Set(result.failures);
+  const found = new Set(result.failures), own = [...result.failures];
   for (const f of previous) {
     const name = f.split(': ', 1)[0], check = result.checks[name], owner = owners[f];
+    // A failure found in both apps stays the twin's until a run in both apps clears it
+    if (found.has(f) && owner?.includes(SCROLL_RENDER_TWIN) && !result.owners?.[f]?.includes(SCROLL_RENDER_TWIN)) {
+      (result.owners ??= {})[f] = [...(result.owners[f] ?? []), SCROLL_RENDER_TWIN];
+    }
     if (found.has(f) || !(steps.has(name) || name === 'other-glue' || name === 'bundle-fixture' || name === 'macos' || name.startsWith('cargo:') || name.startsWith('app:') || name.startsWith('build-app:'))) continue;
     // What ran it again: its check whole, or the part of it that holds its suites (one it cannot name: any part).
-    const ran = check && !check.skipped && check.complete !== false && (!check.covers || (owner?.length && owner.every(o => check.covers.includes(o))));
+    const ran = check && !check.skipped && check.complete !== false && (!check.covers || (owner?.length && owner.every(o => check.covers.includes(o))))
+      && !unmeasuredCase(own, f);
     if (ran) continue;
     result.failures.push(f);
     found.add(f);
@@ -425,8 +485,9 @@ export function retainSkippedFailures(previous, result, owners = {}, steps = TIE
 /** The suites each failure a check found belongs to, where its log says (scripts/affected.mjs's ids): a Cargo package's
  * (its rerun hint or the crate that did not compile), a glue file's (the file Bun names before its results; one name
  * can be several files'), a conformance app's (after the browser, in a cross-browser step), an iOS XCTest class's
- * (`xctest:ios:<Class>`, which `covers` names). */
-export function owners(name, log, found) {
+ * (`xctest:ios:<Class>`, which `covers` names), a scroll render case's, and the bench's UIKit twin where the check ran
+ * it (`args`, the check's arguments). */
+export function owners(name, log, found, args = []) {
   const out = {};
   const own = (f, id) => { if (!(out[f] ??= []).includes(id)) out[f].push(id); };
   for (const f of found) {
@@ -439,6 +500,9 @@ export function owners(name, log, found) {
     if (errored) own(f, `bun:${errored}`);
     const xctest = /^(?:ios|macos): ExactKitTests\.(\w+) \w+ failed$/.exec(f)?.[1];
     if (xctest) own(f, `xctest:${name}:${xctest}`);
+    const bench = /^scroll-render: (?:REGRESSION|UNFINISHED) (\S+)$/.exec(f)?.[1];
+    if (bench) own(f, `bench:scroll-render:${bench}`);
+    if (bench && (!args.includes('--apps') || args[args.indexOf('--apps') + 1]?.split(',').includes('uikit'))) own(f, SCROLL_RENDER_TWIN);
   }
   if (!['glue', 'other-glue', 'game-vocab', 'web-ax-test'].includes(name)) return out;
   let file = null;
@@ -474,6 +538,8 @@ export function failures(name, log, status) {
     found.add(`${name}: ${m[1]} ${/\bVIOLATION\b/.test(m[0]) ? `VIOLATION${m[2] ?? ''}` : 'FAILED'}`);
   }
   for (const m of log.matchAll(/Test Case '-\[(\S+) (\S+)\]' failed/g)) found.add(`${name}: ${m[1]} ${m[2]} failed`);
+  // The scroll render bench's check: a case's regression or a probe that could not finish, by case (its text moves)
+  if (name === 'scroll-render') for (const m of log.matchAll(/^(REGRESSION|UNFINISHED) (\S+):/gm)) found.add(`${name}: ${m[1]} ${m[2]}`);
   // xcodebuild's parallel testing names a failure by class and method only. A test it reports failed in 0.000 s did
   // not run: its test process had crashed, and xcodebuild fails each test that process still held (2026-11-12: 377
   // of them for 15 crashes in XCTest's own launch, "bundleProxyForCurrentProcess is nil"). Those are one failure, the
@@ -519,7 +585,7 @@ export function failures(name, log, status) {
 const HANG_MS = 2 * 60 * 60 * 1000;
 /** How often the first lane runs every suite, whatever changed. */
 const FULL_EVERY_MS = 24 * 60 * 60 * 1000;
-export function run(command, args, env, fd, { platform } = {}) {
+export function run(command, args, env, fd, { platform, hangMs = HANG_MS } = {}) {
   if (platform && platform !== process.platform) {
     const notRun = `needs a ${platform === 'win32' ? 'Windows' : platform} worker`;
     writeSync(fd, `not run: ${notRun}\n`);
@@ -528,7 +594,7 @@ export function run(command, args, env, fd, { platform } = {}) {
   return new Promise((done) => {
     const child = spawn(command, args, { cwd: WT, env, stdio: ['ignore', fd, fd], detached: true });
     let hung = false;
-    const timer = setTimeout(() => { hung = true; try { process.kill(-child.pid, 'SIGKILL'); } catch {} }, HANG_MS);
+    const timer = setTimeout(() => { hung = true; try { process.kill(-child.pid, 'SIGKILL'); } catch {} }, hangMs);
     child.on('error', () => { clearTimeout(timer); done({ status: 127, hung }); });
     child.on('exit', (status) => { clearTimeout(timer); done({ status: status ?? 128, hung }); });
   });
@@ -606,12 +672,12 @@ async function checkAt(sha, since, { base, full, selection: given, only, probe, 
     const found = rawOutcome !== 'unavailable' ? failures(name, log, r.status) : [];
     if (found.length) {
       result.failures.push(...found);
-      for (const [f, ids] of Object.entries(owners(name, log, found))) result.owners[f] = [...new Set([...(result.owners[f] ?? []), ...ids])];
+      for (const [f, ids] of Object.entries(owners(name, log, found, args))) result.owners[f] = [...new Set([...(result.owners[f] ?? []), ...ids])];
     }
     if (gated?.fp) store.record(name, gated.fp, gatedOutcome(r.status, r.hung, found), { sha });
     if (r.hung) {
       const slow = [...new Set([...log.matchAll(/^test (\S+) has been running for over 60 seconds/gm)].map(m => m[1]))];
-      result.failures.push(...(slow.length ? slow.map(t => `${name}: ${t} hung`) : [`${name}: hung past ${HANG_MS / 60000} min`]));
+      result.failures.push(...(slow.length ? slow.map(t => `${name}: ${t} hung`) : [`${name}: hung past ${(opts?.hangMs ?? HANG_MS) / 60000} min`]));
     }
     result.checks[name].complete = r.status !== 77 && !stoppedEarly(name, result.failures);
   }
@@ -671,6 +737,11 @@ export function failureSelection(selection, wanted, owners) {
   if (allOwned('macos')) out.extra = (out.extra ?? []).map(step => step[0] === 'macos'
     ? ['macos', 'bun', ['host/apple/build.mjs', '--test', '--only', ids('macos').map(id => id.slice('xctest:macos:'.length)).join(',')]] : step);
   if (allOwned('ios')) out.iosOnly = ids('ios').filter(id => id.startsWith('xctest:ios:')).map(id => id.slice(11));
+  if (allOwned('scroll-render')) {
+    const benched = ids('scroll-render');
+    out.scrollRenderCases = [...new Set(benched.filter(id => id !== SCROLL_RENDER_TWIN).map(id => id.slice('bench:scroll-render:'.length)))];
+    out.scrollRenderTwin = benched.includes(SCROLL_RENDER_TWIN);
+  }
   for (const name of ['conform', 'conform-browsers']) if (allOwned(name)) {
     out.conform = [...new Set([...ids('conform'), ...ids('conform-browsers')].map(id => id.slice('conform:'.length)))];
   }
@@ -692,10 +763,11 @@ export function probeSteps(wanted, selection) {
 export function failureAffected(selection, ownerIds, catalogue, name) {
   if (!ownerIds.length) return name === 'install' || checks('', null, { ...selection, lane: [] }).some(([step]) => step === name);
   return ownerIds.some(id => {
-    const suite = id.startsWith('xctest:') ? id.split(':').slice(0, 2).join(':') : id;
+    const suite = id.startsWith('xctest:') || id.startsWith('bench:') ? id.split(':').slice(0, 2).join(':') : id;
     if (!catalogue.has(suite)) return true;
     if (!selection.ids.includes(suite)) return false;
-    if (suite === id) return true;
+    // A bench's case is one the hourly set or only the daily matrix runs: any commit its suite reads may have broken it
+    if (suite === id || suite.startsWith('bench:')) return true;
     const ran = covers(suite.slice('xctest:'.length), selection);
     return !ran || ran.includes(id);
   });
@@ -703,6 +775,9 @@ export function failureAffected(selection, ownerIds, catalogue, name) {
 
 async function attribute(result, fresh, base, pending) {
   if (!base) return {};
+  const unfinished = unfinishedAttribution(fresh, base, result.sha);
+  fresh = fresh.filter(f => !unfinished[f]);
+  if (!fresh.length) return unfinished;
   const changes = changedPaths(result.sha, base, git);
   const repo = TIER === 1 ? new Repo(WT, { also: changes }) : null;
   const catalogue = repo && new Set(suites(repo).map(s => s.id));
@@ -717,11 +792,12 @@ async function attribute(result, fresh, base, pending) {
   const only = probeSteps(eligible, selected);
   const overrides = eligible.some(f => f.startsWith('difftest-quick: '))
     ? { 'difftest-quick': quickProbe(readFileSync(resolve(STATE_DIR, result.sha.slice(0, 12), 'difftest-quick.log'), 'utf8')) } : {};
-  return bisectAffected(base, result.sha, fresh, candidates, async (sha, wanted) => {
+  const bisected = await bisectAffected(base, result.sha, fresh, candidates, async (sha, wanted) => {
     console.log(`bisect ${sha.slice(0, 8)}: ${[...only].join(', ')}`);
     const found = await check(sha, null, { base, full: false, selection: selected, only, probe: true, overrides });
     return probeOutcomes(found, wanted);
   }, sha => git(['rev-parse', `${sha}^`]));
+  return { ...bisected, ...unfinished };
 }
 
 async function once(state) {
@@ -733,6 +809,7 @@ async function once(state) {
   const full = shouldRunFull(state, { force: process.argv.includes('--full') });
   if (!pending.length && !full) return;
   const since = state.last, result = await check(tip, since, { base: since, full });
+  const found = new Set(result.failures);
   retainSkippedFailures(state.failures ?? [], result, state.owners ?? {});
   const baseline = state.failures === undefined, fresh = newFailures(state.failures ?? [], result.failures);
   console.log(`${tip.slice(0, 8)} ${result.subject}: ${result.failures.length} failure(s), ${baseline ? 'baseline' : `${fresh.length} new`}`);
@@ -742,6 +819,18 @@ async function once(state) {
     writeFileSync(resolve(STATE_DIR, tip.slice(0, 12), 'result.json'), JSON.stringify(result, null, 2));
     file(result, fresh, since, state.fullSha);
   }
+  // A case the scroll render bench could not measure on three of its runs in a row gets a line, filed as an issue
+  const streak = unfinishedStreak(state.unfinished ?? {}, result, found);
+  for (const f of streak.due) {
+    const name = f.slice('scroll-render: UNFINISHED '.length), log = resolve(STATE_DIR, tip.slice(0, 12), 'scroll-render.log');
+    const why = (existsSync(log) ? readFileSync(log, 'utf8') : '').split('\n').filter(l => l.startsWith(`UNFINISHED ${name}: `)).map(l => l.slice(`UNFINISHED ${name}: `.length));
+    issue(['new', `Scroll render bench: ${name} unfinished on ${SCROLL_RENDER_STREAK} runs in a row`, '--systems', 'async lane',
+      '--slug', `scroll-render-${name}-${tip.slice(0, 8)}`, '--author', 'async lane (scripts/async.mjs)', '--quiet', '--body',
+      [`- **The scroll render bench's check could not finish ${name} on ${SCROLL_RENDER_STREAK} of its runs in a row** `
+        + `(${new Date().toISOString().slice(0, 10)}, LLP 1144 D7), the last at ${tip.slice(0, 12)}. Its \`UNFINISHED\` line then said: `
+        + `${why.join('; ') || 'nothing the log kept'} (${log}). Fix what keeps it from being read, or admit its baselines again where the runtime moved.`].join('\n')], ROOT);
+  }
+  state.unfinished = streak.counts;
   // Bisection leaves the lane's own worktree at a probe. Restore the checked tip before the next run.
   checkout(tip);
   const unpublished = publish(noteOf(result, TIER));

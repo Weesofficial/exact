@@ -273,6 +273,10 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
     }
     errors.extend(check_controls(&checking.expanded()).err());
     errors.extend(arity::check(&checking).err());
+    // A used child is read twice, lifted into the expanded root and as
+    // authored: one mistake is one refusal.
+    let mut seen = BTreeSet::new();
+    errors.retain(|e| seen.insert((e.id, e.span)));
     if errors.is_empty() {
         Ok(Analysis {})
     } else {
@@ -329,7 +333,8 @@ fn check_mutation_then(c: &Component) -> Vec<AnalyzeError> {
                 "analyze-then-self-send",
                 format!(
                     "`{}` cannot send `{}`{through}: it runs when that mutation answers. To repeat while a condition holds, declare a task: `task NAME when COND`, with `every(ms, action)` on the next indented line",
-                    a.name, m.name
+                    contract_syntax::inline::calls::shown(&a.name),
+                    contract_syntax::inline::calls::shown(&m.name)
                 ),
                 send.span,
             );
@@ -868,5 +873,65 @@ mod routes_root_tests {
         let imported = check_routes_root(&file, false).unwrap_err();
         assert_eq!(imported.id, "analyze-routes-not-root");
         assert_eq!(imported.message, "`routes` belongs to the app's root file");
+    }
+}
+
+#[cfg(test)]
+mod lifted_child_tests {
+    use super::*;
+
+    /// A child used once and the same declarations at the root.
+    fn child(body: &str) -> String {
+        format!(
+            "component App\n  view\n    Child()\ncomponent Child\n{body}  view\n    text \"x\"\n"
+        )
+    }
+
+    fn analyzed(src: &str) -> (Vec<AnalyzeError>, Vec<AnalyzeError>) {
+        let file = contract_syntax::parse(src).unwrap();
+        let checked = contract_types::check(&file, |_| false).unwrap();
+        (
+            check_all(&checked).err().unwrap_or_default(),
+            warnings(&checked),
+        )
+    }
+
+    /// A child's declarations are lifted into the root as `name#hash`; the
+    /// diagnostics on them name what the author wrote.
+    #[test]
+    fn a_lifted_childs_diagnostics_name_what_it_wrote() {
+        let cases = [
+            ("analyze-send-twice", "  mutation m as shape string\n  action go\n    send m = command(\"x\", \"a\")\n    send m = command(\"x\", \"b\")\n"),
+            ("analyze-then-self-send", "  mutation m as shape string then after\n  action after\n    send m = command(\"x\", \"a\")\n"),
+            ("analyze-send-assigned", "  mutation m as shape string\n  action go\n    send m = command(\"x\", \"a\")\n    m = some(\"b\")\n"),
+            ("analyze-task-gate-clock", "  state toast = \"\"\n  action hide\n    toast = \"\"\n  task hider when performanceNow() > 5\n    after(5000, hide)\n"),
+            ("analyze-change-cycle", "  state n = 0\n  action bump\n    n = n + 1\n  task t key=n\n    change(bump)\n"),
+        ];
+        for (id, body) in cases {
+            let (errors, warnings) = analyzed(&child(body));
+            let found: Vec<_> = errors
+                .iter()
+                .chain(&warnings)
+                .filter(|e| e.id == id)
+                .collect();
+            assert!(!found.is_empty(), "{id}: {errors:?} {warnings:?}");
+            for e in found {
+                assert!(!e.to_string().contains('#'), "{id}: {e}");
+            }
+        }
+    }
+
+    /// One mistake in a used child is one refusal, not one per reading.
+    #[test]
+    fn a_used_childs_refusal_is_reported_once() {
+        for (id, body) in [
+            ("analyze-handler-arity", "  state n = 0\n  mutation m as shape string then after\n  action after(x: number)\n    n = x\n"),
+            ("analyze-send-twice", "  mutation m as shape string\n  action go\n    send m = command(\"x\", \"a\")\n    send m = command(\"x\", \"b\")\n"),
+            ("analyze-then-self-send", "  mutation m as shape string then after\n  action after\n    send m = command(\"x\", \"a\")\n"),
+        ] {
+            let (errors, _) = analyzed(&child(body));
+            let found = errors.iter().filter(|e| e.id == id).count();
+            assert_eq!(found, 1, "{id}: {errors:#?}");
+        }
     }
 }

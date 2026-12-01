@@ -111,6 +111,55 @@ final class RowReuseMacTests: XCTestCase {
         f.settle()
     }
 
+    /// A row's text is a kept row's (`inKeptRow`, which rasterizes smaller
+    /// labels) once its list has rebound the row. Rows the runner builds
+    /// anew are not: one holding a text input, which it never rebinds, and
+    /// every row with reuse off. Nor is text outside the rows: the status
+    /// line, and an eager list in the windowed list's fixed content.
+    func testRowTextIsKeptOnlyInRowsTheListRebound() throws {
+        let rows = "        for r in rows key=`k${r}`\n"
+        let source = TableFixture.source(count: 2_000).replacingOccurrences(of: rows, with: """
+                    list testId="header"
+                      text "Fixed" testId="header-label"
+
+            """ + rows).replacingOccurrences(of: "list virtualized=true", with: #"list appearance="none" virtualized=true"#)
+        XCTAssertTrue(source.contains("header-label"))
+        let reused = try TableFixture(count: 2_000, table: false, source: source, reuse: true)
+        let fresh = try TableFixture(count: 2_000, table: false, source: source, reuse: false)
+        fixtures += [reused, fresh]
+        for y in stride(from: CGFloat(300), through: 3_000, by: 337) { reused.scroll(to: y); fresh.scroll(to: y) }
+        var rebound = 0, built = 0
+        for (item, row) in reused.mounted {
+            let kept = try reused.node("title-\(item)").inKeptRow
+            if row.renewals > 0 {
+                rebound += 1
+                XCTAssertTrue(kept, "item \(item)'s row was rebound")
+            } else if item % 10 == 3 {
+                built += 1
+                XCTAssertFalse(kept, "item \(item)'s row holds a text input and was built")
+            }
+        }
+        XCTAssertGreaterThan(rebound, 10)
+        XCTAssertGreaterThan(built, 0)
+        XCTAssertFalse(try reused.node("status").inKeptRow, "text outside the list")
+        XCTAssertFalse(try reused.node("header-label").inKeptRow, "an eager list in the fixed content")
+        for item in fresh.mounted.keys { XCTAssertFalse(try fresh.node("title-\(item)").inKeptRow, "item \(item)'s row was built") }
+    }
+
+    /// Mount parents that name each other end the walk rather than the
+    /// stack, and a node taken out of its container names none.
+    func testAKeptRowWalkEndsAtACycleAndAtARemoval() throws {
+        let f = try TableFixture(count: 200, table: false, source: Self.source(count: 200))
+        fixtures.append(f)
+        let title = try f.node("title-1"), body = try f.node("body-1")
+        XCTAssertTrue(title.mountParent === body)
+        body.mountParent = title
+        NodeView.mountEpoch &+= 1
+        XCTAssertFalse(title.inKeptRow)
+        body.removeFromSuperview()
+        XCTAssertNil(body.mountParent)
+    }
+
     func testAReboundRowShowsItsItemAsAFreshRowDoes() throws {
         for table in [true, false] {
             let reused = try TableFixture(count: 2_000, table: table, source: Self.source(count: 2_000), reuse: true)

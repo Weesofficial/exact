@@ -69,8 +69,16 @@ export function cases() {
   }
   out.push({ name: 'mixed', screen: 'mixed', space: 'srgb', container: 'scroll' });
   out.push({ name: 'changing', screen: 'changing', space: 'srgb', container: 'scroll' });
+  // Dark appearance changes the system's backgrounds, label colours and materials, so it crosses one case of each screen
+  // it can change; the changing screen is for churn alone (LLP 1144 D7)
+  for (const base of ['text-srgb-single', 'pictures-srgb', 'colours-srgb', 'effects', 'mixed']) {
+    out.push({ ...out.find((c) => c.name === base), name: `${base}-dark`, appearance: 'dark' });
+  }
   return out;
 }
+
+/** The admitted case that mounts the most layers, which the walk's cost is checked on (run.mjs's `walkCost`) */
+export const WALK_CASE = 'mixed';
 
 /** The hourly set (LLP 1144 D7, "The lane"): sRGB, P3-outside-sRGB and HDR text, sRGB and P3 pictures in a plain
  * scroll, text in a virtualized list, the mixed screen and the changing screen */

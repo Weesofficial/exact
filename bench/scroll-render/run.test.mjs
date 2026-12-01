@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
-import { cases, HOURLY, inks } from './cases.mjs';
-import { agreement, calibration, changedRows, classDifferences, className, colourProblems, CONTROLS, holdSize, inkProblems, KNOWN_FEATURES, layoutDifferences, offsets, qualify, qualifyCapture, reached, structural } from './run.mjs';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { cases, HOURLY, inks, WALK_CASE } from './cases.mjs';
+import { agreement, calibration, changedRows, classDifferences, className, colourProblems, CONTROLS, holdSize, inkProblems, KNOWN_FEATURES, layoutDifferences, offsets, qualify, qualifyCapture, leftover, reached, structural, unread } from './run.mjs';
 
 const known = () => ({
   mounted: 40, layers: 31, bounds: 3_000_000,
@@ -116,9 +118,6 @@ test('a screen fails on text no row has, rows whose text no layer draws, and pic
   const above = screen();
   above.tree.elements = [{ type: 'StaticText', label: 'Row 0: one', frame: [16, 20, 350, 20] }];
   expect(qualify(rows, above.inv, above.tree, pictures)).toEqual(['no row of the case shows']);
-  const cut = screen();
-  cut.tree.truncated = true;
-  expect(qualify(rows, cut.inv, cut.tree, pictures)).toEqual(['the accessibility tree was cut at 4 elements']);
 });
 
 test('the rows a screen shows are one run that fills its port', () => {
@@ -169,8 +168,6 @@ test('swatches are checked through a path that reads their space, otherwise by t
   expect(colourProblems({ space: 'srgb' }, { 'swatch-0': { read: want, painted: srgb } }, srgbOnly)).toEqual({ problems: [] });
   expect(colourProblems({ space: 'srgb' }, { 'swatch-0': { read: [1, 1, 1], painted: srgb } }, srgbOnly).problems).toHaveLength(1);
   expect(colourProblems({ space: 'srgb' }, {}, srgbOnly).problems).toEqual(['shows no swatch whole']);
-  const off = qualifyCapture({ ...CONTROLS, 'srgb-red': [0.95, 0, 0] });
-  expect(colourProblems({ space: 'srgb' }, { 'swatch-0': { read: want, painted: srgb } }, off).problems).toEqual(['the capture path does not read the controls\' sRGB colours, so no colour is checked']);
   const two = (painted) => ({ 'swatch-0': { read: [1, 0, 0], painted: painted[0] }, 'swatch-3': { read: [1, 0, 0], painted: painted[1] } });
   const p3 = ['kCGColorSpaceExtendedDisplayP3', 'untagged'];
   expect(colourProblems({ space: 'p3' }, two([p3, p3]), srgbOnly)).toEqual({ unverified: 'the capture path does not read p3', problems: [] });
@@ -235,4 +232,34 @@ test('a census names layer classes as the phone\'s probe did, and says by how mu
     .toEqual(['CALayer', 'NodeLayer', 'NodeImageLayer', 'SDFPortalLayer']);
   expect(classDifferences({ CALayer: 100, NodeLayer: 26, CABackdropLayer: 6 }, { CALayer: 93, NodeLayer: 26, CAMetalLayer: 1, CABackdropLayer: 3 }))
     .toEqual({ CABackdropLayer: 3, CALayer: 7, CAMetalLayer: -1 });
+});
+
+test('dark appearance crosses one case of each screen it can change, and every other case is light', () => {
+  const dark = cases().filter((c) => c.appearance === 'dark');
+  expect(dark.map((c) => c.name)).toEqual(['text-srgb-single-dark', 'pictures-srgb-dark', 'colours-srgb-dark', 'effects-dark', 'mixed-dark']);
+  for (const c of dark) expect({ ...c, name: c.name.replace(/-dark$/, ''), appearance: undefined }).toEqual({ ...cases().find((b) => b.name === c.name.replace(/-dark$/, '')), appearance: undefined });
+});
+
+test('the walk\'s cost is checked on the admitted case that mounts the most layers', () => {
+  const baseline = JSON.parse(readFileSync(join(import.meta.dirname, 'baseline.json'), 'utf8'));
+  const most = (c) => Math.max(...(baseline.cases[c].exact.fields?.mounted ?? [0]).map((v) => (typeof v === 'object' ? Math.max(...v.varies) : v)));
+  expect(Object.keys(baseline.cases).toSorted((a, b) => most(b) - most(a))[0]).toBe(WALK_CASE);
+});
+
+test('a read is judged only where the bench could read it: settled, where it asked, whole, reported and in its appearance', () => {
+  const read = { at: 100, settled: true, stood: 100, reached: true, cut: 0, end: null, pending: 0, app: 'exact', style: 'light' };
+  expect(unread(read)).toEqual([]);
+  expect(unread({ ...read, settled: false, stood: 40 })).toEqual(['did not settle within 5 s at 100']);
+  expect(unread({ ...read, reached: false, stood: 90 })).toEqual(['reached 90, not 100']);
+  expect(unread({ ...read, end: 160 })).toEqual(['stood at 100, 60 pt short of the content\'s end']);
+  expect(unread({ ...read, cut: 500 })).toEqual(['the accessibility tree was cut at 500 elements']);
+  expect(unread({ ...read, pending: 'unreported' })).toHaveLength(1);
+  expect(unread({ ...read, app: 'uikit', pending: 'unreported' })).toEqual([]);
+  expect(unread({ ...read, appearance: 'dark' })).toEqual(['showed light appearance, not dark']);
+});
+
+test('a simulator a bench made is a leftover once that bench has ended', () => {
+  const alive = (pid) => pid === 41;
+  expect(['Exact Scroll Render 41', 'Exact Scroll Render 42', 'Exact Scroll Render', 'Render Inventory Duo', 'Exact Scroll Render 4x'].map((n) => leftover(n, alive)))
+    .toEqual([false, true, true, false, false]);
 });

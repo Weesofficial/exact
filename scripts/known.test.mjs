@@ -171,3 +171,10 @@ test('narrow checks, lane, full glue, and macos vs ios xctest do not misclassify
   expect(classify(macFailure, 'xctest-macos', macPart, macSuites).rows[0].verdict).toBe('known');
   expect(classify(macFailure, 'xctest-ios', macPart, suitesOf(macFailure, 'xctest-ios', '')).rows[0].verdict).toBe('unknown');
 });
+
+test('the scroll render bench stopped early where it could not check at all, not where it could not finish one case', () => {
+  expect(stoppedEarly('scroll-render', ['scroll-render: UNFINISHED runtime'])).toBe(true);
+  expect(stoppedEarly('scroll-render', ['scroll-render: UNFINISHED controls'])).toBe(true);
+  expect(stoppedEarly('scroll-render', ['scroll-render: UNFINISHED text-list'])).toBe(false);
+  expect(stoppedEarly('scroll-render', ['scroll-render: REGRESSION text-list'])).toBe(false);
+});

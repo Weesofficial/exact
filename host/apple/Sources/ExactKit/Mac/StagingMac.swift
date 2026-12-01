@@ -49,10 +49,10 @@ extension Presenter {
                 plan.made[id] = v
                 plan.madeOrder.append(id)
                 elements.created(v)
-                if let parent = plan.tops[id], let container = views[parent]?.container {
+                if let parent = plan.tops[id], let above = views[parent] {
                     v.holdOffstage()
-                    v.prepareToMount()
-                    mountTop(v, in: container, parent: parent, plan: plan)
+                    v.prepareToMount(under: above)
+                    mountTop(v, in: above.container, parent: parent, plan: plan)
                     regrid(v)
                 }
             case .paragraph: applyParagraph(id, op.runs)
@@ -95,7 +95,7 @@ extension Presenter {
                     let child = views[op.ids[plan.attachedChildren]]
                     plan.attachedChildren += 1
                     guard let child, child.superview !== container else { continue }
-                    child.prepareToMount()
+                    child.prepareToMount(under: parent)
                     container.addSubview(child)
                     regrid(child)
                 }
@@ -419,7 +419,11 @@ extension NodeView {
         alphaValue = alpha
     }
 
-    func prepareToMount() {
+    /// About to be added to `parent`'s container: the parent it mounts under
+    /// (`inKeptRow`), and a paragraph's layer state.
+    func prepareToMount(under parent: NodeView? = nil) {
+        mountParent = parent
+        NodeView.mountEpoch &+= 1
         guard kind == "text" else { return }
         wantsLayer = true
         applyShadow()

@@ -714,6 +714,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
     safe(() => Output?.done(cmds));
     for (const go of out.splice(sent)) safe(() => go.refused?.(why));
     for (const follow of out.followUps ?? []) safe(() => follow.refused());
+    for (const f of LetGo) safe(f);
     if (threw) throw firstErr;
   };
   const link = Nav?.holdLink();
@@ -774,12 +775,16 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
       Sched?.forget();
       return false;
     }
-    if (!ok) return (Sched?.scan(false), false);
+    if (!ok) {
+      for (const f of LetGo) f();
+      return (Sched?.scan(false), false);
+    }
     clock.epoch++;
     Store.persist();
     for (const r of Resources) retainedAnswer(r, say);
     while (sent < out.length) out[sent++]();
     if (Open.size) closeLetGo(inflight, say);
+    for (const f of LetGo) f();
     for (const c of cmds) command(...c);
     if (!Output?.settled(cmds)) {
       Sounds.apply?.(cmds);
@@ -847,7 +852,8 @@ export function recommit(f, what, reader) {
 export const Reporting = { now: null, watched: new Set(), own: new Set() };
 export const After = [],
   Before = [],
-  Clocked = [];
+  Clocked = [],
+  LetGo = [];
 /** `-exact-fit` (LLP 1116.001 D1.4): fitted texts are scaled after each tree update (navigation.js `fitText`). */
 export const fitTexts = () => installFits(After);
 /** SF Symbol effects' stand-ins (LLP 1077 D12) play after each tree update (navigation.js `playSymbolEffects`). */

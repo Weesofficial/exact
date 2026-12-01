@@ -519,7 +519,10 @@ fn solve_axis(
     let non_auto = Line { start: margin.start.unwrap_or(0.0), end: margin.end.unwrap_or(0.0) };
     match (inset.start, inset.end) {
         (Some(start), Some(end)) => {
-            let free_space = area - start - end - size - non_auto.start - non_auto.end;
+            // EXACT PATCH 86: an inset-modified containing block is never negative: the
+            // inset that gives way is reduced to bring it to zero (CSS Position 3 §4.1),
+            // so the auto margins share only what the box itself leaves of it.
+            let free_space = (area - start - end).max(0.0) - size - non_auto.start - non_auto.end;
             let margin = match (margin.start, margin.end) {
                 (None, None) if inline && free_space < 0.0 => {
                     if rtl {

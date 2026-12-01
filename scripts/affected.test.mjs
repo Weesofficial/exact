@@ -558,3 +558,15 @@ test("this checkout's parity suites follow the paint walk and their own gallery"
   expect(picked(['scripts/fixtures/transcript.txt'])).toEqual(['parity:motion', 'parity:svg']);
   expect(picked(['host/apple/Sources/ExactKit/Session.swift'])).toEqual([]);
 }, 120_000);
+
+// The scroll render bench's check follows what an app hands the render server, and the bench's own files (LLP 1144 D7)
+test("this checkout selects the scroll render bench's check for the Apple host, the kernel and the bench", () => {
+  const repo = new Repo(), graph = new Graph(repo);
+  const catalogue = suites(repo).filter(s => s.id === 'bench:scroll-render');
+  const picked = file => select(graph, [file], catalogue).map(s => s.suite.id);
+  for (const file of ['host/apple/feel/render.m', 'kernel/src/lib.rs', 'textflow/src/lib.rs', 'bench/scroll-render/baseline.json']) {
+    expect(picked(file), file).toEqual(['bench:scroll-render']);
+  }
+  for (const file of ['host/linux/src/lib.rs', 'docs/testing.md']) expect(picked(file), file).toEqual([]);
+  expect(commands(catalogue.map(suite => ({ suite })))).toEqual([['bun', 'bench/scroll-render/run.mjs', 'run', '--hourly', '--apps', 'exact', '--check']]);
+}, 120_000);

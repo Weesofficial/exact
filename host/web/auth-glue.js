@@ -196,5 +196,9 @@ export function arm(op, env) {
   Object.assign(session, { channel, onMessage, poll, bound });
 }
 
+export function cancel(ticket) {
+  if (live && live.ticket === ticket) finish(null, null, live);
+}
+
 globalThis.exact ??= {};
-globalThis.exact.authHost = { arm, prepare, cancelPrepared };
+globalThis.exact.authHost = { arm, cancel, prepare, cancelPrepared };
