@@ -31,15 +31,17 @@ struct Vertex {
 }
 
 impl Vertex {
-    /// The bisecting direction, or whichever one there is.
+    /// The bisecting direction, or whichever one there is. A reversal (a
+    /// half turn) bisects a quarter turn counterclockwise of the incoming
+    /// direction, as Chrome and Firefox draw it.
     fn angle(&self) -> f32 {
         match (self.into, self.out) {
             (Some(a), Some(b)) => {
                 let mut d = b - a;
-                while d > 180.0 {
+                while d >= 180.0 {
                     d -= 360.0;
                 }
-                while d <= -180.0 {
+                while d < -180.0 {
                     d += 360.0;
                 }
                 a + d / 2.0
@@ -393,5 +395,18 @@ mod tests {
         assert_eq!(closed[0].2, closed[3].2);
         // An arc is one command: one vertex at its end.
         assert_eq!(angles("M0 0 A10 10 0 0 1 20 0").len(), 2);
+    }
+
+    #[test]
+    fn a_reversal_bisects_as_chrome_does() {
+        // A path that turns back on itself has two bisectors. Chrome 156 and
+        // Firefox take the one a quarter turn counterclockwise of the
+        // incoming direction: left then right points down (90°), down then
+        // up points right (0°).
+        let mid = |d: &str| angles(d)[1].2.rem_euclid(360.0);
+        assert_eq!(mid("M60 50 L30 50 L60 50"), 90.0, "left, then right");
+        assert_eq!(mid("M120 20 L160 20 L120 20"), 270.0, "right, then left");
+        assert_eq!(mid("M50 20 L50 80 L50 20"), 0.0, "down, then up");
+        assert_eq!(mid("M150 80 L150 20 L150 80"), 180.0, "up, then down");
     }
 }
