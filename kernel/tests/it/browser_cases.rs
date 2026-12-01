@@ -284,6 +284,70 @@ fn patterned_border_widths_follow_chrome_layout() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// Chrome 156, 2026-12-01: insets that leave less than nothing of a
+/// 300×100 containing block. CSS Position 3 §4.1 reduces the inset that
+/// gives way until the inset-modified containing block is empty, so an
+/// auto margin takes only the box's own overflow of it: `top: 0; bottom:
+/// 130px` on a 50px box with `margin-top: auto` sits at -50, not at -80.
+/// The first case leaves room and was already right.
+#[test]
+fn auto_margins_share_an_inset_modified_containing_block_no_smaller_than_zero() {
+    let mut failures = Vec::new();
+    let mut case = |name: &str, css: &str, want: [f32; 4]| {
+        failures.extend(mismatches(
+            name,
+            &lay_out(
+                props(&css_rows("width:300px;height:100px")),
+                vec![(2, 1, css_rows(css))],
+                &[],
+            ),
+            &[(2, want)],
+        ));
+    };
+    let abs = "position:absolute;";
+    case(
+        "room left, margin-top auto",
+        &(abs.to_owned() + "top:0px;bottom:30px;height:100px;margin-top:auto"),
+        [0.0, -30.0, 0.0, 100.0],
+    );
+    case(
+        "margin-top auto",
+        &(abs.to_owned() + "top:0px;bottom:130px;height:50px;margin-top:auto"),
+        [0.0, -50.0, 0.0, 50.0],
+    );
+    case(
+        "margin-top auto, a top inset",
+        &(abs.to_owned() + "top:20px;bottom:130px;height:50px;margin-top:auto"),
+        [0.0, -30.0, 0.0, 50.0],
+    );
+    case(
+        "insets crossing inside the block, margin-top auto",
+        &(abs.to_owned() + "top:60px;bottom:60px;height:50px;margin-top:auto"),
+        [0.0, 10.0, 0.0, 50.0],
+    );
+    case(
+        "both margins auto",
+        &(abs.to_owned() + "top:0px;bottom:130px;height:50px;margin-top:auto;margin-bottom:auto"),
+        [0.0, -25.0, 0.0, 50.0],
+    );
+    case(
+        "margin-top auto beside a fixed margin-bottom",
+        &(abs.to_owned() + "top:20px;bottom:130px;height:50px;margin-top:auto;margin-bottom:7px"),
+        [0.0, -37.0, 0.0, 50.0],
+    );
+    case(
+        "margin-left auto",
+        &(abs.to_owned() + "left:0px;right:330px;width:50px;margin-left:auto"),
+        [-50.0, 0.0, 50.0, 0.0],
+    );
+    case(
+        "margin-left auto on an rtl box",
+        &(abs.to_owned() + "direction:rtl;left:20px;right:330px;width:50px;margin-left:auto"),
+        [-30.0, 0.0, 50.0, 0.0],
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// A 400px-wide `display: grid` with these rows and track lists.
 fn grid(rows: Rows, columns: &[GridTrack], track_rows: &[GridTrack]) -> StyleProps {
     let mut p = props(&[vec![(Display, t("grid")), (Width, n(400.0))], rows].concat());
