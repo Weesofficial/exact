@@ -364,3 +364,75 @@ fn overflow_wrap_changes_emergency_breaks_and_only_anywhere_changes_min_content(
         );
     }
 }
+
+/// A `display: none` run is no part of its paragraph, as a hidden `<span>`
+/// in a `<p>` is not: not measured, not shown, and back once displayed.
+#[test]
+fn a_hidden_run_makes_no_run_and_no_width() {
+    use crate::{Kernel, NodeType, Offer, Op, PropId, StyleId, StyleProps, StyleValue};
+    let rows = |row: StyleId, value: &str| {
+        let mut patch = StyleProps::default();
+        patch
+            .set_dynamic(row, &StyleValue::Text(value.into()))
+            .unwrap();
+        Box::new(patch)
+    };
+    let mut k = Kernel::with_monospace();
+    let mut ops = vec![Op::CreateView {
+        id: 1,
+        node_type: NodeType::View,
+    }];
+    for (id, text) in [(2, None), (3, Some("ab")), (4, Some("cd")), (5, Some("ef"))] {
+        ops.push(Op::CreateView {
+            id,
+            node_type: NodeType::Text,
+        });
+        if let Some(text) = text {
+            ops.push(Op::SetProp {
+                id,
+                prop: PropId::Text,
+                value: text.into(),
+            });
+        }
+    }
+    ops.extend([
+        Op::SetStyle {
+            id: 1,
+            patch: rows(StyleId::Display, "flex"),
+        },
+        Op::SetStyle {
+            id: 4,
+            patch: rows(StyleId::Display, "none"),
+        },
+        Op::SetChildren {
+            id: 2,
+            children: vec![3, 4, 5],
+        },
+        Op::SetChildren {
+            id: 1,
+            children: vec![2],
+        },
+        Op::AttachRoot { id: 1 },
+    ]);
+    k.apply(0, 1, &ops).unwrap();
+    k.compute_layout(1, Offer::definite(400.0, 600.0)).unwrap();
+    let texts = |k: &Kernel| -> Vec<String> {
+        let runs = k.node(2).unwrap().text_runs();
+        runs.iter().map(|r| r.text.to_string()).collect()
+    };
+    assert_eq!(texts(&k), ["ab", "ef"]);
+    let hidden = k.node(2).unwrap().frame.width;
+    k.apply(
+        1,
+        2,
+        &[Op::SetStyle {
+            id: 4,
+            patch: rows(StyleId::Display, "block"),
+        }],
+    )
+    .unwrap();
+    k.compute_layout(1, Offer::definite(400.0, 600.0)).unwrap();
+    assert_eq!(texts(&k), ["ab", "cd", "ef"]);
+    let shown = k.node(2).unwrap().frame.width;
+    assert!((shown / hidden - 1.5).abs() < 1e-3, "{hidden} {shown}");
+}

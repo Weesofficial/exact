@@ -230,7 +230,7 @@ fn inner(arena: &NodeArena, slot: u32, first: bool) -> f32 {
 /// Whether `slot` inside a paragraph makes at least one of its runs.
 fn makes_run(arena: &NodeArena, slot: u32) -> bool {
     match arena.node_type(slot) {
-        crate::NodeType::Text => {
+        crate::NodeType::Text if arena.is_shown_run(slot) => {
             arena.props(slot).str(crate::PropId::Text).is_some()
                 || arena.children(slot).iter().any(|c| makes_run(arena, *c))
         }

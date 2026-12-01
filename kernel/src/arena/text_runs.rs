@@ -109,7 +109,7 @@ impl NodeArena {
                 } else {
                     for child in &self.children[s] {
                         match self.node_types[*child as usize] {
-                            NodeType::Text => {
+                            NodeType::Text if self.is_shown_run(*child) => {
                                 let rows = self.run_style_rows(*child, rows);
                                 let first = out.len();
                                 self.text_runs_after(*child, rows, out, boundary);
@@ -180,7 +180,7 @@ impl NodeArena {
         }
         for child in &self.children[slot as usize] {
             match self.node_types[*child as usize] {
-                NodeType::Text => self.text_leaves(*child, out),
+                NodeType::Text if self.is_shown_run(*child) => self.text_leaves(*child, out),
                 NodeType::Image if self.is_run_image(*child) => out.push(*child),
                 _ => {}
             }
