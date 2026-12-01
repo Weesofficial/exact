@@ -87,9 +87,10 @@ pub enum Resolved {
     Server(Server),
     /// One colour (a gradient with one stop).
     Color(ColorValue, f32),
-    /// Nothing paints: no stops, or a degenerate bounding box.
+    /// Nothing paints: no stops, or no bounding box.
     Nothing,
-    /// The reference did not name a paint server: use the fallback.
+    /// The reference did not name a paint server, or the server is not
+    /// rendered on a box with no width or height: use the fallback.
     Fallback,
 }
 
@@ -144,8 +145,12 @@ pub fn resolve(
     let (base, w, h) = if obb {
         match bbox {
             Some((x, y, w, h)) if w > 0.0 && h > 0.0 => ([w, 0.0, 0.0, h, x, y], 1.0, 1.0),
-            // SVG 2: a server on a box with no width or height paints nothing.
-            _ => return Resolved::Nothing,
+            // SVG 2: a server on a box with no width or height is not
+            // rendered, so the paint's fallback paints, as in Chrome and
+            // Firefox. No box at all (text, which the host measures) paints
+            // nothing.
+            Some(_) => return Resolved::Fallback,
+            None => return Resolved::Nothing,
         }
     } else {
         (tf::IDENTITY, vp.width, vp.height)

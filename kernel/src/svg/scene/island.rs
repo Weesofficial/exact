@@ -133,9 +133,11 @@ impl Resolver<'_, '_> {
     }
 
     /// The pattern `url(#id)` names for a shape `from` whose object bounding
-    /// box is `bbox`: `Ok(None)` when the target is not a `pattern` (the
-    /// paint falls back), `Err(())` when it is one that paints nothing (a
-    /// tile with no area, or a cycle).
+    /// box is `bbox`: `Ok(None)` when the target is not a `pattern`, or is
+    /// one that is not rendered (a tile with no area, or one in bounding box
+    /// units on a box with none): the paint falls back, as in Chrome and
+    /// Firefox. `Err(())` when it is one that paints nothing (content in
+    /// bounding box units on a box with no area, or a cycle).
     pub(super) fn pattern(
         &mut self,
         from: &NodeRef<'_>,
@@ -205,11 +207,11 @@ impl Resolver<'_, '_> {
         let tile = match (obb, bx) {
             (true, Some(b)) => in_box(raw, b),
             (false, _) => raw,
-            (true, None) => return Err(()),
+            (true, None) => return Ok(None),
         };
         // SVG 2: a tile with no area disables the paint.
         if !(tile.2 > 0.0 && tile.3 > 0.0) {
-            return Err(());
+            return Ok(None);
         }
         let holder = chain
             .iter()
