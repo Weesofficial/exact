@@ -41,7 +41,7 @@ final class NavigationPopIOSTests: XCTestCase {
 
     /// Settings (2), Updates (3, its Back 4) and Log (5, its Back 6) under
     /// the root (1), Log selected, and UIKit's stack written from them.
-    private func stack(_ label: String) throws -> Stack {
+    private func stack(_ label: String, root: [String: Any] = [:]) throws -> Stack {
         let session = ExactApp.shared.makeSession(label: label)
         sessions.append(session)
         XCTAssertNotNil(session.boot(plan: Data(), size: CGSize(width: 402, height: 874)).error, "no plan in no bytes")
@@ -58,7 +58,7 @@ final class NavigationPopIOSTests: XCTestCase {
         session.presenter.viewport.frame = host.view.bounds
         let apply = { (ops: [[String: Any]]) in session.presenter.apply(wireBatch(ops)) }
         apply([
-            ["op": "create", "id": 1, "kind": "view", "props": ["navigationBack": "back", "navigationKey": "log"]], frame(1),
+            ["op": "create", "id": 1, "kind": "view", "props": root.merging(["navigationBack": "back", "navigationKey": "log"]) { $1 }], frame(1),
             ["op": "create", "id": 2, "kind": "view", "props": ["navigationKey": "settings"]], frame(2),
             ["op": "create", "id": 3, "kind": "view", "props": ["navigationKey": "updates"]], frame(3),
             ["op": "create", "id": 5, "kind": "view", "props": ["navigationKey": "log"]], frame(5),
@@ -69,6 +69,23 @@ final class NavigationPopIOSTests: XCTestCase {
         let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
         until("UIKit holds the three routes") { nav.viewControllers.count == 3 && nav.transitionCoordinator == nil }
         return Stack(session: session, nav: nav, apply: apply)
+    }
+
+    /// A route that navigation ends while its node survives, as the root stops naming a Back control and its routes
+    /// come back out to it, gives back the page that scrolled for it: the page, kept, takes UIKit's `.none` and no
+    /// longer scrolls for the route (LLP 1115.000 D9.1).
+    func testARouteNavigationEndsGivesItsPageBack() throws {
+        let s = try stack("route-ends-page", root: ["interactiveWidget": "resizes-visual"])
+        let p = s.session.presenter, log = try XCTUnwrap(p.views[5])
+        s.apply([["op": "props", "id": 5, "set": ["keyboardDismissMode": "interactive"], "clear": []]])
+        let route = try XCTUnwrap(p.navigationHost.activeRoute)
+        XCTAssertTrue(route.node === log)
+        let page = try XCTUnwrap(route.contentViewport, "a resizes-visual route's page scrolls for it")
+        XCTAssertEqual(page.keyboardDismissMode, .interactive, "the route's mode")
+        s.apply([["op": "props", "id": 1, "set": [:], "clear": ["navigationBack"]]])
+        XCTAssertTrue(p.views[5] === log, "the route's node survives")
+        XCTAssertEqual(page.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "given back: UIKit's")
+        XCTAssertFalse(log.pageScroller === page, "it no longer scrolls for the route")
     }
 
     private func frame(_ id: Int) -> [String: Any] { ["op": "frame", "id": id, "x": 0.0, "y": 0.0, "w": 402.0, "h": 874.0] }

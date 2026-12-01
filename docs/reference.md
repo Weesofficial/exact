@@ -3435,8 +3435,8 @@ network grants wait for the browser. The internal wasm browser target ignores `c
 
 For `fetch` with the default `redirect: "follow"`, native hosts and the JS render server check each
 redirect target against the source's `net.fetch` grants before contacting it.
-When an ordinary browser fetch needs `self` for its starting URL, it stays
-on the page origin through redirects. If another grant admits the starting
+When a browser fetch or progress upload needs `self` for its starting URL, it
+stays on the page origin through redirects. If another grant admits the starting
 URL, the fetch uses those other grants through redirects. Exact checks the
 final response URL against them after the browser follows redirects. On
 render-server pages, CSP `connect-src` allows the page's own origin and the
@@ -4208,8 +4208,13 @@ out (a limit, the grants, the local network's rule) was never sent, and
 
 It must be an `http:` or `https:` request other than GET or HEAD, without
 `exactLongPoll`, and with `redirect` left to follow (XMLHttpRequest can only
-follow), or it is a `TypeError`. For all grants, browser progress uploads use
-XMLHttpRequest, which follows redirects before Exact can check the final response URL.
+follow), or it is a `TypeError`. Browser progress uploads use XMLHttpRequest.
+When the source's `net.fetch` grants have an exact CSP3 `connect-src` spelling
+(`self`, named origins, subdomain wildcards, or `http:`/`https:`), Exact runs
+the XMLHttpRequest in a hidden same-origin document with that `connect-src`
+policy so redirects stop before contacting an ungranted origin (`Network`);
+grants without an exact CSP3 spelling (`loopback`, `local-network`, IPv6
+literals) follow redirects and check the final response URL afterward.
 On the web a cross-origin upload asks a CORS
 preflight, as any XMLHttpRequest with an upload listener does. Uploads are
 sent without consulting the browser's cache. `only-if-cached` fails with a

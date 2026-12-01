@@ -690,6 +690,12 @@ where
                 (Display::Flex, true) => compute_flexbox_layout(tree, node_id, inputs),
                 #[cfg(feature = "grid")]
                 (Display::Grid, true) => tree.grid(node_id, inputs),
+                // EXACT PATCH 85: a grid with no items still has its explicit tracks and
+                // gaps (CSS Grid 1 §7.1); a measured leaf stays its measure's
+                #[cfg(feature = "grid")]
+                (Display::Grid, false) if !tree.taffy.nodes[node_id.into()].has_context => {
+                    tree.grid(node_id, inputs)
+                }
                 (_, false) => {
                     let node_key = node_id.into();
                     // EXACT PATCH 30: a multi-column leaf (a paragraph) reports its height

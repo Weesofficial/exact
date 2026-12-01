@@ -235,7 +235,13 @@ final class RowCells: RowCellsHosting {
         if let held = shown {
             let nativePress = held.row.rowPress.map { usesGround($0, in: held.row) } == true
             if presenter.views[held.row.id] !== held.row || (!held.selected && !nativePress) { drop() }
-            else if let list = presenter.listViews[held.list] { held.row.moveOrPlace { held.ground.frame = cell(of: held.row, in: list) } }
+            else if let list = presenter.listViews[held.list] {
+                // Out of the window, across the list as it last showed: a covered list's scroll view gives its side reach
+                // back (`Presenter.reachPageEdges`) and takes it again as its screen comes back, before any batch
+                var frame = cell(of: held.row, in: list)
+                if list.window == nil { (frame.origin.x, frame.size.width) = (held.ground.frame.minX, held.ground.frame.width) }
+                held.row.moveOrPlace { held.ground.frame = frame }
+            }
         }
         // The margins first, so a list's separators end at the one it now has.
         let moved = tell()

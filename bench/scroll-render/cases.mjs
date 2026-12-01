@@ -69,6 +69,11 @@ export function cases() {
   }
   out.push({ name: 'mixed', screen: 'mixed', space: 'srgb', container: 'scroll' });
   out.push({ name: 'changing', screen: 'changing', space: 'srgb', container: 'scroll' });
+  // Dark appearance changes the system's backgrounds, label colours and materials, so it crosses one case of each screen
+  // it can change; the changing screen is for churn alone (LLP 1144 D7)
+  for (const base of ['text-srgb-single', 'pictures-srgb', 'colours-srgb', 'effects', 'mixed']) {
+    out.push({ ...out.find((c) => c.name === base), name: `${base}-dark`, appearance: 'dark' });
+  }
   return out;
 }
 

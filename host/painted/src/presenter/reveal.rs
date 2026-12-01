@@ -121,6 +121,7 @@ impl<D: DataSource> Presenter<D> {
         self.scroll_end_input(id, off, Completion::Instant);
         self.dirty = true;
         self.collection_scroll_input(id, off);
+        self.scroll_timelines();
         if let Some(error) = self.refresh_transform_geometry() {
             self.host.log(error);
         }

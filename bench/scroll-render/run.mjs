@@ -1,29 +1,33 @@
 #!/usr/bin/env bun
 // The scroll render bench (LLP 1144 D6, D7), on an iOS simulator. README.md says what each job holds.
 //   bun bench/scroll-render/run.mjs known [--sim <udid>] [--bundle <Scroll Render.app>]
-//   bun bench/scroll-render/run.mjs run [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>]
+//   bun bench/scroll-render/run.mjs run [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>] [--check] [--walk]
 //   bun bench/scroll-render/run.mjs admit [--cases a,b | --hourly] [--launches 10]
 // Without --sim it makes a simulator on the pinned device and runtime and deletes it after.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import process from 'node:process';
 import { recorderEnv } from '../../host/apple/feel/probe.mjs';
 import { readTree } from '../../host/apple/elements.mjs';
 import { openTouches } from '../../host/apple/touches.mjs';
-import { admitted, CHURN, churnRow, compare, fields, LAUNCHES, merged, qualified, ratios, serialize } from './baseline.mjs';
+import { hingeHelper } from '../../scripts/duo/hinge.mjs';
+import { admitted, CHURN, checkLines, churnRow, compare, fields, LAUNCHES, merged, mismatch, outcome, qualified, ratios, remeasured, serialize } from './baseline.mjs';
 import { cases, HOURLY, inks, MIN_FLING_TRAVEL, REPLACE_AT, spec } from './cases.mjs';
 
 const HERE = import.meta.dirname, ROOT = resolve(HERE, '../..');
 const USAGE = 'usage: bun bench/scroll-render/run.mjs known [--sim <udid>] [--bundle <Scroll Render.app>]\n'
-  + '       bun bench/scroll-render/run.mjs run [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>]\n'
-  + '       bun bench/scroll-render/run.mjs admit [--cases a,b | --hourly] [--launches 10]';
+  + '       bun bench/scroll-render/run.mjs run [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>] [--check] [--walk]\n'
+  + '       bun bench/scroll-render/run.mjs admit [--cases a,b | --hourly] [--launches 10]\n'
+  + '       bun bench/scroll-render/run.mjs images [--sim <udid>] [--bundle <Duo Lab.app>]';
 /** The device and runtime the baselines are for */
 export const PINNED = { device: 'com.apple.CoreSimulator.SimDeviceType.iPhone-Duo', runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-27-1' };
 export const APPS = {
   exact: { id: JSON.parse(readFileSync(join(HERE, 'app.json'), 'utf8')).id, label: 'Exact' },
   uikit: { id: 'dev.exact.scrollrender.uikit', label: 'UIKit' },
+  duolab: { id: JSON.parse(readFileSync(join(HERE, '../../apps/duo-lab/app.json'), 'utf8')).app.id, label: 'Duo Lab' },
+  images: { id: 'dev.exact.scrollrender.images', label: 'UIKit Images' },
 };
 const PICTURES = join(HERE, 'assets/pictures');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -79,7 +83,7 @@ async function known(bench) {
 
 /** The fields of an inventory a baseline holds: its structure, never a walk's time or an object's identity */
 export function structural(inv) {
-  const { k, t, ms, tries, label, why, settled, pending, pendingSeen, visited, scroller, ...held } = inv;
+  const { k, t, ms, tries, label, why, settled, pending, pendingSeen, visited, scroller, style, ...held } = inv;
   return held;
 }
 
@@ -126,12 +130,11 @@ function onScreen(rows, inv, tree) {
 
 /** What a screen at one offset shows that its case does not: no row of it, rows that are not one run filling the port,
  * text no row of it has, rows whose text no layer draws, and pictures missing from their rows, at another size or not
- * as their intended rendition; also a tree the touch runner cut short. `tree` is the touch runner's elements, `inv` the
- * recorder's inventory there, `rows` the case's (app.ts). Empty when the screen shows its case. */
+ * as their intended rendition. `tree` is the touch runner's elements, whole, `inv` the recorder's inventory there,
+ * `rows` the case's (app.ts). Empty when the screen shows its case. */
 export function qualify(rows, inv, tree, pictures) {
   const problems = [];
   if (!inv.scroller) return ['no scroller is shown'];
-  if (tree.truncated) problems.push(`the accessibility tree was cut at ${tree.elements.length} elements`);
   const { shown, texts, byLabel, rowsShown } = onScreen(rows, inv, tree);
   if (!rowsShown.length) problems.push('no row of the case shows');
   else problems.push(...gaps(rows, rowsShown, inv.scroller.frame));
@@ -200,11 +203,12 @@ const reads = (path, space) => (space === 'hdr' ? path.hdr : space === 'p3' ? pa
 const MIN_INK_PIXELS = 20;
 
 /** A case's five offsets at rest after one warming pass over them, each qualified where its screen settled at the
- * offset asked; the warming pass's inventories, the first reveal, are kept apart */
+ * offset asked; the warming pass's inventories, the first reveal, are kept apart. What the screen shows that the case
+ * does not is in `problems`; what kept the bench from reading it, in `unmeasured` (LLP 1144 D7, `--check`). */
 async function atRest(bench, app, c) {
   const recorder = await launch(bench, app, c, 'rest', `${c.name}-rest`);
   const first = await recorder.ask({ label: 'launch' });
-  if (!first.scroller) return { qualified: false, problems: ['no scroller is shown'] };
+  if (!first.scroller) return first.settled ? { qualified: false, problems: ['no scroller is shown'] } : { qualified: false, problems: [], unmeasured: ['did not settle within 5 s at launch'] };
   const firstReveal = [], measured = [], heights = [first.scroller.contentSize[1]];
   let last = first;
   for (const y of offsets(first.scroller)) {
@@ -213,7 +217,7 @@ async function atRest(bench, app, c) {
     heights.push(last.scroller?.contentSize[1]);
   }
   const sized = await holdSize(recorder, last.scroller ?? first.scroller, heights);
-  if (!sized.scroller) return { qualified: false, problems: [`the content's size did not hold over ${SIZING_PASSES} passes: ${sized.heights.join(', ')} pt`], firstReveal };
+  if (!sized.scroller) return { qualified: false, problems: [], unmeasured: [`the content's size did not hold over ${SIZING_PASSES} passes: ${sized.heights.join(', ')} pt`], firstReveal };
   const at = offsets(sized.scroller);
   const rows = bench.rows(c), pictures = bench.pictures;
   let colours, inks;
@@ -223,30 +227,53 @@ async function atRest(bench, app, c) {
     const tree = inv.settled ? await readTree((r) => bench.touches.ask(r)) : null;
     // What the screen showed at the top, for comparing the twins' layouts
     if (tree && y === at[0]) writeFileSync(join(bench.out, `${app}-${c.name}-tree.json`), JSON.stringify(tree.elements, null, 1));
-    const problems = !tree ? [`did not settle within 5 s at ${y}`] : !reached(inv.scroller, y) ? [`reached ${stood}, not ${y}`] : qualify(rows, inv, tree, pictures);
-    if (tree && y === at.at(-1) && Math.abs(stood - rangeEnd(inv.scroller)) > 0.5) problems.push(`stood at ${stood}, ${Math.round(rangeEnd(inv.scroller) - stood)} pt before the content's end`);
-    if (app === 'exact' && inv.pending === 'unreported') problems.push(UNREPORTED);
-    if (tree && y === at[0] && c.screen === 'colours') {
+    // Content is judged only on a read the bench could read
+    // A settled screen that shows no scroller is read, and `qualify` says so
+    const unmeasured = unread({ at: y, settled: !!tree, stood, reached: !!tree && (!inv.scroller || reached(inv.scroller, y)), cut: tree?.truncated ? tree.elements.length : 0,
+      end: tree && inv.scroller && y === at.at(-1) ? rangeEnd(inv.scroller) : null, pending: inv.pending, app, style: inv.style, appearance: c.appearance });
+    const problems = unmeasured.length ? [] : qualify(rows, inv, tree, pictures);
+    if (!unmeasured.length && y === at[0] && c.screen === 'colours') {
       // The solid swatches wholly shown at the top, through the capture path the controls qualified
       const [sx, sy, sw, sh] = inv.scroller.frame;
       const whole = ([x, y, w, h]) => w > 0 && h > 0 && x >= sx && y >= sy && x + w <= sx + sw && y + h <= sy + sh;
       const swatches = tree.elements.filter((e) => /^swatch-\d+$/.test(e.label ?? '') && whole(e.frame));
       const answer = await recorder.ask({ op: 'capture', rects: swatches.map((e) => e.frame) }, 'capture');
-      colours = answer.error ? { problems: [`the capture: ${answer.error}`] }
-        : colourProblems(c, Object.fromEntries(swatches.map((e, i) => [e.label, { read: answer.patches[i], painted: answer.painted[i] }])), bench.capture[app]);
-      problems.push(...colours.problems);
+      if (answer.error) unmeasured.push(`the capture: ${answer.error}`);
+      else if (!bench.capture[app]?.srgb) unmeasured.push('the capture path does not read the controls\' sRGB colours, so no colour is checked');
+      else {
+        colours = colourProblems(c, Object.fromEntries(swatches.map((e, i) => [e.label, { read: answer.patches[i], painted: answer.painted[i] }])), bench.capture[app]);
+        problems.push(...colours.problems);
+      }
     }
-    if (tree && y === at[0] && c.screen === 'text') {
+    if (!unmeasured.length && y === at[0] && c.screen === 'text') {
       // The rows' inks at the top, emoji rows aside
       const shown = onScreen(rows, inv, tree).rowsShown.filter(({ row }) => row.kind !== 'emoji');
       const answer = await recorder.ask({ op: 'inks', rects: shown.map(({ element }) => element.frame), inks: spec(c).inks.map((i) => i.linear) }, 'inks');
-      const read = answer.error ? null : Object.fromEntries(shown.map(({ row }, i) => [row.label, { near: answer.near[i], hue: answer.hue[i] }]));
-      inks = read ? { read, ...inkProblems(c, read, bench.capture[app]) } : { problems: [`the capture: ${answer.error}`] };
-      problems.push(...inks.problems);
+      if (answer.error) unmeasured.push(`the capture: ${answer.error}`);
+      else {
+        const read = Object.fromEntries(shown.map(({ row }, i) => [row.label, { near: answer.near[i], hue: answer.hue[i] }]));
+        inks = { read, ...inkProblems(c, read, bench.capture[app]) };
+        problems.push(...inks.problems);
+      }
     }
-    measured.push({ offset: y, reached: stood, settled: inv.settled, problems, ms: inv.ms, visited: inv.visited, pendingSeen: inv.pendingSeen, inventory: structural(inv) });
+    measured.push({ offset: y, reached: stood, settled: inv.settled, problems, unmeasured, ms: inv.ms, visited: inv.visited, pendingSeen: inv.pendingSeen, inventory: structural(inv) });
   }
-  return { qualified: measured.every((m) => !m.problems.length), offsets: at, measured, firstReveal, colours, inks };
+  return { qualified: measured.every((m) => !m.problems.length && !m.unmeasured.length), offsets: at, measured, firstReveal, colours, inks };
+}
+
+/** What kept one read of a case from being read, where a read is the screen settled at the offset it asked for (`at`):
+ * not settling, standing elsewhere or short of the content's end (`end`, for the last offset), a cut accessibility
+ * tree, Exact's pending work unreported, or the other appearance. Empty when the bench could read the screen, and only
+ * then is its content judged (LLP 1144 D7, `--check`). */
+export function unread({ at, settled, stood, reached: there, cut, end, pending, app, style, appearance = 'light' }) {
+  if (!settled) return [`did not settle within 5 s at ${at}`];
+  const out = [];
+  if (!there) out.push(`reached ${stood}, not ${at}`);
+  if (end != null && Math.abs(stood - end) > 0.5) out.push(`stood at ${stood}, ${Math.round(end - stood)} pt short of the content's end`);
+  if (cut) out.push(`the accessibility tree was cut at ${cut} elements`);
+  if (app === 'exact' && pending === 'unreported') out.push(UNREPORTED);
+  if (style !== appearance) out.push(`showed ${style} appearance, not ${appearance}`);
+  return out;
 }
 
 /** `scroller` once its content's size holds (LLP 1144 D7): as it stands where the warming pass saw one size
@@ -298,34 +325,94 @@ async function overGesture(bench, app, c) {
     const churn = await recorder.mark(false);
     const motion = recorder.lines('m');
     const travel = motion.length ? Math.abs(motion.at(-1).y - motion[0].y) : 0;
-    const problems = [];
-    if (!idle.settled) problems.push(`did not settle before the fling (${idle.pending} pending)`);
-    if (app === 'exact' && idle.pending === 'unreported') problems.push(UNREPORTED);
-    if (!rested) problems.push('did not come to rest within 10 s');
-    if (!after.settled) problems.push(`did not settle after the fling (${after.pending} pending)`);
-    if (travel < MIN_FLING_TRAVEL) problems.push(`travelled ${Math.round(travel)} pt, under ${MIN_FLING_TRAVEL}`);
-    if (!motion.some((m) => m.de)) problems.push('did not decelerate');
+    // A fling that does not qualify could not be measured; a changing screen that shows the wrong rows is wrong
+    const problems = [], unmeasured = [];
+    if (!idle.settled) unmeasured.push(`did not settle before the fling (${idle.pending} pending)`);
+    if (idle.style !== (c.appearance ?? 'light')) unmeasured.push(`showed ${idle.style} appearance, not ${c.appearance ?? 'light'}`);
+    if (app === 'exact' && idle.pending === 'unreported') unmeasured.push(UNREPORTED);
+    if (!rested) unmeasured.push('did not come to rest within 10 s');
+    if (!after.settled) unmeasured.push(`did not settle after the fling (${after.pending} pending)`);
+    if (travel < MIN_FLING_TRAVEL) unmeasured.push(`travelled ${Math.round(travel)} pt, under ${MIN_FLING_TRAVEL}`);
+    if (!motion.some((m) => m.de)) unmeasured.push('did not decelerate');
     // A fling that runs into the content's end bounces back from it, and its travel is the content's, not the fling's
     const furthest = Math.max(...motion.map((m) => m.y));
-    if (motion.length && furthest > motion.at(-1).y + 0.5) problems.push(`ran into the content's end at ${Math.round(furthest)} pt and came back to ${Math.round(motion.at(-1).y)}`);
+    if (motion.length && furthest > motion.at(-1).y + 0.5) unmeasured.push(`ran into the content's end at ${Math.round(furthest)} pt and came back to ${Math.round(motion.at(-1).y)}`);
     let replaced = null;
-    if (c.screen === 'changing') {
+    // The changing screen's rows are judged only after a fling that qualified (LLP 1144 D7)
+    if (c.screen === 'changing' && !unmeasured.length) {
       const inv = await recorder.ask({ label: 'flung' });
       const tree = inv.settled ? await readTree((r) => bench.touches.ask(r)) : null;
       const label = tree?.elements.find((e) => /^Replacements: \d+$/.test(e.label ?? ''))?.label;
       replaced = label ? Number(label.split(': ')[1]) : null;
-      if (!tree) problems.push('did not settle within 5 s after the fling');
+      if (!tree) unmeasured.push('did not settle within 5 s after the fling');
+      else if (tree.truncated) unmeasured.push(`the accessibility tree was cut at ${tree.elements.length} elements`);
       else {
         if (replaced !== REPLACE_AT.length) problems.push(`made ${replaced} of ${REPLACE_AT.length} replacements`);
         problems.push(...qualify(changedRows(bench.rows(c), REPLACE_AT.length), inv, tree, bench.pictures));
       }
     }
-    tries.push({ attempt, travel: Math.round(travel), updates: churn.updates, replaced, problems, churn: structuralChurn(churn) });
-    if (!problems.length) break;
+    tries.push({ attempt, travel: Math.round(travel), updates: churn.updates, replaced, problems, unmeasured, churn: structuralChurn(churn) });
+    if (!problems.length && !unmeasured.length) break;
   }
   const last = tries.at(-1);
-  return { qualified: !last.problems.length, ...last, attempts: tries.length, earlier: tries.slice(0, -1) };
+  return { qualified: !last.problems.length && !last.unmeasured.length, ...last, attempts: tries.length, earlier: tries.slice(0, -1) };
 }
+/** Whether the walk at rest moves a reported count (LLP 1144 D6, "Cost"), on `WALK_CASE` in the Exact app with the
+ * churn hook on and the screen settled. A marked interval in which the recorder reads five inventories, each settled,
+ * must count the sets, sources, bytes and sources that cannot be sized that a marked interval of the same length
+ * without them counts. That second interval must count none (else the screen was not at rest), and a mark that moves
+ * the list a viewport must count sets (else the hook is not counting). A count the walk moves is a regression only if
+ * a second pair of intervals moves it again; updates and phase callbacks the walk adds are reported. */
+async function walkCost(bench) {
+  const out = { case: WALK_CASE, problems: [], unmeasured: [], reported: [] };
+  try {
+    const recorder = await launch(bench, 'exact', cases().find((c) => c.name === WALK_CASE), 'churn', 'walk');
+    const idle = await recorder.ask({ op: 'idle' }, 'idle');
+    if (!idle.settled) return { ...out, unmeasured: [`${WALK_CASE} did not settle (${idle.pending} pending)`] };
+    const pair = async () => {
+      const started = Date.now();
+      await recorder.mark(true);
+      const reads = [];
+      for (let i = 1; i <= 5; i++) reads.push(await recorder.ask({ label: `walk ${i}` }));
+      const walked = structuralChurn(await recorder.mark(false)), length = Date.now() - started;
+      await recorder.mark(true);
+      await sleep(length);
+      return { length, reads: reads.map(({ settled, visited, ms, scroller }) => ({ settled, visited, ms, height: scroller?.size[1] })), walked, still: structuralChurn(await recorder.mark(false)) };
+    };
+    const counts = (churn) => ({ sets: churn.sets, sources: churn.sources, ...churn.bytes, unknown: churn.unknown });
+    const moved = ({ walked, still }) => Object.entries(counts(walked)).filter(([key, n]) => n !== counts(still)[key]);
+    // What keeps a pair of intervals from saying anything: an inventory that did not settle, or a screen not at rest
+    const unreadPair = (p) => (p.reads.some((r) => !r.settled || !r.visited) ? 'an inventory of the walk did not settle'
+      : Object.values(counts(p.still)).some(Boolean) ? `the screen was not at rest: ${p.length} ms without inventories counted ${JSON.stringify(counts(p.still))}` : null);
+    out.pairs = [await pair()];
+    const [first] = out.pairs;
+    if (unreadPair(first)) return { ...out, unmeasured: [unreadPair(first)] };
+    if (first.walked.updates > first.still.updates) out.reported.push(`five inventories of ${WALK_CASE} came with ${first.walked.updates} updates where as long without them came with ${first.still.updates}`);
+    if (moved(first).length) {
+      out.pairs.push(await pair());
+      if (unreadPair(out.pairs[1])) return { ...out, unmeasured: [`flung again: ${unreadPair(out.pairs[1])}`] };
+      const again = moved(out.pairs[1]);
+      const counted = (key, p) => `${counts(p.walked)[key]} against ${counts(p.still)[key]}`;
+      for (const [key] of moved(first)) {
+        if (again.some(([k]) => k === key)) out.problems.push(`five inventories of ${WALK_CASE} counted ${key} ${counted(key, first)} without them, and again ${counted(key, out.pairs[1])}`);
+        else out.reported.push(`five inventories of ${WALK_CASE} counted ${key} ${counted(key, first)} without them once`);
+      }
+      return out;
+    }
+    // Nothing moved: the hook must be counting for that to mean anything
+    if (!first.reads[0].height) return { ...out, unmeasured: [`${WALK_CASE} showed no scroller to move`] };
+    await recorder.mark(true);
+    await recorder.ask({ offset: [0, first.reads[0].height], label: 'walk control' });
+    out.control = structuralChurn(await recorder.mark(false));
+    if (!out.control.sets) out.unmeasured.push(`moving ${WALK_CASE} a viewport counted no sets, so the churn hook did not count`);
+    return out;
+  } catch (e) {
+    return { ...out, unmeasured: [e.message] };
+  }
+}
+/** The admitted case that mounts the most layers, which the walk's cost is checked on (`walkCost`) */
+export const WALK_CASE = 'mixed';
+
 /** The fling's speed at the lift, in points a second: fast enough to travel `MIN_FLING_TRAVEL` on the pinned device */
 const FLING_SPEED = 4000;
 const structuralChurn = ({ k, t, ...held }) => held;
@@ -373,7 +460,6 @@ async function controls(bench, app) {
 export function colourProblems(c, swatches, path) {
   const shown = Object.entries(swatches);
   if (!shown.length) return { problems: ['shows no swatch whole'] };
-  if (!path.srgb) return { problems: ['the capture path does not read the controls\' sRGB colours, so no colour is checked'] };
   if (!reads(path, c.space)) {
     const p3 = c.space === 'p3', kind = p3 ? 'in Display P3' : 'tagged above SDR white';
     const wrong = shown.filter(([, { painted }]) => !(p3 ? painted?.[0].includes('DisplayP3') : Number(painted?.[1]) > 1));
@@ -463,22 +549,68 @@ async function measure(bench, names) {
 function whole(report) {
   return Object.values(report.cases).every((apps) => Object.values(apps).every(qualified)) && !report.layout
     && !Object.values(report.calibration ?? {}).some((c) => c.problems.length)
-    && Object.values(report.capture).every((c) => !c.problems && c.srgb);
+    && Object.values(report.capture).every((c) => !c.problems && c.srgb) && !report.walk?.problems.length && !report.walk?.unmeasured.length;
 }
 
 /** One run of `names`, with Exact's values over UIKit's printed (and kept in `report.json`) and, where a baseline is
- * committed, its comparison with them printed and kept (`comparison.json`); the exit status says only whether the run
- * measured everything */
-async function run(bench, names) {
+ * committed, what it finds against it printed one line a finding and kept (`comparison.json`). Its exit status says
+ * whether the run measured everything; with `check`, whether it found no regression and nothing it could not finish, a
+ * churn value off its line counting only once a second fling leaves it the same way (README.md, "The check"). */
+async function run(bench, names, check) {
+  const baseline = existsSync(BASELINE) ? JSON.parse(readFileSync(BASELINE, 'utf8')) : null;
+  // What the check holds a run to is named before any launch: Exact's values, a baseline, and the runtime it is for
+  const refused = !check ? null : !bench.apps.exact ? { case: 'bench', text: 'the check holds Exact\'s values, and this run does not launch the Exact app' }
+    : !baseline ? { case: 'baseline', text: `none is committed at ${BASELINE}; run admit` }
+    : mismatch(baseline, bench.device) && { case: 'runtime', text: mismatch(baseline, bench.device) };
+  if (refused) { console.log(checkLines({ unfinished: [refused] }).join('\n')); return 1; }
   const report = await measure(bench, names);
-  for (const [c, r] of Object.entries(report.ratios)) console.log(`ratio · ${c}: Exact over UIKit ${Object.entries(r).map(([k, v]) => `${k} ${typeof v === 'object' ? `+${v.difference}` : v}`).join(', ')}`);
-  if (existsSync(BASELINE)) {
-    const result = compare(JSON.parse(readFileSync(BASELINE, 'utf8')), report);
-    writeFileSync(join(bench.out, 'comparison.json'), JSON.stringify(result, null, 1));
-    for (const [kind, lines] of Object.entries(result)) for (const l of lines) console.log(`baseline · ${kind}: ${l}`);
-    console.log(`baseline · ${result.regressions.length} held fields moved, ${result.excursions.length} churn values outside tolerance, ${result.unfinished.length} not compared, ${result.unadmitted.length} not admitted`);
+  // The daily run, the whole matrix, also checks the walk's cost
+  if (bench.daily && bench.apps.exact) {
+    report.walk = await walkCost(bench);
+    writeFileSync(join(bench.out, 'report.json'), JSON.stringify(report, null, 1));
   }
-  return whole(report) ? 0 : 1;
+  for (const [c, r] of Object.entries(report.ratios)) console.log(`ratio · ${c}: Exact over UIKit ${Object.entries(r).map(([k, v]) => `${k} ${typeof v === 'object' ? `+${v.difference}` : v}`).join(', ')}`);
+  const result = { ...(baseline ? compare(baseline, report) : { regressions: [], excursions: [], unfinished: [], unadmitted: Object.keys(report.cases) }), reported: [] };
+  // The instrument: the calibration screen and the twins' layouts are settled content; the controls are the capture,
+  // never blamed; the walk's cost is D6's. None of them is in the baseline.
+  const instrument = ['calibration-base', 'calibration'];
+  result.unadmitted = result.unadmitted.filter((c) => !instrument.includes(c));
+  for (const c of instrument) {
+    for (const [app, r] of Object.entries(report.cases[c] ?? {})) {
+      const { outcome: o, problems } = outcome(r);
+      if (o !== 'measured') result[o === 'wrong' ? 'regressions' : 'unfinished'].push({ case: 'calibration', text: `${c} in ${APPS[app].label}: ${problems.slice(0, 3).join('; ')}` });
+    }
+  }
+  for (const [app, { problems }] of Object.entries(report.calibration ?? {})) for (const p of problems) result.regressions.push({ case: 'calibration', text: `${APPS[app].label}: ${p}` });
+  for (const [c, differences] of Object.entries(report.layout ?? {})) {
+    result[instrument.includes(c) || baseline?.cases[c]?.exact ? 'regressions' : 'reported'].push({ case: c, text: `laid out unlike its twin: ${differences[0]}` });
+  }
+  for (const [app, path] of Object.entries(report.capture)) if (path.problems || !path.srgb) result.unfinished.push({ case: 'controls', text: `${APPS[app].label}: ${path.problems?.join('; ') ?? 'the capture does not read sRGB'}` });
+  for (const p of report.walk?.problems ?? []) result.regressions.push({ case: 'walk', text: p });
+  for (const p of report.walk?.unmeasured ?? []) result.unfinished.push({ case: 'walk', text: p });
+  for (const p of report.walk?.reported ?? []) result.reported.push({ case: 'walk', text: p });
+  if (!check) result.reported.push(...result.excursions);
+  else {
+    // Each case whose churn left its line flings once more on the same build and fixture
+    const byCase = Map.groupBy(result.excursions, (e) => e.case);
+    if (byCase.size) {
+      bench.out = join(bench.root, 'again');
+      mkdirSync(bench.out, { recursive: true });
+      bench.touches = await openTouches({ udid: bench.udid, appId: bench.apps.exact.id });
+      try {
+        for (const [c, first] of byCase) {
+          let second;
+          try { second = { gesture: await overGesture(bench, 'exact', cases().find((x) => x.name === c)) }; } catch (e) { second = { error: e.message }; }
+          const again = remeasured(baseline.cases[c].exact.churn, first, second);
+          for (const kind of ['regressions', 'reported', 'unfinished']) result[kind].push(...again[kind]);
+        }
+      } finally { await bench.touches.close(); }
+    }
+  }
+  writeFileSync(join(bench.root, 'comparison.json'), JSON.stringify(result, null, 1));
+  for (const l of checkLines(result)) console.log(l);
+  console.log(`baseline · ${result.regressions.length} regressions, ${result.unfinished.length} not finished, ${result.reported.length + result.unadmitted.length} reported`);
+  return check ? (result.regressions.length || result.unfinished.length ? 1 : 0) : whole(report) ? 0 : 1;
 }
 
 /** The committed baseline (README.md, "Baselines") */
@@ -499,7 +631,11 @@ async function admit(bench, names, launches, onNewSimulator) {
       if (launches === LAUNCHES) merged(existing, bench.device, Object.fromEntries(names.map((c) => [c, {}])));
       Object.assign(bench, { capture: {}, out: join(bench.root, `sim-${sim}`, 'instrument') });
       const instrument = await measure(bench, ['calibration-base', 'calibration', 'controls']);
-      if (!whole(instrument)) throw new Error(`the instrument did not check out on simulator ${sim}; see ${bench.out}/report.json, and nothing was admitted`);
+      const walk = await walkCost(bench);
+      writeFileSync(join(bench.out, 'walk.json'), JSON.stringify(walk, null, 1));
+      if (!whole(instrument) || walk.problems.length || walk.unmeasured.length) {
+        throw new Error(`the instrument did not check out on simulator ${sim}${walk.problems.length + walk.unmeasured.length ? `: ${[...walk.problems, ...walk.unmeasured].join('; ')}` : ''}; see ${bench.out}/report.json, and nothing was admitted`);
+      }
       for (let n = 1; n <= launches / 2; n++) {
         bench.out = join(bench.root, `sim-${sim}`, `launch-${n}`);
         const report = await measure(bench, names);
@@ -558,9 +694,122 @@ function line(name, app, { rest, gesture, error }) {
   const top = rest?.measured?.[0]?.inventory;
   const at = top ? `${top.mounted} mounted, ${top.layers} shown, ${top.boundsPerViewport}× the viewport` : '';
   const churn = gesture ? `fling: ${gesture.churn.sets} sets of ${gesture.churn.sources} sources, ${gesture.travel} pt` : '';
-  const problems = [...(rest?.measured ?? []).flatMap((m) => m.problems), ...(rest?.problems ?? []), ...(gesture?.problems ?? []), ...(error ? [error] : [])];
+  const problems = [...(rest?.measured ?? []).flatMap((m) => [...m.problems, ...m.unmeasured]), ...(rest?.problems ?? []), ...(rest?.unmeasured ?? []),
+    ...(gesture?.problems ?? []), ...(gesture?.unmeasured ?? []), ...(error ? [error] : [])];
   return `${name} · ${APPS[app].label}: ${[at, churn].filter(Boolean).join('; ')}${problems.length ? ` · unqualified: ${[...new Set(problems)].join('; ')}` : ''}`;
 }
+
+// ---- the Images comparison (D7, "Checking the instrument") -----------------------------------------------------
+
+/** The censuses a development probe took of Duo Lab's Images screen and of a plain UIKit copy of it, at rest 0.5 s after
+ * a person's first fling, on a physical iPhone Duo open flat (951 by 669 points) on iOS 27.3, on 2026-11-28 (Pacific),
+ * by the census's definition (`census` in host/apple/feel/render.m): each upload's name, the offset that first fling
+ * came to rest at (its `scrolls`), and its counts, with the layers on screen by class and with each feature */
+export const PHONE_CENSUS = {
+  duolab: [
+    { upload: '2026-11-29T01-20-09-701Z', offset: 925, layers: 247, onScreen: 182, withContents: 20, contentsMegapixels: 2.6,
+      features: { filters: 37, compositingFilters: 5, roundedClips: 4, backdrops: 3, deepFormats: 1 },
+      classes: { CALayer: 93, NodeLayer: 26, _UIMultiLayer: 21, _UILabelLayer: 11, NodeImageLayer: 9, CASDFLayer: 4, CABackdropLayer: 3, TextBoxLayer: 3, InkLayer: 3,
+        SDFPortalLayer: 2, CASDFElementLayer: 2, CAPortalLayer: 2, CAMetalLayer: 1, UIWindowLayer: 1, SDFLayer: 1 } },
+    { upload: '2026-11-29T01-25-23-025Z', offset: 1072, layers: 247, onScreen: 183, withContents: 21, contentsMegapixels: 3.1,
+      features: { filters: 37, compositingFilters: 5, roundedClips: 4, backdrops: 3, deepFormats: 1 },
+      classes: { CALayer: 93, NodeLayer: 26, _UIMultiLayer: 21, _UILabelLayer: 11, NodeImageLayer: 10, CASDFLayer: 4, CABackdropLayer: 3, TextBoxLayer: 3, InkLayer: 3,
+        SDFPortalLayer: 2, CASDFElementLayer: 2, CAPortalLayer: 2, CAMetalLayer: 1, UIWindowLayer: 1, SDFLayer: 1 } },
+  ],
+  images: [
+    { upload: '2026-11-29T01-22-26-186Z', offset: 1070, layers: 165, onScreen: 148, withContents: 19, contentsMegapixels: 1.0,
+      features: { filters: 37, compositingFilters: 5, backdrops: 3, deepFormats: 4 },
+      classes: { CALayer: 97, _UIMultiLayer: 21, _UILabelLayer: 14, CASDFLayer: 4, CABackdropLayer: 3, SDFPortalLayer: 2, CASDFElementLayer: 2, CAPortalLayer: 2,
+        CAMetalLayer: 1, UIWindowLayer: 1, SDFLayer: 1 } },
+  ],
+};
+/** The window the phone's censuses were taken in: the iPhone Duo open flat */
+const OPEN = [951, 669];
+
+/** A layer class's name as the probe wrote it (Swift's `String(describing:)`): without its module, and a private Swift
+ * class's mangled name (`_TtC8ExactKitP33_…14NodeImageLayer`) as its last identifier */
+export function className(name) {
+  if (!name.startsWith('_Tt')) return name.split('.').pop();
+  for (let length = Math.min(name.length - 1, 99); length > 0; length--) {
+    const tail = name.slice(-length), count = String(length);
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(tail) && name.slice(-length - count.length, -length) === count) return tail;
+  }
+  return name;
+}
+
+/** How one tally of a census (`ours`: layers on screen by class, by feature or by owner) differs from another
+ * (`theirs`): each key whose count differs, with this one's count less the other's */
+export function classDifferences(ours = {}, theirs = {}) {
+  return Object.fromEntries([...new Set([...Object.keys(ours), ...Object.keys(theirs)])].sort()
+    .map((c) => [c, (ours[c] ?? 0) - (theirs[c] ?? 0)]).filter(([, d]) => d));
+}
+
+/** Duo Lab's Images screen and the UIKit copy on the simulator open flat, as the phone was: at the top and at each
+ * offset the phone's census was taken at, each app's census by the phone's definition and its inventory by the
+ * recorder's, beside the phone's census (README.md, "The Images comparison") */
+async function images(bench) {
+  const hinge = hingeHelper(bench.udid);
+  // Interrupted, the bench exits from its simulator's teardown (`onSimulator`); the hinge closes first
+  const close = () => hinge('set', 0);
+  process.prependOnceListener('SIGINT', close).prependOnceListener('SIGTERM', close);
+  hinge('set', 180);
+  try {
+    const result = { phone: PHONE_CENSUS, apps: {} };
+    let measured = true;
+    for (const app of Object.keys(bench.apps)) {
+        // Duo Lab opens on its Images route, a launch location its host takes as it takes a link. A simulator just booted
+        // can miss the hinge helper's request, and an app launched before it opens shows on the cover display: asked
+        // again until the list fills the open display (the recorder's `screen` is always the cover's)
+        let recorder, top;
+        for (const end = Date.now() + 30_000; ;) {
+          recorder = await launch(bench, app, null, 'rest', 'images', app === 'duolab' ? { EXACT_LAUNCH_URL: '/images' } : {});
+          top = await recorder.ask({ label: 'images launch' });
+          if (top.scroller?.size.join() === OPEN.join()) break;
+          if (Date.now() > end) throw new Error(`${APPS[app].label}'s list is ${top.scroller?.size.join(' by ') ?? 'not shown'} points, not the open Duo's ${OPEN.join(' by ')}, after 30 s of the hinge helper asking the simulator to open`);
+          hinge('set', 180);
+          await sleep(1000);
+        }
+        result.apps[app] = [];
+        for (const { offset, upload } of [{ offset: -(top.scroller?.inset[0] ?? 0) }, ...PHONE_CENSUS[app]]) {
+          const inv = await recorder.ask({ offset: [0, offset], label: `images ${offset}` });
+          const census = await recorder.ask({ op: 'census' }, 'census'), stood = inv.scroller?.offset?.[1];
+          if (census.error) throw new Error(`${APPS[app].label}'s census at ${offset}: ${census.error}`);
+          // A list that re-anchors would be read at another place than the phone's
+          measured &&= inv.settled && Math.abs(stood - offset) <= 1;
+          const read = structuralCensus(census), phone = PHONE_CENSUS[app].find((p) => p.upload === upload);
+          result.apps[app].push({ offset, stood, settled: inv.settled, upload, census: read, inventory: structural(inv),
+            ...(phone && { classesOverPhone: classDifferences(read.classes, phone.classes), featuresOverPhone: classDifferences(read.features, phone.features) }) });
+        }
+        // The screen read was the Images screen
+        bench.touches = await openTouches({ udid: bench.udid, appId: bench.apps[app].id });
+        try {
+          if (!(await readTree((r) => bench.touches.ask(r))).elements.some((e) => e.identifier === 'image-list')) throw new Error(`${APPS[app].label} shows no image-list: it was not on its Images screen`);
+        } finally { await bench.touches.close(); }
+    }
+    // The two apps' plain and filtered layers by owner, Duo Lab's less the copy's, at the phone's offsets
+    const atPhone = (app) => result.apps[app]?.find((r) => r.upload)?.census.owners;
+    if (atPhone('duolab') && atPhone('images')) {
+      result.ownersOverCopy = Object.fromEntries(['plain', 'filtered'].map((k) => [k, classDifferences(atPhone('duolab')[k], atPhone('images')[k])]));
+    }
+    writeFileSync(join(bench.out, 'images.json'), JSON.stringify(result, null, 1));
+    const said = ({ layers, onScreen, withContents, contentsMegapixels }) => `${layers} layers, ${onScreen} on screen, ${withContents} with contents over ${contentsMegapixels} MP`;
+    for (const [app, reads] of Object.entries(result.apps)) {
+      for (const { stood, offset, upload, census: c, inventory: i, classesOverPhone, featuresOverPhone } of reads) {
+        const phone = PHONE_CENSUS[app].find((p) => p.upload === upload);
+        console.log(`images · ${APPS[app].label} at ${Math.round(stood ?? offset)}: census ${said(c)} (of those on screen ${c.sizeless} of no size, ${c.clipped} clipped away, ${c.faded} faded); inventory ${i.mounted} mounted, ${i.layers} shown, ${i.held} held`);
+        if (phone) console.log(`images ·   the phone at ${phone.offset}: ${said(phone)}; here less there, by class ${JSON.stringify(classesOverPhone)}, by feature ${JSON.stringify(featuresOverPhone)}`);
+      }
+    }
+    if (result.ownersOverCopy) console.log(`images · Duo Lab less the copy at the phone's offsets, by owner: ${JSON.stringify(result.ownersOverCopy)}`);
+    return measured ? 0 : 1;
+  } finally {
+    process.off('SIGINT', close).off('SIGTERM', close);
+    close();
+  }
+}
+const byName = (tally) => Object.entries(tally).reduce((out, [name, n]) => ({ ...out, [className(name)]: (out[className(name)] ?? 0) + n }), {});
+const structuralCensus = ({ k, t, contentsPixels, classes, owners, ...held }) => ({ ...held, contentsMegapixels: Math.round(contentsPixels / 1e5) / 10,
+  classes: byName(classes), owners: { plain: byName(owners.plain), filtered: byName(owners.filtered) } });
 
 // ---- the apps, the simulator and the recorder --------------------------------------------------------------------
 
@@ -580,47 +829,60 @@ function pictures() {
   return JSON.parse(readFileSync(listing, 'utf8')).pictures;
 }
 
-/** The Exact app built for the simulator from this checkout: its bundle's path */
-function buildExact(out) {
-  const log = join(out, 'build-exact.log');
+/** An Exact app built for the simulator from this checkout, the bench's own unless `dir` names another: its bundle's
+ * path */
+function buildExact(out, dir = HERE) {
+  const log = join(out, `build-${dir === HERE ? 'exact' : basename(dir)}.log`);
   const r = spawnSync('bun', ['host/apple/build.mjs', '--ios', '--no-install', '--extensions', 'none', '--json'], {
-    cwd: ROOT, encoding: 'utf8', timeout: 20 * 60_000, env: { ...process.env, EXACT_APP_DIR: HERE, EXACT_FEEDBACK: '0' },
+    cwd: ROOT, encoding: 'utf8', timeout: 20 * 60_000, env: { ...process.env, EXACT_APP_DIR: dir, EXACT_FEEDBACK: '0' },
   });
   writeFileSync(log, `${r.stdout ?? ''}${r.stderr ?? ''}`);
   const json = (r.stdout ?? '').split('\n').findLast((l) => l.startsWith('{"path":'));
-  if (r.status !== 0 || !json) throw new Error(`building the Exact app failed; see ${log}`);
+  if (r.status !== 0 || !json) throw new Error(`building ${dir === HERE ? 'the Exact app' : dir} failed; see ${log}`);
   return JSON.parse(json).path;
 }
 
 /** The UIKit twin built for the simulator: one Swift file, the fixture and the pictures, ad hoc signed */
-function buildTwin(out) {
-  const bundle = join(out, 'ScrollRenderUIKit.app');
-  rmSync(bundle, { recursive: true, force: true });
-  mkdirSync(bundle, { recursive: true });
+const buildTwin = (out) => buildUIKit(out, 'uikit', 'ScrollRenderUIKit', 'uikit/App.swift', '18.0', (bundle) => {
   copyFileSync(join(HERE, 'fixture/rows.json'), join(bundle, 'rows.json'));
   cpSync(PICTURES, join(bundle, 'pictures'), { recursive: true });
+});
+
+/** The UIKit copy of Duo Lab's Images screen, with Duo Lab's four pictures */
+const buildImagesCopy = (out) => buildUIKit(out, 'images', 'ImagesUIKit', 'images/App.swift', '26.0', (bundle) => {
+  for (const name of DUO_LAB_PICTURES) copyFileSync(join(ROOT, 'apps/duo-lab/assets', `${name}.png`), join(bundle, `${name}.png`));
+});
+const DUO_LAB_PICTURES = ['north-shore', 'ochre-dunes', 'alpine-water', 'winter-ridge'];
+
+/** A UIKit app of one Swift file, `source`, built for the simulator as `APPS[app]` with the executable `executable`, its
+ * resources put in by `resources`, ad hoc signed */
+function buildUIKit(out, app, executable, source, minimumOS, resources) {
+  const bundle = join(out, `${executable}.app`);
+  rmSync(bundle, { recursive: true, force: true });
+  mkdirSync(bundle, { recursive: true });
+  resources(bundle);
   writeFileSync(join(bundle, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>ScrollRenderUIKit</string>
-<key>CFBundleIdentifier</key><string>${APPS.uikit.id}</string>
-<key>CFBundleName</key><string>Scroll Render UIKit</string>
+<key>CFBundleExecutable</key><string>${executable}</string>
+<key>CFBundleIdentifier</key><string>${APPS[app].id}</string>
+<key>CFBundleName</key><string>${executable}</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundleSupportedPlatforms</key><array><string>iPhoneSimulator</string></array>
-<key>MinimumOSVersion</key><string>18.0</string>
+<key>MinimumOSVersion</key><string>${minimumOS}</string>
 <key>UIDeviceFamily</key><array><integer>1</integer></array>
 <key>UILaunchScreen</key><dict/>
 <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
 <key>CADisableMinimumFrameDurationOnPhone</key><true/>
 </dict></plist>
 `);
-  const log = join(out, 'build-uikit.log');
-  const r = spawnSync('xcrun', ['-sdk', 'iphonesimulator', 'swiftc', '-parse-as-library', '-O', '-target', 'arm64-apple-ios18.0-simulator',
-    join(HERE, 'uikit/App.swift'), '-o', join(bundle, 'ScrollRenderUIKit')], { encoding: 'utf8', timeout: 10 * 60_000 });
+  const log = join(out, `build-${app}.log`);
+  const r = spawnSync('xcrun', ['-sdk', 'iphonesimulator', 'swiftc', '-parse-as-library', '-O', '-target', `arm64-apple-ios${minimumOS}-simulator`,
+    join(HERE, source), '-o', join(bundle, executable)], { encoding: 'utf8', timeout: 10 * 60_000 });
   writeFileSync(log, `${r.stdout ?? ''}${r.stderr ?? ''}`);
-  if (r.status !== 0) throw new Error(`building the UIKit twin failed; see ${log}`);
+  if (r.status !== 0) throw new Error(`building ${APPS[app].label} failed; see ${log}`);
   command('codesign', ['-s', '-', '-f', bundle]);
   return bundle;
 }
@@ -652,19 +914,22 @@ class Recorder {
   }
 }
 
-/** `app` launched on `c` with the recorder in `mode`, once it has written its first line */
-async function launch(bench, app, c, mode, label) {
+/** `app` launched with the recorder in `mode` and `env`, once it has written its first line; on case `c` for the
+ * bench's own two apps */
+async function launch(bench, app, c, mode, label, env = {}) {
   const id = bench.apps[app].id, trace = join(bench.out, `${app}-${label}.jsonl`);
   for (const f of [trace, `${trace}.render`, `${trace}.mark`]) rmSync(f, { force: true });
   simctl(['terminate', bench.udid, id], { allowFailure: true });
-  const caseJSON = JSON.stringify(spec(c));
-  if (app === 'exact') {
+  const appearance = c?.appearance ?? 'light';
+  if (bench.appearance !== appearance) { simctl(['ui', bench.udid, 'appearance', appearance]); bench.appearance = appearance; }
+  const caseJSON = c && JSON.stringify(spec(c));
+  if (c && app === 'exact') {
     const data = join(simctl(['get_app_container', bench.udid, id, 'data']), 'Library/Application Support/exact', id, 'data');
     mkdirSync(data, { recursive: true });
     writeFileSync(join(data, 'case.json'), caseJSON);
   }
-  const env = { ...recorderEnv(trace, { render: mode }), ...(app === 'uikit' ? { SCROLL_RENDER_CASE: caseJSON } : {}) };
-  simctl(['launch', bench.udid, id], { env: Object.fromEntries(Object.entries(env).map(([k, v]) => [`SIMCTL_CHILD_${k}`, v])) });
+  const child = { ...env, ...recorderEnv(trace, { render: mode }), ...(c && app === 'uikit' ? { SCROLL_RENDER_CASE: caseJSON } : {}) };
+  simctl(['launch', bench.udid, id], { env: Object.fromEntries(Object.entries(child).map(([k, v]) => [`SIMCTL_CHILD_${k}`, v])) });
   const recorder = new Recorder(trace);
   const hello = await until(`${APPS[app].label}'s recorder wrote nothing in 20 s`, 20_000, () => recorder.lines('hello')[0]);
   bench.scale = hello.scale; bench.screen = hello.screen;
@@ -682,11 +947,11 @@ async function until(what, ms, read) {
 async function main(args) {
   const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
   const job = args[0];
-  if (!['known', 'run', 'admit'].includes(job) || args.includes('--help')) {
+  if (!['known', 'run', 'admit', 'images'].includes(job) || args.includes('--help')) {
     console.log(USAGE);
     return args.includes('--help') ? 0 : 2;
   }
-  const asked = job === 'known' ? [] : args.includes('--hourly') ? HOURLY : flag('--cases')?.split(',') ?? cases().map((c) => c.name);
+  const asked = ['known', 'images'].includes(job) ? [] : args.includes('--hourly') ? HOURLY : flag('--cases')?.split(',') ?? cases().map((c) => c.name);
   // The calibration screen is read against its base, so either brings the other
   const names = asked.some((n) => n.startsWith('calibration')) ? [...new Set([...asked, 'calibration-base', 'calibration'])] : asked;
   const unknown = names.filter((n) => !cases().some((c) => c.name === n));
@@ -704,15 +969,18 @@ async function main(args) {
   // The fixture as the apps are built from it
   const fixtures = Object.fromEntries(cases().map((c) => [c.name, fixtureVersion(c.name)]));
   const apps = {};
-  for (const app of job === 'known' ? ['exact'] : (flag('--apps') ?? 'exact,uikit').split(',')) {
-    apps[app] = { ...APPS[app], bundle: app === 'exact' ? flag('--bundle') ?? buildExact(out) : buildTwin(out) };
+  const builds = { exact: () => flag('--bundle') ?? buildExact(out), uikit: () => buildTwin(out), duolab: () => flag('--bundle') ?? buildExact(out, join(ROOT, 'apps/duo-lab')), images: () => buildImagesCopy(out) };
+  for (const app of job === 'known' ? ['exact'] : job === 'images' ? ['duolab', 'images'] : (flag('--apps') ?? 'exact,uikit').split(',')) {
+    apps[app] = { ...APPS[app], bundle: builds[app]() };
   }
   // The rows the Exact app's data module builds, which the UIKit twin builds the same
   const { rows } = await import('./app.ts');
-  const bench = { root: out, out, apps, pictures: listed, rows: (c) => rows(spec(c)), fixtures, host: host() };
-  const on = (udid, work) => onSimulator(udid, apps, (u, device) => { Object.assign(bench, { udid: u, device }); return work(); });
+  // The daily run is the whole matrix, which no --cases or --hourly narrows; it and --walk check the walk's cost
+  const daily = job === 'run' && (args.includes('--walk') || (!flag('--cases') && !args.includes('--hourly')));
+  const bench = { root: out, out, apps, pictures: listed, rows: (c) => rows(spec(c)), fixtures, host: host(), daily };
+  const on = (udid, work) => onSimulator(udid, apps, (u, device) => { Object.assign(bench, { udid: u, device, appearance: undefined }); return work(); });
   const code = job === 'admit' ? await admit(bench, names, launches, (work) => on(undefined, work))
-    : await on(flag('--sim'), () => (job === 'known' ? known(bench) : run(bench, names)));
+    : await on(flag('--sim'), () => (job === 'known' ? known(bench) : job === 'images' ? images(bench) : run(bench, names, args.includes('--check'))));
   console.log(out);
   return code;
 }
@@ -724,8 +992,10 @@ async function onSimulator(udid, apps, work) {
   udid ??= simctl(['create', 'Exact Scroll Render', PINNED.device, PINNED.runtime]);
   const listed = () => Object.entries(JSON.parse(simctl(['list', 'devices', '-j'])).devices).flatMap(([runtime, list]) => list.map((d) => ({ ...d, runtime }))).find((d) => d.udid === udid);
   const wasBooted = !made && listed()?.state === 'Booted';
+  let appearance;
   const teardown = () => {
     for (const app of Object.keys(apps)) simctl(['terminate', udid, APPS[app].id], { allowFailure: true });
+    if (appearance && !made) simctl(['ui', udid, 'appearance', appearance], { allowFailure: true });
     if (made || !wasBooted) simctl(['shutdown', udid], { allowFailure: true });
     if (made) simctl(['delete', udid], { allowFailure: true });
   };
@@ -734,6 +1004,8 @@ async function onSimulator(udid, apps, work) {
   try {
     simctl(['boot', udid], { allowFailure: true });
     simctl(['bootstatus', udid, '-b'], { timeout: 300_000 });
+    // The appearance the simulator had, which a dark case changes and the teardown restores
+    appearance = simctl(['ui', udid, 'appearance']);
     for (const app of Object.values(apps)) simctl(['install', udid, app.bundle], { timeout: 120_000 });
     const entry = listed();
     const runtimeBuild = simctl(['getenv', udid, 'SIMULATOR_RUNTIME_BUILD_VERSION']);
@@ -749,6 +1021,8 @@ if (import.meta.main) {
   try {
     process.exit(await main(process.argv.slice(2)));
   } catch (e) {
+    // Under --check a bench that could not finish is a finding of its own, which blames no commit
+    if (process.argv.includes('--check')) console.log(checkLines({ unfinished: [{ case: 'bench', text: e.message }] }).join('\n'));
     console.error(`scroll-render: ${e.message}`);
     process.exit(1);
   }

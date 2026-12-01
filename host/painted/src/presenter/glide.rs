@@ -161,6 +161,7 @@ impl<D: DataSource> Presenter<D> {
         }
         let glides: Vec<_> = self.glides.running.iter().map(|(k, g)| (*k, *g)).collect();
         let mut landed_list = false;
+        let mut moved = false;
         for (id, g) in glides {
             let at = if id == PAGE {
                 self.page
@@ -214,6 +215,7 @@ impl<D: DataSource> Presenter<D> {
                 continue;
             }
             self.dirty = true;
+            moved = true;
             if id == PAGE {
                 self.page = next;
             } else if list {
@@ -232,6 +234,9 @@ impl<D: DataSource> Presenter<D> {
         // A list that landed reports where it is, no longer animating.
         if landed_list {
             self.queue_collections();
+        }
+        if moved {
+            self.scroll_timelines();
         }
         if let Some(error) = self.refresh_transform_geometry() {
             self.host.log(error);

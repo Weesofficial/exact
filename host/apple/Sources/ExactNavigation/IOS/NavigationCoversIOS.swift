@@ -44,17 +44,17 @@ extension NavigationHost {
               holder.superview === ownerMount(root) else { return [] }
         // Each shown route's box where CSS lays it out, within its logical parent (UIKit holds a tab's route at its
         // container's origin, sized to the page, which leaves out the panel's place; a parent with no box of its
-        // own leaves the frame as it is), and where its view is drawn. Under the owner layout each is the route's
-        // block: its root lies inside the block, past what this clearance clears (LLP 1123 D3), so a box measured
-        // from the root would grow the clearance on every pass.
+        // own leaves the frame as it is), and where its view is drawn. Under the owner layout each is where the route's
+        // own placement puts it: its root lies past what its host clears, which this clearance grows (LLP 1123 D3), so
+        // a box measured with that clearance would grow it on every pass.
         let shown = primaryRoutes.filter { $0.viewIfLoaded?.window != nil && presenter.views[$0.node.id] === $0.node }
         let routes = shown.map { c in
             let parent = logicalParent(of: c.node) ?? root
-            let frame = parent.container.convert(presenter.owners.block(of: c.node.id, laid: c.node.frame), to: root)
+            let frame = parent.container.convert(presenter.owners.placed(c.node.id, laid: c.node.frame), to: root)
             let within = frame.intersection(parent.convert(parent.bounds, to: root))
             return within.isEmpty ? frame : within
         }.filter { !$0.isEmpty }
-        let drawn = shown.map { $0.node.convert(presenter.owners.block(of: $0.node.id, laid: $0.node.bounds), to: root) }.filter { !$0.isEmpty }
+        let drawn = shown.map { $0.node.convert(presenter.owners.placed($0.node.id, laid: $0.node.bounds), to: root) }.filter { !$0.isEmpty }
         var owned = Set(tabPanels + (tablistAppearanceNone ? [] : [adoptedTablist].compactMap { $0 }))
         if let footer = sidebarFooter() { owned.insert(footer.id) }
         #if os(iOS)

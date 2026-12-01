@@ -5864,6 +5864,27 @@ removes it (LLP 1094.000 D4). The simulator never offers it: a drive shows it th
 with `prefer ask-siri available` under `--touch platform`, which presents UIKit's own
 menus.
 
+#### A lift's outline and ground
+
+On iOS and iPadOS, UIKit lifts a node in its own outline for a drag and for its context menu:
+its `border-radius`, else its `clip-path`, else its rectangle. `-exact-lift-shape` gives that
+outline instead, as one of `clip-path`'s shapes on the border box, and it may reach past the
+box, so a tile with no background lifts on a padded platter without moving its layout:
+
+```
+link href="/peaks" draggable=true dataTransfer=DataTransfer(text="Peaks")
+  -exact-lift-shape="inset(-12px round 20px)"
+```
+
+Make the platter's corners concentric with the content's: a grid rounded at 8 points, padded
+by 12, takes a radius of 20. A corner written `round` is drawn as Apple's curve, as UIKit draws
+its own platters. UIKit grows an `inset()` with one radius well under half its shorter side
+smoothly from the lift's first frame; a circle or any other shape shows the node's rectangle for
+a few frames first. The platter's ground is the node's own fill, or UIKit's white (black in dark
+mode) where it has none; `-exact-lift-background` sets it, `transparent` for none. Layout, hit
+testing and accessibility don't change, and other hosts draw no platter. The compiler refuses
+both inside a grouped list's section and on an inline run (LLP 1094.000 D4, LLP 1077 D20).
+
 #### Tips
 
 `tip="<title>"` on an element is a tip that teaches it (LLP 1035.006.000), with

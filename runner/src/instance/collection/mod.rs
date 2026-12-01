@@ -9,6 +9,7 @@ mod keep;
 mod laid_out;
 mod nest;
 mod reach;
+mod recalled;
 mod replacement;
 pub(super) use replacement::ListReading;
 mod rekey;
@@ -414,6 +415,7 @@ impl Collection {
     ) -> Result<(), InstanceError> {
         self.end_preview(u)?;
         let anchor = self.anchor()?;
+        self.index.clear_recalled();
         self.invalidate_height_estimates()?;
         self.restore_unless_unknown(anchor)?;
         // Invalidated zeroes now have positive estimates. Re-select the window
@@ -1240,6 +1242,7 @@ impl Collection {
         });
         self.correction = None;
         if changed_width {
+            self.index.clear_recalled();
             self.invalidate_height_estimates()?;
         }
         // Measurements from the previous width are deliberately discarded. A fresh

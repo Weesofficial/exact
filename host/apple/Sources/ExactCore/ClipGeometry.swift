@@ -25,6 +25,31 @@ public enum ClipGeometry {
         return path
     }
 
+    /// An `inset()`'s rectangle on a box of `size`, which a negative inset grows past the box, and its corners'
+    /// radii, top-left first, reduced as CSS reduces them to fit it; nil for any other value, or an inset that
+    /// leaves nothing
+    public static func inset(_ value: BatchValue?, size: CGSize) -> (rect: CGRect, radii: [CGSize])? {
+        guard case .object(let o)? = value, o["shape"]?.string == "inset", let values = o["values"]?.numbers, values.count == 24 else { return nil }
+        return insetGeometry(values.map { CGFloat($0) }, size)
+    }
+
+    private static func insetGeometry(_ v: [CGFloat], _ size: CGSize) -> (rect: CGRect, radii: [CGSize])? {
+        let w = size.width, h = size.height
+        func length(_ i: Int, _ basis: CGFloat) -> CGFloat { v[i * 2] + v[i * 2 + 1] * basis / 100 }
+        var e = (0..<4).map { length($0, $0 % 2 == 0 ? h : w) }
+        for (a, b, extent) in [(0, 2, h), (1, 3, w)] where e[a] + e[b] > extent {
+            let f = extent / (e[a] + e[b]); e[a] *= f; e[b] *= f
+        }
+        let iw = max(0, w - e[1] - e[3]), ih = max(0, h - e[0] - e[2])
+        guard iw > 0 && ih > 0 else { return nil }
+        var rx = (4..<8).map { length($0, w) }, ry = (8..<12).map { length($0, h) }
+        let sums = [rx[0] + rx[1], rx[3] + rx[2], ry[0] + ry[3], ry[1] + ry[2]]
+        var f: CGFloat = 1
+        for (sum, extent) in zip(sums, [iw, iw, ih, ih]) where sum > 0 { f = min(f, extent / sum) }
+        rx = rx.map { $0 * f }; ry = ry.map { $0 * f }
+        return (CGRect(x: e[3], y: e[0], width: iw, height: ih), zip(rx, ry).map { CGSize(width: $0, height: $1) })
+    }
+
     private static func basic(_ shape: String, _ v: [CGFloat], _ size: CGSize) -> CGPath? {
         let p = CGMutablePath(), w = size.width, h = size.height
         func length(_ i: Int, _ basis: CGFloat) -> CGFloat { v[i * 2] + v[i * 2 + 1] * basis / 100 }
@@ -36,18 +61,9 @@ public enum ClipGeometry {
             }
             p.closeSubpath()
         case "inset" where v.count == 24:
-            var e = (0..<4).map { length($0, $0 % 2 == 0 ? h : w) }
-            for (a, b, extent) in [(0, 2, h), (1, 3, w)] where e[a] + e[b] > extent {
-                let f = extent / (e[a] + e[b]); e[a] *= f; e[b] *= f
-            }
-            let iw = max(0, w - e[1] - e[3]), ih = max(0, h - e[0] - e[2])
-            guard iw > 0 && ih > 0 else { return p }
-            var rx = (4..<8).map { length($0, w) }, ry = (8..<12).map { length($0, h) }
-            let sums = [rx[0] + rx[1], rx[3] + rx[2], ry[0] + ry[3], ry[1] + ry[2]]
-            var f: CGFloat = 1
-            for (sum, extent) in zip(sums, [iw, iw, ih, ih]) where sum > 0 { f = min(f, extent / sum) }
-            rx = rx.map { $0 * f }; ry = ry.map { $0 * f }
-            let x = e[3], y = e[0], k: CGFloat = 0.5522848
+            guard let (rect, radii) = insetGeometry(v, size) else { return p }
+            let rx = radii.map(\.width), ry = radii.map(\.height)
+            let x = rect.minX, y = rect.minY, iw = rect.width, ih = rect.height, k: CGFloat = 0.5522848
             p.move(to: CGPoint(x: x + rx[0], y: y))
             let corners: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)] = [
                 (x + iw, y, -1, 0, 0, 1), (x + iw, y + ih, 0, -1, -1, 0),

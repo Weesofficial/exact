@@ -230,6 +230,29 @@ final class KeyboardSheetIOSTests: XCTestCase {
         wait(for: [hidden], timeout: 10)
         until("the overlap is 0 again") { (try? self.viewport()["keyboardHeight"] as? Double) == 0 }
     }
+
+    /// A dialog sheet that UIKit dismisses outside the dialog's own close, as a covering stack's dismissal does, gives
+    /// its scroller back as its entry ends: the scroller, kept, takes UIKit's `.none` and no longer scrolls for the
+    /// dialog (LLP 1115.000 D9.1).
+    func testADialogSheetUIKitDismissesGivesItsScrollerBack() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "a sheet needs the hosted app's window scene")
+        }
+        let session = try fixture(scene)
+        let p = session.presenter
+        p.press(try XCTUnwrap(named("open-note")).id)
+        until("the dialog sheet is presented") { self.named("note")?.window != nil && p.dialogHost.top != nil }
+        let sheet = try XCTUnwrap(p.dialogHost.top as? DialogSheetController), dialog = try XCTUnwrap(sheet.dialog)
+        let scroller: UIScrollView = sheet.scroller
+        p.apply(wireBatch([["op": "props", "id": Int(dialog.id), "set": ["keyboardDismissMode": "interactive"], "clear": []]]))
+        XCTAssertEqual(scroller.keyboardDismissMode, .interactive, "the dialog's mode")
+        var presented: UIViewController = sheet
+        while let parent = presented.parent { presented = parent }
+        try XCTUnwrap(presented.presentingViewController).dismiss(animated: false)
+        until("the dialog's entry ends") { p.dialogHost.top == nil }
+        XCTAssertEqual(scroller.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "given back: UIKit's")
+        XCTAssertFalse(dialog.pageScroller === scroller, "it no longer scrolls for the dialog")
+    }
 }
 /// A display link's target, which a run of the run loop calls each frame.
 private final class EachFrame: NSObject {

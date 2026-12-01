@@ -1117,6 +1117,7 @@ export const classifications = [
     ["runner:runner/src/instance/collection/into_view.rs", "Collection::settle_target#reports:1"],
     ["runner:runner/src/instance/collection/mod.rs", "Collection::build_row#row_constructed:1 Collection::with_gaps#size:1 Collection::realize_window_with_row#rows_reused:1 Collection::update_data#regions_skipped:1"],
     ["runner:runner/src/instance/collection/nest.rs", "Kept::put#clock:1"],
+    ["runner:runner/src/instance/collection/recalled.rs", "RecalledHeights::put#stamp:1"],
     ["runner:runner/src/instance/collection/rekey.rs", "Collection::rekey_full#rows_keyed:1 Collection::rekey_shared#rows_keyed:1"],
     ["runner:runner/src/instance/collection/reuse.rs", "Collection::rebind#row_rebound:1 Collection::rebind#rows_rebound:1"],
     ["runner:runner/src/instance/collection/within.rs", "Collection::feedback_within#size:1 Collection::travel_within#rows_reused:1"],

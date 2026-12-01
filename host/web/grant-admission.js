@@ -381,6 +381,31 @@ export function admitsFetchHop(set, url, self, render, initial) {
 export const sameOriginRequest = request => new Request(request, {
   mode: 'same-origin', referrer: request.referrer, referrerPolicy: request.referrerPolicy
 });
+const isCspHost = host => {
+  const body = host.endsWith('.') ? host.slice(0, -1) : host;
+  return body.length > 0 && body.split('.').every(label => /^[a-z0-9-]+$/.test(label));
+};
+// CSP3 `connect-src` source list matching the HTTP(S) origins a request's redirects
+// may contact, or null when a grant has no exact CSP3 spelling (IPv6 literals,
+// loopback CIDR, local-network) so no admitted hop is falsely blocked.
+export function fetchConnectSrc(set, self) {
+  if (grantError(set)) return null;
+  if (self) return selfEntry(set) ? "'self'" : null;
+  const sources = [];
+  for (const [, , grant] of set.entries) {
+    if (!grant) continue;
+    const kind = grant[0];
+    if (kind === 'fetch-local-network' || kind === 'fetch-loopback') return null;
+    if (kind === 'fetch-scheme') { sources.push(`${grant[1]}:`); continue; }
+    if (kind !== 'fetch' && kind !== 'fetch-subdomains') continue;
+    const [, scheme, host, port] = grant;
+    if ((scheme !== 'http' && scheme !== 'https') || !isCspHost(host)) return null;
+    const wildcard = kind === 'fetch-subdomains' ? '*.' : '';
+    const defaultPort = scheme === 'http' ? 80 : 443;
+    sources.push(port === defaultPort ? `${scheme}://${wildcard}${host}` : `${scheme}://${wildcard}${host}:${port}`);
+  }
+  return sources.length ? [...new Set(sources)].join(' ') : null;
+}
 export const selfWithoutPage = (set, url) => selfEntry(set) && /^https?:\/\//i.test(url) && !hasPageOrigin();
 export const admitsNetwork = (set, value, operation, render) => admittingGrant(set, value, operation, render) !== null;
 export function admitsSecret(set, name) {

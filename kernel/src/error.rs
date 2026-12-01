@@ -49,6 +49,8 @@ pub enum DecodeError {
     BadMagic,
     /// Invalid or unsupported CSS clipping path.
     BadClipPath,
+    /// Not `auto` or one of `clip-path`'s shapes (`-exact-lift-shape`, LLP 1077 D20).
+    BadLiftShape,
     /// Invalid CSS shape-outside value.
     BadShapeOutside,
     /// Invalid CSS `aspect-ratio` value.
@@ -566,6 +568,10 @@ pub enum StyleValueError {
         style: StyleId,
     },
     BadClipPath {
+        style: StyleId,
+    },
+    /// Not `auto` or one of `clip-path`'s shapes (LLP 1077 D20).
+    BadLiftShape {
         style: StyleId,
     },
     /// Not CSS `aspect-ratio`: `auto`, a ratio, or both.
