@@ -26,6 +26,7 @@ impl RowValue<'_> {
             | RowValue::Marker(_)
             | RowValue::Filter(_)
             | RowValue::ClipPath(_)
+            | RowValue::LiftShape(_)
             | RowValue::ShapeOutside(_)
             | RowValue::AspectRatio(_)
             | RowValue::AspectFit(_)

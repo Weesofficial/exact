@@ -21,7 +21,7 @@ export function fields(inv) {
   const put = (path, value) => { if (value !== undefined) out[path] = value; };
   const add = (path, value) => { out[path] = (out[path] ?? 0) + value; };
   const tally = (path, value) => { if (Array.isArray(value)) { put(`${path}.count`, value[0]); put(`${path}.pixels`, value[1]); } else put(path, value); };
-  for (const key of ['mounted', 'layers', 'bounds', 'animating']) put(key, inv[key]);
+  for (const key of ['mounted', 'layers', 'bounds', 'animating', 'held']) put(key, inv[key]);
   for (const [kind, n] of Object.entries(inv.kinds ?? {})) put(`kinds.${kind}`, n);
   for (const [name, value] of Object.entries(inv.features ?? {})) tally(`features.${name}`, value);
   // A private class's tally, or `unavailable` where this runtime has no such class

@@ -34,6 +34,94 @@ final class KeyboardDismissIOSTests: XCTestCase {
         XCTAssertEqual(sampler.dismissPadding, 0, "none holds it")
     }
 
+    /// A pan under way on a bound scroller before its window has a sampler joins the window's pans as the sampler is
+    /// made, so the keys' following counts it at once rather than at the finger's next move.
+    func testAPanUnderWayJoinsItsWindowsNewSampler() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the keyboard's guide lives in a scene's window") }
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let scroll = Dragging(frame: window.bounds)
+        window.rootViewController?.view.addSubview(scroll)
+        let drag = KeyboardDrag.bind(scroll, to: nil)
+        scroll.keyboardDismissMode = .interactive
+        drag.track(.began)
+        XCTAssertNil(KeyboardSampleIOS.existing(in: window), "no sampler yet: nothing to join")
+        let sampler = KeyboardSampleIOS.install(in: window)
+        XCTAssertTrue(sampler.holdsNow() && sampler.followsFinger, "the pan under way joined the new sampler")
+        drag.track(.ended)
+        XCTAssertFalse(sampler.holdsNow())
+    }
+
+    /// A reveal owed while its session's view is out of any window waits for the window it enters, and runs on the next
+    /// turn there when that window has no sampler, as no pan can hold it.
+    func testARevealOwedOutOfAWindowRunsInTheWindowItEnters() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the reveal waits on a scene's window") }
+        let session = ExactApp.shared.makeSession(label: "keyboard-reveal-moved")
+        let view = ExactView(session: session), window = UIWindow(windowScene: scene), host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { view.removeFromSuperview(); window.isHidden = true; session.destroy() }
+        let p = session.presenter
+        p.revealOwed = true
+        p.payOwedReveal()
+        XCTAssertTrue(p.revealOwed, "out of any window: the reveal waits")
+        XCTAssertNil(KeyboardSampleIOS.existing(in: window), "no sampler, so no pan to hold the reveal")
+        host.view.addSubview(view)
+        XCTAssertTrue(p.revealOwed, "the window it enters runs it on the next turn")
+        waitFor("the reveal runs", cap: 3) { !p.revealOwed }
+    }
+
+    /// One outer scroller scrolls for a node at a time (`NodeView.pageScroller`): a new one retires the one before, which
+    /// takes UIKit's `.none` and no longer follows the node's commits.
+    func testANodesNewOuterScrollerRetiresTheOneBefore() throws {
+        let session = ExactApp.shared.makeSession(label: "keyboard-outer-scrollers")
+        defer { session.destroy() }
+        let p = session.presenter
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view", "props": ["keyboardDismissMode": "interactive"]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+        ]))
+        let node = try XCTUnwrap(p.views[2]), first = UIScrollView(), second = UIScrollView()
+        KeyboardDrag.bind(first, to: node)
+        XCTAssertEqual(first.keyboardDismissMode, .interactive, "the node's mode")
+        KeyboardDrag.bind(second, to: node)
+        XCTAssertTrue(node.pageScroller === second, "the new scroller scrolls for the node")
+        XCTAssertEqual(first.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "the one before is retired: UIKit's")
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["keyboardDismissMode": "on-drag"], "clear": []]]))
+        XCTAssertEqual(second.keyboardDismissMode, .onDrag, "a commit reaches the new one")
+        XCTAssertEqual(first.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "and not the retired one")
+    }
+
+    /// A reset unbinds the page's scroller from its document under a resting finger, outside any batch: the window lets
+    /// go of the document's padding at once.
+    func testAResetUnderAFingerLetsGoOfThePagesPadding() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the keyboard's guide lives in a scene's window") }
+        let session = ExactApp.shared.makeSession(label: "keyboard-reset-under-a-finger")
+        let window = UIWindow(windowScene: scene), host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; session.destroy() }
+        let p = session.presenter
+        p.viewport.frame = host.view.bounds
+        host.view.addSubview(p.viewport)
+        let sampler = KeyboardSampleIOS.install(in: window)
+        p.apply(wireBatch([["op": "create", "id": 1, "kind": "view", "props": ["keyboardDismissMode": "interactive"], "style": ["keyboard_dismiss_padding": 120.0]],
+                           ["op": "roots", "ids": [1]]]))
+        let drag = try XCTUnwrap(KeyboardDrag.bound(to: p.viewport))
+        drag.track(.began)
+        XCTAssertEqual(sampler.dismissPadding, 120, "the page's drag holds its document's padding")
+        p.reset()
+        XCTAssertEqual(p.viewport.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "no document: UIKit's")
+        XCTAssertEqual(sampler.dismissPadding, 0, "the window lets go of the padding at once")
+        drag.track(.ended)
+        XCTAssertFalse(sampler.holdsNow())
+    }
+
     /// A mode committed while a finger rests on the scroller is settled with that commit, with no pan callback: the
     /// drag gives the window's padding up as its node's mode stops being interactive, and takes it back in its place
     /// as the mode returns (LLP 1115.000 D9.1, LLP 1123 D7).
@@ -344,5 +432,8 @@ final class KeyboardDismissIOSTests: XCTestCase {
         let until = Date().addingTimeInterval(seconds)
         while Date() < until { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
     }
+}
+private final class Dragging: UIScrollView {
+    override var isDragging: Bool { true }
 }
 #endif

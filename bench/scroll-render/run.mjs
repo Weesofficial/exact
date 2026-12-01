@@ -7,23 +7,27 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import process from 'node:process';
 import { recorderEnv } from '../../host/apple/feel/probe.mjs';
 import { readTree } from '../../host/apple/elements.mjs';
 import { openTouches } from '../../host/apple/touches.mjs';
+import { hingeHelper } from '../../scripts/duo/hinge.mjs';
 import { admitted, CHURN, churnRow, compare, fields, LAUNCHES, merged, qualified, ratios, serialize } from './baseline.mjs';
 import { cases, HOURLY, inks, MIN_FLING_TRAVEL, REPLACE_AT, spec } from './cases.mjs';
 
 const HERE = import.meta.dirname, ROOT = resolve(HERE, '../..');
 const USAGE = 'usage: bun bench/scroll-render/run.mjs known [--sim <udid>] [--bundle <Scroll Render.app>]\n'
   + '       bun bench/scroll-render/run.mjs run [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>]\n'
-  + '       bun bench/scroll-render/run.mjs admit [--cases a,b | --hourly] [--launches 10]';
+  + '       bun bench/scroll-render/run.mjs admit [--cases a,b | --hourly] [--launches 10]\n'
+  + '       bun bench/scroll-render/run.mjs images [--sim <udid>] [--bundle <Duo Lab.app>]';
 /** The device and runtime the baselines are for */
 export const PINNED = { device: 'com.apple.CoreSimulator.SimDeviceType.iPhone-Duo', runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-27-1' };
 export const APPS = {
   exact: { id: JSON.parse(readFileSync(join(HERE, 'app.json'), 'utf8')).id, label: 'Exact' },
   uikit: { id: 'dev.exact.scrollrender.uikit', label: 'UIKit' },
+  duolab: { id: JSON.parse(readFileSync(join(HERE, '../../apps/duo-lab/app.json'), 'utf8')).app.id, label: 'Duo Lab' },
+  images: { id: 'dev.exact.scrollrender.images', label: 'UIKit Images' },
 };
 const PICTURES = join(HERE, 'assets/pictures');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -562,6 +566,118 @@ function line(name, app, { rest, gesture, error }) {
   return `${name} · ${APPS[app].label}: ${[at, churn].filter(Boolean).join('; ')}${problems.length ? ` · unqualified: ${[...new Set(problems)].join('; ')}` : ''}`;
 }
 
+// ---- the Images comparison (D7, "Checking the instrument") -----------------------------------------------------
+
+/** The censuses a development probe took of Duo Lab's Images screen and of a plain UIKit copy of it, at rest 0.5 s after
+ * a person's first fling, on a physical iPhone Duo open flat (951 by 669 points) on iOS 27.3, on 2026-11-28 (Pacific),
+ * by the census's definition (`census` in host/apple/feel/render.m): each upload's name, the offset that first fling
+ * came to rest at (its `scrolls`), and its counts, with the layers on screen by class and with each feature */
+export const PHONE_CENSUS = {
+  duolab: [
+    { upload: '2026-11-29T01-20-09-701Z', offset: 925, layers: 247, onScreen: 182, withContents: 20, contentsMegapixels: 2.6,
+      features: { filters: 37, compositingFilters: 5, roundedClips: 4, backdrops: 3, deepFormats: 1 },
+      classes: { CALayer: 93, NodeLayer: 26, _UIMultiLayer: 21, _UILabelLayer: 11, NodeImageLayer: 9, CASDFLayer: 4, CABackdropLayer: 3, TextBoxLayer: 3, InkLayer: 3,
+        SDFPortalLayer: 2, CASDFElementLayer: 2, CAPortalLayer: 2, CAMetalLayer: 1, UIWindowLayer: 1, SDFLayer: 1 } },
+    { upload: '2026-11-29T01-25-23-025Z', offset: 1072, layers: 247, onScreen: 183, withContents: 21, contentsMegapixels: 3.1,
+      features: { filters: 37, compositingFilters: 5, roundedClips: 4, backdrops: 3, deepFormats: 1 },
+      classes: { CALayer: 93, NodeLayer: 26, _UIMultiLayer: 21, _UILabelLayer: 11, NodeImageLayer: 10, CASDFLayer: 4, CABackdropLayer: 3, TextBoxLayer: 3, InkLayer: 3,
+        SDFPortalLayer: 2, CASDFElementLayer: 2, CAPortalLayer: 2, CAMetalLayer: 1, UIWindowLayer: 1, SDFLayer: 1 } },
+  ],
+  images: [
+    { upload: '2026-11-29T01-22-26-186Z', offset: 1070, layers: 165, onScreen: 148, withContents: 19, contentsMegapixels: 1.0,
+      features: { filters: 37, compositingFilters: 5, backdrops: 3, deepFormats: 4 },
+      classes: { CALayer: 97, _UIMultiLayer: 21, _UILabelLayer: 14, CASDFLayer: 4, CABackdropLayer: 3, SDFPortalLayer: 2, CASDFElementLayer: 2, CAPortalLayer: 2,
+        CAMetalLayer: 1, UIWindowLayer: 1, SDFLayer: 1 } },
+  ],
+};
+/** The window the phone's censuses were taken in: the iPhone Duo open flat */
+const OPEN = [951, 669];
+
+/** A layer class's name as the probe wrote it (Swift's `String(describing:)`): without its module, and a private Swift
+ * class's mangled name (`_TtC8ExactKitP33_…14NodeImageLayer`) as its last identifier */
+export function className(name) {
+  if (!name.startsWith('_Tt')) return name.split('.').pop();
+  for (let length = Math.min(name.length - 1, 99); length > 0; length--) {
+    const tail = name.slice(-length), count = String(length);
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(tail) && name.slice(-length - count.length, -length) === count) return tail;
+  }
+  return name;
+}
+
+/** How one tally of a census (`ours`: layers on screen by class, by feature or by owner) differs from another
+ * (`theirs`): each key whose count differs, with this one's count less the other's */
+export function classDifferences(ours = {}, theirs = {}) {
+  return Object.fromEntries([...new Set([...Object.keys(ours), ...Object.keys(theirs)])].sort()
+    .map((c) => [c, (ours[c] ?? 0) - (theirs[c] ?? 0)]).filter(([, d]) => d));
+}
+
+/** Duo Lab's Images screen and the UIKit copy on the simulator open flat, as the phone was: at the top and at each
+ * offset the phone's census was taken at, each app's census by the phone's definition and its inventory by the
+ * recorder's, beside the phone's census (README.md, "The Images comparison") */
+async function images(bench) {
+  const hinge = hingeHelper(bench.udid);
+  // Interrupted, the bench exits from its simulator's teardown (`onSimulator`); the hinge closes first
+  const close = () => hinge('set', 0);
+  process.prependOnceListener('SIGINT', close).prependOnceListener('SIGTERM', close);
+  hinge('set', 180);
+  try {
+    const result = { phone: PHONE_CENSUS, apps: {} };
+    let measured = true;
+    for (const app of Object.keys(bench.apps)) {
+        // Duo Lab opens on its Images route, a launch location its host takes as it takes a link. A simulator just booted
+        // can miss the hinge helper's request, and an app launched before it opens shows on the cover display: asked
+        // again until the list fills the open display (the recorder's `screen` is always the cover's)
+        let recorder, top;
+        for (const end = Date.now() + 30_000; ;) {
+          recorder = await launch(bench, app, null, 'rest', 'images', app === 'duolab' ? { EXACT_LAUNCH_URL: '/images' } : {});
+          top = await recorder.ask({ label: 'images launch' });
+          if (top.scroller?.size.join() === OPEN.join()) break;
+          if (Date.now() > end) throw new Error(`${APPS[app].label}'s list is ${top.scroller?.size.join(' by ') ?? 'not shown'} points, not the open Duo's ${OPEN.join(' by ')}, after 30 s of the hinge helper asking the simulator to open`);
+          hinge('set', 180);
+          await sleep(1000);
+        }
+        result.apps[app] = [];
+        for (const { offset, upload } of [{ offset: -(top.scroller?.inset[0] ?? 0) }, ...PHONE_CENSUS[app]]) {
+          const inv = await recorder.ask({ offset: [0, offset], label: `images ${offset}` });
+          const census = await recorder.ask({ op: 'census' }, 'census'), stood = inv.scroller?.offset?.[1];
+          if (census.error) throw new Error(`${APPS[app].label}'s census at ${offset}: ${census.error}`);
+          // A list that re-anchors would be read at another place than the phone's
+          measured &&= inv.settled && Math.abs(stood - offset) <= 1;
+          const read = structuralCensus(census), phone = PHONE_CENSUS[app].find((p) => p.upload === upload);
+          result.apps[app].push({ offset, stood, settled: inv.settled, upload, census: read, inventory: structural(inv),
+            ...(phone && { classesOverPhone: classDifferences(read.classes, phone.classes), featuresOverPhone: classDifferences(read.features, phone.features) }) });
+        }
+        // The screen read was the Images screen
+        bench.touches = await openTouches({ udid: bench.udid, appId: bench.apps[app].id });
+        try {
+          if (!(await readTree((r) => bench.touches.ask(r))).elements.some((e) => e.identifier === 'image-list')) throw new Error(`${APPS[app].label} shows no image-list: it was not on its Images screen`);
+        } finally { await bench.touches.close(); }
+    }
+    // The two apps' plain and filtered layers by owner, Duo Lab's less the copy's, at the phone's offsets
+    const atPhone = (app) => result.apps[app]?.find((r) => r.upload)?.census.owners;
+    if (atPhone('duolab') && atPhone('images')) {
+      result.ownersOverCopy = Object.fromEntries(['plain', 'filtered'].map((k) => [k, classDifferences(atPhone('duolab')[k], atPhone('images')[k])]));
+    }
+    writeFileSync(join(bench.out, 'images.json'), JSON.stringify(result, null, 1));
+    const said = ({ layers, onScreen, withContents, contentsMegapixels }) => `${layers} layers, ${onScreen} on screen, ${withContents} with contents over ${contentsMegapixels} MP`;
+    for (const [app, reads] of Object.entries(result.apps)) {
+      for (const { stood, offset, upload, census: c, inventory: i, classesOverPhone, featuresOverPhone } of reads) {
+        const phone = PHONE_CENSUS[app].find((p) => p.upload === upload);
+        console.log(`images · ${APPS[app].label} at ${Math.round(stood ?? offset)}: census ${said(c)} (of those on screen ${c.sizeless} of no size, ${c.clipped} clipped away, ${c.faded} faded); inventory ${i.mounted} mounted, ${i.layers} shown, ${i.held} held`);
+        if (phone) console.log(`images ·   the phone at ${phone.offset}: ${said(phone)}; here less there, by class ${JSON.stringify(classesOverPhone)}, by feature ${JSON.stringify(featuresOverPhone)}`);
+      }
+    }
+    if (result.ownersOverCopy) console.log(`images · Duo Lab less the copy at the phone's offsets, by owner: ${JSON.stringify(result.ownersOverCopy)}`);
+    return measured ? 0 : 1;
+  } finally {
+    process.off('SIGINT', close).off('SIGTERM', close);
+    close();
+  }
+}
+const byName = (tally) => Object.entries(tally).reduce((out, [name, n]) => ({ ...out, [className(name)]: (out[className(name)] ?? 0) + n }), {});
+const structuralCensus = ({ k, t, contentsPixels, classes, owners, ...held }) => ({ ...held, contentsMegapixels: Math.round(contentsPixels / 1e5) / 10,
+  classes: byName(classes), owners: { plain: byName(owners.plain), filtered: byName(owners.filtered) } });
+
 // ---- the apps, the simulator and the recorder --------------------------------------------------------------------
 
 function command(bin, args, { env, timeout = 60_000, allowFailure = false, cwd = ROOT } = {}) {
@@ -580,47 +696,60 @@ function pictures() {
   return JSON.parse(readFileSync(listing, 'utf8')).pictures;
 }
 
-/** The Exact app built for the simulator from this checkout: its bundle's path */
-function buildExact(out) {
-  const log = join(out, 'build-exact.log');
+/** An Exact app built for the simulator from this checkout, the bench's own unless `dir` names another: its bundle's
+ * path */
+function buildExact(out, dir = HERE) {
+  const log = join(out, `build-${dir === HERE ? 'exact' : basename(dir)}.log`);
   const r = spawnSync('bun', ['host/apple/build.mjs', '--ios', '--no-install', '--extensions', 'none', '--json'], {
-    cwd: ROOT, encoding: 'utf8', timeout: 20 * 60_000, env: { ...process.env, EXACT_APP_DIR: HERE, EXACT_FEEDBACK: '0' },
+    cwd: ROOT, encoding: 'utf8', timeout: 20 * 60_000, env: { ...process.env, EXACT_APP_DIR: dir, EXACT_FEEDBACK: '0' },
   });
   writeFileSync(log, `${r.stdout ?? ''}${r.stderr ?? ''}`);
   const json = (r.stdout ?? '').split('\n').findLast((l) => l.startsWith('{"path":'));
-  if (r.status !== 0 || !json) throw new Error(`building the Exact app failed; see ${log}`);
+  if (r.status !== 0 || !json) throw new Error(`building ${dir === HERE ? 'the Exact app' : dir} failed; see ${log}`);
   return JSON.parse(json).path;
 }
 
 /** The UIKit twin built for the simulator: one Swift file, the fixture and the pictures, ad hoc signed */
-function buildTwin(out) {
-  const bundle = join(out, 'ScrollRenderUIKit.app');
-  rmSync(bundle, { recursive: true, force: true });
-  mkdirSync(bundle, { recursive: true });
+const buildTwin = (out) => buildUIKit(out, 'uikit', 'ScrollRenderUIKit', 'uikit/App.swift', '18.0', (bundle) => {
   copyFileSync(join(HERE, 'fixture/rows.json'), join(bundle, 'rows.json'));
   cpSync(PICTURES, join(bundle, 'pictures'), { recursive: true });
+});
+
+/** The UIKit copy of Duo Lab's Images screen, with Duo Lab's four pictures */
+const buildImagesCopy = (out) => buildUIKit(out, 'images', 'ImagesUIKit', 'images/App.swift', '26.0', (bundle) => {
+  for (const name of DUO_LAB_PICTURES) copyFileSync(join(ROOT, 'apps/duo-lab/assets', `${name}.png`), join(bundle, `${name}.png`));
+});
+const DUO_LAB_PICTURES = ['north-shore', 'ochre-dunes', 'alpine-water', 'winter-ridge'];
+
+/** A UIKit app of one Swift file, `source`, built for the simulator as `APPS[app]` with the executable `executable`, its
+ * resources put in by `resources`, ad hoc signed */
+function buildUIKit(out, app, executable, source, minimumOS, resources) {
+  const bundle = join(out, `${executable}.app`);
+  rmSync(bundle, { recursive: true, force: true });
+  mkdirSync(bundle, { recursive: true });
+  resources(bundle);
   writeFileSync(join(bundle, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>ScrollRenderUIKit</string>
-<key>CFBundleIdentifier</key><string>${APPS.uikit.id}</string>
-<key>CFBundleName</key><string>Scroll Render UIKit</string>
+<key>CFBundleExecutable</key><string>${executable}</string>
+<key>CFBundleIdentifier</key><string>${APPS[app].id}</string>
+<key>CFBundleName</key><string>${executable}</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundleSupportedPlatforms</key><array><string>iPhoneSimulator</string></array>
-<key>MinimumOSVersion</key><string>18.0</string>
+<key>MinimumOSVersion</key><string>${minimumOS}</string>
 <key>UIDeviceFamily</key><array><integer>1</integer></array>
 <key>UILaunchScreen</key><dict/>
 <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
 <key>CADisableMinimumFrameDurationOnPhone</key><true/>
 </dict></plist>
 `);
-  const log = join(out, 'build-uikit.log');
-  const r = spawnSync('xcrun', ['-sdk', 'iphonesimulator', 'swiftc', '-parse-as-library', '-O', '-target', 'arm64-apple-ios18.0-simulator',
-    join(HERE, 'uikit/App.swift'), '-o', join(bundle, 'ScrollRenderUIKit')], { encoding: 'utf8', timeout: 10 * 60_000 });
+  const log = join(out, `build-${app}.log`);
+  const r = spawnSync('xcrun', ['-sdk', 'iphonesimulator', 'swiftc', '-parse-as-library', '-O', '-target', `arm64-apple-ios${minimumOS}-simulator`,
+    join(HERE, source), '-o', join(bundle, executable)], { encoding: 'utf8', timeout: 10 * 60_000 });
   writeFileSync(log, `${r.stdout ?? ''}${r.stderr ?? ''}`);
-  if (r.status !== 0) throw new Error(`building the UIKit twin failed; see ${log}`);
+  if (r.status !== 0) throw new Error(`building ${APPS[app].label} failed; see ${log}`);
   command('codesign', ['-s', '-', '-f', bundle]);
   return bundle;
 }
@@ -652,19 +781,20 @@ class Recorder {
   }
 }
 
-/** `app` launched on `c` with the recorder in `mode`, once it has written its first line */
-async function launch(bench, app, c, mode, label) {
+/** `app` launched with the recorder in `mode` and `env`, once it has written its first line; on case `c` for the
+ * bench's own two apps */
+async function launch(bench, app, c, mode, label, env = {}) {
   const id = bench.apps[app].id, trace = join(bench.out, `${app}-${label}.jsonl`);
   for (const f of [trace, `${trace}.render`, `${trace}.mark`]) rmSync(f, { force: true });
   simctl(['terminate', bench.udid, id], { allowFailure: true });
-  const caseJSON = JSON.stringify(spec(c));
-  if (app === 'exact') {
+  const caseJSON = c && JSON.stringify(spec(c));
+  if (c && app === 'exact') {
     const data = join(simctl(['get_app_container', bench.udid, id, 'data']), 'Library/Application Support/exact', id, 'data');
     mkdirSync(data, { recursive: true });
     writeFileSync(join(data, 'case.json'), caseJSON);
   }
-  const env = { ...recorderEnv(trace, { render: mode }), ...(app === 'uikit' ? { SCROLL_RENDER_CASE: caseJSON } : {}) };
-  simctl(['launch', bench.udid, id], { env: Object.fromEntries(Object.entries(env).map(([k, v]) => [`SIMCTL_CHILD_${k}`, v])) });
+  const child = { ...env, ...recorderEnv(trace, { render: mode }), ...(c && app === 'uikit' ? { SCROLL_RENDER_CASE: caseJSON } : {}) };
+  simctl(['launch', bench.udid, id], { env: Object.fromEntries(Object.entries(child).map(([k, v]) => [`SIMCTL_CHILD_${k}`, v])) });
   const recorder = new Recorder(trace);
   const hello = await until(`${APPS[app].label}'s recorder wrote nothing in 20 s`, 20_000, () => recorder.lines('hello')[0]);
   bench.scale = hello.scale; bench.screen = hello.screen;
@@ -682,11 +812,11 @@ async function until(what, ms, read) {
 async function main(args) {
   const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
   const job = args[0];
-  if (!['known', 'run', 'admit'].includes(job) || args.includes('--help')) {
+  if (!['known', 'run', 'admit', 'images'].includes(job) || args.includes('--help')) {
     console.log(USAGE);
     return args.includes('--help') ? 0 : 2;
   }
-  const asked = job === 'known' ? [] : args.includes('--hourly') ? HOURLY : flag('--cases')?.split(',') ?? cases().map((c) => c.name);
+  const asked = ['known', 'images'].includes(job) ? [] : args.includes('--hourly') ? HOURLY : flag('--cases')?.split(',') ?? cases().map((c) => c.name);
   // The calibration screen is read against its base, so either brings the other
   const names = asked.some((n) => n.startsWith('calibration')) ? [...new Set([...asked, 'calibration-base', 'calibration'])] : asked;
   const unknown = names.filter((n) => !cases().some((c) => c.name === n));
@@ -704,15 +834,16 @@ async function main(args) {
   // The fixture as the apps are built from it
   const fixtures = Object.fromEntries(cases().map((c) => [c.name, fixtureVersion(c.name)]));
   const apps = {};
-  for (const app of job === 'known' ? ['exact'] : (flag('--apps') ?? 'exact,uikit').split(',')) {
-    apps[app] = { ...APPS[app], bundle: app === 'exact' ? flag('--bundle') ?? buildExact(out) : buildTwin(out) };
+  const builds = { exact: () => flag('--bundle') ?? buildExact(out), uikit: () => buildTwin(out), duolab: () => flag('--bundle') ?? buildExact(out, join(ROOT, 'apps/duo-lab')), images: () => buildImagesCopy(out) };
+  for (const app of job === 'known' ? ['exact'] : job === 'images' ? ['duolab', 'images'] : (flag('--apps') ?? 'exact,uikit').split(',')) {
+    apps[app] = { ...APPS[app], bundle: builds[app]() };
   }
   // The rows the Exact app's data module builds, which the UIKit twin builds the same
   const { rows } = await import('./app.ts');
   const bench = { root: out, out, apps, pictures: listed, rows: (c) => rows(spec(c)), fixtures, host: host() };
   const on = (udid, work) => onSimulator(udid, apps, (u, device) => { Object.assign(bench, { udid: u, device }); return work(); });
   const code = job === 'admit' ? await admit(bench, names, launches, (work) => on(undefined, work))
-    : await on(flag('--sim'), () => (job === 'known' ? known(bench) : run(bench, names)));
+    : await on(flag('--sim'), () => (job === 'known' ? known(bench) : job === 'images' ? images(bench) : run(bench, names)));
   console.log(out);
   return code;
 }

@@ -572,11 +572,12 @@ fn one_call_applies_an_owners_update_a_registration_and_the_sessions_update() {
 }
 
 #[test]
-fn under_the_owner_layout_a_batch_carries_the_terms_and_the_reach_that_changed() {
+fn under_the_owner_layout_a_batch_carries_the_terms_the_reach_and_the_placement_that_changed() {
     // A route under the owner layout holds a scroller at its top and a filled box at its bottom:
-    // with a band, the batch carries the scroller's terms and the box's reach; the same update
-    // again carries neither; with the band gone the scroller's terms go again, reaching nothing,
-    // and the box's reach is taken back
+    // with a band, the batch carries the scroller's terms, the box's reach and where the route's
+    // root lies by its own placement, at its block's edges; the same update again carries none of
+    // them; with the band gone the scroller's terms go again, reaching nothing, and the box's reach
+    // is taken back, while the route's placement, which no band moves, is not sent again
     let plan = contract::compile(
         "component Page\n  view\n    column\n      box testId=\"route\" width=390 height=844\n        box testId=\"scroller\" height=400 overflow-y=\"scroll\"\n          box height=900\n        box testId=\"fill\" height=363 background-color=\"#336699\"\n",
     )
@@ -597,7 +598,9 @@ fn under_the_owner_layout_a_batch_carries_the_terms_and_the_reach_that_changed()
         assert!(batch["error"].is_null(), "{batch}");
         let ops = batch["ops"].as_array().cloned().unwrap_or_default();
         ops.into_iter()
-            .filter(|op| op["op"] == "scrollTerms" || op["op"] == "reach")
+            .filter(|op| {
+                ["scrollTerms", "reach", "rootOffset"].contains(&op["op"].as_str().unwrap_or(""))
+            })
             .collect()
     };
     let banded = record(route, &band(Some([47.0, 0.0, 34.0, 0.0])).encode());
@@ -605,7 +608,7 @@ fn under_the_owner_layout_a_batch_carries_the_terms_and_the_reach_that_changed()
         &mut bridge,
         &[block(route, 390.0), banded.clone()].concat(),
     ));
-    assert_eq!(first.len(), 2, "{first:?}");
+    assert_eq!(first.len(), 3, "{first:?}");
     assert_eq!(first[0]["id"], scroller);
     assert_eq!(
         first[0]["scrollTerms"]["reach"],
@@ -618,6 +621,10 @@ fn under_the_owner_layout_a_batch_carries_the_terms_and_the_reach_that_changed()
     assert_eq!(
         first[1],
         serde_json::json!({"op": "reach", "id": fill, "reach": [0, 0, 34, 0]})
+    );
+    assert_eq!(
+        first[2],
+        serde_json::json!({"op": "rootOffset", "id": route, "offset": [0, 0, 0, 0]})
     );
     assert_eq!(
         sent(&covers(&mut bridge, &banded)),
@@ -635,4 +642,41 @@ fn under_the_owner_layout_a_batch_carries_the_terms_and_the_reach_that_changed()
         serde_json::json!([false, false, false, false])
     );
     assert_eq!(gone[1], serde_json::json!({"op": "reach", "id": fill}));
+}
+
+#[test]
+fn under_the_owner_layout_a_routes_own_placement_goes_out_and_comes_back_with_its_block() {
+    // A route set 80 points in from its block's left by its own inset, 310 wide: its offsets go out
+    // with its block, the right edge 0 as its width fills the rest, and are taken back with the block
+    let plan = contract::compile(
+        "component Page\n  view\n    column\n      box testId=\"route\" position=\"absolute\" left=80 width=310 height=844\n        box height=100\n",
+    )
+    .unwrap()
+    .encode();
+    let mut bridge = Bridge::new();
+    bridge.set_launch_modes(2);
+    bridge.boot(&plan, StorageModule::default(), Hooks::none(), 390.0, 844.0);
+    let k = bridge.host.as_ref().unwrap().runner().kernel();
+    let route = k.node_by_key(k.find_by_test_id("route")[0]).unwrap().id;
+    let offsets = |batch: &str| -> Vec<serde_json::Value> {
+        let batch: serde_json::Value = serde_json::from_str(batch).unwrap();
+        assert!(batch["error"].is_null(), "{batch}");
+        let ops = batch["ops"].as_array().cloned().unwrap_or_default();
+        ops.into_iter()
+            .filter(|op| op["op"] == "rootOffset")
+            .collect()
+    };
+    let given = offsets(&covers(&mut bridge, &block(route, 390.0)));
+    assert_eq!(
+        given,
+        vec![serde_json::json!({"op": "rootOffset", "id": route, "offset": [0, 0, 0, 80]})]
+    );
+    let none: Vec<u8> = [route, 5, 0, 0, 0, 0]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    assert_eq!(
+        offsets(&covers(&mut bridge, &none)),
+        vec![serde_json::json!({"op": "rootOffset", "id": route})]
+    );
 }

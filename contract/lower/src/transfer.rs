@@ -301,6 +301,21 @@ pub(crate) fn grouped(a: &Attr) -> LowerError {
     }
 }
 
+/// Whether `name` shapes a node's lift (LLP 1077 D20).
+pub(crate) fn shapes_lift(name: &str) -> bool {
+    matches!(name, "-exact-lift-shape" | "-exact-lift-background")
+}
+
+/// The refusal of a lift's shape or ground inside a grouped list's section:
+/// the platform's cell lifts there, not the row (LLP 1094.000 D4).
+pub(crate) fn lift_grouped(a: &Attr) -> LowerError {
+    LowerError {
+        id: "lower-lift-grouped",
+        message: "A grouped list's rows lift as the platform's own cells, so `-exact-lift-shape` and `-exact-lift-background` shape nothing inside them yet. Put the node in a plain `list` or a `column`".into(),
+        span: a.span,
+    }
+}
+
 /// `drag`, which no host reports at a drag's source (LLP 1094.000 D16).
 pub(crate) fn handler_later(a: &Attr) -> LowerError {
     LowerError {

@@ -138,12 +138,6 @@ impl<D: DataSource> Host<D> {
     // Failed layout invalidates this cache; unchanged samples must retry recovery.
     pub(crate) fn layout(&mut self) -> Result<bool, String> {
         let changed = self.layout_anchored()?;
-        // The rows this layout settled, measured before anything reads the lists' snapshots (LLP 1010 §6.5)
-        if self.content_region.is_none() {
-            self.runner
-                .measure_laid_out_rows()
-                .map_err(|e| format!("{e:?}"))?;
-        }
         let env = self.runner.kernel().arena().env();
         // The route's new frame determines how much of a side band reaches it.
         if changed && (env.left > 0.0 || env.right > 0.0) && !self.navigation.bars.stacks.is_empty()
@@ -155,6 +149,13 @@ impl<D: DataSource> Host<D> {
                     break;
                 }
             }
+        }
+        // The rows this layout settled, measured after any bar-clearance reflow
+        // and before anything reads the lists' snapshots (LLP 1010 §6.5).
+        if self.content_region.is_none() {
+            self.runner
+                .measure_laid_out_rows()
+                .map_err(|e| format!("{e:?}"))?;
         }
         self.scroll_anchors
             .laid_out(self.runner.kernel(), &self.runner.roots());

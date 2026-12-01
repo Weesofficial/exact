@@ -161,6 +161,29 @@ component DragDrop
           text (dragOn ? "Dragging is on." : "Dragging is off.") class=DragCaption testId="drag-switch-state"
         button (dragOn ? "Turn off" : "Turn on") buttonStyle="bordered" press=toggleDrag testId="drag-switch"
 
+      text "Lifted on a platter" class=DragHeading
+      text (host == "ios" ? "Hold a tile: it lifts on a platter 12 points wider than the tile, its corners matched to the photos', and the page around it doesn't move. The filled card's colour fills its platter." : "On iPhone and iPad these lift on a padded platter. Here they lift as themselves.") class=DragCaption testId="lift-steps"
+      row column-gap=24 padding-top=8 align-items="flex-start"
+        column width=120 row-gap=4 align-items="center" draggable=true dataTransfer=DataTransfer(text="Four photos") -exact-lift-shape="inset(-12px round 20px)" aria-label="Four photos" testId="lift-grid"
+          row flex-wrap="wrap" width=120 height=120 border-radius=8 overflow="hidden"
+            image "assets/drag-photo.jpg" width="50%" height="50%" object-fit="cover" aria-hidden=true
+            image "assets/lift-picture.jpg" width="50%" height="50%" object-fit="cover" aria-hidden=true
+            image "assets/lift-picture.jpg" width="50%" height="50%" object-fit="cover" aria-hidden=true
+            image "assets/drag-photo.jpg" width="50%" height="50%" object-fit="cover" aria-hidden=true
+          text "Four photos" class=DragTitle
+        column width=120 row-gap=4 align-items="center" draggable=true dataTransfer=DataTransfer(text="One photo") contextPopover="lift-menu-tile" -exact-lift-shape="inset(-12px round 27px)" aria-label="One photo, with a menu" testId="lift-photo"
+          image "assets/drag-photo.jpg" width=120 height=120 object-fit="cover" border-radius=15 aria-hidden=true
+          text "One photo, with a menu" class=DragTitle text-align="center"
+      column id="lift-menu-tile" popover="auto" role="menu"
+        button press=pick("Favorite") popovertarget="lift-menu-tile" popovertargetaction="hide"
+          text "Favorite"
+      row draggable=true dataTransfer=DataTransfer(text="A filled card") -exact-lift-shape="inset(-8px round 22px)" aria-label="A filled card" testId="lift-filled" class=DragPanel column-gap=12 align-items="center"
+        column width=56 height=56 align-items="center" justify-content="center" flex-shrink=0
+          image "symbol:copy" font-size=28 color="-exact-secondary-label" aria-hidden=true
+        column flex=1 min-width=0 row-gap=2
+          text "A filled card" class=DragTitle
+          text "Its fill lies under its whole platter." class=DragCaption
+
       text "Drops" class=DragHeading
       column dragenter=entered dragleave=left drop=took testId="drop-zone" min-height=120 padding=16 row-gap=6 border-radius=14 border-width=2 border-style="dashed" border-color=(over ? "AccentColor" : "-exact-separator") background-color=(over ? "-exact-secondary-background" : "transparent") align-items="center" justify-content="center"
         image "symbol:download" font-size=28 color="-exact-secondary-label" aria-hidden=true

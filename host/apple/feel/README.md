@@ -262,7 +262,9 @@ rectangle's mean over its middle half in extended linear sRGB, and the backgroun
 middle that paints one, as its space and headroom tag (`{"k":"capture", patches, painted}`; `"file"` also saves the
 capture), and `{"op":"inks", "rects": […], "inks": […]}` counts in each rectangle the pixels within 0.02 of each ink
 and those of its hue, its strongest channel at least 0.1 and twice each other (`{"k":"inks"}`). Either answers
-`{k, error}` where no window shows or it does not draw. A mark writes `{"k":"mark", on}` as it takes, and while it
+`{k, error}` where no window shows or it does not draw. `{"op":"census"}` counts the window as a census a development
+probe took on a phone counted it, for the scroll render bench's Images comparison (`{"k":"census"}`; `census` in
+`render.m` defines it). A mark writes `{"k":"mark", on}` as it takes, and while it
 lasts one `{"k":"m"}` per update: the followed scroller's offset and whether it is tracking, dragging or decelerating.
 
 An inventory counts the layers in the key window, from its layer down:
@@ -277,8 +279,11 @@ An inventory counts the layers in the key window, from its layer down:
 | `storage` | each picture a shown layer or its mask shows (`images`, by `imageColumns`: where, its pixels, depth, bytes per row, colour space (`none` for an alpha-only mask, such as Exact's single-ink text), headroom, decoded footprint, source, `sourceScale`, its pixels over the pixels it is shown at after its crop and `contentsGravity`, and its layer's `preferredDynamicRange`), each surface (`surfaces`), and the drawing stores' `contentsFormat`s (`drawn`). `bytes` keeps a surface's allocation (`IOSurfaceGetAllocSize`), which is observed, apart from an image source's estimate, the largest footprint among the pictures shown from it; `unknown` counts the sources it cannot size. A source is a data provider or a surface, which several pictures can share. The walk never reads a picture's pixels, which could decode one that ImageIO decodes lazily |
 | `range` | how many shown layers have each `preferredDynamicRange` and `contentsHeadroom` (iOS 26) and `toneMapMode` (iOS 18), the headroom tags of their contents and, apart, of the colours they paint, and those colours' spaces |
 
-`visited` counts the layers the walk read and `ms` how long it took; `animating` counts the layers read from their
-own presentation values, the only ones so read. A stopped recording's render inventory (`RenderInventoryIOS.swift`)
+`visited` counts the layers the walk read and `ms` how long it took; `animating` counts the layers read from their own
+presentation values under an animation with a finite duration, and `held` those under animations of infinite duration
+only, as a system bar's glass is held to another layer's geometry. Both are read where they show, but the reads the
+settle rule compares take a held layer's model values and never ask for its presentation layer: asking for it wakes
+the app's main run loop every time, so a screen with one would never settle. A stopped recording's render inventory (`RenderInventoryIOS.swift`)
 counts `mounted`, `layers`, `bounds`, `features` and `private` the same way, and `bench/scroll-render/run.mjs known`
 holds the two together.
 

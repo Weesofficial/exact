@@ -1076,7 +1076,9 @@ pub fn style_writes(id: u16, timeline: bool, written: bool) -> Result<Vec<Write>
         | StyleId::ContentTransition
         | StyleId::ScrollEdgeEffect
         | StyleId::HoverEffect
-        | StyleId::SmartInvert => vec![],
+        | StyleId::SmartInvert
+        | StyleId::LiftShape
+        | StyleId::LiftBackground => vec![],
         // @ref LLP 1123 §"What it replaces" — main's route clearance opt-out, not CSS, as
         // css.rs has it: the web host executes no route clearance for it to turn off.
         StyleId::SafeArea => vec![],

@@ -743,7 +743,6 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         dismiss(entry, animated: animated, cancelled: false)
     }
     private func dismiss(_ entry: Entry, animated: Bool, cancelled: Bool) {
-        KeyboardDrag.bind(entry.controller.scroller, to: nil) // retired: no longer the dialog's
         // The top layer leaves as HTML's does, at once: the author's exit is its motion.
         let animated = animated && !entry.controller.topLayer
         if entry.dialog.pressContact?.responderContact?.routesBubbledPress == true { entry.dialog.cancelPressContact() }
@@ -784,6 +783,7 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
     private func ended(_ entry: Entry, cancelled: Bool, restoreFocus: Bool = true) {
         guard let at = entries.firstIndex(where: { $0 === entry }) else { return }
         entries.remove(at: at)
+        KeyboardDrag.bind(entry.controller.scroller, to: nil) // however it ended
         let cancelled = cancelled || entry.cancelled
         defer {
             DispatchQueue.main.async { [weak self] in

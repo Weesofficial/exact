@@ -138,14 +138,14 @@ pub(super) fn area_holding(
         let cover = std::array::from_fn(|e| if r.padding[e] > 0.0 { cover[e] } else { 0.0 });
         let inside = r.inside_covered(observed, cover);
         // The slots begin where the engine places them, inside the box's border:
-        // at an owner's root's content root, past what its host clears, and on an
-        // edge it takes past what it would clear there; past another box's unsafe
-        // area there (`bar::lay_out`)
+        // at an owner's root's border edge, past what its host clears and where its
+        // own placement puts it (D3), and on an edge it takes past what it would
+        // clear there; past another box's unsafe area there (`bar::lay_out`)
         let slots = match space.owner == Some(s) {
             true => {
-                let (clear, border) = (super::block::clearance(arena, s), border(arena, s));
+                let (edge, border) = (space.edges(arena, s), border(arena, s));
                 let past = arena.blocks.bar_slots(s);
-                std::array::from_fn(|e| clear[e] + border[e].max(past[e]))
+                std::array::from_fn(|e| edge[e] + border[e].max(past[e]))
             }
             false => inside,
         };

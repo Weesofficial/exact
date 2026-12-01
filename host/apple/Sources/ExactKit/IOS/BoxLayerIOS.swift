@@ -82,8 +82,12 @@ final class NodeLayer: CALayer {
         body()
         drawnElsewhere = true
     }
+    /// How many times `display()` has drawn the backing store. Core Animation
+    /// redraws a store in place, keeping its object, so `Shadow` tells a
+    /// redraw by this count.
+    var displayGeneration: UInt64 = 0
     override func display() {
-        guard let node = delegate as? NodeView else { super.display(); return }
+        guard let node = delegate as? NodeView else { super.display(); displayGeneration &+= 1; return }
         node.applyBoxLayer()
         node.applyImageLayer()
         node.applyGradientLayer()
@@ -91,7 +95,7 @@ final class NodeLayer: CALayer {
         // What allows an extension can change with no new outsets, as an image drawn into the box's own backing store
         // arrives (LLP 1123 D13)
         node.applyExtension()
-        if node.drawsPaint { super.display(); return }
+        if node.drawsPaint { super.display(); displayGeneration &+= 1; return }
         contents = nil
         node.drewFallbackText = false
         if node.isParagraph {
@@ -99,7 +103,7 @@ final class NodeLayer: CALayer {
             // the Numerals capability, which drew it on one line, lets go.
             if node.hasContentTransition { NumeralLink.installed?.hide(node) }
             node.presenter?.textRasters.ensure(node, urgent: node.presenter?.textIsVisible(node) == true)
-            if node.textRasterFailed { super.display(); return }
+            if node.textRasterFailed { super.display(); displayGeneration &+= 1; return }
         }
         node.repaintThrough()
         if node.presenter?.views[node.id] === node { node.firstDraw?.drawn() }

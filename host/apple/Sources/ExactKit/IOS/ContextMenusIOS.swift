@@ -662,7 +662,7 @@ final class ContextMenuHost: NSObject, UIContextMenuInteractionDelegate, UIEditM
         // In its parent, which moves, fades and clips it as it is (over the controller's view where a box already cuts
         // it, `LiftTarget.target`), unless a box that clips would cut it as UIKit grows it (a strip as tall as its
         // cards) and a stage can take its parent's space
-        guard LiftStage.cut(shown), LiftStage.carries(shown) else {
+        guard LiftStage.cut(shown, around: parameters.visiblePath?.bounds), LiftStage.carries(shown) else {
             return LiftTarget.target(shown, around: parameters.visiblePath?.bounds).map { UITargetedPreview(view: shown, parameters: parameters, target: $0) }
         }
         let key = ObjectIdentifier(configuration)

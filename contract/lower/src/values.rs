@@ -138,6 +138,9 @@ fn named(e: &StyleValueError, v: &exact_kernel::StyleValue) -> Option<&'static s
             exact_kernel::style::FontFeatures::check(t).err()
         }
         StyleValueError::BadCornerShape { .. } => exact_kernel::corner::CornerShape::check(t).err(),
+        StyleValueError::BadLiftShape { .. } => {
+            exact_kernel::clip::LiftShape::check(t).err().flatten()
+        }
         StyleValueError::BadColor { .. } => exact_color::refusal(t),
         StyleValueError::BadMaskImage { .. } => {
             exact_kernel::gradient::BackgroundImage::check_mask(t).err()
@@ -164,6 +167,7 @@ pub(crate) fn describe(e: &StyleValueError) -> String {
         StyleValueError::BadColor { .. } => "a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` (LLP 1100) — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`: LLP 1095, LLP 1081), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal".into(),
         StyleValueError::BadShapeOutside { .. } => "expected none, circle(), ellipse(), inset() with one round radius, or polygon() with at most 64 vertices; lengths are points/px or percentages".into(),
         StyleValueError::BadClipPath { .. } => "expected none, polygon(), inset() with optional round radii, circle(), ellipse() (px or %), path() with valid SVG path data in CSS pixels, or url(#id) on an SVG element".into(),
+        StyleValueError::BadLiftShape { .. } => "expected auto, or one of `clip-path`'s shapes: inset() with optional round radii, circle(), ellipse(), polygon() (px or %), or path() with SVG path data in CSS pixels".into(),
         StyleValueError::BadAspectRatio { .. } => "expected auto, a ratio (`16 / 9`, or a number), or both (`auto 4 / 3`); numbers are nonnegative".into(),
         StyleValueError::BadAspectFit { .. } => "expected none or a positive ratio, width over height (`16 / 9`, or a number); both numbers and their quotient finite and above zero".into(),
         StyleValueError::BadBackgroundImage { .. } => "expected none, or up to four of linear-gradient(…), radial-gradient(…) and conic-gradient(…)".into(),

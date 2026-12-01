@@ -1,6 +1,7 @@
-//! LLP 1123 D13, D14: under the owner layout, each scroller's terms for the presenter's writer
-//! (`ScrollInsetsIOS`), which also carry its reach, and each other box's reach
-//! (`Presenter.setReach`), sent as they change.
+//! LLP 1123 D3, D13, D14: under the owner layout, each scroller's terms for the presenter's writer
+//! (`ScrollInsetsIOS`), which also carry its reach, each other box's reach (`Presenter.setReach`)
+//! and where each owner's root lies by its own placement (`OwnerBlocks.rootOffsets`), sent as they
+//! change.
 
 use super::Host;
 use crate::batch::Batch;
@@ -8,11 +9,13 @@ use exact_kernel::id::IdMap;
 use exact_kernel::{ScrollTerms, ViewId};
 use exact_runner::DataSource;
 
-/// What the presenter last heard of each scroller's terms and each other box's reach.
+/// What the presenter last heard of each scroller's terms, each other box's reach and each owner's
+/// root's own placement.
 #[derive(Default)]
 pub(super) struct ReachSent {
     terms: IdMap<ViewId, ScrollTerms>,
     reach: IdMap<ViewId, [f32; 4]>,
+    offsets: IdMap<ViewId, [f32; 4]>,
 }
 
 impl<D: DataSource> Host<D> {
@@ -66,6 +69,20 @@ impl<D: DataSource> Host<D> {
             }
         }
         sent.reach = reach;
+        // Where each owner's root lies by its own placement, which the host measures it by apart from its
+        // clearance (D3), taken back from an owner that is no longer one
+        let offsets: IdMap<ViewId, [f32; 4]> = kernel.root_offsets().into_iter().collect();
+        for (&id, &o) in &offsets {
+            if sent.offsets.get(&id) != Some(&o) {
+                batch.root_offset(id, Some(o));
+            }
+        }
+        for id in sent.offsets.keys() {
+            if !offsets.contains_key(id) && kernel.node(*id).is_some() {
+                batch.root_offset(*id, None);
+            }
+        }
+        sent.offsets = offsets;
     }
 }
 
@@ -78,6 +95,19 @@ impl Batch {
         if let Some(t) = terms {
             s.push_str(",\"scrollTerms\":");
             exact_runner::json::scroll_terms(t, &mut s);
+        }
+        s.push('}');
+        self.ops.push(s);
+    }
+
+    /// `{"op":"rootOffset","id":…,"offset":[…]}`, how far in from each edge of its block an owner's
+    /// root lies by its own placement, top right bottom left (`Kernel::root_offsets`), or
+    /// `{"op":"rootOffset","id":…}` once it is no owner's root.
+    pub(crate) fn root_offset(&mut self, id: ViewId, offset: Option<[f32; 4]>) {
+        let mut s = format!("{{\"op\":\"rootOffset\",\"id\":{id}");
+        if let Some(o) = offset {
+            s.push_str(",\"offset\":");
+            exact_runner::json::edges(o, &mut s);
         }
         s.push('}');
         self.ops.push(s);

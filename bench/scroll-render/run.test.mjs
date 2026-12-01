@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { cases, HOURLY, inks } from './cases.mjs';
-import { agreement, calibration, changedRows, colourProblems, CONTROLS, holdSize, inkProblems, KNOWN_FEATURES, layoutDifferences, offsets, qualify, qualifyCapture, reached, structural } from './run.mjs';
+import { agreement, calibration, changedRows, classDifferences, className, colourProblems, CONTROLS, holdSize, inkProblems, KNOWN_FEATURES, layoutDifferences, offsets, qualify, qualifyCapture, reached, structural } from './run.mjs';
 
 const known = () => ({
   mounted: 40, layers: 31, bounds: 3_000_000,
@@ -228,4 +228,11 @@ test('the twins lay a case out alike where each row\'s text has the same x and w
   expect(layoutDifferences(exact, [text('Row 0', [56, 60, 290, 20])])).toEqual(['"Row 0" is at x 36, 330 wide in Exact and at x 56, 290 wide in UIKit']);
   // A label stretched across its row where Exact's keeps its own width
   expect(layoutDifferences(exact, [text('Row 0', [36, 60, 350, 20])])).toEqual(['"Row 0" is at x 36, 330 wide in Exact and at x 36, 350 wide in UIKit']);
+});
+
+test('a census names layer classes as the phone\'s probe did, and says by how much each differs from the phone\'s', () => {
+  expect(['CALayer', 'ExactKit.NodeLayer', '_TtC8ExactKitP33_ED520D1B32E1724EB56227BF533039B414NodeImageLayer', '_TtC7SwiftUIP33_05C1F5BE6EE7940FED05100EA822F7B314SDFPortalLayer'].map(className))
+    .toEqual(['CALayer', 'NodeLayer', 'NodeImageLayer', 'SDFPortalLayer']);
+  expect(classDifferences({ CALayer: 100, NodeLayer: 26, CABackdropLayer: 6 }, { CALayer: 93, NodeLayer: 26, CAMetalLayer: 1, CABackdropLayer: 3 }))
+    .toEqual({ CABackdropLayer: 3, CALayer: 7, CAMetalLayer: -1 });
 });

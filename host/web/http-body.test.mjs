@@ -1,12 +1,13 @@
 import {expect,spyOn,test} from 'bun:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import net from 'node:net';
 import {tmpdir} from 'node:os';
 import {dirname,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {boundedHttpBody as readBody, longPollTiming, request, waitForInflight} from './http-body.js';
-import {admittingGrant, createGrantSet, grantError, scopedGrantSet} from './grant-admission.js';
+import {admittingGrant, createGrantSet, fetchConnectSrc, grantError, scopedGrantSet} from './grant-admission.js';
 import {createRequestExecutor} from '../web-js/admission.js';
 import {suiteBrowser} from '../../scripts/agent-launch.mjs';
 import {engineTests} from '../../scripts/coverage.mjs';
@@ -52,6 +53,188 @@ engineTest.chromium('net.fetch self follows the document origin across tenants',
       expect(hits.splice(0)).toEqual([origin + '/data', origin + '/bounce']);
     }
   } finally { await browser.close(); for (const site of sites) site.stop(true); }
+});
+
+engineTest.chromium('browser progress uploads stop before ungranted redirects and preserve early-reply progress', async () => {
+  const browser = await suiteBrowser(), page = await browser.newPage();
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': '*' };
+  const hits = { A: [], B: [], C: [] };
+  const files = new Map(await Promise.all(['/grant-admission.js', '/navigation/network.js', '/http-body.js', '/faults.js', '/address-space.js']
+    .map(async path => [path, Buffer.from(await Bun.file(resolve(import.meta.dir, path.slice(1))).arrayBuffer())])));
+  let B, C;
+  // Raw HTTP/1.1 origin A so early 413 can close the socket after reading 16,375 bytes.
+  const rawA = net.createServer(socket => {
+    let buf = Buffer.alloc(0), headerEnd = -1, meta = null, bodyRead = 0, replied = false;
+    const send = (status, headers, body = '') => {
+      replied = true;
+      const payload = Buffer.isBuffer(body) ? body : Buffer.from(body);
+      const head = Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join('\r\n');
+      socket.end(Buffer.concat([Buffer.from(`HTTP/1.1 ${status}\r\n${head}${head ? '\r\n' : ''}Content-Length: ${payload.length}\r\nConnection: close\r\n\r\n`), payload]));
+    };
+    socket.on('data', chunk => {
+      if (replied) return;
+      if (headerEnd < 0) {
+        buf = Buffer.concat([buf, chunk]);
+        headerEnd = buf.indexOf('\r\n\r\n');
+        if (headerEnd < 0) return;
+        const head = buf.subarray(0, headerEnd).toString('latin1');
+        const [method, path] = head.split('\r\n')[0].split(' ');
+        const cl = Number(/content-length:\s*(\d+)/i.exec(head)?.[1] ?? 0);
+        meta = { method, path, cl };
+        bodyRead = buf.length - (headerEnd + 4);
+        buf = Buffer.alloc(0);
+        if (files.has(path)) return send('200 OK', { 'Content-Type': 'application/javascript' }, files.get(path));
+        if (path === '/') return send('200 OK', { 'Content-Type': 'text/html' }, `<!doctype html><base href="${B.url.origin}/"><title>A</title>`);
+        if (path === '/trusted-types') return send('200 OK', { 'Content-Type': 'text/html', 'Content-Security-Policy': "require-trusted-types-for 'script'" }, '<!doctype html><title>TT</title>');
+        if (path === '/frame-none') return send('200 OK', { 'Content-Type': 'text/html', 'Content-Security-Policy': "default-src 'none'; script-src 'self'; frame-src 'none'; connect-src 'self'" }, '<!doctype html><title>None</title>');
+        if (path === '/favicon.ico') return send('204 No Content', {});
+        hits.A.push(`${method} ${path}`);
+      } else {
+        bodyRead += chunk.length;
+      }
+      if (!meta || files.has(meta.path)) return;
+      if (meta.path === '/reject-413' && bodyRead >= 16375) {
+        replied = true;
+        socket.end('HTTP/1.1 413 Payload Too Large\r\nContent-Type: text/plain\r\nContent-Length: 9\r\nConnection: close\r\n\r\ntoo large');
+        socket.destroy();
+        return;
+      }
+      if (bodyRead < meta.cl) return;
+      if (meta.path === '/bounce-302') return send('302 Found', { Location: `${B.url.origin}/hop-back-A` });
+      if (meta.path === '/bounce-307') return send('307 Temporary Redirect', { Location: `${B.url.origin}/hop-back-A-307` });
+      if (meta.path === '/same-302') return send('302 Found', { Location: `${originA}/landed` });
+      if (meta.path === '/same-307') return send('307 Temporary Redirect', { Location: `${originA}/landed` });
+      if (meta.path === '/landed') return send('200 OK', { ...cors, 'Content-Type': 'text/plain' }, `${meta.method} landed-A`);
+      send('200 OK', { 'Content-Type': 'text/plain' }, 'ok');
+    });
+    socket.on('error', () => {});
+  });
+  await new Promise(r => rawA.listen(0, '127.0.0.1', r));
+  const originA = `http://127.0.0.1:${rawA.address().port}`;
+  B = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+    const { pathname } = new URL(req.url);
+    hits.B.push(`${req.method} ${pathname}`);
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+    if (pathname === '/hop-back-A') return new Response(null, { status: 302, headers: { ...cors, location: `${originA}/landed` } });
+    if (pathname === '/hop-back-A-307') return new Response(null, { status: 307, headers: { ...cors, location: `${originA}/landed` } });
+    if (pathname === '/bounce-to-C') return new Response(null, { status: 302, headers: { ...cors, location: `${C.url.origin}/hop-back-B` } });
+    if (pathname === '/bounce-to-C-307') return new Response(null, { status: 307, headers: { ...cors, location: `${C.url.origin}/hop-back-B-307` } });
+    if (pathname === '/same-B') return new Response(null, { status: 302, headers: { ...cors, location: `${B.url.origin}/landed-B` } });
+    if (pathname === '/landed-B') return new Response('landed-B', { status: 200, headers: cors });
+    return new Response('B-ok', { headers: cors });
+  }});
+  C = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+    const { pathname } = new URL(req.url);
+    hits.C.push(`${req.method} ${pathname}`);
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+    if (pathname === '/hop-back-B') return new Response(null, { status: 302, headers: { ...cors, location: `${B.url.origin}/landed-B` } });
+    if (pathname === '/hop-back-B-307') return new Response(null, { status: 307, headers: { ...cors, location: `${B.url.origin}/landed-B` } });
+    return new Response('C-ok', { headers: cors });
+  }});
+  try {
+    const selfSpec = normalized('net.fetch self');
+    const mixedSpec = normalized(`net.fetch self\nnet.fetch ${B.url.origin}`);
+    const namedASpec = normalized(`net.fetch ${originA}`);
+    const namedBSpec = normalized(`net.fetch ${B.url.origin}`);
+
+    await page.goto(`${originA}/`);
+    const res = await page.evaluate(async ({ selfSpec, mixedSpec, namedASpec, namedBSpec, originB }) => {
+      const { createGrantSet } = await import(`${location.origin}/grant-admission.js`);
+      const { request } = await import(`${location.origin}/http-body.js`);
+      const self = createGrantSet(selfSpec), mixed = createGrantSet(mixedSpec), namedA = createGrantSet(namedASpec), namedB = createGrantSet(namedBSpec);
+      const dec = new TextDecoder();
+      const send = async (grantSet, url, bodyBytes = new TextEncoder().encode('hello'), controller = new AbortController()) => {
+        const events = [];
+        const o = await request({ method: 'POST', url, headers: [], body: '', bodyBytes, stream: true, upload: true, maxResponseBytes: 1024 },
+          { grantSet, controllers: new Set(), controller, message: m => events.push([m.event, m.data]) });
+        return { kind: o.kind, status: o.status, text: dec.decode(o.body), events, iframes: document.querySelectorAll('iframe').length };
+      };
+      const self302 = await send(self, `${location.origin}/bounce-302`);
+      const self307 = await send(self, `${location.origin}/bounce-307`);
+      // Starting under `self` stays on the page origin even when another origin is granted.
+      const mixedSelf302 = await send(mixed, `${location.origin}/bounce-302`);
+      const same302 = await send(self, `${location.origin}/same-302`);
+      const same307 = await send(self, `${location.origin}/same-307`);
+      const namedB302 = await send(namedB, `${originB}/bounce-to-C`);
+      const namedB307 = await send(namedB, `${originB}/bounce-to-C-307`);
+      const namedBSame = await send(namedB, `${originB}/same-B`);
+      const big = new Uint8Array(8 << 20).fill(7);
+      const earlySelf = await send(self, `${location.origin}/reject-413`, big);
+      const earlyNamed = await send(namedA, `${location.origin}/reject-413`, big);
+      const preAbortedCtl = new AbortController();
+      preAbortedCtl.abort();
+      const preAborted = await send(self, `${location.origin}/same-302`, new Uint8Array([1]), preAbortedCtl);
+      // Aborting while the transport iframe is still loading sends nothing and removes the iframe.
+      const midCtl = new AbortController(), midEvents = [];
+      const midPending = request({ method: 'POST', url: `${location.origin}/same-302`, headers: [], body: '', bodyBytes: new Uint8Array([1]), stream: true, upload: true, maxResponseBytes: 1024 },
+        { grantSet: self, controllers: new Set(), controller: midCtl, message: m => midEvents.push([m.event, m.data]) });
+      midCtl.abort();
+      const mid = await midPending;
+      const midAborted = { kind: mid.kind, events: midEvents, iframes: document.querySelectorAll('iframe').length };
+      return { self302, self307, mixedSelf302, same302, same307, namedB302, namedB307, namedBSame, earlySelf, earlyNamed, preAborted, midAborted };
+    }, { selfSpec, mixedSpec, namedASpec, namedBSpec, originB: B.url.origin });
+
+    // Two-redirect cross-origin hops stop BEFORE touching the foreign origin.
+    expect([res.self302.kind, res.self302.status, res.self302.iframes]).toEqual([1, 0, 0]);
+    expect([res.self307.kind, res.self307.status, res.self307.iframes]).toEqual([1, 0, 0]);
+    expect([res.mixedSelf302.kind, res.mixedSelf302.status, res.mixedSelf302.iframes]).toEqual([1, 0, 0]);
+    expect(hits.B.filter(h => h.includes('hop-back-A'))).toEqual([]);
+    expect([res.namedB302.kind, res.namedB302.status, res.namedB302.iframes]).toEqual([1, 0, 0]);
+    expect([res.namedB307.kind, res.namedB307.status, res.namedB307.iframes]).toEqual([1, 0, 0]);
+    expect(hits.C).toEqual([]);
+
+    // Granted redirects (302 and 307) still succeed.
+    expect([res.same302.kind, res.same302.status, res.same302.text, res.same302.iframes]).toEqual([0, 200, 'GET landed-A', 0]);
+    expect([res.same307.kind, res.same307.status, res.same307.text, res.same307.iframes]).toEqual([0, 200, 'POST landed-A', 0]);
+    expect([res.namedBSame.kind, res.namedBSame.status, res.namedBSame.text, res.namedBSame.iframes]).toEqual([0, 200, 'landed-B', 0]);
+
+    // Early 413 reply preserves genuine transport progress (never reports all 8 MiB sent).
+    for (const r of [res.earlySelf, res.earlyNamed]) {
+      expect([r.kind, r.status, r.text, r.iframes]).toEqual([0, 413, 'too large', 0]);
+      const progress = r.events.filter(([e]) => e === 'exact:progress').map(([, d]) => JSON.parse(d));
+      expect(progress.every(p => p.loaded < (8 << 20))).toBe(true);
+    }
+
+    // Aborted uploads (before or during transport setup) send nothing and leak no iframe.
+    expect([res.preAborted.kind, res.preAborted.events, res.preAborted.iframes]).toEqual([4, [], 0]);
+    expect([res.midAborted.kind, res.midAborted.events, res.midAborted.iframes]).toEqual([4, [], 0]);
+
+    // Works under Trusted Types (`require-trusted-types-for 'script'`) and `frame-src 'none'`.
+    for (const path of ['/trusted-types', '/frame-none']) {
+      hits.B.length = 0;
+      await page.goto(`${originA}${path}`);
+      const guarded = await page.evaluate(async spec => {
+        const { createGrantSet } = await import(`${location.origin}/grant-admission.js`);
+        const { request } = await import(`${location.origin}/http-body.js`);
+        const self = createGrantSet(spec), dec = new TextDecoder();
+        const send = url => request({ method: 'POST', url, headers: [], body: '', bodyBytes: new Uint8Array([1, 2]), stream: true, upload: true, maxResponseBytes: 1024 },
+          { grantSet: self, controllers: new Set() });
+        const blocked = await send(`${location.origin}/bounce-302`);
+        const ok = await send(`${location.origin}/same-302`);
+        return { blocked: [blocked.kind, blocked.status], ok: [ok.kind, ok.status, dec.decode(ok.body)], iframes: document.querySelectorAll('iframe').length };
+      }, selfSpec);
+      expect(guarded).toEqual({ blocked: [1, 0], ok: [0, 200, 'GET landed-A'], iframes: 0 });
+      expect(hits.B).toEqual([]);
+    }
+  } finally { await browser.close(); rawA.close(); B.stop(true); C.stop(true); }
+}, 30000);
+
+test('fetchConnectSrc maps CSP3-expressible fetch grants and refuses lossy approximations', () => {
+  expect(fetchConnectSrc(createGrantSet(normalized('net.fetch self')), true)).toBe("'self'");
+  expect(fetchConnectSrc(createGrantSet(normalized('net.fetch self\nnet.fetch https://api.example')), true)).toBe("'self'");
+  expect(fetchConnectSrc(createGrantSet(normalized('net.fetch self\nnet.fetch https://api.example')), false)).toBe('https://api.example');
+  expect(fetchConnectSrc(createGrantSet(normalized('net.fetch https://api.example\nnet.fetch http://127.0.0.1:8080\nnet.fetch https://*.cdn.example:8443\nnet.fetch https:')), false))
+    .toBe('https://api.example http://127.0.0.1:8080 https://*.cdn.example:8443 https:');
+  expect(fetchConnectSrc(createGrantSet(normalized('net.fetch https://api.example:443\nnet.fetch http://api.example:80')), false))
+    .toBe('https://api.example http://api.example');
+  expect(fetchConnectSrc(createGrantSet(normalized('net.fetch http://localhost.:8080')), false)).toBe('http://localhost.:8080');
+  expect(fetchConnectSrc(createGrantSet(normalized('net.fetch http://[::1]:8080')), false)).toBeNull();
+  expect(fetchConnectSrc(createGrantSet(normalized('net.fetch loopback')), false)).toBeNull();
+  expect(fetchConnectSrc(createGrantSet(normalized('net.fetch local-network')), false)).toBeNull();
+  expect(fetchConnectSrc(createGrantSet(normalized('net.fetch self\nnet.fetch loopback')), true)).toBe("'self'");
+  expect(fetchConnectSrc(createGrantSet(normalized('net.websocket wss://ws.example')), false)).toBeNull();
+  expect(fetchConnectSrc(createGrantSet(null), false)).toBeNull();
+  expect(fetchConnectSrc(createGrantSet(null), true)).toBeNull();
 });
 
 function normalized(spec){

@@ -762,6 +762,7 @@ extension NodeView {
     package func mountNativeScrollView(_ view: UIScrollView?, contentInsets: UIEdgeInsets = .zero) {
         if extras?.nativeScrollView !== view, let previous = extras?.nativeScrollView {
             retainScrollPosition(from: previous)
+            KeyboardDrag.bind(previous, to: nil) // the replaced backend is no longer the node's
         }
         if view != nil || extras?.nativeScrollView != nil {
             more.nativeScrollContentInsets = view == nil ? .zero : contentInsets

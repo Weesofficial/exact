@@ -352,7 +352,7 @@ final class RowCellsIOSTests: XCTestCase {
 
     func testACoveredScreenKeepsItsLinesAndItsSelectedRowThroughABatch() throws {
         let p = try fixture()
-        let row = try XCTUnwrap(p.views[11])
+        let row = try XCTUnwrap(p.views[11]), list = try XCTUnwrap(p.views[2])
         let screen = UIViewController()
         p.viewport.removeFromSuperview()
         screen.view.addSubview(p.viewport)
@@ -368,14 +368,19 @@ final class RowCellsIOSTests: XCTestCase {
         stack.popViewController(animated: false)
         window.layoutIfNeeded()
         XCTAssertEqual(separators(p), lines, "the lines came back with the screen")
-        // Selected, pushed over, and a batch while it is covered.
+        // Selected in a list reaching under a side, pushed over, and a batch while it is covered.
+        list.setSideReach(UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 84))
         XCTAssertNotNil(p.rowCellsHost.select(row))
         let before = p.rowCellsHost.screen(of: row)
         stack.pushViewController(UIViewController(), animated: false)
         window.layoutIfNeeded()
         p.rowCellsHost.ran(row, on: before)
+        // A covered list's scroll view gives its side reach back, as `reachPageEdges` does, and takes it again as its
+        // screen comes back: the ground keeps the list's width as it last showed, for the swipe back
+        list.setSideReach(.zero)
         p.apply(wireBatch([["op": "props", "id": 1, "set": ["testId": "covered again"]]]))
         XCTAssertEqual(p.rowCellsHost.observation(row)?["ground"] as? String, "selected", "still selected under the pushed screen")
+        XCTAssertEqual(ground(p)?.frame, CGRect(x: 0, y: 44, width: 484, height: 44), "across the list as it last showed")
     }
 
     func testATappedRowStaysSelectedUnderTheScreenItPushedAndLetsGoOnTheWayBack() throws {

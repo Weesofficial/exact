@@ -235,6 +235,50 @@ impl ClipPath {
     }
 }
 
+/// `-exact-lift-shape` (LLP 1077 D20, LLP 1094.000 D4): `auto`, the node's own
+/// outline, or one of `clip-path`'s shapes on the border box, the outline
+/// UIKit lifts the node in. `none` and `url()` are `clip-path`'s alone: a lift
+/// has an outline, and an SVG clip path has no box to lift.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LiftShape(Option<ClipPath>);
+
+impl LiftShape {
+    /// `auto`, or a basic shape or `path()` by [`ClipPath::parse`]'s grammar.
+    pub fn parse(css: &str) -> Option<Self> {
+        Self::check(css).ok()
+    }
+
+    /// [`Self::parse`], or why `css` is not a lift's outline, where a word
+    /// says it better than the grammar does.
+    pub fn check(css: &str) -> Result<Self, Option<&'static str>> {
+        let css = css.trim();
+        if css == "auto" {
+            return Ok(Self(None));
+        }
+        if css == "none" {
+            return Err(Some("`none` is `clip-path`'s: a lift always has an outline, so write `auto` for the node's own or a shape"));
+        }
+        let shape = ClipPath::parse(css).ok_or(None)?;
+        if shape.url().is_some() {
+            return Err(Some("`url()` names an SVG clip path, which a lift can't take: write the shape as `inset()`, `circle()`, `ellipse()`, `polygon()` or `path()`"));
+        }
+        if !shape.has_path() {
+            return Err(None);
+        }
+        Ok(Self(Some(shape)))
+    }
+
+    /// The shape, or nil for `auto`.
+    pub fn shape(&self) -> Option<&ClipPath> {
+        self.0.as_ref()
+    }
+
+    /// The canonical text, which [`Self::parse`] reads back.
+    pub fn css(&self) -> String {
+        self.0.as_ref().map_or_else(|| "auto".into(), ClipPath::css)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::ClipPath;
@@ -434,6 +478,42 @@ mod basic_tests {
             assert!(ClipPath::parse(css).is_none(), "{css}");
         }
     }
+    #[test]
+    fn a_lift_shape_is_auto_or_a_clip_paths_shape_and_never_none_or_a_url() {
+        use super::LiftShape;
+        assert_eq!(LiftShape::parse("auto"), Some(LiftShape::default()));
+        assert_eq!(LiftShape::default().css(), "auto");
+        for css in [
+            "inset(-12px round 20px)",
+            "inset(-5% -12px round 20px 8px)",
+            "circle(60% at 50% 50%)",
+            "ellipse(55% 60%)",
+            "polygon(0 0, 100% 0, 50% 100%)",
+            "path('M0 0 L10 0 L10 10 Z')",
+        ] {
+            let shape = LiftShape::parse(css).unwrap_or_else(|| panic!("{css}"));
+            assert!(shape.shape().is_some_and(ClipPath::has_path), "{css}");
+            assert_eq!(
+                LiftShape::parse(&shape.css()),
+                Some(shape),
+                "{css} round-trips through its text"
+            );
+        }
+        assert!(matches!(LiftShape::check("none"), Err(Some(why)) if why.contains("`auto`")));
+        assert!(
+            matches!(LiftShape::check("url(#clip)"), Err(Some(why)) if why.contains("SVG clip path"))
+        );
+        for css in [
+            "",
+            "inset()",
+            "inset(0 round -1px)",
+            "square",
+            "inset(0) padding-box",
+        ] {
+            assert!(matches!(LiftShape::check(css), Err(None)), "{css}");
+        }
+    }
+
     #[test]
     fn finite_large_radii_reduce_without_overflow() {
         let large = ClipPath::parse("inset(0 round 2e38px)").unwrap();

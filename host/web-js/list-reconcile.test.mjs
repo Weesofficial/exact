@@ -228,3 +228,49 @@ test('virtualized list keeps surviving rows stationary on prepend and when leadi
   expect(result.churned).toEqual([]);
   expect(result.touchedSurvivors).toEqual([]);
 });
+
+test('SizeIndex recalls positive measured heights for keys that leave and return', async () => {
+  const result = await evaluate(`(async () => {
+    const port = document.createElement('div');
+    port.style.cssText = 'height:120px;width:240px;overflow:auto';
+    document.getElementById('exact-root').append(port);
+    const items = rt.sig(['k0', 'k1']);
+    const own = rt.scope(() => list.vl(port, items, i => i(), (w, i) => {
+      const row = document.createElement('div'); row.style.height = '40px'; row.textContent = i(); w.append(row);
+    }, { est: 32, pw: [], ph: [120] }));
+    rt.settled(); await exact.lists.settle();
+    const ix = new port.$list.index.constructor(40, 8);
+    ix.replace(['k0', 'k1', 'k2', 'k3']);
+    ix.setMeasured('k0', ix.token('k0'), 108); // body 100 + gap 8
+    ix.setMeasured('k1', ix.token('k1'), 8);   // gap-only (body 0)
+    ix.setMeasured('k2', ix.token('k2'), 68);  // body 60 + gap 8
+    const oldToken = ix.token('k0');
+    // Slide off k0..k2, invalidateAll (as update_data does), and change gap only (8 -> 12).
+    ix.replace(['k3', 'k4']);
+    ix.invalidateAll();
+    ix.resize(44, 12, new Set());
+    ix.replace(['k0', 'k1', 'k2', 'k3']);
+    const afterReturn = {
+      h0: ix.h[0], h1: ix.h[1], h2: ix.h[2], h3: ix.h[3],
+      measured0: ix.measured('k0'), guess0: ix.guess[0],
+      staleRejected: ix.setMeasured('k0', oldToken, 999),
+    };
+    // Re-evict unmounted recalled k0 and return again: recalled height survives.
+    ix.replace(['k3']);
+    ix.replace(['k0', 'k3']);
+    const afterReEvict = ix.h[0];
+    // Estimate change clears recalled heights.
+    ix.replace(['k3']);
+    ix.resize(62, 12, new Set());
+    ix.replace(['k0', 'k3']);
+    const afterEstResize = ix.h[0];
+    rt.end(own); port.remove(); rt.settled();
+    return { afterReturn, afterReEvict, afterEstResize };
+  })()`);
+  expect(result.afterReturn).toEqual({
+    h0: 112, h1: 44, h2: 72, h3: 44,
+    measured0: false, guess0: true, staleRejected: false,
+  });
+  expect(result.afterReEvict).toBe(112);
+  expect(result.afterEstResize).toBe(62);
+});

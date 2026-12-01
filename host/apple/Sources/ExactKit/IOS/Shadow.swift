@@ -46,6 +46,8 @@ package final class Shadow {
         let renderer: CARenderer
         let root = CALayer()
         var mirrors: [ObjectIdentifier: CALayer] = [:]
+        /// The redraw count (`redraws(of:)`) each mirror last took its contents at.
+        var redraws: [ObjectIdentifier: UInt64] = [:]
         var used: Set<ObjectIdentifier> = []
         /// How many times the tree was mirrored: the number its root carries.
         var mirrored: CGFloat = 0
@@ -181,7 +183,11 @@ package final class Shadow {
         if !CATransform3DEqualToTransform(top.transform, fill) { top.transform = fill }
         if root.sublayers?.first !== top || root.sublayers?.count != 1 { root.sublayers?.forEach { $0.removeFromSuperlayer() }; root.addSublayer(top) }
         // What was not seen this time is dropped from the cache.
-        for key in pass.mirrors.keys where !pass.used.contains(key) { pass.mirrors.removeValue(forKey: key) }
+        for key in pass.mirrors.keys where !pass.used.contains(key) {
+            pass.mirrors.removeValue(forKey: key)
+            pass.redraws.removeValue(forKey: key)
+        }
+        for key in watched.keys where handed?.mirrors[key] == nil && readback?.mirrors[key] == nil { watched.removeValue(forKey: key) }
         // A property that draws nothing while the root is not rasterized.
         pass.mirrored += 1
         root.rasterizationScale = pass.mirrored
@@ -231,16 +237,21 @@ package final class Shadow {
         // What is captured is what Core Animation has: a view the batch just
         // invalidated draws now rather than at the display pass, so the
         // capture is not one frame behind it (the logo, as it loaded).
-        let redrew = layer.needsDisplay()
-        if redrew { layer.displayIfNeeded() }
+        if layer.needsDisplay() { layer.displayIfNeeded() }
         let shadow: CALayer
         if let s = pass.mirrors[key], type(of: s) == shadowClass(for: layer) { shadow = s } else { shadow = shadowClass(for: layer).init(); pass.mirrors[key] = shadow }
-        // A layer redrawn in place keeps its backing-store object: the copy
-        // below compares contents by identity and would leave the shadow
-        // holding the same object — which the renderer last snapshotted
-        // before the redraw (the mark under Weird Castle's sky: box captured,
-        // picture not). Through nil, the set is a real one.
-        if redrew { shadow.contents = nil }
+        // A layer redrawn in place keeps its backing-store object, whether
+        // it was redrawn just now or by Core Animation's display pass since
+        // the last capture: the copy below compares contents by identity and
+        // would leave the shadow holding the same object, which the renderer
+        // last read before the redraw (the mark under Weird Castle's sky: box
+        // captured, picture not; a paragraph that grew, its new lines
+        // missing). Through nil, the set is a real one.
+        let redraws = redraws(of: layer, key)
+        if pass.redraws[key] != redraws {
+            pass.redraws[key] = redraws
+            shadow.contents = nil
+        }
         // A layer Core Animation is animating (an SVG draw-in, a pulse, a
         // colour: LLP 1055.000) is captured as it shows, not as its model.
         let shown = layer.animationKeys()?.isEmpty == false ? (layer.presentation() ?? layer) : layer
@@ -286,6 +297,33 @@ package final class Shadow {
             children.forEach { shadow.addSublayer($0) }
         }
         return shadow
+    }
+
+    /// A layer other than a `NodeLayer` that shows a backing store of its
+    /// own (a UIKit label in the overlay), and how many times Core Animation
+    /// has set its contents: once per display.
+    private final class Watch {
+        weak var layer: CALayer?
+        var redraws: UInt64 = 0
+        private var observation: NSKeyValueObservation?
+        init(_ layer: CALayer) {
+            self.layer = layer
+            observation = layer.observe(\.contents) { [weak self] _, _ in self?.redraws &+= 1 }
+        }
+    }
+    private var watched: [ObjectIdentifier: Watch] = [:]
+
+    /// How many times `layer` has redrawn its backing store: a `NodeLayer`
+    /// counts its own displays, another layer is watched (`Watch`). Nil for
+    /// a layer showing no backing store, whose contents change identity
+    /// when they change.
+    private func redraws(of layer: CALayer, _ key: ObjectIdentifier) -> UInt64? {
+        if let node = layer as? NodeLayer { return node.displayGeneration }
+        if let watch = watched[key], watch.layer === layer { return watch.redraws }
+        guard Capture.borrowsBackingStore(layer) else { return nil }
+        let watch = Watch(layer)
+        watched[key] = watch
+        return watch.redraws
     }
 
     private func shadowClass(for layer: CALayer) -> CALayer.Type {

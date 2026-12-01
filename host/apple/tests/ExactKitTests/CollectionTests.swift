@@ -267,4 +267,26 @@ final class CollectionTests: XCTestCase {
         budget.end()
         XCTAssertEqual(budget.refusedSpent, 1)
     }
+
+    /// A port-main-only resize (collapsing nav bar or keyboard inset) rejects
+    /// stale absolute corrections without dropping an in-flight relative
+    /// row-measurement shift; a cross-size change or authored jump rejects both.
+    func testPortMainOnlyResizePreservesInFlightRelativeShift() {
+        var cursor = CollectionCursor()
+        cursor.advance() // seq 1: in-flight async fill sent at sequence 1
+        cursor.resize(crossChanged: false) // seq 2: intervening portMain change (same cross)
+        let absolute = CollectionSnapshot.Correction(sequence: 1, offset: 400, from: nil, smooth: false)
+        XCTAssertFalse(cursor.takeCorrection(revision: 2, sequence: absolute.sequence))
+        let shift = CollectionSnapshot.Correction(sequence: 1, offset: 588, from: 400, smooth: false)
+        XCTAssertEqual(cursor.takeShift(revision: 2, shift), 188)
+
+        // A cross-size change advances jumpedAt and rejects earlier relative shifts.
+        cursor.resize(crossChanged: true) // seq 3, jumpedAt 3
+        let staleAfterWidth = CollectionSnapshot.Correction(sequence: 2, offset: 700, from: 600, smooth: false)
+        XCTAssertNil(cursor.takeShift(revision: 3, staleAfterWidth))
+        // A shift planned at the sequence before an authored jump is also rejected.
+        cursor.jump() // seq 4, jumpedAt 4
+        let staleAfterJump = CollectionSnapshot.Correction(sequence: 3, offset: 800, from: 700, smooth: false)
+        XCTAssertNil(cursor.takeShift(revision: 4, staleAfterJump))
+    }
 }

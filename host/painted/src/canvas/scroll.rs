@@ -107,7 +107,7 @@ pub(super) struct Painted {
 impl Painted {
     pub(super) fn capture<D: DataSource>(p: &Presenter<D>) -> Option<Self> {
         Some(Self {
-            still: p.still()?,
+            still: p.painted_still()?,
             scroll: p.scroll_offsets().clone(),
             groups: GROUPS.with(|g| g.borrow().clone()),
         })
@@ -123,6 +123,7 @@ impl Painted {
         if p.reader_selection_active() || (reader_only && !p.reader_moves_stand()) {
             return None;
         }
+        p.scroll_timelines();
         let still = p.still()?;
         let same =
             still == self.still || quiet.is_some_and(|epoch| self.still.same_at(&still, epoch));
@@ -332,6 +333,10 @@ impl<D: DataSource + Default> CanvasHost<D> {
 }
 
 #[cfg(test)]
+#[path = "scroll_timeline_tests.rs"]
+mod timeline_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{Painted, ScrollHold};
     use crate::presenter::{PainterChoice, Presenter};
@@ -345,7 +350,7 @@ mod tests {
       box height=400 flex-shrink=0
 "#;
 
-    fn boot(plan: &[u8]) -> Presenter<()> {
+    pub(super) fn boot(plan: &[u8]) -> Presenter<()> {
         let (p, error) = Presenter::boot_with(
             plan,
             (),
@@ -359,12 +364,12 @@ mod tests {
         p
     }
 
-    fn named(p: &Presenter<()>, name: &str) -> ViewId {
+    pub(super) fn named(p: &Presenter<()>, name: &str) -> ViewId {
         let k = p.host().kernel();
         k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
     }
 
-    fn paint(p: &mut Presenter<()>) -> Vec<u32> {
+    pub(super) fn paint(p: &mut Presenter<()>) -> Vec<u32> {
         let frame = p.display_frame().unwrap();
         assert!(p.display_complete(&frame));
         super::super::FINISHED

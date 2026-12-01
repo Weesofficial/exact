@@ -1324,3 +1324,85 @@ fn backward_build_waits_for_intrinsic(item: &str, horizontal: bool) {
         "{item}, horizontal={horizontal}: measurements moved the visible row: {start} -> {end}, correction {corrected}"
     );
 }
+
+/// #2433: a row whose subtree awaits a host size (an avatar image or a button)
+/// still lays out at its positive card height; `measure_laid_out` anchors the
+/// visible row on that provisional height in the mount commit itself while
+/// leaving the row unmeasured until intrinsics settle.
+#[test]
+fn a_provisional_tall_card_row_anchors_in_its_mount_commit() {
+    use exact_runner::CollectionFill;
+    let source = r#"
+component App
+  view
+    list virtualized=true width=240 height=200 estimated-item-height=32
+      for n in range(100) key=n
+        column height=120
+          image width=40 height=40
+          button
+            text `row ${n}`
+"#;
+    let (mut bridge, _, _) = fixture(source);
+    let mut report = facts(&snapshot(&bridge), 3000.);
+    report.port_main = 200.;
+    report.port_cross = 240.;
+    report.cross = 240.;
+    send(&mut bridge, &report, 0.);
+    let before = snapshot(&bridge);
+    let offset = 2700.;
+    let anchor = before
+        .rows
+        .iter()
+        .find(|r| r.start + r.size > offset)
+        .expect("visible row")
+        .view;
+    let frame_y = |bridge: &Bridge<Rows>| {
+        f64::from(
+            bridge
+                .host
+                .as_ref()
+                .unwrap()
+                .runner()
+                .kernel()
+                .node(anchor)
+                .unwrap()
+                .frame
+                .y,
+        )
+    };
+    let start_y = frame_y(&bridge);
+    let mut build = facts(&before, offset);
+    build.port_main = 200.;
+    build.port_cross = 240.;
+    build.cross = 240.;
+    let bytes = build
+        .encode_with(CollectionFill {
+            create_only: true,
+            limit: None,
+            ..CollectionFill::default()
+        })
+        .unwrap();
+    bridge.input_write(&bytes);
+    bridge.collection_feedback(bytes.len(), 0.);
+    let built = snapshot(&bridge);
+    let added: Vec<_> = built
+        .rows
+        .iter()
+        .filter(|r| !before.rows.iter().any(|old| old.view == r.view))
+        .collect();
+    assert!(
+        added.iter().any(|r| r.start < offset),
+        "upward fill mounted rows above the port"
+    );
+    assert!(added
+        .iter()
+        .all(|r| !r.measured && (r.size - 120.).abs() < 0.01));
+    let correction = built.correction.expect("provisional shift in mount batch");
+    assert_eq!(correction.from, Some(offset));
+    let end_y = frame_y(&bridge);
+    assert!(
+        (end_y - correction.offset - (start_y - offset)).abs() < 0.01,
+        "visible row stayed put in mount batch: {start_y} -> {end_y}, offset {offset} -> {}",
+        correction.offset
+    );
+}

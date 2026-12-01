@@ -1134,10 +1134,7 @@ impl<D: DataSource> Presenter<D> {
             let Some(view) = self.collection.queue.pop_front() else {
                 break;
             };
-            if self.collection.limit.is_some() && !sliced.insert(view) {
-                self.collection.queue.push_front(view);
-                break;
-            }
+            let correction_only = self.collection.limit.is_some() && !sliced.insert(view);
             // This list's snapshot; every list's only to find a pin's owner.
             let Some(snapshot) = self.host.collection(view) else {
                 self.collection.cursors.remove(&view);
@@ -1309,6 +1306,11 @@ impl<D: DataSource> Presenter<D> {
             }
             if self.scroll.get(&view).copied() != before {
                 moved.push((view, key));
+            }
+            if correction_only {
+                cursor.queued = true;
+                self.collection.queue.push_front(view);
+                break;
             }
             // While it glides, where the glide is headed is the port the runner plans from (§11).
             let gliding = self.glides.target(view);

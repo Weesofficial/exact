@@ -29,6 +29,9 @@ struct Identity {
 }
 struct Witness {
     epoch: u64,
+    /// `Host::presented_generation` when this picture was painted.
+    #[cfg(any(target_os = "android", test))]
+    presented: u64,
     /// The presenter's `boxes_serial` this picture was rendered at.
     serial: u64,
     origin: Rc<()>,
@@ -157,6 +160,11 @@ impl State {
         self.acknowledged
             .as_ref()
             .filter(|a| Rc::ptr_eq(&a.origin, &self.origin))
+    }
+    /// The presented-value generation the acknowledged picture painted.
+    #[cfg(any(target_os = "android", test))]
+    pub(super) fn presented(&self) -> Option<u64> {
+        self.witness().map(|w| w.presented)
     }
     pub(super) fn allows(&self, kernel: &Kernel, id: ViewId) -> bool {
         if !self.active {
@@ -454,6 +462,8 @@ impl<D: DataSource> Presenter<D> {
         let kernel = self.host.kernel();
         let mut witness = Witness {
             epoch: kernel.epoch(),
+            #[cfg(any(target_os = "android", test))]
+            presented: self.host.presented_generation,
             serial: self.boxes_serial,
             origin: self.display.origin.clone(),
             nodes: IdMap::default(),

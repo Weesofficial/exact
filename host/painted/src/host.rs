@@ -163,6 +163,8 @@ pub struct Host<D: DataSource> {
     press_generation: u64,
     /// The generation the latest picture painted carries.
     painted_press_generation: u64,
+    /// Bumped when `Host::present` changes any presented value (`paint_motion.rs`).
+    pub(crate) presented_generation: u64,
     /// The 2D canvases' bitmaps (LLP 1056 D7).
     canvas2d: crate::canvas2d::Canvases,
     /// Views commits renewed (LLP 1078) the presenter has yet to reset.
@@ -393,6 +395,7 @@ impl<D: DataSource> Host<D> {
             presses: Default::default(),
             press_generation: 0,
             painted_press_generation: 0,
+            presented_generation: 0,
             canvas2d: Default::default(),
             renewed: Vec::new(),
             media_mounts: Default::default(),

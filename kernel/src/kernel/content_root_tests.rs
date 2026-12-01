@@ -204,3 +204,143 @@ fn a_fitted_block_and_a_width_maximum_hold_their_band() {
     assert_eq!(frame(&k, 2), (47.0, 47.0, 500.0, 300.0));
     assert_eq!(k.host_block_size(2), Some((557.0, 381.0)));
 }
+
+#[test]
+fn a_root_its_own_placement_sets_in_clears_only_what_it_does_not() {
+    // A route set off past an 80-point column beside it, whose host's band holds that column, as UIKit
+    // gives a view the safe area its own frame overlaps: it lies where its inset puts it, not past the band
+    // and the inset both, and past the band where the band is deeper
+    let inset = |rows: &[(StyleId, &str)]| {
+        let mut all = vec![
+            (StyleId::PositionType, "absolute"),
+            (StyleId::Top, "0"),
+            (StyleId::Right, "0"),
+            (StyleId::Bottom, "0"),
+        ];
+        all.extend_from_slice(rows);
+        clearing(&all)
+    };
+    let left = |k: &mut Kernel, band: f32| {
+        k.set_owner_band(2, Some([47.0, 0.0, 34.0, band]), &[])
+            .unwrap();
+        lay_out(k);
+        frame(k, 2).0
+    };
+    let mut k = inset(&[(StyleId::Left, "80")]);
+    assert_eq!((left(&mut k, 80.0), frame(&k, 2).2), (80.0, 310.0));
+    assert_eq!(k.root_offsets(), vec![(2, [0.0, 0.0, 0.0, 80.0])]);
+    assert_eq!(left(&mut k, 100.0), 100.0);
+    // `fixed` is absolutely positioned too; a margin places it with the inset; a negative sum places
+    // nothing, and a percentage, which reads the content root, places nothing either
+    for (rows, at) in [
+        (
+            &[(StyleId::PositionType, "fixed"), (StyleId::Left, "80")][..],
+            80.0,
+        ),
+        (
+            &[(StyleId::Left, "60"), (StyleId::MarginLeft, "20")][..],
+            80.0,
+        ),
+        (&[(StyleId::Left, "-20")][..], 60.0),
+        (&[(StyleId::Left, "20%")][..], 80.0 + 0.2 * (390.0 - 80.0)),
+    ] {
+        let mut k = inset(rows);
+        assert_eq!(left(&mut k, 80.0), at, "{rows:?}");
+    }
+    // A root its own width fixes, pinned at its left, lies 80 in from the right edge with nothing
+    // cleared: a right band of 80 moves it nowhere and its placement stays as the band comes and goes
+    let mut k = clearing(&[
+        (StyleId::PositionType, "absolute"),
+        (StyleId::Left, "0"),
+        (StyleId::Width, "310"),
+    ]);
+    for band in [0.0, 80.0, 0.0] {
+        k.set_owner_band(2, Some([0.0, band, 0.0, 0.0]), &[])
+            .unwrap();
+        lay_out(&mut k);
+        assert_eq!(frame(&k, 2).0 + frame(&k, 2).2, 310.0, "{band}");
+        assert_eq!(k.root_offsets(), vec![(2, [0.0, 80.0, 0.0, 0.0])], "{band}");
+    }
+    // In flow, a margin sets the root in as an inset does, and an automatic width stretches between them
+    let mut k = clearing(&[(StyleId::MarginLeft, "80"), (StyleId::Height, "100%")]);
+    assert_eq!(left(&mut k, 80.0), 80.0);
+    // A root in flow is not placed by its bottom margin, which a fixed or percentage height overflows: it
+    // clears the band whole
+    let mut k = clearing(&[(StyleId::Height, "100%"), (StyleId::MarginBottom, "16")]);
+    k.set_owner_band(2, Some([0.0, 0.0, 34.0, 0.0]), &[])
+        .unwrap();
+    lay_out(&mut k);
+    assert_eq!(frame(&k, 2).3, 844.0 - 34.0);
+}
+
+#[test]
+fn a_root_set_in_keeps_its_subtree_out_of_the_band_it_clears() {
+    // The scroller 3 fills a root set 80 points in from its block's left: beside an 80-point band it
+    // reaches nothing under it (D13), and beside a 100-point band only the 20 points the root clears
+    let mut ops = create(3..=3);
+    let set_in = [
+        (StyleId::SafeAreaIgnore, "none"),
+        (StyleId::PositionType, "absolute"),
+        (StyleId::Top, "0"),
+        (StyleId::Right, "0"),
+        (StyleId::Bottom, "0"),
+        (StyleId::Left, "80"),
+    ];
+    ops.push(style(2, vec![], &set_in));
+    let fills = [
+        (StyleId::OverflowY, "scroll"),
+        (StyleId::Width, "100%"),
+        (StyleId::Height, "100%"),
+    ];
+    ops.push(style(3, vec![], &fills));
+    ops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut k = owner(390.0, 844.0, ops);
+    k.set_owner_layout(true);
+    let reach = |k: &mut Kernel, left: f32| {
+        k.set_owner_band(2, Some([0.0, 0.0, 0.0, left]), &[])
+            .unwrap();
+        lay_out(k);
+        k.scroll_terms(k.arena.key(slot(k, 3))).unwrap().reach[3]
+    };
+    assert_eq!(reach(&mut k, 80.0), 0.0);
+    assert_eq!(reach(&mut k, 100.0), 20.0);
+}
+
+#[test]
+fn a_block_that_sizes_the_root_or_a_row_that_moves_with_the_band_places_nothing_past_it() {
+    // A block that fills its root's width gives way to no end inset: the right band is cleared whole
+    let mut k = clearing(&[
+        (StyleId::PositionType, "absolute"),
+        (StyleId::Left, "0"),
+        (StyleId::Right, "80"),
+    ]);
+    k.set_host_block(2, Some(block(BlockAxis::Fill(390.0), BlockAxis::Is(844.0))))
+        .unwrap();
+    k.set_owner_band(2, Some([0.0, 80.0, 0.0, 0.0]), &[])
+        .unwrap();
+    lay_out(&mut k);
+    assert_eq!(k.root_offsets(), vec![(2, [0.0; 4])]);
+    let (x, _, width, _) = frame(&k, 2);
+    assert!(x + width <= 310.0, "{x} {width}");
+    // A margin that reads an observation moves as the band does: it places nothing, under any band
+    let mut ops = create(3..=3);
+    let reads = vec![(StyleId::MarginLeft, observed(Edge::Left, None))];
+    let rows = [
+        (StyleId::SafeAreaIgnore, "none"),
+        (StyleId::PositionType, "absolute"),
+        (StyleId::Top, "0"),
+        (StyleId::Right, "0"),
+        (StyleId::Bottom, "0"),
+        (StyleId::Left, "20"),
+    ];
+    ops.push(style(2, reads, &rows));
+    ops.push(style(3, vec![], &[(StyleId::Height, "10")]));
+    ops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut k = owner(390.0, 844.0, ops);
+    for band in [40.0, 80.0] {
+        k.set_owner_band(2, Some([0.0, 0.0, 0.0, band]), &[])
+            .unwrap();
+        lay_out(&mut k);
+        assert_eq!(k.root_offsets(), vec![(2, [0.0; 4])], "{band}");
+    }
+}
