@@ -201,3 +201,65 @@ fn a_filter_or_mask_on_text_has_a_region_that_holds_its_glyphs() {
         );
     }
 }
+
+/// SVG 2 §5.6: a `use`'s `width` and `height` override an instanced
+/// `svg`'s only when they are not `auto`, and the `svg` keeps its own `x`
+/// and `y` inside the `use`'s translation. Expected rects are Chrome 156's
+/// `getBBox()` for each `use`.
+#[test]
+fn an_instanced_svg_keeps_its_own_position_and_size() {
+    use NodeType::*;
+    let mut d = Doc::new();
+    let svg = d.node(
+        Svg,
+        &[(StyleId::Width, "200"), (StyleId::Height, "100")],
+        &[],
+    );
+    let defs = d.node(SvgDefs, &[], &[]);
+    let source = |d: &mut Doc, id: &str, rows: &[(StyleId, &str)]| {
+        let s = d.node(
+            SvgViewport,
+            rows,
+            &[(PropId::Id, id), (PropId::ViewBox, "0 0 10 10")],
+        );
+        let cell = d.node(
+            SvgRect,
+            &[(StyleId::Width, "10"), (StyleId::Height, "10")],
+            &[],
+        );
+        d.children(s, &[cell]);
+        s
+    };
+    let size = [(StyleId::Width, "20"), (StyleId::Height, "20")];
+    let sized = source(&mut d, "sized", &size);
+    let placed = source(
+        &mut d,
+        "placed",
+        &[&size[..], &[(StyleId::X, "5"), (StyleId::Y, "5")]].concat(),
+    );
+    d.children(defs, &[sized, placed]);
+    let instance = |d: &mut Doc, href: &str, rows: &[(StyleId, &str)]| {
+        d.node(SvgUse, rows, &[(PropId::Href, href)])
+    };
+    let own = instance(&mut d, "#sized", &[(StyleId::X, "50")]);
+    let moved = instance(&mut d, "#placed", &[(StyleId::X, "100")]);
+    let resized = instance(
+        &mut d,
+        "#sized",
+        &[
+            (StyleId::X, "150"),
+            (StyleId::Width, "40"),
+            (StyleId::Height, "40"),
+        ],
+    );
+    d.children(svg, &[defs, own, moved, resized]);
+    let k = d.kernel(&[svg], 400.0);
+    let s = resolve(&k, svg);
+    let rect = |id: u32| match &find(&s.items, id).unwrap().kind {
+        Kind::Viewport { rect, .. } => *rect,
+        _ => panic!("a viewport"),
+    };
+    assert_eq!(rect(own), (50.0, 0.0, 20.0, 20.0), "the svg's own size");
+    assert_eq!(rect(moved), (105.0, 5.0, 20.0, 20.0), "and its own x, y");
+    assert_eq!(rect(resized), (150.0, 0.0, 40.0, 40.0), "the use's size");
+}

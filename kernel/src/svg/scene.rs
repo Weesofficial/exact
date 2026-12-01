@@ -764,7 +764,7 @@ impl<'k> Resolver<'k, '_> {
                     target.node_type,
                     NodeType::SvgSymbol | NodeType::SvgViewport | NodeType::Svg
                 ) {
-                    return Some(viewport_rect(style, vp));
+                    return Some(instance_rect(style, target.style, vp));
                 }
                 let tstyle = cascade(&target, style);
                 if tstyle.display == Display::None {
@@ -1014,8 +1014,9 @@ impl<'k> Resolver<'k, '_> {
 
     /// A `use`: an instance of its target, inheriting from the `use` (SVG 2
     /// §5.6), placed at `x`/`y`. A `symbol` (or `svg`) target is a viewport
-    /// sized by the `use`'s `width`/`height` (`auto` is 100%) under the
-    /// target's view box (LLP 1055.000 D8). A missing target, or one whose
+    /// at its own `x`/`y` within that, sized by the `use`'s `width`/`height`
+    /// where they are not `auto`, else by its own (`auto` is 100%), under
+    /// the target's view box (LLP 1055.000 D8). A missing target, or one whose
     /// instance would contain this `use`, renders nothing.
     fn instance(
         &mut self,
@@ -1031,7 +1032,7 @@ impl<'k> Resolver<'k, '_> {
             target.node_type,
             NodeType::SvgSymbol | NodeType::SvgViewport | NodeType::Svg
         ) {
-            let rect = viewport_rect(style, vp);
+            let rect = instance_rect(style, target.style, vp);
             let tstyle = cascade(&target, style);
             let vb = view_box(target.props);
             let view = view_box_transform(
@@ -1161,6 +1162,24 @@ impl<'k> Resolver<'k, '_> {
             children,
         }
     }
+}
+
+/// A `use`'s viewport onto a `symbol` or `svg` (SVG 2 §5.6): the target's
+/// own `x`/`y` within the `use`'s, and the `use`'s `width`/`height` where
+/// they are not `auto`, else the target's own, else 100%.
+fn instance_rect(style: &StyleProps, target: &StyleProps, vp: Viewport) -> (f32, f32, f32, f32) {
+    let size = |d: &Dimension, own: &Dimension, basis: f32| {
+        vp.resolve(d.clone(), basis)
+            .or_else(|| vp.resolve(own.clone(), basis))
+            .unwrap_or(basis)
+            .max(0.0)
+    };
+    (
+        vp.x(style.x.clone()) + vp.x(target.x.clone()),
+        vp.y(style.y.clone()) + vp.y(target.y.clone()),
+        size(&style.width, &target.width, vp.width),
+        size(&style.height, &target.height, vp.height),
+    )
 }
 
 /// A nested `svg`'s rect: `x`, `y`, and `width`/`height` whose `auto` is
