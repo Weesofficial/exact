@@ -273,6 +273,10 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
     }
     errors.extend(check_controls(&checking.expanded()).err());
     errors.extend(arity::check(&checking).err());
+    // A used child is read twice, lifted into the expanded root and as
+    // authored: one mistake is one refusal.
+    let mut seen = BTreeSet::new();
+    errors.retain(|e| seen.insert((e.id, e.span)));
     if errors.is_empty() {
         Ok(Analysis {})
     } else {
@@ -914,6 +918,20 @@ mod lifted_child_tests {
             for e in found {
                 assert!(!e.to_string().contains('#'), "{id}: {e}");
             }
+        }
+    }
+
+    /// One mistake in a used child is one refusal, not one per reading.
+    #[test]
+    fn a_used_childs_refusal_is_reported_once() {
+        for (id, body) in [
+            ("analyze-handler-arity", "  state n = 0\n  mutation m as shape string then after\n  action after(x: number)\n    n = x\n"),
+            ("analyze-send-twice", "  mutation m as shape string\n  action go\n    send m = command(\"x\", \"a\")\n    send m = command(\"x\", \"b\")\n"),
+            ("analyze-then-self-send", "  mutation m as shape string then after\n  action after\n    send m = command(\"x\", \"a\")\n"),
+        ] {
+            let (errors, _) = analyzed(&child(body));
+            let found = errors.iter().filter(|e| e.id == id).count();
+            assert_eq!(found, 1, "{id}: {errors:#?}");
         }
     }
 }
