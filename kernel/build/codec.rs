@@ -26,6 +26,7 @@ const LINKED_CODECS: &[(&str, &str)] = &[
     ("animations", "animations"),
     ("filter", "effects"),
     ("clip-path", "effects"),
+    ("lift-shape", "effects"),
     ("tracks", "grid"),
     ("placement", "grid"),
     ("transitions", "transitions"),
@@ -196,6 +197,12 @@ fn parse_codec(s: &str) -> Codec {
             path: "crate::clip::ClipPath",
             variant: "ClipPath",
             error: "BadClipPath",
+        },
+        // @ref LLP 1077 D20 — `auto` or one of `clip-path`'s shapes.
+        "lift-shape" => Codec::CssValue {
+            path: "crate::clip::LiftShape",
+            variant: "LiftShape",
+            error: "BadLiftShape",
         },
         "aspect-ratio" => Codec::CssValue {
             path: "crate::ratio::AspectRatio",

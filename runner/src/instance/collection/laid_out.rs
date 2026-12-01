@@ -56,6 +56,7 @@ impl Collection {
         }
         let cross = self.geometry.as_ref().map(|g| g.cross);
         let mut measurements = Vec::new();
+        let mut provisional = Vec::new();
         for row in &self.mounted {
             if row.undisplayed {
                 continue;
@@ -67,15 +68,13 @@ impl Collection {
                 ListAxis::Vertical => (frame.height, frame.width),
                 ListAxis::Horizontal => (frame.width, frame.height),
             };
+            let gap = self.gap_after(Some(row));
             // Most rows each layout: the size the index holds, read without walking the row
             let size = f64::from(main(node.frame).0);
-            if self
-                .index
-                .noise_at(row.position, size + self.gap_after(Some(row)))
-            {
+            if self.index.noise_at(row.position, size + gap) {
                 continue;
             }
-            let Some((frame, false)) = kernel.laid_out_frame(node.key) else {
+            let Some((frame, unsettled)) = kernel.laid_out_frame(node.key) else {
                 continue;
             };
             let (size, across) = main(frame);
@@ -84,17 +83,30 @@ impl Collection {
             if !size.is_finite()
                 || size < 0.0
                 || cross.is_some_and(|c| (f64::from(across) - c).abs() > 0.01)
-                || kernel.awaits_host_size(node.key)
             {
                 continue;
             }
-            measurements.push(RowMeasurement {
-                view: row.wrapper,
-                epoch: row.epoch,
-                size,
-            });
+            if !unsettled && !kernel.awaits_host_size(node.key) {
+                measurements.push(RowMeasurement {
+                    view: row.wrapper,
+                    epoch: row.epoch,
+                    size,
+                });
+            } else if size > 0.0 {
+                // Keep the index aligned with a positive fallback frame in the
+                // same commit without marking the row measured (LLP 1010 §6.5).
+                let with_gap = size + gap;
+                if !self.index.is_measured_at(row.position)
+                    && self
+                        .index
+                        .height(row.position)
+                        .is_none_or(|h| (h - with_gap).abs() > index::MEASURE_NOISE)
+                {
+                    provisional.push((row.position, with_gap));
+                }
+            }
         }
-        if measurements.is_empty() {
+        if measurements.is_empty() && provisional.is_empty() {
             return Ok(false);
         }
         let by_view: BTreeMap<ViewId, usize> = (self.mounted.iter().enumerate())
@@ -103,7 +115,14 @@ impl Collection {
         let previous = self.snapshot();
         self.with_gaps(&mut measurements, &by_view);
         self.measure_again_across(&by_view, &mut measurements)?;
-        let first = self.first_measured(&measurements, &by_view);
+        let mut first = self.first_measured(&measurements, &by_view);
+        for &(pos, _) in &provisional {
+            if self.index.estimated(pos) {
+                if let Some(key) = self.index.shared_key(pos) {
+                    first.push(Rc::clone(key));
+                }
+            }
+        }
         let anchor = match self.geometry.as_ref().map(|g| (g.offset, g.port_main)) {
             // Take no anchor for a request under way, whose next report re-aims on the measured rows (`settle_target`),
             // or for a port whose place the host's animation left unknown, whose next report says where it is
@@ -116,6 +135,11 @@ impl Collection {
         };
         for measurement in measurements {
             self.measure(&by_view, measurement)?;
+        }
+        for (pos, with_gap) in provisional {
+            self.index
+                .set_provisional_height_at(pos, with_gap)
+                .map_err(index_error)?;
         }
         self.restore(anchor)?;
         self.start_at_end();

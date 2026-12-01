@@ -76,10 +76,14 @@ struct CollectionCursor {
     private var correctedRevision: UInt64?
     mutating func advance() { if sequence < UInt64.max { sequence += 1 } }
     /// The sequence of the last move that was not the reader's travel (an
-    /// authored offset, a port resize): a relative correction from before
+    /// authored offset, a cross-size change): a relative correction from before
     /// it is stale, as an absolute one is.
     private(set) var jumpedAt: UInt64 = 0
     mutating func jump() { advance(); jumpedAt = sequence }
+    /// A port resize advances the sequence (stale absolute corrections are
+    /// rejected) but invalidates in-flight relative row-measurement shifts only
+    /// when the cross size changed (LLP 1010 §6.5).
+    mutating func resize(crossChanged: Bool) { advance(); if crossChanged { jumpedAt = sequence } }
     /// `authored`: the correction is a `scrollIntoView`'s, which applies whatever the reader scrolled since.
     mutating func takeCorrection(revision: UInt64, sequence: UInt64, authored: Bool = false) -> Bool {
         guard authored || sequence == self.sequence, correctedRevision.map({ revision > $0 }) ?? true else { return false }
@@ -555,7 +559,7 @@ final class CollectionHost: ListHosting {
             #endif
             let dimensions = [port.portCross, port.portMain, port.cross]
             let planned = entry.cursor.sequence, jumped = entry.cursor.jumpedAt
-            if let previous = entry.port, previous != dimensions { entry.cursor.jump() }
+            if let previous = entry.port, previous != dimensions { entry.cursor.resize(crossChanged: previous[2] != dimensions[2]) }
             entry.port = dimensions
             // The port went under the bar or came out from under it (LLP
             // 1116.000 D1.3): the platform's clamp to the new frame and its
@@ -618,7 +622,7 @@ final class CollectionHost: ListHosting {
             // The corrections landed under the geometry just kept: where the port rests now says whether it is at its end
             if !animating.contains(view) { held?.judgeEnd(settledNow: true) }
             #endif
-            entry.batchStart = nil
+            if batchDepth == 1 { entry.batchStart = nil }
             dirty.insert(view)
         }
         #if os(iOS) || os(tvOS)

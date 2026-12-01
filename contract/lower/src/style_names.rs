@@ -354,6 +354,8 @@ pub const STYLE_NAMES: &[(&str, &str, AttrTarget)] = &[
     ("-exact-content-transition", "exact LLP 1077", AttrTarget::Styles(&[StyleId::ContentTransition])),
     ("-exact-scroll-edge-effect", "exact LLP 1077", AttrTarget::Styles(&[StyleId::ScrollEdgeEffect])),
     ("-exact-hover-effect", "exact LLP 1077", AttrTarget::Styles(&[StyleId::HoverEffect])),
+    ("-exact-lift-shape", "exact LLP 1077", AttrTarget::Styles(&[StyleId::LiftShape])),
+    ("-exact-lift-background", "exact LLP 1077", AttrTarget::Styles(&[StyleId::LiftBackground])),
     // @ref LLP 1053.000 — the tint of a box's glass material (`UIGlassEffect.tintColor`).
     ("-exact-glass-tint", "exact LLP 1053.000", AttrTarget::Styles(&[StyleId::GlassTint])),
     ("-exact-smart-invert", "exact LLP 1077", AttrTarget::Styles(&[StyleId::SmartInvert])),

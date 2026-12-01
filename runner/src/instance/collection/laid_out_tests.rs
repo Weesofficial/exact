@@ -127,3 +127,127 @@ fn a_request_under_way_keeps_its_correction() {
         "and its correction stands"
     );
 }
+
+/// An unsettled row (for example a card containing an image without natural
+/// size yet) with a positive laid-out height writes that height provisionally
+/// and anchors the visible row in the same commit while staying unmeasured;
+/// reporting its intrinsic size later marks it measured with no shift.
+#[test]
+fn provisional_positive_unsettled_rows_anchor_without_marking_measured() {
+    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let num = b.primitive(TypeKind::Number);
+    let list_ty = b.list(num);
+    let initial = b.constant(&values(100));
+    let data = b.slot("items", list_ty, initial);
+    let enabled = b.constant(&Value::Bool(true));
+    let list_h = b.constant(&Value::Number(200.0));
+    let est = b.constant(&Value::Number(32.0));
+    let row_h = b.constant(&Value::Number(120.0));
+    let img_sz = b.constant(&Value::Number(40.0));
+    let root = b.node(
+        NodeType::List as u8,
+        None,
+        None,
+        0,
+        &[
+            binding(BindingKind::Prop, PropId::Virtualized as u16, enabled),
+            binding(BindingKind::Prop, PropId::EstimatedItemHeight as u16, est),
+            binding(
+                BindingKind::Style,
+                exact_kernel::StyleId::Height as u16,
+                list_h,
+            ),
+        ],
+        &[],
+        None,
+    );
+    let subject = code(&mut b, |a| {
+        a.load_slot(data);
+    });
+    let key = code(&mut b, |a| {
+        a.load_item(0);
+    });
+    let (_, arms) = b.region(RegionKind::Each, Some(root), None, 0, subject, key, 1);
+    let card = b.node(
+        NodeType::View as u8,
+        None,
+        Some(arms[0]),
+        0,
+        &[binding(
+            BindingKind::Style,
+            exact_kernel::StyleId::Height as u16,
+            row_h,
+        )],
+        &[],
+        None,
+    );
+    b.node(
+        NodeType::Image as u8,
+        Some(card),
+        Some(arms[0]),
+        0,
+        &[
+            binding(
+                BindingKind::Style,
+                exact_kernel::StyleId::Width as u16,
+                img_sz,
+            ),
+            binding(
+                BindingKind::Style,
+                exact_kernel::StyleId::Height as u16,
+                img_sz,
+            ),
+        ],
+        &[],
+        None,
+    );
+    let mut h = Harness::from_parts(b.finish().unwrap(), vec![values(100)]);
+    let mut fb = h.feedback(1600.0);
+    fb.port_main = 200.0;
+    h.send(fb);
+    lay_out(&mut h, 640.0);
+    let before = h.snapshot();
+    let first = before
+        .rows
+        .iter()
+        .find(|r| r.start + r.size > 1600.0)
+        .expect("visible row")
+        .index;
+    let into = 1600.0 - before.rows.iter().find(|r| r.index == first).unwrap().start;
+    assert!(h.tree.measure_laid_out(&h.kernel).unwrap());
+    let after = h.snapshot();
+    assert!(
+        after.rows.iter().all(|r| !r.measured),
+        "images without intrinsic sizes stay unmeasured"
+    );
+    assert!(
+        after.rows.iter().all(|r| (r.size - 120.0).abs() < 0.01),
+        "provisional height matches laid-out card height"
+    );
+    let correction = after
+        .correction
+        .expect("provisional rows above the port still anchor in the same commit");
+    let start = after.rows.iter().find(|r| r.index == first).unwrap().start;
+    assert!((correction.offset - start - into).abs() < 0.01);
+    assert_eq!(correction.from, Some(1600.0));
+    assert!(!h.tree.measure_laid_out(&h.kernel).unwrap());
+    // Settle image intrinsics: rows now mark measured at 120 pt with no shift.
+    let images: Vec<_> = after
+        .rows
+        .iter()
+        .flat_map(|r| h.kernel.node(r.root).unwrap().children())
+        .filter(|&id| {
+            h.kernel
+                .node(id)
+                .is_some_and(|n| matches!(n.node_type, NodeType::Image))
+        })
+        .map(|id| (id, Some((40.0f32, 40.0f32))))
+        .collect();
+    assert!(!images.is_empty());
+    for (id, size) in images {
+        h.kernel.set_intrinsic_size(id, size).unwrap();
+    }
+    lay_out(&mut h, 640.0);
+    assert!(h.tree.measure_laid_out(&h.kernel).unwrap());
+    assert!(h.snapshot().rows.iter().all(|r| r.measured));
+}

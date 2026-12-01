@@ -399,7 +399,7 @@ package final class Presenter {
         for id in Array(leaving.keys) { _ = endExit(id) }
         views.values.forEach { $0.forget() }
         root.subviews.forEach { $0.removeFromSuperview() }
-        chrome = ChromeIndex(); documentRoot = nil
+        chrome = ChromeIndex(); documentRoot = nil; revealOwed = false
         AriaCarriers.forget(presenter: self)
         views.removeAll(); inlineOwners.removeAll()
         stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); canvas2d.reset()
@@ -955,6 +955,7 @@ package final class Presenter {
             PaintOrder.end()
             if outermost {
                 applying = false
+                settleKeyboardWindow() // once the batch's scrollers and scroll positions stand, nested batches included
                 for id in changedText {
                     if let node = textViews[id] { noteOwedText(node) }
                 }
@@ -1278,7 +1279,6 @@ package final class Presenter {
         #if os(iOS)
         if #available(iOS 27.1, *) { arrangements.sync() }
         owners.writeScrollers() // and what the batch's later passes asked for
-        keyboardSampler?.settle() // the window's padding, from the pans under way, once the batch's scrollers stand
         #endif
         keyboardToolbars.finishBackendChange()
         afterBatch { [weak self] in

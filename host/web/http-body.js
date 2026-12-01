@@ -203,27 +203,118 @@ async function renderUpload(url, method, headers, body, limit, message, signal, 
   }
 }
 
+// Hidden same-origin document whose CSP `connect-src` stops XMLHttpRequest redirects
+// before the browser contacts an ungranted origin (CSP3 §6.6.1.1; Fetch §4.4).
+function uploadTransport(connectSrc, self, signal) {
+  if (!connectSrc || typeof document === 'undefined' || !document.createElement)
+    return Promise.resolve({ Xhr: globalThis.XMLHttpRequest, dispose() {} });
+  const parent = document.body ?? document.documentElement;
+  if (!parent) return Promise.resolve({ Xhr: globalThis.XMLHttpRequest, dispose() {} });
+  const policy = `connect-src ${connectSrc}`;
+  const frame = document.createElement('iframe');
+  frame.hidden = true;
+  frame.inert = true;
+  frame.tabIndex = -1;
+  frame.setAttribute('aria-hidden', 'true');
+  const dispose = () => { frame.onload = frame.onerror = null; frame.remove(); };
+  const fallback = () => self
+    ? { refused: "outside the app's grants (net.fetch): could not enforce same-origin upload redirects", dispose() {} }
+    : { Xhr: globalThis.XMLHttpRequest, dispose() {} };
+  return new Promise(resolve => {
+    if (signal.aborted) return resolve({ aborted: true, dispose() {} });
+    let settled = false;
+    const finish = result => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      frame.onload = frame.onerror = null;
+      resolve(result);
+    };
+    const onAbort = () => { dispose(); finish({ aborted: true, dispose() {} }); };
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      // `srcdoc` keeps parent Origin, Referer and cookies across Blink, WebKit and Gecko,
+      // and is not blocked by `frame-src 'none'`.
+      frame.srcdoc = `<!doctype html><head><meta http-equiv="Content-Security-Policy" content="${policy}"></head>`;
+    } catch {
+      // Under Trusted Types (`require-trusted-types-for 'script'`), `srcdoc` throws TypeError.
+      // Insert `<meta>` into an initial `about:blank` document through the DOM instead.
+      parent.append(frame);
+      try {
+        const doc = frame.contentDocument, win = frame.contentWindow;
+        if (doc && win?.XMLHttpRequest && (!self || win.origin !== 'null')) {
+          try { doc.open(); doc.close(); } catch {}
+          const root = doc.documentElement ?? doc.appendChild(doc.createElement('html'));
+          const head = doc.head ?? root.appendChild(doc.createElement('head'));
+          const meta = doc.createElement('meta');
+          meta.httpEquiv = 'Content-Security-Policy';
+          meta.content = policy;
+          head.append(meta);
+          return finish({ Xhr: win.XMLHttpRequest, dispose });
+        }
+      } catch {}
+      dispose();
+      return finish(fallback());
+    }
+    frame.onload = () => {
+      let Xhr = null;
+      try { Xhr = frame.contentWindow?.XMLHttpRequest ?? null; } catch {}
+      if (Xhr) return finish({ Xhr, dispose });
+      dispose();
+      finish(fallback());
+    };
+    frame.onerror = () => { dispose(); finish(fallback()); };
+    parent.append(frame);
+  });
+}
+
 // A browser's upload by XMLHttpRequest (LLP 1016.000 D10):
 // each `upload` progress event is a message of the bytes sent, and the reply,
 // any status, read whole within `limit`, is the outcome, as `request` gives
-// one. A reply whose last hop the grants do not admit is refused.
-function upload(url, method, headers, body, limit, message, signal, admits, credentials) {
+// one. Where the grants have an exact CSP3 `connect-src` spelling, the XHR runs
+// in a hidden same-origin document with that policy so redirects stop before
+// contacting an ungranted origin; the final URL is still checked against `admits`.
+async function upload(url, method, headers, body, limit, message, signal, admits, credentials, connectSrc, self, active = () => true) {
   if (globalThis.__exactRender) return renderUpload(url, method, headers, body, limit, message, signal, admits, credentials);
   const encoder = new TextEncoder(), failed = (kind, text) => ({ kind, status: 0, headers: '', body: encoder.encode(String(text)) });
+  if (signal.aborted) return failed(4, 'request aborted');
+  const transport = await uploadTransport(connectSrc, self, signal);
+  if (transport.aborted || signal.aborted) { transport.dispose(); return failed(4, 'request aborted'); }
+  if (transport.refused) { transport.dispose(); return failed(2, transport.refused); }
+  if (!active()) { transport.dispose(); return failed(4, 'request source unloaded'); }
   return new Promise(resolve => {
-    const xhr = new globalThis.XMLHttpRequest(), abort = () => xhr.abort();
-    const end = o => { signal.removeEventListener('abort', abort); xhr.onabort = xhr.onerror = xhr.onload = xhr.onprogress = xhr.upload.onprogress = null; resolve(o); };
+    let done = false, xhr;
+    const abort = () => xhr?.abort();
+    const end = o => {
+      if (done) return;
+      done = true;
+      signal.removeEventListener('abort', abort);
+      if (xhr) xhr.onabort = xhr.onerror = xhr.onload = xhr.onprogress = xhr.upload.onprogress = null;
+      transport.dispose();
+      resolve(o);
+    };
     try {
+      xhr = new transport.Xhr();
       xhr.open(method, url);
       xhr.responseType = 'arraybuffer';
       for (const [name, value] of headers) xhr.setRequestHeader(name, value);
-    } catch (error) { return resolve(failed(2, error?.message ?? error)); }
+    } catch (error) { return end(failed(2, error?.message ?? error)); }
     xhr.upload.onprogress = e => { if (e.lengthComputable) message({ event: 'exact:progress', id: '\0', data: JSON.stringify({ loaded: e.loaded, total: e.total }), coalesced: 0, received: performance.now() }); };
-    xhr.onprogress = e => { if (e.loaded > limit) { end(failed(2, 'HTTP response exceeds limit')); xhr.abort(); } };
+    xhr.onprogress = e => {
+      if (e.loaded > limit) {
+        xhr.onabort = null;
+        xhr.abort();
+        end(failed(2, 'HTTP response exceeds limit'));
+      }
+    };
     xhr.onload = () => {
       if (xhr.responseURL && !admits(xhr.responseURL)) return end(failed(2, `outside the app's grants (net.fetch): redirected to ${new URL(xhr.responseURL).origin}`));
-      const bytes = new Uint8Array(xhr.response ?? new ArrayBuffer(0));
-      end(bytes.length > limit ? failed(2, 'HTTP response exceeds limit') : { kind: 0, status: xhr.status, headers: xhr.getAllResponseHeaders().trim().split(/\r?\n/).filter(Boolean).join('\n'), body: bytes });
+      const raw = xhr.response, length = raw?.byteLength ?? 0;
+      if (length > limit) return end(failed(2, 'HTTP response exceeds limit'));
+      // Copy into a parent-realm Uint8Array so removing the iframe frees its realm immediately.
+      const bytes = new Uint8Array(length);
+      if (raw) bytes.set(new Uint8Array(raw));
+      end({ kind: 0, status: xhr.status, headers: xhr.getAllResponseHeaders().trim().split(/\r?\n/).filter(Boolean).join('\n'), body: bytes });
     };
     xhr.onerror = () => end(failed(1, 'TypeError: Failed to fetch'));
     xhr.onabort = () => end(failed(4, 'request aborted'));
@@ -231,7 +322,7 @@ function upload(url, method, headers, body, limit, message, signal, admits, cred
     signal.addEventListener('abort', abort, { once: true });
     // It goes out now: a failure before this never reached the network (`exact:sending`, LLP 1016.000 D10).
     message({ event: 'exact:sending', id: '\0', data: '', coalesced: 0, received: performance.now() });
-    xhr.send(body);
+    try { xhr.send(body); } catch (error) { end(failed(1, error?.message ?? error)); }
   });
 }
 
@@ -504,7 +595,7 @@ export async function waitForInflight(waiting, deadline) {
   return true;
 }
 
-import { bundledAsset, admitsNetwork, admittingGrant, admitsFetchHop, isSelfGrant, sameOriginRequest, selfWithoutPage, coversPath, grantError, scopedGrantSet } from './grant-admission.js';
+import { bundledAsset, admitsNetwork, admittingGrant, admitsFetchHop, isSelfGrant, sameOriginRequest, fetchConnectSrc, selfWithoutPage, coversPath, grantError, scopedGrantSet } from './grant-admission.js';
 import { answeredFetch, countFault, countStreamFailureByPrefix, countStreamFault, decodeBase64, faultMessage, immutableHeaders, matchFault, matchStreamFault, takeFault } from './faults.js';
 import { reachRefusal, redirectFor, UNATTRIBUTED } from './address-space.js';
 
@@ -856,7 +947,7 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
     try {
       if (cache === 'only-if-cached') return failed(1, 'TypeError: Failed to fetch');
       if (redirectFor(op.origin, 'follow', op.reachState) !== 'follow') return failed(2, 'NotAllowedError: an upload follows its redirects, and one could reach a less public address space before the person answers');
-      const o = await upload(url, method, headers, decodedBody ?? fileBody ?? null, op.maxResponseBytes ?? 1024 * 1024, message, signal, (u, render) => admitsFetchHop(effective, u, self, render, url), op.credentials);
+      const o = await upload(url, method, headers, decodedBody ?? fileBody ?? null, op.maxResponseBytes ?? 1024 * 1024, message, signal, (u, render) => admitsFetchHop(effective, u, self, render, url), op.credentials, fetchConnectSrc(effective, self), self, active);
       return o.kind === 4 && deadline?.aborted && !controller.signal.aborted ? failed(10, `the request timed out after ${op.timeoutMs} ms`) : o;
     } finally { controllers.delete(controller); }
   }

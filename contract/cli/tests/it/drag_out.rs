@@ -323,6 +323,55 @@ fn each_refusal_names_what_to_write_instead() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// LLP 1077 D20: a lift's outline is `auto` or a clip path's shape, and nothing shapes a lift where the
+/// platform's cell or a paragraph's lines lift instead (LLP 1094.000 D4).
+#[test]
+fn a_lift_shape_is_refused_by_name_and_where_nothing_lifts_by_it() {
+    let refused = |src: &str| contract::compile(src).err().map(|e| (e.id, e.message));
+    let within = |body: &str| format!("component A\n  view\n    {body}\n");
+    let shaped = "column -exact-lift-shape=\"inset(-12px round 20px)\" -exact-lift-background=\"transparent\" draggable=true dataTransfer=DataTransfer(text=\"a\")\n      text \"a\"";
+    assert!(refused(&within(shaped)).is_none());
+    for (value, says) in [
+        ("none", "a lift always has an outline"),
+        ("url(#clip)", "names an SVG clip path"),
+        ("square", "expected auto, or one of `clip-path`'s shapes"),
+    ] {
+        let (got, message) = refused(&within(&format!(
+            "column -exact-lift-shape=\"{value}\"\n      text \"a\""
+        )))
+        .unwrap_or_default();
+        assert!(message.contains(says), "{value}: {got} {message}");
+    }
+    let section = |row: &str| {
+        format!("list appearance=\"auto\"\n      section\n        column\n          {row}\n            text \"r\"")
+    };
+    for body in [
+        section("column -exact-lift-shape=\"inset(-8px)\""),
+        section("column -exact-lift-background=\"red\""),
+    ] {
+        assert_eq!(
+            refused(&within(&body)).unwrap_or_default().0,
+            "lower-lift-grouped",
+            "{body}"
+        );
+    }
+    let classed = format!(
+        "style Lifted\n  -exact-lift-shape=\"inset(-8px round 12px)\"\n\n{}",
+        within(&section("column class=Lifted"))
+    );
+    let (got, message) = refused(&classed).unwrap_or_default();
+    assert!(
+        got == "lower-lift-grouped" && message.contains("the platform's own cells"),
+        "a class that sets it is refused too: {got} {message}"
+    );
+    let run = within("text\n      text \"a\"\n      text \"b\" -exact-lift-shape=\"inset(-4px)\"");
+    let (got, message) = refused(&run).unwrap_or_default();
+    assert!(
+        got == "lower-attr-tag" && message.contains("a run lifts by its lines"),
+        "{got} {message}"
+    );
+}
+
 #[test]
 fn expect_drag_reads_each_form_and_names_them_when_it_cannot() {
     let src = "test \"drag\"\n  expect drag \"card\" has \"image/jpeg\" name \"1016-thumb.jpg\"\n  expect drag \"row\" has \"text/plain\" == \"Mount Fuji\"\n  expect drag \"card\" missing \"text/plain\"\n  expect drag \"off\" none\n";

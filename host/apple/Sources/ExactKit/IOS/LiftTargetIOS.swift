@@ -64,6 +64,71 @@ package enum LiftTarget {
         return (UIBezierPath(cgPath: cut), node.ownFill.flatMap { $0.alpha > 0 ? UIColor(cgColor: $0) : nil } ?? .clear)
     }
 
+    /// Who asks for a node's lift: its drag or its context menu, whose grounds differ for a node that has
+    /// neither a fill nor an authored lift (LLP 1094.000 D4)
+    package enum Asker { case drag, menu }
+
+    /// The outline and ground UIKit lifts `node` on for `asker` (LLP 1094.000 D4, "An authored lift"), read at
+    /// each ask: `-exact-lift-shape` and `-exact-lift-background` where the node has them, else its own outline
+    /// and ground. A nil outline is the view's rectangle and a nil ground UIKit's own, white or black with the
+    /// appearance.
+    package static func lift(of node: NodeView, for asker: Asker) -> (outline: UIBezierPath?, ground: UIColor?) {
+        let shape = node.style["lift_shape"], background = node.style["lift_background"].flatMap { $0.string == "auto" ? nil : $0 }
+        let fill = node.ownFill.flatMap { $0.alpha > 0 ? UIColor(cgColor: $0) : nil }
+        let own: (outline: UIBezierPath?, ground: UIColor?) = clipLift(node).map { ($0.outline, $0.ground) }
+            ?? (rounded(node), fill ?? (asker == .drag ? .clear : nil))
+        guard shape != nil || background != nil else { return own }
+        // A canvas's placed content lifts as its surface's snapshot in the menu, and a filter's picture hides the
+        // layers UIKit copies: each lifts as it would without the rows
+        guard node.placedAncestor?.placement == nil, node.filterPicture == nil else {
+            ignored(node)
+            return own
+        }
+        let traits = node.traitCollection
+        let ground = background.map { row in
+            row.cgColor(dark: traits.userInterfaceStyle == .dark, contrast: traits.accessibilityContrast == .high, tint: node.tintColor)
+                .map(UIColor.init(cgColor:)) ?? .clear
+        }
+        guard let shape else { return (own.outline, ground) }
+        // Past the box, a padded platter needs an opaque ground: a clear one shows the screen through the padding
+        return (outline(shape, of: node) ?? own.outline, ground ?? fill)
+    }
+
+    /// An authored outline on the box as it shows, not cut to it. One circular radius is UIKit's own rounded
+    /// rectangle, which UIKit grows from the lift's first frame while the radius is well under half the shorter
+    /// side (filmed: 20 and 27 points; a circle's showed the view's rectangle first); other radii are `-exact-continuous`'s outline,
+    /// Apple's curve at each corner as UIKit draws its own platters (LLP 1077 D1); any other shape is its path,
+    /// an `evenodd` one taken as `nonzero`, as a clip path's is.
+    private static func outline(_ shape: BatchValue, of node: NodeView) -> UIBezierPath? {
+        let box = node.surface?.frame ?? node.bounds
+        if let (inset, radii) = ClipGeometry.inset(shape, size: box.size) {
+            let rect = inset.offsetBy(dx: box.minX, dy: box.minY)
+            guard let first = radii.first, radii.allSatisfy({ abs($0.width - first.width) < 0.01 && abs($0.height - first.width) < 0.01 }) else {
+                return UIBezierPath(cgPath: CornerShape.continuous.outline(rect, radii))
+            }
+            return first.width < 0.01 ? UIBezierPath(rect: rect) : UIBezierPath(roundedRect: rect, cornerRadius: first.width)
+        }
+        guard let path = ClipPath.path(shape, size: box.size) else { return nil }
+        var move = CGAffineTransform(translationX: box.minX, y: box.minY)
+        let placed = path.copy(using: &move) ?? path
+        return UIBezierPath(cgPath: placed.normalized(using: ClipPath.rule(shape)))
+    }
+
+    /// The nodes whose lift rows were ignored, by session and id, each logged once
+    private static var ignoredNodes: Set<String> = []
+
+    private static func ignored(_ node: NodeView) {
+        guard let session = node.presenter?.session,
+              ignoredNodes.insert("\(ObjectIdentifier(session)) \(node.id)").inserted else { return }
+        let why = node.filterPicture != nil ? "a filter draws it as a picture" : "a canvas places it"
+        session.log("lift \(node.id): -exact-lift-shape and -exact-lift-background are ignored where \(why); it lifts as it would without them")
+    }
+
+    /// The part of `view`'s space its lift covers: its bounds, and `region`, its outline's, past them
+    static func covered(_ view: UIView, around region: CGRect?) -> CGRect {
+        region.map { view.bounds.union($0) } ?? view.bounds
+    }
+
     /// The view of the controller that holds `view` (its route's, a sheet's, or
     /// the root controller's in an app with no routes), above every box that
     /// clips in it and below the bars. The superview where no controller holds
@@ -84,12 +149,12 @@ package enum LiftTarget {
     /// above it. A pull-down's preview does not grow (its menu grows in UIKit's own layer), so a box that clips cuts it
     /// only where the invoker is already cut; a node that a clip would cut as UIKit grows it lifts on a `LiftStage`
     /// where one can carry it.
-    static func standing(of view: UIView) -> UIView? {
+    static func standing(of view: UIView, around region: CGRect? = nil) -> UIView? {
         guard let parent = view.superview, let root = container(of: view) else { return nil }
         for ancestor in sequence(first: parent, next: { $0.superview }) {
             if ancestor === root { break }
             let clips = ancestor.layer.masksToBounds || ancestor.layer.mask != nil
-            if clips, !ancestor.bounds.insetBy(dx: -0.5, dy: -0.5).contains(view.convert(view.bounds, to: ancestor)) { return root }
+            if clips, !ancestor.bounds.insetBy(dx: -0.5, dy: -0.5).contains(view.convert(covered(view, around: region), to: ancestor)) { return root }
         }
         return parent
     }
@@ -103,7 +168,7 @@ package enum LiftTarget {
     /// balloon's outline above the room its box keeps for a tail it does not draw) aims at the middle of that part,
     /// `around`, in the view's own space; else it would show offset by half what it leaves out.
     package static func target(_ view: UIView, around region: CGRect? = nil, detached: Bool = false) -> UIPreviewTarget? {
-        guard let container = detached ? container(of: view) : standing(of: view), let parent = view.superview else { return nil }
+        guard let container = detached ? container(of: view) : standing(of: view, around: region), let parent = view.superview else { return nil }
         var transform = view.transform
         for ancestor in sequence(first: parent, next: { $0.superview }) {
             if ancestor === container { break }
@@ -153,12 +218,13 @@ package enum LiftTarget {
     }
 
     /// The parameters of `view` lifted as its own preview, from its outline and fill as they are now: the menu's own
-    /// node, `source`, in what its clip path leaves of it (`clipLift`)
+    /// node, `source`, as `lift(of:for:)` gives it
     static func parameters(of view: UIView, source: NodeView) -> UIPreviewParameters {
         let parameters = UIPreviewParameters()
-        if view === source, let lift = LiftTarget.clipLift(source) {
+        if view === source {
+            let lift = LiftTarget.lift(of: source, for: .menu)
             parameters.visiblePath = lift.outline
-            parameters.backgroundColor = lift.ground
+            if let ground = lift.ground { parameters.backgroundColor = ground }
         } else if let outline = (view as? GroupedMenuSurface)?.liftOutline {
             // A standard row's cell whose ground runs on past its frame, which UIKit's preview stands in for while the
             // press is held
@@ -220,9 +286,9 @@ final class LiftStage: UIView {
     /// Whether a box that clips, between `view`'s parent and its controller's view, would cut `view` as UIKit grows it:
     /// by about 6% (filmed, iOS 27.1), with a shadow past that, for which `growth` leaves room. Only then does `view`
     /// lift on a stage: elsewhere it lifts in its parent, which moves, fades and clips it as it is (`LiftTarget.target`).
-    static func cut(_ view: UIView) -> Bool {
+    static func cut(_ view: UIView, around region: CGRect? = nil) -> Bool {
         guard let parent = view.superview, let container = LiftTarget.container(of: view) else { return false }
-        let grown = view.bounds.insetBy(dx: -growth, dy: -growth)
+        let grown = LiftTarget.covered(view, around: region).insetBy(dx: -growth, dy: -growth)
         return sequence(first: parent, next: { $0.superview }).prefix { $0 !== container }
             .contains { $0.layer.masksToBounds && !$0.bounds.contains(view.convert(grown, to: $0)) }
     }

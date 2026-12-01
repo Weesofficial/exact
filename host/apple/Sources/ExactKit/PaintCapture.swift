@@ -6,6 +6,7 @@
 #if os(macOS)
 import AppKit
 #else
+import IOSurface
 import UIKit
 #endif
 
@@ -219,20 +220,23 @@ extension Capture {
         #endif
     }
 
+    /// Whether a layer shows a backing store the platform drew a view into,
+    /// not a picture of Exact's (an image, a surface).
+    static func borrowsBackingStore(_ layer: CALayer) -> Bool {
+        guard let contents = layer.contents else { return false }
+        let type = CFGetTypeID(contents as CFTypeRef)
+        #if os(macOS)
+        if contents is NSImage { return false }
+        #endif
+        return type != CGImage.typeID && type != IOSurfaceGetTypeID()
+    }
+
     #if os(macOS)
     /// The direct sublayer of a glass host's layer that contains its public `contentView`'s layer.
     static func glassContentBranch(of hostLayer: CALayer, content: CALayer?) -> CALayer? {
         guard var branch = content else { return nil }
         while let parent = branch.superlayer, parent !== hostLayer { branch = parent }
         return branch.superlayer === hostLayer ? branch : nil
-    }
-
-    /// Whether a layer shows a backing store AppKit drew a view into, not a
-    /// picture of Exact's (an image, a surface).
-    static func borrowsBackingStore(_ layer: CALayer) -> Bool {
-        guard let contents = layer.contents else { return false }
-        let type = CFGetTypeID(contents as CFTypeRef)
-        return type != CGImage.typeID && type != IOSurfaceGetTypeID() && !(contents is NSImage)
     }
 
     /// What a node's `draw(_:)` paints in `box` (its own coordinates, whole

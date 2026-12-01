@@ -284,6 +284,61 @@ fn patterned_border_widths_follow_chrome_layout() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// Chrome 156, 2026-12-01: a grid with no items is as big as its explicit
+/// tracks, gaps and padding (CSS Grid 1 §7.1), in a block, in a shrinking
+/// flex column and as a flex item beside a sibling. A display: none child
+/// (an item the grid keeps in its tree) is the control that already matched.
+#[test]
+fn a_grid_with_no_items_keeps_its_explicit_tracks() {
+    let mut failures = Vec::new();
+    let mut case = |name: &str, root: &str, nodes: Vec<(u32, u32, Rows)>, want: &[_]| {
+        failures.extend(mismatches(
+            name,
+            &lay_out(props(&css_rows(root)), nodes, &[]),
+            want,
+        ));
+    };
+    let rows = "display:grid;grid-template-rows:22px 30px;gap:4px";
+    case(
+        "rows in a block",
+        "width:300px;height:200px",
+        vec![(2, 1, css_rows(rows))],
+        &[(2, [0.0, 0.0, 300.0, 56.0])],
+    );
+    case(
+        "rows in a block, a display: none child",
+        "width:300px;height:200px",
+        vec![(2, 1, css_rows(rows)), (3, 2, css_rows("display:none"))],
+        &[(2, [0.0, 0.0, 300.0, 56.0])],
+    );
+    case(
+        "both axes in a shrinking column",
+        "width:300px;height:200px;display:flex;flex-direction:column;align-items:flex-start",
+        vec![(
+            2,
+            1,
+            css_rows(
+                "display:grid;grid-template-rows:22px;grid-template-columns:40px 10px;gap:6px;padding:3px",
+            ),
+        )],
+        &[(2, [0.0, 0.0, 62.0, 28.0])],
+    );
+    case(
+        "columns beside a flex sibling",
+        "width:300px;height:200px;display:flex",
+        vec![
+            (
+                2,
+                1,
+                css_rows("display:grid;grid-template-columns:1fr 50px"),
+            ),
+            (3, 1, css_rows("width:20px;height:20px")),
+        ],
+        &[(2, [0.0, 0.0, 50.0, 200.0]), (3, [50.0, 0.0, 20.0, 20.0])],
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// A 400px-wide `display: grid` with these rows and track lists.
 fn grid(rows: Rows, columns: &[GridTrack], track_rows: &[GridTrack]) -> StyleProps {
     let mut p = props(&[vec![(Display, t("grid")), (Width, n(400.0))], rows].concat());

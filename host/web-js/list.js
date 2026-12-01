@@ -109,21 +109,27 @@ function positive(t, band, out, n = 1, s = 0, e = t.base) {
 }
 
 class SizeIndex {
-  constructor(est, gap = 0) { this.est = est; this.gap = gap; this.order = []; this.pos = new Map(); this.h = []; this.gen = []; this.me = []; this.guess = []; this.epoch = 1; this.next = 0; this.t = tree([], []); this.trailing = 0; this.leading = 0; this.fixed = [0, 0]; }
+  constructor(est, gap = 0) { this.est = est; this.gap = gap; this.order = []; this.pos = new Map(); this.h = []; this.gen = []; this.me = []; this.guess = []; this.known = []; this.recalled = new Map(); this.epoch = 1; this.next = 0; this.t = tree([], []); this.trailing = 0; this.leading = 0; this.fixed = [0, 0]; }
   get len() { return this.h.length; }
   replace(keys) {
     if (keys.length === this.order.length && keys.every((k, i) => k === this.order[i])) return;
-    // `guess`: the row's height is still the estimate, never measured (index.rs `estimated`)
-    const pos = new Map(), h = [], gen = [], me = [], guess = [];
+    // `guess`: unconfirmed in this incarnation; `known`: measured or recalled (index.rs `HeightSource`).
+    const pos = new Map(), h = [], gen = [], me = [], guess = [], known = [], restored = [];
+    let survivors = 0;
     keys.forEach((k, i) => {
       if (pos.has(k)) throw new Refusal(`duplicate collection key: ${k}`);
       pos.set(k, i);
-      const o = this.pos.get(k);
-      if (o !== undefined) { h.push(this.h[o]); gen.push(this.gen[o]); me.push(this.me[o]); guess.push(this.guess[o]); }
-      else { h.push(this.est); gen.push(++this.next); me.push(0); guess.push(true); }
+      const o = this.pos.get(k), body = o === undefined ? this.recalled.get(k) : undefined;
+      if (o !== undefined) { survivors++; h.push(this.h[o]); gen.push(this.gen[o]); me.push(this.me[o]); guess.push(this.guess[o]); known.push(this.known[o]); }
+      else { if (body !== undefined) restored.push(k); h.push(body !== undefined ? body + this.gap : this.est); gen.push(++this.next); me.push(0); guess.push(true); known.push(body !== undefined); }
     });
     this.t = tree(h, me);
-    Object.assign(this, { order: keys, pos, h, gen, me, guess });
+    for (const k of restored) this.recalled.delete(k);
+    if (survivors < this.h.length) for (let o = 0; o < this.order.length; o++) {
+      const k = this.order[o];
+      if (!pos.has(k) && this.known[o] && this.h[o] > this.gap) { this.recalled.delete(k); this.recalled.set(k, this.h[o] - this.gap); if (this.recalled.size > KEPT) this.recalled.delete(this.recalled.keys().next().value); }
+    }
+    Object.assign(this, { order: keys, pos, h, gen, me, guess, known });
   }
   prefix(end) { return this.fixed[0] + prefixT(this.t, end); }
   // Each row's height counts the list's gap after it (index.rs `total_height`).
@@ -135,8 +141,8 @@ class SizeIndex {
     // A kept row of no extent is one not displayed, with no gap around it: it stays at none.
     this.h = this.h.map((h, i) => kept.has(i) ? (h > 0 ? Math.max(gap, h - this.gap + gap) : 0) : est);
     this.me = this.me.map((m, i) => kept.has(i) ? m : 0);
-    this.guess = this.guess.map((g, i) => kept.has(i) ? g : true);
-    this.t = tree(this.h, this.me); this.est = est; this.gap = gap;
+    this.guess = this.guess.map((g, i) => kept.has(i) ? g : true); this.known = this.known.map((k, i) => kept.has(i) ? k : false);
+    this.t = tree(this.h, this.me); if (est - gap !== this.est - this.gap) this.recalled.clear(); this.est = est; this.gap = gap;
   }
   // Sufficient bound: every candidate leaf and padding <= H. B >= 1 is
   // power-of-two; monotone nonnegative addition bounds each subtree by its
@@ -162,7 +168,7 @@ class SizeIndex {
     if (!(isFinite(h) && h >= 0)) throw new Refusal("row height must be finite and nonnegative");
     if (this.token(key) !== token) return false;
     const i = this.pos.get(key);
-    setT(this.t, i, h); this.h[i] = h; this.me[i] = this.epoch; this.guess[i] = false; setEpoch(this.t, i, this.epoch);
+    setT(this.t, i, h); this.h[i] = h; this.me[i] = this.epoch; this.guess[i] = false; this.known[i] = true; setEpoch(this.t, i, this.epoch);
     return true;
   }
   // The padding after the last row (LLP 1010 §6.9) runs the range past the rows' end;
@@ -984,7 +990,7 @@ class Collection {
     [this.index.leading, this.index.trailing] = padding;
     this.geometry = { ...f, measurements: [] };
     this.correction = null;
-    if (changedWidth) this.invalidateEstimates();
+    if (changedWidth) { this.index.recalled.clear(); this.invalidateEstimates(); }
     for (const r of measurements) if (!changedWidth || this.fixedSide(r.view) >= 0) this.measure(byView, r);
     if (this.preview) this.checkPreviewHeight();
     this.restore(anchor);

@@ -357,7 +357,9 @@ fn measurement_identity_survives_reorder_but_not_delete_and_reinsert() {
     index.replace_keys(vec!["k1".into(), "k2".into()]).unwrap();
     assert_ne!(index.measurement_token("k1"), Some(token));
     assert!(!index.set_measured_height("k1", token, 23.0).unwrap());
-    assert_eq!(index.height(0), Some(10.0));
+    assert!(!index.is_measured("k1"));
+    assert!(index.estimated(0));
+    assert_eq!(index.height(0), Some(21.0));
 }
 
 #[test]
@@ -1042,7 +1044,9 @@ fn identical_order_fastpath_does_not_mask_reorder_insert_delete_or_duplicate() {
     assert_eq!(index.rebuilds, rebuilds + 3);
     assert_ne!(index.measurement_token("k1"), Some(old));
     assert!(!index.set_measured_height("k1", old, 90.).unwrap());
-    assert_eq!(index.height(2), Some(10.));
+    assert!(!index.is_measured("k1"));
+    assert!(index.estimated(2));
+    assert_eq!(index.height(2), Some(20.));
 }
 
 #[test]

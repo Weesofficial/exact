@@ -941,6 +941,8 @@ fn lowered(id: StyleId, value: &RowValue<'_>) -> bool {
                 | StyleId::ScrollEdgeEffect
                 | StyleId::HoverEffect
                 | StyleId::SmartInvert
+                | StyleId::LiftShape
+                | StyleId::LiftBackground
                 // The kernel holds the animations (LLP 1055 D13): no declaration.
                 | StyleId::AnimationTrigger
         ) =>
@@ -1165,7 +1167,7 @@ fn declared(out: &mut String, id: StyleId, value: &RowValue<'_>) {
         RowValue::FontFeatures(f) => out.push_str(&f.css()),
         RowValue::BoxShadow(s) => out.push_str(&s.css()),
         RowValue::CornerShape(c) => out.push_str(&c.css()),
-        RowValue::RotateAxis(_) | RowValue::SymbolPalette(_) => {}
+        RowValue::RotateAxis(_) | RowValue::SymbolPalette(_) | RowValue::LiftShape(_) => {}
         RowValue::Tracks(tracks) => out.push_str(tracks.css()),
         RowValue::Placement(placement) => out.push_str(&placement.css()),
         RowValue::Vec2(v) if id == StyleId::Scale => {

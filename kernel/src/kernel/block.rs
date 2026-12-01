@@ -41,9 +41,12 @@ use taffy::util::{MaybeResolve, ResolveOrZero};
 
 #[path = "block_measure.rs"]
 mod measure;
+#[path = "block_placement.rs"]
+mod placement;
 #[path = "reservation.rs"]
 pub(crate) mod reservation;
 pub use measure::BlockMeasure;
+pub(crate) use placement::{own_offset, root_offset};
 
 /// One axis of a host's containing block.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -205,13 +208,16 @@ fn region_slots(arena: &NodeArena, held: &Held, clear: [f32; 4]) -> [Option<[f32
         return [None; 4];
     };
     let cover = super::keyboard::cover(arena, held.slot);
+    // Each distance from the root's own edge, which its placement may set past what is cleared
+    let offset = own_offset(arena, held);
+    let edge: [f32; 4] = std::array::from_fn(|e| clear[e] + offset[e]);
     std::array::from_fn(|e| {
         regions[e].map(|r| {
             let (a, b) = if e % 2 == 0 { (3, 1) } else { (0, 2) };
             [
-                r.distance.max(cover[e]) - clear[e],
-                r.sides[0] - clear[a],
-                r.sides[1] - clear[b],
+                r.distance.max(cover[e]) - edge[e],
+                r.sides[0] - edge[a],
+                r.sides[1] - edge[b],
             ]
         })
     })
@@ -230,17 +236,23 @@ fn cleared_taking(arena: &NodeArena, held: &Held, taking: bool) -> [f32; 4] {
     };
     let band = std::array::from_fn(|e| if taken[e] { 0.0 } else { band[e] });
     let cover = super::keyboard::cover(arena, held.slot);
-    match reservation::reserved(arena, held.slot) {
-        // Its additional insets as UIKit applied them where its host wrote and measured them, which a
-        // child controller's floor can hold short of a negative one, as the incoming band does (D11)
-        Some(mut r) => {
-            if let Some(effect) = arena.observations.root_effects.get(&held.slot) {
-                r.added = *effect;
-            }
-            r.inside_covered(band, cover)
-        }
-        None => std::array::from_fn(|e| band[e].max(cover[e])),
+    // A root its own insets place in from an edge clears only what its box does not of the band and the
+    // keyboard there, as UIKit gives a view the safe area its own frame overlaps; its padding stacks after
+    let offset = own_offset(arena, held);
+    let reserved = reservation::reserved(arena, held.slot);
+    let mut r = reserved.unwrap_or_default();
+    // Its additional insets as UIKit applied them where its host wrote and measured them, which a
+    // child controller's floor can hold short of a negative one, as the incoming band does (D11)
+    if let Some(effect) = arena
+        .observations
+        .root_effects
+        .get(&held.slot)
+        .filter(|_| reserved.is_some())
+    {
+        r.added = *effect;
     }
+    let covered = r.inside_covered(band, cover);
+    std::array::from_fn(|e| (covered[e] - r.padding[e] - offset[e]).max(0.0) + r.padding[e])
 }
 
 /// `held`'s content root's width and height where its host fixes them, the
@@ -1239,6 +1251,17 @@ impl Kernel {
     pub fn host_block_size(&self, view: ViewId) -> Option<(f32, f32)> {
         let slot = self.arena.slot_of(view)?;
         self.arena.blocks.held(slot).map(|b| b.used)
+    }
+
+    /// Each content owner's root with how far in from each edge of its block its own placement puts it
+    /// with nothing cleared, top right bottom left (D3, [`own_offset`]): where a host measures the root
+    /// without the clearance, which a change of that clearance cannot move.
+    pub fn root_offsets(&self) -> Vec<(ViewId, [f32; 4])> {
+        let arena = &self.arena;
+        let owners = arena.blocks.list.iter().filter(|b| is_owner(arena, b));
+        owners
+            .map(|b| (arena.local_id(b.slot), own_offset(arena, b)))
+            .collect()
     }
 
     /// The blocks under `root`, each with its offer: the lengths the host

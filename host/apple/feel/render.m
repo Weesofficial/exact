@@ -64,8 +64,9 @@ static NSString *kindOf(id contents) {
   CALayer *root;
   CGFloat scale;
   CGRect viewport;
-  NSInteger visited, mounted, layers, animating;
+  NSInteger visited, mounted, layers, animating, held;
   double bounds;
+  BOOL settling;  // a read the settle rule compares, which reads a held layer at its model values (`walk`)
   NSInteger kinds[kKindCount];
   NSInteger features[kFeatureCount];
   double featurePixels[kFeatureCount];
@@ -200,8 +201,17 @@ static BOOL drawsText(CALayer *layer, UIView *view, BOOL inTextView) {
 /// and overlays, all but its content view), where only the material counts; `inTextView` inside a text view or field.
 static void walk(FeelWalk *w, CALayer *layer, CGRect clip, float opacity, BOOL inMaterial, BOOL inTextView) {
   w->visited++;
-  CALayer *read = layer.animationKeys.count && layer.presentationLayer ? layer.presentationLayer : layer;
-  if (read != layer) w->animating++;
+  // A layer under an animation is read where it shows, at its presentation values. One held by animations of infinite
+  // duration only, as a system bar's glass is held to another layer's geometry, is counted apart (`held`), and a read
+  // the settle rule compares takes its model values: reading its presentation wakes the app's main run loop every time,
+  // so a screen with one would never settle.
+  BOOL finite = NO;
+  for (NSString *key in layer.animationKeys) if (isfinite([layer animationForKey:key].duration)) { finite = YES; break; }
+  BOOL heldOnly = layer.animationKeys.count && !finite;
+  // Asking for the presentation layer is what wakes the app, so a held layer's is not asked for while settling
+  CALayer *read = finite || (heldOnly && !w->settling) ? layer.presentationLayer ?: layer : layer;
+  if (finite) w->animating++;
+  else if (heldOnly) w->held++;
   float shown = opacity * read.opacity;
   // An empty mask shows nothing of the layer or its sublayers (Exact's canvas child, which its surface draws)
   if (read.hidden || shown <= 0 || (layer.mask && CGRectIsEmpty(layer.mask.bounds))) return;
@@ -256,9 +266,11 @@ static void walk(FeelWalk *w, CALayer *layer, CGRect clip, float opacity, BOOL i
 
 static NSArray *tally(NSInteger count, double pixels) { return @[@(count), @(round(pixels))]; }
 
-/// The inventory of `window`: its structural fields only, so two of the same tree are equal
-static NSMutableDictionary *inventory(UIWindow *window) {
+/// The inventory of `window`: its structural fields only, so two of the same tree are equal. `settling` reads a layer
+/// held by animations of infinite duration at its model values, for the settle rule's comparison (`walk`).
+static NSMutableDictionary *inventory(UIWindow *window, BOOL settling) {
   FeelWalk *w = [FeelWalk new];
+  w->settling = settling;
   w->root = window.layer;
   w->scale = window.traitCollection.displayScale;
   w->viewport = window.bounds;
@@ -276,7 +288,8 @@ static NSMutableDictionary *inventory(UIWindow *window) {
   for (NSNumber *b in w->imageBytes.allValues) imageBytes += b.doubleValue;
   double viewportPixels = w->viewport.size.width * w->viewport.size.height * w->scale * w->scale;
   return [@{
-    @"visited": @(w->visited), @"mounted": @(w->mounted), @"layers": @(w->layers), @"animating": @(w->animating),
+    @"style": window.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? @"dark" : @"light",
+    @"visited": @(w->visited), @"mounted": @(w->mounted), @"layers": @(w->layers), @"animating": @(w->animating), @"held": @(w->held),
     @"bounds": @(round(w->bounds)), @"boundsPerViewport": @(viewportPixels > 0 ? rounded(w->bounds / viewportPixels, 0.001) : 0),
     @"kinds": kinds, @"features": features,
     @"private": @{@"backdrop": gBackdropClass ? tally(w->backdrops, w->backdropPixels) : @"unavailable",
@@ -353,12 +366,14 @@ static void settle(NSDictionary *request, NSDictionary *previous, uint64_t wakes
       BOOL idle = FeelWakes() - wakes == 1;
       NSInteger pending = pendingWork(), seen = MAX(most, pending);
       UIWindow *window = appWindow();
-      double t0 = CACurrentMediaTime();
-      NSMutableDictionary *inv = window ? inventory(window) : [NSMutableDictionary dictionary];
-      double ms = (CACurrentMediaTime() - t0) * 1000;
+      NSMutableDictionary *compared = window ? inventory(window, YES) : [NSMutableDictionary dictionary];
       uint64_t now = FeelWakes();
-      BOOL same = previous && [previous isEqualToDictionary:inv];
+      BOOL same = previous && [previous isEqualToDictionary:compared];
       if ((same && idle && pending <= 0) || CACurrentMediaTime() > deadline) {
+        // The read written is of what shows: a held layer at its presentation values
+        double t0 = CACurrentMediaTime();
+        NSMutableDictionary *inv = window ? inventory(window, NO) : compared;
+        double ms = (CACurrentMediaTime() - t0) * 1000;
         UIScrollView *s = window ? scrollerAt(window, request[@"at"]) : nil;
         inv[@"k"] = @"inventory"; inv[@"why"] = @"rest"; inv[@"t"] = @(t0); inv[@"ms"] = @(rounded(ms, 0.001));
         inv[@"settled"] = @(same && idle && pending <= 0); inv[@"tries"] = @(tries);
@@ -372,21 +387,24 @@ static void settle(NSDictionary *request, NSDictionary *previous, uint64_t wakes
         FeelEmit(FeelJSON(inv));
         return;
       }
-      settle(request, inv, now, deadline, tries + 1, seen);
+      settle(request, compared, now, deadline, tries + 1, seen);
     });
   });
 }
 
 /// `{"op":"idle"}`: wait, reading no tree, until the main run loop woke only for this check and the app reports no
-/// work pending, twice in a row 100 ms apart, or 5 s pass; then `{"k":"idle", settled, tries, pending}`
+/// work pending, twice in a row 100 ms apart, or 5 s pass; then `{"k":"idle", settled, tries, pending, style}`, `style`
+/// the window's appearance
 static void idle(uint64_t wakes, NSInteger quiet, double deadline, NSInteger tries) {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     dispatch_async(dispatch_get_main_queue(), ^{
       NSInteger pending = pendingWork();
       NSInteger now = FeelWakes() - wakes == 1 && pending <= 0 ? quiet + 1 : 0;
       if (now >= 2 || CACurrentMediaTime() > deadline) {
+        UIWindow *window = appWindow();
         FeelEmit(FeelJSON(@{@"k": @"idle", @"t": @(CACurrentMediaTime()), @"settled": @(now >= 2), @"tries": @(tries),
-                            @"pending": pendingJSON(pending)}));
+                            @"pending": pendingJSON(pending),
+                            @"style": window.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? @"dark" : @"light"}));
         return;
       }
       idle(FeelWakes(), now, deadline, tries + 1);
@@ -515,6 +533,65 @@ static void capture(NSDictionary *request) {
                          : @{@"k": @"capture", @"t": @(CACurrentMediaTime()), @"space": space, @"patches": patches, @"painted": painted}));
 }
 
+// ---- the phone census's definition ------------------------------------------------------------------------------
+
+/// The counts of the census a development probe took on a phone (LLP 1144 D7, "Checking the instrument"), by its own
+/// definition, which differs from an inventory's: every layer it walks, a hidden one counted but not entered; on screen,
+/// a layer not hidden whose bounds in the window meet the window and whose own opacity is above 0.001, with no clip and
+/// no ancestor's opacity applied; of those, the ones with contents and their bounds in pixels at their own scale, the
+/// ones of each class, and the ones with each thing that can need a pass of its own, as the probe counted them; and the
+/// plain layers (`CALayer` itself) and those with filters by the class of the view that owns them (`owners`). Of the
+/// layers on screen it also counts those an inventory does not show: of no size (`sizeless`), with nothing left by a
+/// clipping ancestor (`masksToBounds`; `clipped`), or under a transparent ancestor (`faded`).
+typedef struct { NSInteger layers, hidden, onScreen, withContents, sizeless, clipped, faded; double contentsPixels; } FeelCensus;
+static void censusWalk(CALayer *l, CALayer *root, CGRect screen, CGRect clip, float opacity, FeelCensus *c, NSMutableDictionary *classes, NSMutableDictionary *features, NSMutableDictionary *owners) {
+  c->layers++;
+  if (l.hidden) { c->hidden++; return; }
+  CGRect r = [l convertRect:l.bounds toLayer:root];
+  float shown = opacity * l.opacity;
+  if (CGRectIntersectsRect(r, screen) && l.opacity > 0.001) {
+    c->onScreen++;
+    bump(classes, NSStringFromClass(l.class));
+    NSString *owner = l.delegate ? NSStringFromClass([(id)l.delegate class]) : @"-";
+    if (l.class == CALayer.class) bump(owners[@"plain"], owner);
+    if (l.filters.count) bump(owners[@"filtered"], owner);
+    if ([NSStringFromClass(l.class) containsString:@"Backdrop"]) bump(features, @"backdrops");
+    if (l.mask) bump(features, @"masks");
+    if (l.shadowOpacity > 0) { bump(features, @"shadows"); if (!l.shadowPath) bump(features, @"shadowsWithoutPath"); }
+    if (l.cornerRadius > 0 && l.masksToBounds && l.sublayers.count) bump(features, @"roundedClips");
+    if (l.filters.count) bump(features, @"filters");
+    if (l.backgroundFilters.count) bump(features, @"backgroundFilters");
+    if (l.compositingFilter) bump(features, @"compositingFilters");
+    if (l.opacity < 1 && l.allowsGroupOpacity && l.sublayers.count) bump(features, @"groupOpacity");
+    if (l.shouldRasterize) bump(features, @"rasterized");
+    if (![l.contentsFormat isEqualToString:kCAContentsFormatRGBA8Uint]) bump(features, @"deepFormats");
+    if (@available(iOS 26.0, *)) {
+      if (![l.preferredDynamicRange isEqualToString:CADynamicRangeStandard] && ![l.preferredDynamicRange isEqualToString:CADynamicRangeAutomatic]) bump(features, @"hdrRanges");
+    }
+    if (l.contents) { c->withContents++; c->contentsPixels += l.bounds.size.width * l.bounds.size.height * l.contentsScale * l.contentsScale; }
+    if (r.size.width <= 0 || r.size.height <= 0) c->sizeless++;
+    else if (CGRectIsEmpty(CGRectIntersection(r, clip))) c->clipped++;
+    else if (shown <= 0) c->faded++;
+  }
+  CGRect inner = l.masksToBounds ? CGRectIntersection(clip, r) : clip;
+  for (CALayer *k in l.sublayers) censusWalk(k, root, screen, inner, shown, c, classes, features, owners);
+}
+
+/// `{"op":"census"}`: the window by the census's definition: `{"k":"census", layers, hidden, onScreen, withContents,
+/// contentsPixels, classes, features, owners, sizeless, clipped, faded}`, or `{k, error}` where no window shows
+static void census(void) {
+  UIWindow *window = appWindow();
+  if (!window) { FeelEmit(FeelJSON(@{@"k": @"census", @"t": @(CACurrentMediaTime()), @"error": @"no window shows"})); return; }
+  FeelCensus c = {0};
+  NSMutableDictionary *classes = [NSMutableDictionary dictionary], *features = [NSMutableDictionary dictionary];
+  NSMutableDictionary *owners = [@{@"plain": [NSMutableDictionary dictionary], @"filtered": [NSMutableDictionary dictionary]} mutableCopy];
+  censusWalk(window.layer, window.layer, window.bounds, window.bounds, 1, &c, classes, features, owners);
+  FeelEmit(FeelJSON(@{@"k": @"census", @"t": @(CACurrentMediaTime()), @"layers": @(c.layers), @"hidden": @(c.hidden),
+                      @"onScreen": @(c.onScreen), @"withContents": @(c.withContents), @"contentsPixels": @(round(c.contentsPixels)),
+                      @"classes": classes, @"features": features, @"owners": owners, @"sizeless": @(c.sizeless), @"clipped": @(c.clipped),
+                      @"faded": @(c.faded)}));
+}
+
 // ---- over a marked gesture: the moving walk and churn ----------------------------------------------------------
 static NSString *gMode;
 static UIUpdateLink *gLink API_AVAILABLE(ios(18.0));
@@ -549,7 +626,7 @@ static void phase(UIUpdateInfo *info, NSString *name) {
   UIWindow *window = appWindow();
   if (!window) return;
   double t0 = CACurrentMediaTime();
-  NSMutableDictionary *inv = inventory(window);
+  NSMutableDictionary *inv = inventory(window, NO);
   inv[@"k"] = @"inventory"; inv[@"why"] = @"moving"; inv[@"phase"] = name; inv[@"update"] = @(gUpdates);
   inv[@"t"] = @(t0); inv[@"modelTime"] = @(info.modelTime); inv[@"ms"] = @(rounded((CACurrentMediaTime() - t0) * 1000, 0.001));
   FeelEmit(FeelJSON(inv));
@@ -658,6 +735,7 @@ void FeelRenderRequest(NSString *text) {
   if (![request isKindOfClass:NSDictionary.class]) { FeelEmit(FeelJSON(@{@"k": @"refused", @"request": text ?: @""})); return; }
   if ([request[@"op"] isEqual:@"idle"]) idle(FeelWakes(), 0, CACurrentMediaTime() + 5, 1);
   else if ([request[@"op"] isEqual:@"capture"] || [request[@"op"] isEqual:@"inks"]) capture(request);
+  else if ([request[@"op"] isEqual:@"census"]) census();
   else rest(request);
 }
 

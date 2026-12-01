@@ -274,10 +274,10 @@ impl<D: DataSource> Host<D> {
         // Holds and commits both reconcile reader tracks before publishing.
         let epoch = self.lowered_epoch;
         self.play_transitions();
-        let mut changed = self.lowered_epoch != epoch;
+        let mut presented_changed = false;
         for p in self.engine.frame() {
             if self.present_flight(&p) {
-                changed = true;
+                presented_changed = true;
                 continue;
             }
             let key = node_key(p.node);
@@ -290,18 +290,26 @@ impl<D: DataSource> Host<D> {
             // A path's `d` and a `filter` are read from the engine where
             // they are painted.
             if Property::TRANSITION_ONLY.contains(&p.property) {
-                changed = true;
+                presented_changed = true;
                 self.row_dirty.moving(key);
                 continue;
             }
             if Property::PAINT.contains(&p.property) {
-                changed |= self.present_paint(p);
+                presented_changed |= self.present_paint(p);
                 continue;
             }
-            changed = true;
             self.row_dirty.node(key);
             let base = self.unpresented(view);
             let entry = self.presented.entry(view).or_insert(base);
+            if let Some(i) = svg_slot(p.property) {
+                // A shape's first sample is its committed geometry, which the
+                // paint without one already shows; a repeat changes nothing.
+                let value = p.value.x as f32;
+                presented_changed |= entry.svg[i].is_some_and(|was| was != value);
+                entry.svg[i] = Some(value);
+                continue;
+            }
+            presented_changed = true;
             match p.property {
                 Property::Translate => {
                     entry.translate = (p.value.x as f32, p.value.y as f32);
@@ -325,19 +333,14 @@ impl<D: DataSource> Host<D> {
                     );
                 }
                 Property::Opacity => entry.opacity = p.value.x as f32,
-                Property::R => entry.svg[0] = Some(p.value.x as f32),
-                Property::StrokeDashoffset => entry.svg[1] = Some(p.value.x as f32),
-                // @ref LLP 1055.000 D15 — geometry, in `Presented::svg`'s order.
-                Property::Cx => entry.svg[2] = Some(p.value.x as f32),
-                Property::Cy => entry.svg[3] = Some(p.value.x as f32),
-                Property::X => entry.svg[4] = Some(p.value.x as f32),
-                Property::Y => entry.svg[5] = Some(p.value.x as f32),
-                Property::Rx => entry.svg[6] = Some(p.value.x as f32),
-                Property::Ry => entry.svg[7] = Some(p.value.x as f32),
-                _ => unreachable!("height is projected through layout; paint is above"),
+                _ => unreachable!("height is projected through layout; paint and SVG are above"),
             }
         }
-        self.land_flights() || changed
+        let landed = self.land_flights();
+        if presented_changed || landed {
+            self.presented_generation = self.presented_generation.wrapping_add(1);
+        }
+        presented_changed || landed || self.lowered_epoch != epoch
     }
 
     /// A step sampler can restate its value on unrelated timer turns. Such a
@@ -359,15 +362,23 @@ impl<D: DataSource> Host<D> {
             Property::Layout => {
                 s.layout == layout_presented(&self.engine, p.node, v).map(|v| v as f32)
             }
-            Property::R => s.svg[0] == Some(v.x as f32),
-            Property::StrokeDashoffset => s.svg[1] == Some(v.x as f32),
-            Property::Cx => s.svg[2] == Some(v.x as f32),
-            Property::Cy => s.svg[3] == Some(v.x as f32),
-            Property::X => s.svg[4] == Some(v.x as f32),
-            Property::Y => s.svg[5] == Some(v.x as f32),
-            Property::Rx => s.svg[6] == Some(v.x as f32),
-            Property::Ry => s.svg[7] == Some(v.x as f32),
-            _ => false,
+            p => svg_slot(p).is_some_and(|i| s.svg[i] == Some(v.x as f32)),
         }
     }
+}
+
+/// An SVG geometry property's index in `Presented::svg`.
+fn svg_slot(p: Property) -> Option<usize> {
+    // @ref LLP 1055.000 D15 — geometry, in `Presented::svg`'s order.
+    Some(match p {
+        Property::R => 0,
+        Property::StrokeDashoffset => 1,
+        Property::Cx => 2,
+        Property::Cy => 3,
+        Property::X => 4,
+        Property::Y => 5,
+        Property::Rx => 6,
+        Property::Ry => 7,
+        _ => return None,
+    })
 }

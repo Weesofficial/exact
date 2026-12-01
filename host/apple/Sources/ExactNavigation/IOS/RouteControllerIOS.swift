@@ -591,9 +591,14 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         }
     }
 
+    /// Gives back its page's scroller as the route ends: it no longer scrolls for the node (`KeyboardDrag.bind`).
+    func releasePage() {
+        if let scroll = contentViewport { KeyboardDrag.bind(scroll, to: nil) }
+    }
     private func finishRetirement() {
         guard let retiringRoot else { return }
         self.retiringRoot = nil
+        releasePage()
         (viewIfLoaded as? PresentationMount)?.didLeaveWindow = nil
         retiringRoot.removeFromSuperview()
     }

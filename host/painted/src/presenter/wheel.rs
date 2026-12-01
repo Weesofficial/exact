@@ -285,6 +285,7 @@ impl<D: DataSource> Presenter<D> {
         self.stop_glide(id);
         self.dirty = true;
         self.collection_scrolled_or_deferred(id, off);
+        self.scroll_timelines();
         if let Some(error) = self.refresh_transform_geometry() {
             self.host.log(error);
         }

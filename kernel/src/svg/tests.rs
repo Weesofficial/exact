@@ -210,6 +210,38 @@ fn the_view_box_equations() {
 }
 
 #[test]
+fn an_invalid_preserve_aspect_ratio_is_the_default() {
+    // A 10 × 10 view box in 80 × 40: `xMidYMid meet` scales by 4 and centres
+    // (Chrome 156's `getCTM()` for each of these values).
+    let vb = Some(ViewBox {
+        x: 0.0,
+        y: 0.0,
+        width: 10.0,
+        height: 10.0,
+    });
+    let default = Some([4.0, 0.0, 0.0, 4.0, 20.0, 0.0]);
+    for value in [
+        "foo",
+        "xmaxymax",
+        "xMaxYMax slice extra",
+        "xMaxYMax meetx",
+        "xMaxYMaxx",
+        "",
+    ] {
+        assert_eq!(
+            view_box_transform(vb, Some(value), 80.0, 40.0),
+            default,
+            "{value:?}"
+        );
+    }
+    assert_eq!(
+        view_box_transform(vb, Some(" xMaxYMax  slice "), 80.0, 40.0),
+        Some([8.0, 0.0, 0.0, 8.0, 0.0, -40.0]),
+        "white space around a valid value"
+    );
+}
+
+#[test]
 fn paint_and_dasharray_grammar() {
     assert_eq!(Paint::parse("none"), Some(Paint::None));
     assert_eq!(Paint::parse("currentColor"), Some(Paint::CurrentColor));

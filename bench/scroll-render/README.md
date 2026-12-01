@@ -6,9 +6,10 @@ inventories (`host/apple/feel/render.m`; `host/apple/feel/README.md`, "Render in
 time: how long the render server takes is a phone's to measure (LLP 1144 D8).
 
 ```sh
-bun bench/scroll-render/run.mjs run [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>]
+bun bench/scroll-render/run.mjs run [--cases a,b | --hourly] [--apps exact,uikit] [--sim <udid>] [--check] [--walk]
 bun bench/scroll-render/run.mjs admit [--cases a,b | --hourly] [--launches 10]
 bun bench/scroll-render/run.mjs known [--sim <udid>] [--bundle <Scroll Render.app>]
+bun bench/scroll-render/run.mjs images [--sim <udid>] [--bundle <Duo Lab.app>]
 ```
 
 Without `--sim` the bench makes a simulator on the pinned device and runtime (`PINNED`: an iPhone Duo on iOS 27.1)
@@ -43,8 +44,11 @@ spaces. Effects are box shadows, rounded cards with shadows, hairline borders, m
 screen scrolls text and pictures under a material, and the changing screen replaces every row's text and picture at
 each of `REPLACE_AT`'s distances of travel, for churn, at most one replacement a scroll event so each is made however
 fast the screen moves; only its scroller has a `scroll` handler, since Exact sends a handler every moving frame's
-offset. Only the dimensions that interact are crossed: the containers in sRGB, the colour spaces in a plain `scroll`.
-`--hourly` is the lane's small set (`HOURLY`).
+offset. Only the dimensions that interact are crossed: the containers in sRGB, the colour spaces in a plain `scroll`,
+and dark appearance, which changes the system's backgrounds, label colours and materials, with one case each of the
+text, pictures, colours, effects and mixed screens (`…-dark`). The bench sets the simulator's appearance before each
+launch and restores a `--sim` simulator's after; a launch whose app shows the other appearance is one it could not
+measure. `--hourly` is the lane's small set (`HOURLY`).
 
 ## What a run holds
 
@@ -110,12 +114,12 @@ layers for the two are its own structure, which the run reports.
 
 `baseline.json` holds what ten qualified launches of one build agree on, for each case it has, and `admit` writes it
 (LLP 1144 D7, "What is held"; the rules are `baseline.mjs`'s). It builds both apps from this checkout, then makes two
-simulators on the pinned device and runtime in turn, checks each one's instrument with the calibration screen and the
-controls, and launches each case five times on each. A case enters the baseline only where every launch qualified in
-both apps and laid its rows out alike in them. Admission replaces the cases it admits and keeps the rest, and before
-any launch it refuses a runtime build other than the baseline's unless it admits every case the baseline holds.
-`--launches` other than ten writes the baseline it would make into the run's directory, not the committed file.
-Admit a case again, and say why, when a change moves one of its held fields.
+simulators on the pinned device and runtime in turn, checks each one's instrument with the calibration screen, the
+controls and the walk's cost, and launches each case five times on each. A case enters the baseline only where every
+launch qualified in both apps and laid its rows out alike in them. Admission replaces the cases it admits and keeps
+the rest, and before any launch it refuses a runtime build other than the baseline's unless it admits every case the
+baseline holds. `--launches` other than ten writes the baseline it would make into the run's directory, not the
+committed file. Admit a case again, and say why, when a change moves one of its held fields.
 
 A field is one count of an inventory at one offset (`fields`): each count and kind, each feature's count and pixels,
 each key of the storage and range maps, the pictures grouped by depth, colour space, headroom and their layer's range
@@ -136,8 +140,82 @@ them. Only Exact's values are compared with the baseline; `run` prints Exact's o
 The baseline records the device, runtime build and scale, and for each case the Mac that admitted it and its fixture's
 version, a digest of the fixture, both apps' sources and the case's spec. A run on another runtime build compares
 nothing. A changed fixture is named beside any field that moved, and another Mac beside churn that left its tolerance.
-`run` compares with the baseline where there is one and prints and keeps what moved (`comparison.json`); its exit
-status says only whether it measured everything.
+`run` compares with the baseline where there is one and prints and keeps what it finds (`comparison.json`); its exit
+status says only whether it measured everything, and `--check`'s whether it found what fails the check.
+
+## The check
+
+`run --check` holds a run to the baseline as the hourly lane does (LLP 1144 D7, `--check`), one line a finding, and
+fails on the first two kinds:
+
+- `REGRESSION <case>: …`: a held field of Exact's moved, the offsets moved (the content's size changed), a case's
+  settled content was wrong in either app (it stopped qualifying), the twins laid an admitted case out differently,
+  the calibration screen did not show what it adds, the walk at rest moved a count twice (`walk`), or a churn value
+  left its line in travel and, flung once more on the same build and fixture, left it the same way again.
+- `UNFINISHED <case>: …`: something kept the bench from reading settled content: an offset that did not settle or was
+  not reached, a cut accessibility tree, an app that showed the other appearance, an unreported pending count, a fling
+  that did not qualify after its retry or travelled beyond what its churn was admitted for, a capture that reads
+  nothing (`controls`, which the check never blames), a launch, request or touch that failed, or a bench that threw
+  (`bench`). Before any launch it names a run that launches no Exact app (`bench`), no committed baseline
+  (`baseline`), and a simulator on another device or runtime build than the baseline's (`runtime`). No commit is to
+  blame for one.
+- `REPORTED <case>: …`: a churn value that left its line once and went back on a second fling, with both flings' rows,
+  a layout difference in a case not admitted, what the walk added once or the updates it came with, and a case the
+  baseline does not hold.
+
+Which kind a problem is follows from what raised it, and content is judged only on a read the bench could read
+(`unread`): what a screen shows that its case does not (`qualify`, the colours and inks, the changing screen's
+replacements after a fling that qualified) is wrong, and what kept the read is unmeasured (`outcome` in
+`baseline.mjs`).
+
+The daily run, the whole matrix with no `--cases` or `--hourly`, also checks the walk's cost (LLP 1144 D6, "Cost"), as
+admission does on each simulator and `--walk` asks of any run (`walkCost`). On the case that mounts the most layers
+(`WALK_CASE`), with the churn hook on and the screen settled, a marked interval in which the recorder reads five
+settled inventories must count the sets, sources, bytes and unsized sources that a marked interval of the same length
+without them counts. That second interval must count none, or the screen was not at rest; where nothing moved, a mark
+that moves the list a viewport must count sets, or the hook was not counting. A count the walk moves is a regression
+only if a second pair of intervals moves it again (`walk.json` in the report).
+
+## The Images comparison
+
+`images` checks the instrument against a phone (LLP 1144 D7, "Checking the instrument"). It reads Duo Lab's Images
+screen (`apps/duo-lab`, opened on its `/images` route through `EXACT_LAUNCH_URL`) and a plain UIKit copy of it
+(`images/App.swift`, the copy a development probe ran on the phone, which is not a matched twin of today's Duo Lab: its
+captions and 32-point margins are its own). It reads them on the simulator open flat, as the phone was (`hinge_helper
+set 180`, until the list fills the open display), at the top and at the offsets where the phone's census was taken:
+0.5 s after a person's first fling came to rest, which each upload's `scrolls` record (`PHONE_CENSUS`). The census has
+a definition of its own, which the recorder reproduces (`{"op":"census"}`, `census` in `render.m`): every layer
+walked, a hidden one counted but not entered; on screen, a layer not hidden whose bounds meet the window and whose own
+opacity is above 0.001, with no clip and no ancestor's opacity applied; the unclipped bounds of those with contents;
+and the layers on screen by class. `--bundle` reads another build of Duo Lab, and the touch runner checks that each app
+showed its Images screen.
+
+On 2026-12-01, on an iPhone Duo simulator on iOS 27.1 (24A94425), against the phone's census on iOS 27.3 (2026-11-28):
+
+| Screen, offset | Phone's census | Simulator's census | On screen: no size, clipped, faded | Inventory |
+|---|---|---|---|---|
+| Duo Lab, 925 pt | 247 layers, 182 on screen, 2.6 MP | 270, 221 on screen, 2.7 MP | 41, 1, 1 | 263 mounted, 179 shown, 2 held |
+| Duo Lab, 1,072 pt | 247 layers, 183 on screen, 3.1 MP | 279, 222 on screen, 3.2 MP | 41, 2, 1 | 272 mounted, 179 shown, 2 held |
+| UIKit copy, 1,070 pt | 165 layers, 148 on screen, 1.0 MP | 197, 172 on screen, 1.2 MP | 12, 0, 30 | 145 mounted, 131 shown, 2 held |
+
+- The two definitions agree on one tree. The census's on-screen layers, less those of no size, those clipped away and
+  those under a transparent ancestor, are the inventory's shown layers less one: a tab bar layer that animations of
+  infinite duration hold where it shows, which the census reads at its model size, none.
+- Exact's own layers on screen match the phone's exactly by class at both of Duo Lab's offsets (`NodeLayer`,
+  `NodeImageLayer`, `TextBoxLayer`, `InkLayer`), and the megapixels agree within what the offset moves them.
+- Everything else the simulator counts on screen differs from the phone in the classes the system creates: 3 more
+  backdrop layers, 5 more label layers and 8 more multi-layers in both apps, one more gradient layer in the copy, none
+  of the phone's one Metal layer (the probe's own marker), and more plain `CALayer`s: 8 in the copy and 24 in Duo Lab.
+  Duo Lab built at the phone build's commit (561854ccb2) counts 22, so 2 are Exact's since.
+- The census tallies plain and filtered layers by the view that owns them, which attributes the rest on the simulator.
+  At the phone's offsets Duo Lab counts, less the copy, 14 more plain and 14 more filtered layers owned by UIKit's
+  `TitleWrapperView`, its navigation bar's title. The phone counted 37 filtered layers in each app, so there UIKit's
+  title wrapper did not carry them. The rest of the two apps' owners differ by their own structure, as on the phone:
+  Exact's host views against the copy's cells and image views. The simulator's iOS 27.1 thus builds 14 more layers of
+  UIKit's title under Duo Lab's navigation bar than iOS 27.3 did on the phone (QUEUE.md).
+
+The bench compares the simulator with its own baseline, so what the two runtimes' system bars count does not reach
+what it holds.
 
 ## Known counts
 

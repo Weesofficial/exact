@@ -1271,6 +1271,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if !scrolls || groupedOwner, let sv = scroll {
             if groupedOwner { retainScrollPosition(from: sv) }
             dropZoom()
+            KeyboardDrag.bind(sv, to: nil) // no longer the node's scroller
             // Neither axis scrolls any more: the children come back out.
             GlassGroups.moving(in: self) {
                 for child in sv.content?.subviews ?? [] where child is NodeView { addSubview(child) }

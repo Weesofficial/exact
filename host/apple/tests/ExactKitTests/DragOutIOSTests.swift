@@ -449,6 +449,58 @@ final class DragOutIOSTests: XCTestCase {
         XCTAssertNil(DragSources.preview(of: view), "a hidden node lifts nothing")
     }
 
+    /// An authored lift (D4): the outline reaches past the node, on UIKit's ground where the node has no fill,
+    /// on its fill where it has one, and on an authored ground over both; the drag and the menu read the same rows,
+    /// and a box that clips is judged by the outline.
+    func testAnAuthoredLiftReachesPastTheNodeOnItsGround() throws {
+        let host = UIViewController()
+        let p = page(["draggable": "true", "dataTransferText": "a"])
+        host.view.frame = window.bounds
+        window.rootViewController = host
+        host.view.addSubview(p.viewport)
+        let view = try XCTUnwrap(p.views[10])
+        func inset(_ px: Double, _ radii: [Double]) -> [String: Any] {
+            ["shape": "inset", "values": Array(repeating: [px, 0.0], count: 4).flatMap { $0 } + (radii + radii).flatMap { [$0, 0.0] }, "rule": "nonzero"]
+        }
+        func style(_ rows: [String: Any]) {
+            p.apply(wireBatch([["op": "style", "id": 10, "style": rows]]))
+            view.layer.displayIfNeeded()
+        }
+        func resolved(_ c: UIColor?) -> UIColor? { c?.resolvedColor(with: view.traitCollection) }
+        func drag() throws -> UIPreviewParameters { try XCTUnwrap(DragSources.preview(of: view)).parameters }
+        let menu = { LiftTarget.parameters(of: view, source: view) }
+        let uikits = resolved(UIPreviewParameters().backgroundColor), platter = view.bounds.insetBy(dx: -12, dy: -12)
+        XCTAssertEqual(try drag().backgroundColor, .clear, "its own outline and no fill: clear in the drag")
+        XCTAssertEqual(resolved(menu().backgroundColor), uikits, "and UIKit's in the menu")
+        XCTAssertFalse(LiftStage.cut(view, around: try drag().visiblePath?.bounds), "nothing clips it")
+        style(["lift_shape": inset(-12, [20, 20, 20, 20])])
+        let rounded = UIBezierPath(roundedRect: platter, cornerRadius: 20).cgPath
+        XCTAssertEqual(try drag().visiblePath?.cgPath, rounded, "one radius: UIKit's own rounded rectangle, 12 points past each edge")
+        XCTAssertEqual(menu().visiblePath?.cgPath, rounded, "the menu's is the same")
+        XCTAssertEqual(resolved(try drag().backgroundColor), resolved(UIDragPreviewParameters().backgroundColor), "a platter with no fill is on UIKit's ground")
+        XCTAssertEqual(resolved(menu().backgroundColor), uikits)
+        let parent = try XCTUnwrap(p.views[1])
+        parent.clipsToBounds = true
+        XCTAssertFalse(LiftStage.cut(view), "the card's own bounds grow inside the clip")
+        XCTAssertTrue(LiftStage.cut(view, around: menu().visiblePath?.bounds), "the outline past them does not")
+        parent.clipsToBounds = false
+        style(["lift_shape": inset(-12, [20, 20, 20, 20]), "background_color": [0, 128, 128, 255]])
+        XCTAssertEqual(try drag().backgroundColor?.cgColor.components?.map { ($0 * 255).rounded() }, [0, 128, 128, 255], "the node's fill under the whole outline")
+        XCTAssertEqual(menu().backgroundColor?.cgColor.components?.map { ($0 * 255).rounded() }, [0, 128, 128, 255])
+        style(["lift_shape": inset(-12, [20, 20, 20, 20]), "background_color": [0, 128, 128, 255], "lift_background": [0, 0, 0, 0]])
+        XCTAssertEqual(try drag().backgroundColor?.cgColor.alpha, 0, "an authored ground over the fill: transparent")
+        XCTAssertEqual(menu().backgroundColor?.cgColor.alpha, 0)
+        style(["lift_background": [255, 0, 0, 255]])
+        XCTAssertNil(try drag().visiblePath, "an authored ground on the node's own outline, the view's rectangle")
+        XCTAssertEqual(try drag().backgroundColor?.cgColor.components?.map { ($0 * 255).rounded() }, [255, 0, 0, 255])
+        XCTAssertEqual(menu().backgroundColor?.cgColor.components?.map { ($0 * 255).rounded() }, [255, 0, 0, 255], "in the menu alike")
+        style(["lift_shape": inset(-12, [20, 8, 20, 8])])
+        let unequal = try XCTUnwrap(try drag().visiblePath)
+        XCTAssertTrue(platter.insetBy(dx: -0.5, dy: -0.5).contains(unequal.bounds) && unequal.bounds.insetBy(dx: -0.5, dy: -0.5).contains(platter),
+                      "the same platter: \(unequal.bounds)")
+        XCTAssertNotEqual(unequal.cgPath, rounded, "radii that differ are -exact-continuous's outline")
+    }
+
     func testAControlOfANodeInsideKeepsTheContact() throws {
         let p = presenter([["op": "create", "id": 10, "kind": "view", "props": ["draggable": "true", "dataTransferText": "a"]],
                            ["op": "create", "id": 12, "kind": "view", "props": ["testId": "inner"]], ["op": "children", "id": 10, "ids": [12]], ["op": "roots", "ids": [10]],

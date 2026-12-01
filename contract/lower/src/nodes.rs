@@ -311,6 +311,17 @@ impl Lowerer<'_> {
                             span: a.span,
                         });
             }
+            // @ref LLP 1094.000 D4 — a run lifts by its lines' rects, which no outline replaces.
+            if let Some(a) = expanded
+                .iter()
+                .find(|a| crate::transfer::shapes_lift(&a.name))
+            {
+                return Err(LowerError {
+                    id: "lower-attr-tag",
+                    message: format!("`{}` on an inline `text` run: a run lifts by its lines, which take no outline (LLP 1094.000 D4); set it on the paragraph or a box above", a.name),
+                    span: a.span,
+                });
+            }
         }
         // @ref LLP 1055.000 D4 — an `svg` inside an `svg` is a viewport.
         // Inside an `svg`, `svg` is a viewport and `text` is SVG text

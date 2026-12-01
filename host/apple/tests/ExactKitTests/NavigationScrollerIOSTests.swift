@@ -17,8 +17,8 @@ final class NavigationScrollerIOSTests: XCTestCase {
         super.tearDown()
     }
 
-    private func fixture(_ scene: UIWindowScene, plan: String = "NAVIGATION_SCROLLER") throws -> ExactSession {
-        let session = ExactApp.shared.makeSession(label: "navigation-scroller")
+    private func fixture(_ scene: UIWindowScene, plan: String = "NAVIGATION_SCROLLER", ownerLayout: Bool = false) throws -> ExactSession {
+        let session = ExactApp.shared.makeSession(label: "navigation-scroller", ownerLayout: ownerLayout)
         self.session = session
         let view = ExactView(session: session), host = UIViewController()
         let window = UIWindow(windowScene: scene)
@@ -362,7 +362,17 @@ final class NavigationScrollerIOSTests: XCTestCase {
 
     func testASidebarPaintsAndTakesTouchesWhenTheRoutesMoveClearOfIt() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "authored navigation scrolling needs UIKit containment") }
-        let session = try fixture(scene)
+        try sidebarPaintsBesideTheRoutes(try fixture(scene))
+    }
+
+    /// Under the owner layout the route, set off past the sidebar by its own inset, clears only what its box does not
+    /// of the safe area the sidebar's clearance grows (LLP 1123 D3), so it lies where its inset puts it, as on the web.
+    func testUnderTheOwnerLayoutARouteSetOffPastASidebarLiesWhereItsInsetPutsIt() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "authored navigation scrolling needs UIKit containment") }
+        try sidebarPaintsBesideTheRoutes(try fixture(scene, ownerLayout: true))
+    }
+
+    private func sidebarPaintsBesideTheRoutes(_ session: ExactSession) throws {
         let p = session.presenter, owner = try XCTUnwrap(p.navigationHost.primaryOwner)
         let root = try XCTUnwrap(p.navigationHost.container), outer = try XCTUnwrap(root.scroll)
         let sidebar = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "sidebar" })
@@ -376,6 +386,14 @@ final class NavigationScrollerIOSTests: XCTestCase {
         try press(session, "inset")
         XCTAssertEqual(route.node.convert(route.node.bounds, to: root).minX, 80, accuracy: 0.5)
         XCTAssertEqual(sidebar.navigationPaint, .besideRoutes)
+        if session.ownerLayout {
+            // Set off past the sidebar by its own inset, the route's scroller reaches nothing under the sidebar once the
+            // sidebar's clearance grows the container's band to 80 (LLP 1123 D3, D13)
+            let content = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "content" && $0.window != nil }?.scrollView)
+            waitFor("the sidebar's clearance reaches the routes") { owner.additionalSafeAreaInsets.left >= 80 - 0.5 }
+            settle(session)
+            XCTAssertGreaterThanOrEqual(content.convert(content.bounds, to: root).minX, 80 - 0.5, "the route's scroller keeps clear of the sidebar")
+        }
         XCTAssertGreaterThan(sidebar.layer.zPosition, owner.view.layer.zPosition, "the sidebar paints above the native container")
         let point = sidebar.convert(CGPoint(x: sidebar.bounds.midX, y: sidebar.bounds.midY), to: window)
         let hit = try XCTUnwrap(window?.hitTest(point, with: nil))
@@ -383,7 +401,12 @@ final class NavigationScrollerIOSTests: XCTestCase {
         let reply = Agent(session: session).tap(["id": Int(sidebar.id)])
         XCTAssertEqual(reply["pressed"] as? Int, Int(sidebar.id), "\(reply)")
         settle(session)
-        XCTAssertEqual(route.node.convert(route.node.bounds, to: root).minX, 0, accuracy: 0.5)
+        if session.ownerLayout {
+            // Under the owner layout the route takes the sidebar's clearance back with its next update
+            waitFor("the route lies at the leading edge again") { abs(route.node.convert(route.node.bounds, to: root).minX) < 0.5 }
+        } else {
+            XCTAssertEqual(route.node.convert(route.node.bounds, to: root).minX, 0, accuracy: 0.5)
+        }
         XCTAssertEqual(sidebar.navigationPaint, .sibling)
         XCTAssertLessThanOrEqual(sidebar.layer.zPosition, owner.view.layer.zPosition, "overlapping restores the sidebar's authored paint order")
         let covered = try XCTUnwrap(window?.hitTest(point, with: nil))

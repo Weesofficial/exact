@@ -132,6 +132,7 @@ pub fn row_json(row: StyleId, v: RowValue<'_>, out: &mut String) {
             let _ = write!(out, "[{},{}]", num(v.x as f64), num(v.y as f64));
         }
         RowValue::ClipPath(p) => quote(&p.css(), out),
+        RowValue::LiftShape(s) => quote(&s.css(), out),
         RowValue::AspectRatio(r) => quote(&r.css(), out),
         RowValue::AspectFit(r) => quote(&r.css(), out),
         RowValue::DragTimeline(d) => quote(&d.css(), out),

@@ -223,40 +223,12 @@ pub(crate) fn style_json_rows(
                 systems.extend(c.system_name().map(|s| (name, s)));
                 true
             }
-            RowValue::ClipPath(p) if p.shape_value_count() > 0 => {
-                let (shape, values) = p.shape_data().unwrap();
-                let values = values.iter().map(|n| num(*n)).collect::<Vec<_>>().join(",");
-                let rule = if p.rule() == exact_kernel::FillRule::Evenodd {
-                    "evenodd"
-                } else {
-                    "nonzero"
-                };
-                let _ = write!(
-                    out,
-                    "{{\"shape\":\"{shape}\",\"values\":[{values}],\"rule\":\"{rule}\"}}"
-                );
-                true
-            }
             RowValue::ClipPath(p) => {
-                let commands: Vec<_> = p
-                    .commands()
-                    .iter()
-                    .map(|(command, values)| {
-                        let values = values.iter().map(|n| num(*n)).collect::<Vec<_>>().join(",");
-                        format!("[\"{command}\",[{values}]]")
-                    })
-                    .collect();
-                let rule = match p.rule() {
-                    exact_kernel::FillRule::Evenodd => "evenodd",
-                    exact_kernel::FillRule::Nonzero => "nonzero",
-                };
-                let _ = write!(
-                    out,
-                    "{{\"rule\":\"{rule}\",\"commands\":[{}]}}",
-                    commands.join(",")
-                );
+                clip_json(p, &mut out);
                 true
             }
+            // `auto` is the node's own outline, which needs no row (LLP 1077 D20)
+            RowValue::LiftShape(s) => s.shape().map(|p| clip_json(p, &mut out)).is_some(),
             // @ref LLP 1077 D2 — a mask is a gradient, as the background's.
             RowValue::MaskImage(g) => match g.gradient().map(gradient_json) {
                 Some(json) if !json.is_empty() => {
@@ -1288,4 +1260,35 @@ pub fn num(n: f32) -> String {
     let mut s = String::new();
     push_num(&mut s, n);
     s
+}
+
+/// A clip path as the host reads it (`ClipGeometry`): a basic shape's name and
+/// its length pairs [px, percent], which the host resolves at the box's size,
+/// or a path's absolute commands; with its fill rule.
+fn clip_json(p: &exact_kernel::clip::ClipPath, out: &mut String) {
+    let rule = match p.rule() {
+        exact_kernel::FillRule::Evenodd => "evenodd",
+        exact_kernel::FillRule::Nonzero => "nonzero",
+    };
+    if let Some((shape, values)) = p.shape_data() {
+        let values = values.iter().map(|n| num(*n)).collect::<Vec<_>>().join(",");
+        let _ = write!(
+            out,
+            "{{\"shape\":\"{shape}\",\"values\":[{values}],\"rule\":\"{rule}\"}}"
+        );
+        return;
+    }
+    let commands: Vec<_> = p
+        .commands()
+        .iter()
+        .map(|(command, values)| {
+            let values = values.iter().map(|n| num(*n)).collect::<Vec<_>>().join(",");
+            format!("[\"{command}\",[{values}]]")
+        })
+        .collect();
+    let _ = write!(
+        out,
+        "{{\"rule\":\"{rule}\",\"commands\":[{}]}}",
+        commands.join(",")
+    );
 }

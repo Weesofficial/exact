@@ -342,6 +342,21 @@ fn section(
     if let Some(a) = dragged {
         return Err(crate::transfer::grouped(a));
     }
+    // @ref LLP 1094.000 D4 — the platform's cell lifts a grouped row, so nothing
+    // written in it shapes a lift: an attribute, or a class that sets one.
+    for n in Node::walk(std::slice::from_ref(node)) {
+        let Node::Element { attrs, .. } = n else {
+            continue;
+        };
+        if let Some(a) = attrs.iter().find(|a| crate::transfer::shapes_lift(&a.name)) {
+            return Err(crate::transfer::lift_grouped(a));
+        }
+        let classed = class(attrs)?
+            .is_some_and(|(_, rows)| rows.iter().any(|r| crate::transfer::shapes_lift(&r.name)));
+        if let Some(a) = attrs.iter().find(|a| a.name == "class").filter(|_| classed) {
+            return Err(crate::transfer::lift_grouped(a));
+        }
+    }
     // LLP 1116.017 D3, before the label's check: copied only when one folds.
     let fold = |c: &Node| {
         (is(c, "header") || is(c, "footer"))
