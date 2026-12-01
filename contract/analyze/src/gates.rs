@@ -18,7 +18,7 @@ pub(super) fn check(c: &Component, fns: &[FnDecl]) -> Vec<AnalyzeError> {
                     id: "analyze-task-gate-clock",
                     message: format!(
                         "`task {}`'s {what} reads `performanceNow()`{}. A gate is read at commits, not as the clock moves, so an `after` gated on `performanceNow()` cannot be dropped before it fires, and an `every` stops up to an interval late. Gate on state (`toast != \"\"`) and let `after(5000, …)` measure the time",
-                        t.name,
+                        shown(&t.name),
                         match at {
                             Through::Direct => String::new(),
                             Through::Derive(d) => format!(" through `{d}`"),
@@ -56,9 +56,9 @@ pub(super) fn check(c: &Component, fns: &[FnDecl]) -> Vec<AnalyzeError> {
             errors.push(AnalyzeError {
                 id: if gate { "analyze-task-gate-clock" } else { "analyze-sequence-clock" },
                 message: if gate {
-                    format!("`sequence {}`'s {what} reads `performanceNow()`{through}. A gate is read at commits, not as the clock moves; gate on state (`playing`)", q.name)
+                    format!("`sequence {}`'s {what} reads `performanceNow()`{through}. A gate is read at commits, not as the clock moves; gate on state (`playing`)", shown(&q.name))
                 } else {
-                    format!("`sequence {}`'s `{what}` reads `performanceNow()`{through}. `play`'s arguments are re-read at commits, not as the clock moves; the runner times each step from the beat, so say where in the pattern a step falls (`beat=`), not when", q.name)
+                    format!("`sequence {}`'s `{what}` reads `performanceNow()`{through}. `play`'s arguments are re-read at commits, not as the clock moves; the runner times each step from the beat, so say where in the pattern a step falls (`beat=`), not when", shown(&q.name))
                 },
                 span: e.span(),
                 related: Vec::new(),
@@ -269,7 +269,7 @@ fn change_cycles(c: &Component) -> Vec<AnalyzeError> {
         while let Some(i) = pending.pop() {
             if i == start {
                 errors.push(AnalyzeError { id: "analyze-change-cycle",
-                    message: format!("`task {}` can change its own gate or key through its action or another change task. Use a derive for pure values; a change action must not write or refresh an input of its trigger", task.name),
+                    message: format!("`task {}` can change its own gate or key through its action or another change task. Use a derive for pure values; a change action must not write or refresh an input of its trigger", shown(&task.name)),
                     span: task.span, related: Vec::new() });
                 break;
             }
