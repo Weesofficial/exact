@@ -1,4 +1,4 @@
-// js/src/blob.js's FormData, as Hermes runs it, against the HTML standard's multipart/form-data encoding: the shim
+// js/src/blob.js's FormData and Request, as Hermes runs them, against the HTML and Fetch standards: the shim
 // runs in a context of its own, which has no Blob or FormData, so it installs its classes there.
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -25,4 +25,30 @@ test('a multipart field name has its line breaks made CRLF before they are escap
   })()`, realm());
   const names = [...text.matchAll(/; name="([^"]*)"(?:; filename="([^"]*)")?/g)].map(m => m.slice(1).filter(Boolean));
   expect(names).toEqual([['a%0D%0Ab'], ['c%0D%0Ad'], ['e%0D%0Af'], ['g', 'n%0Am']]);
+});
+
+test('a Request from a Request takes its body for a null init body, and uses it only once every check has passed', async () => {
+  const context = realm();
+  const result = await runInContext(`(async () => {
+    const said = f => { try { return f(); } catch (e) { return e.name + ': ' + e.message; } };
+    const text = r => r.text().catch(e => e.name + ': ' + e.message);
+    const post = () => new Request('https://x.test', { method: 'POST', body: 'a' });
+    const refused = post(), checks = [
+      said(() => new Request(refused, { method: 'GET' })),
+      said(() => new Request(refused, { redirect: 'bogus' })),
+      said(() => new Request(refused, { method: 'HEAD', body: null })),
+    ];
+    const input = post(), carried = new Request(input, { body: null });
+    const fetched = post(), init = blob.unwrapRequest(fetched, { body: null }).init;
+    return [checks, refused.bodyUsed, await text(refused), input.bodyUsed, await text(carried),
+      fetched.bodyUsed, init.body && new TextDecoder().decode(init.body)];
+  })()`, context);
+  expect(result).toEqual([
+    [
+      'TypeError: Request with GET/HEAD method cannot have body',
+      'TypeError: Request: redirect must be follow, manual or error',
+      'TypeError: Request with GET/HEAD method cannot have body',
+    ],
+    false, 'a', true, 'a', true, 'a',
+  ]);
 });
