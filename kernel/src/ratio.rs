@@ -145,6 +145,8 @@ impl AspectFit {
 }
 
 fn number(token: &str) -> Option<f32> {
+    // CSS's number grammar, then the f32 parse the row keeps exactly
+    crate::style::parse_css_number(token)?;
     let n = exact_num::parse_f32(token).ok()?;
     (n.is_finite() && n >= 0.0).then_some(n)
 }
@@ -213,6 +215,17 @@ mod tests {
         ] {
             assert_eq!(r(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_ratio_number_is_a_css_number() {
+        // CSS Syntax 3 §4.3.12: a number's `.` needs a digit after it, as every
+        // other number row reads it (`style::parse_css_number`).
+        for bad in ["2.", "1./2", "16 / 9.", "2.e1", "auto 4. / 3"] {
+            assert_eq!(AspectRatio::parse(bad), None, "{bad:?}");
+            assert_eq!(super::AspectFit::parse(bad), None, "{bad:?}");
+        }
+        assert!(AspectRatio::parse(".5 / +2e1").is_some());
     }
 
     #[test]
