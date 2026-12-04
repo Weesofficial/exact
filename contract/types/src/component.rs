@@ -137,13 +137,22 @@ fn expression_let_protects_calls_from_a_prop_named_like_an_app_fn() {
 /// as a `bool`, and lowering read each `go()` as the router's `go`.
 #[test]
 fn actions_are_not_compared() {
-    for derive in ["go() == go()", "go != bump", "bump(1) == bump(2)"] {
-        let src = format!(
+    let root = |derive: &str| {
+        format!(
             "component App\n  state n = 0\n  action go\n    n = 1\n  action bump(k: number)\n    n = k\n  derive same = {derive}\n  view\n    text `${{same}}`\n"
-        );
+        )
+    };
+    let props = "component App\n  state n = 0\n  action go\n    n = 1\n  view\n    Row(tap=go, hold=go)\ncomponent Row\n  props\n    tap: action\n    hold: action\n  view\n    text `${tap == hold}`\n";
+    for (src, line) in [
+        (root("go() == go()"), 7),
+        (root("go != bump"), 7),
+        (root("bump(1) == bump(2)"), 7),
+        (props.to_string(), 12),
+    ] {
         let file = contract_syntax::parse(&src).unwrap();
         let e = crate::check(&file, |_| false).err().unwrap();
-        assert_eq!((e.id, e.span.line), ("type-operand", 7), "{derive}: {e}");
+        assert_eq!((e.id, e.span.line), ("type-operand", line), "{src}: {e}");
+        assert!(e.message.contains("has no equality"), "{e}");
     }
 }
 

@@ -1,6 +1,6 @@
 //! Where an action may be held. A prop or an inject of type `action` is an
 //! action reference the use site supplies (LLP 1006 §2); nothing else holds
-//! one, and the plan has no type for an action as a value.
+//! one, the plan has no type for an action as a value, and none is compared.
 
 use crate::{Shapes, Ty, TypeError};
 use contract_syntax::{Expr, Span, TypeExpr};
@@ -41,6 +41,21 @@ pub(crate) fn value(t: &Ty, x: &Expr, holder: &str) -> Result<(), TypeError> {
             &format!("{holder} cannot hold an action"),
             x.span(),
         )),
+        _ => Ok(()),
+    }
+}
+
+/// `==` or `!=` on operands of types `ta` and `tb`, refused when they are
+/// actions: an action is code, not a value, so it has no equality.
+pub(crate) fn compared(ta: &Ty, tb: &Ty, span: Span) -> Result<(), TypeError> {
+    match ta.unify(tb) {
+        Some(Ty::Action(_)) => Err(TypeError {
+            id: "type-operand",
+            message: format!(
+                "cannot compare `{ta}` with `{tb}`: an action is code, not a value, and has no equality"
+            ),
+            span,
+        }),
         _ => Ok(()),
     }
 }
