@@ -401,8 +401,8 @@ pub fn perspective(text: &str) -> Option<f32> {
 pub fn font_stretch(text: &str) -> Option<f32> {
     let t = text.trim();
     if let Some(n) = t.strip_suffix('%') {
-        return exact_num::parse_f32(n.trim_end())
-            .ok()
+        return super::parse_css_number(n)
+            .and_then(|_| exact_num::parse_f32(n).ok())
             .filter(|n| n.is_finite() && *n >= 0.0);
     }
     const KEYWORDS: [(&str, f32); 9] = [
@@ -494,6 +494,18 @@ pub(crate) fn f32_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn font_stretch_percentage_is_one_css_token() {
+        // A `<percentage>` is one token: no space before `%`, and a number's
+        // `.` needs a digit after it (CSS Syntax 3 §4.3.3, §4.3.12).
+        assert_eq!(font_stretch("62.5%"), Some(62.5));
+        assert_eq!(font_stretch(".5e2%"), Some(50.0));
+        assert_eq!(font_stretch("condensed"), Some(75.0));
+        for bad in ["50 %", "50.%", "50\t%", "-1%", "infinity%"] {
+            assert_eq!(font_stretch(bad), None, "{bad:?}");
+        }
+    }
 
     #[test]
     fn axes_that_collapse_in_kernel_storage_are_refused() {
