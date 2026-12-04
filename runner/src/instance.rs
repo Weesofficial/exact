@@ -474,6 +474,8 @@ pub struct InstanceWork {
     /// Retiring list rows rebound to another item instead of building one
     /// (LLP 1078).
     pub rows_rebound: usize,
+    /// Newly constructed list rows (`Collection::build_row`).
+    pub rows_built: usize,
 }
 
 /// Per-commit evaluation context and deterministic work counters.

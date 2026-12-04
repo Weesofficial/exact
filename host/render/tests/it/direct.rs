@@ -241,7 +241,7 @@ component Hero
         "{page}"
     );
     assert!(
-        page.contains("<img fetchpriority=\"high\" alt=\"Hero\""),
+        page.contains("<img fetchpriority=\"high\" decoding=\"async\" alt=\"Hero\""),
         "{page}"
     );
     assert_eq!(page.matches("<img fetchpriority=\"high\"").count(), 1);
@@ -308,7 +308,7 @@ component Hero
         let at = page.find(link).expect("the hero preload");
         assert!(at < page.find("<div id=\"exact-root\">").unwrap());
         assert!(
-            page.contains("<img fetchpriority=\"high\" alt=\"Hero\""),
+            page.contains("<img fetchpriority=\"high\" decoding=\"async\" alt=\"Hero\""),
             "{page}"
         );
         assert_eq!(page.matches("<img fetchpriority=\"high\"").count(), 1);

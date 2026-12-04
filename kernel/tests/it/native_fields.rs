@@ -138,6 +138,12 @@ fn native_typography_stops_authored_wins_and_clear_restores_every_starting_row()
         (StyleId::FontFamily, "3"),
         (StyleId::FontWeight, "800"),
         (StyleId::FontStyle, "italic"),
+        (StyleId::FontStretch, "75%"),
+        (StyleId::FontVariationSettings, r#""wght" 300"#),
+        (StyleId::FontOpticalSizing, "none"),
+        (StyleId::FontVariantNumeric, "tabular-nums"),
+        (StyleId::FontVariantLigatures, "none"),
+        (StyleId::FontFeatureSettings, r#""cv05""#),
         (StyleId::LineHeight, "2"),
         (StyleId::LetterSpacing, "4"),
         (StyleId::TextTransform, "uppercase"),
@@ -155,8 +161,32 @@ fn native_typography_stops_authored_wins_and_clear_restores_every_starting_row()
         }],
     )
     .unwrap();
+    let face_rows = [
+        StyleId::FontStretch,
+        StyleId::FontVariationSettings,
+        StyleId::FontOpticalSizing,
+    ];
+    let feature_rows = [
+        StyleId::FontVariantNumeric,
+        StyleId::FontVariantLigatures,
+        StyleId::FontFeatureSettings,
+    ];
+    let defaults = StyleProps::default();
+    for row in face_rows {
+        assert_eq!(k.node(2).unwrap().computed(row), ancestor.get(row));
+        assert_ne!(ancestor.get(row), defaults.get(row), "{row:?}");
+    }
     assert!(k.set_env(env(18.0)).unwrap());
     let native = k.node(2).unwrap().computed_style(StyleMask::INHERITED);
+    for row in face_rows {
+        assert_eq!(native.get(row), defaults.get(row), "{row:?}");
+        assert!(native.mask.has(row), "hosts must receive reset {row:?}");
+    }
+    // A feature applies in whatever face the text is drawn (LLP 1019 D13).
+    for row in feature_rows {
+        assert_eq!(native.get(row), ancestor.get(row), "{row:?}");
+        assert_ne!(ancestor.get(row), defaults.get(row), "{row:?}");
+    }
     assert_eq!(
         (
             native.font_size,
@@ -180,6 +210,9 @@ fn native_typography_stops_authored_wins_and_clear_restores_every_starting_row()
         assert_eq!(inherited.font_size, 32.0);
         assert_eq!(inherited.font_style, FontStyle::Italic);
         assert_eq!(inherited.text_color, ancestor.text_color);
+        for row in face_rows {
+            assert_eq!(inherited.get(row), ancestor.get(row), "{row:?}");
+        }
     }
     assert_eq!(k.node(5).unwrap().text_style().font_size, 20.0);
     let initial = native.clone();
@@ -209,7 +242,8 @@ fn native_typography_stops_authored_wins_and_clear_restores_every_starting_row()
     for row in ancestor.mask.iter() {
         assert_eq!(restored.get(row), initial.get(row), "{row:?}");
         assert!(restored.mask.has(row), "hosts must receive reset {row:?}");
-        assert_eq!(k.node(2).unwrap().source_of(row), None);
+        let source = feature_rows.contains(&row).then_some(1);
+        assert_eq!(k.node(2).unwrap().source_of(row), source, "{row:?}");
     }
     let runs = k.node(2).unwrap().text_runs();
     assert_eq!(runs[0].style, k.node(2).unwrap().text_style());

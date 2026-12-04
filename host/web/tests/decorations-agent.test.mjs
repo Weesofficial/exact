@@ -4,20 +4,36 @@ import { resolve } from 'node:path';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
 import { browserMissing } from '../../../scripts/agent-playwright.mjs';
 import { need } from '../../../scripts/coverage.mjs';
-import { glueCase, hostFixtureFile } from './glue-fixture.mjs';
+import { glueCase, glueImports, hostFixtureFile } from './glue-fixture.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
-const wasmState = glueCase(readFileSync(resolve(root, 'host/web/wasm/agent.js'), 'utf8'), 'state');
 const check = need('chrome', await browserMissing('chromium'));
 const record = { value: '😀 @alice', spans: [
   { name: 'mention', start: 3, end: 9 }, { name: 'unknown', start: 0, end: 2 },
 ] };
 const styles = { mention: 'color:rgb(16,131,254)' };
 
-async function page(drive, unavailable = false) {
+// The wasm agent's `state` case as a module, for the page to run over the JS agent's DOM. It reads navigation.js
+// through agent.js's own imports, so an import of it the case comes to read arrives with it. No app is booted, so what
+// agent.js takes from glue.js and boot.js has a double here, and the runner (`ask`) answers nothing. A name the case
+// comes to read from those with no double here is the page's global of that name, or a ReferenceError at its read.
+function wasmBridge() {
+  const agent = readFileSync(resolve(root, 'host/web/wasm/agent.js'), 'utf8');
+  const text = `const views = exact.views, ask = () => ({}), presence = {}, replacements = {}, byTicket = new Map(),
+    host = {}, root = document.getElementById('exact-root');
+  export default function (request) { switch (request.op) { ${glueCase(agent, 'state')} } }`;
+  return `${glueImports(agent, text, ['../navigation.js']).code}\n${text}`;
+}
+// One directory below the JS runtime, as agent.js is below glue.js: the bridge's `../navigation.js` is then the module
+// the JS agent loaded.
+const BRIDGE = '/host/web-js/wasm/state.js';
+
+async function page(drive, { unavailable = false, wasm = false } = {}) {
+  const bridge = wasm ? wasmBridge() : null;
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
     const path = new URL(request.url).pathname;
     if (path.endsWith('/names.js')) return new Response('export default [[],[],[]]; export const types = [[],[],[]], sourceTypes = {};', { headers: { 'content-type': 'text/javascript' } });
+    if (bridge && path === BRIDGE) return new Response(bridge, { headers: { 'content-type': 'text/javascript' } });
     if (path === '/') return new Response('<div id="exact-root"><textarea id="field"></textarea></div>', { headers: { 'content-type': 'text/html' } });
     const local = resolve(root, path.slice(1)), file = existsSync(local) ? local : resolve(root, 'host/web', path.split('/').pop());
     return new Response(hostFixtureFile(file), { headers: { 'content-type': 'text/javascript' } });
@@ -27,7 +43,7 @@ async function page(drive, unavailable = false) {
   p.on('pageerror', error => errors.push(error.message));
   try {
     await p.goto(server.url.href);
-    await p.evaluate(async ({ record, styles, unavailable, wasmState }) => {
+    await p.evaluate(async ({ record, styles, unavailable, bridge }) => {
       if (unavailable) Object.defineProperty(HTMLTextAreaElement.prototype, 'createValueRange', { value: undefined });
       globalThis.exact = {};
       const rt = await import('/host/web-js/rt.js');
@@ -40,17 +56,13 @@ async function page(drive, unavailable = false) {
       Object.assign(exact, { clock: rt.clock, After: rt.After, views: rt.Views, viewId: rt.viewId,
         resources: rt.Resources, mutations: rt.Mutations, state: [[], [], []] });
       install(exact);
-      // Run the wasm agent's state bridge over the same DOM; its runner has no app state here.
-      window.wasmState = new Function('request', `const views = exact.views, ask = () => ({}),
-        presence = {}, replacements = {}, byTicket = new Map(), host = {}, navigation = { observation: () => ({}) },
-        root = document.getElementById('exact-root');
-        switch (request.op) { ${wasmState} }`);
+      if (bridge) window.wasmState = (await import(bridge)).default;
       window.installDecorations = async () => {
         const { install } = await import('/host/web/decorations.js');
         window.logs = [];
         install(field, line => logs.push(line));
       };
-    }, { record, styles, unavailable, wasmState });
+    }, { record, styles, unavailable, bridge: bridge && BRIDGE });
     await drive(p);
     expect(errors).toEqual([]);
   } finally { await p.close(); await browser.close(); server.stop(true); }
@@ -173,5 +185,5 @@ for (const unavailable of [false, true]) check(`both web agents inspect decorati
     expect((await states()).map(fields => fields.length)).toEqual([1, 1]);
     await p.evaluate(() => detachedField.exactDecorations.destroy());
     expect(await states()).toEqual([[], []]);
-  }, unavailable);
+  }, { unavailable, wasm: true });
 }, 30000);

@@ -89,6 +89,9 @@ const NORMALIZED = `(() => {
     const tag = el.localName, attrs = {}, style = {};
     for (const a of el.attributes) if (a.name !== 'style') attrs[a.name] = a.value;
     delete attrs.autofocus;
+    // The live page's own mark on a root whose tab bar the navigation glue has placed, or found none to place
+    // (tab-bar.js placeTabBar); until then the sheet finds the bar by the served page's structure (neutral.css).
+    if (globalThis.exact) delete attrs['data-exact-tab-bar-placed'];
     if (tag === 'img' && 'data-symbol-path' in attrs) delete attrs.src;
     if (tag === 'canvas' && 'data-surface' in attrs) { delete attrs.width; delete attrs.height; }
     if (tag === 'input' || tag === 'textarea') { delete attrs.value; attrs['.value'] = el.value; }
@@ -179,7 +182,7 @@ async function withDocument(location, drive, { wasmAfter = null, glueAfter = nul
     url = `http://127.0.0.1:${server.address().port}${location}`;
   }
   // A browser context of its own: no cookie, storage, cache or history of another test's
-  const suite = await cdpBrowser({ needs, args: [`--window-size=${width},${height}`, '--hide-scrollbars', DESKTOP_INPUT] });
+  const suite = await cdpBrowser({ needs, args: [`--window-size=${width},${height}`, DESKTOP_INPUT] });
   const { cdp, lines } = suite;
   lines.length = 0;
   try {

@@ -173,7 +173,7 @@ test "HDR range choices stay enabled across native sections" on ios
   tap "range-typography-standard"
   expect state limit == "standard"
 
-test "the browser offers range choices only for HDR images" on web
+test "the browser offers range choices only for HDR images and for video" on web
   at "/"
   tap "sidebar-typography"
   clock settle
@@ -224,13 +224,16 @@ test "the browser offers range choices only for HDR images" on web
   tap "sidebar-media"
   clock settle
   clock data
-  expect tree missing "range-media"
+  expect text "range-media-title" == "Dynamic range limit"
+  expect state limit == "standard"
+  tap "range-media-constrained"
+  expect state limit == "constrained"
   back
   clock settle
   tap "sidebar-images"
   clock settle
   clock data
-  expect state limit == "standard"
+  expect state limit == "constrained"
   tap "range-images-no-limit"
   expect state limit == "no-limit"
   back

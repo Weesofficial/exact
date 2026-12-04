@@ -411,7 +411,7 @@ final class NodePool {
         #endif
     }
     private func idle(_ v: NodeView) -> Bool {
-        presenter.views[v.id] === v && v.placement == nil && !v.placementHidden && v.focusRing == nil
+        presenter.views[v.id] === v && v.placement == nil && !v.placementHidden && !v.focusVisible
             && !v.isFirstResponder && v.field?.isFirstResponder != true && v.textArea?.isFirstResponder != true
             && presenter.editing !== v && presenter.pendingFocusNode !== v
     }

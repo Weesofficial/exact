@@ -185,6 +185,10 @@ impl<D: DataSource> Runner<D> {
                 continue;
             };
             let holds = node.style.mask.has(row.id()).then(|| read(node.style, row));
+            // The row stays as the author declared it: a written `inherit`
+            // passes a platform control's start (LLP 1104 D4) while the row
+            // moves and after.
+            let written = node.style.written.has(row.id());
             if rest {
                 let moving = self.text_axes.moving.remove(&(view, row)).expect("moving");
                 self.rest_text_axis(view, row, &moving.target);
@@ -193,7 +197,7 @@ impl<D: DataSource> Runner<D> {
                         ops.push(Op::ClearStyle {
                             id: view,
                             mask: mask_of(row),
-                            written: false,
+                            written,
                         });
                     }
                     continue;
@@ -213,6 +217,9 @@ impl<D: DataSource> Runner<D> {
             });
             if let Op::SetStyle { patch, .. } = &mut ops[at] {
                 write(patch, row, &shown);
+                if written {
+                    patch.written.set(row.id());
+                }
             }
         }
         ops

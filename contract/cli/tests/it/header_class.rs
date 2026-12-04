@@ -121,7 +121,8 @@ fn resolved_rows_give_the_same_diagnostics_as_inline_rows() {
     let badge = button(r#"column ROWS|  text "AB""#);
     let painted = button(r#"image "symbol:add"|image "symbol:info"|text "Edit" ROWS"#);
     let own_header = format!("header display=\"flex\" ROWS|  {HEADING}|  progress");
-    let cases: &[(&str, &str, &str, &str, &[(&str, &str)], &[(&str, &str)])] = &[
+    type Styles<'a> = &'a [(&'a str, &'a str)];
+    let cases: &[(&str, &str, &str, &str, Styles<'_>, Styles<'_>)] = &[
         (
             "hidden-progress",
             &progress,

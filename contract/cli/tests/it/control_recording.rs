@@ -135,7 +135,9 @@ fn press_how(r: &mut Runner<Source>, kind: &str, how: CallHow) -> String {
 
 /// A runner over `app` whose host answers the microphone and the recorder,
 /// and each call as the host saw it: its name and origin.
-fn boot(app: &App) -> (Runner<Source>, Arc<Mutex<Vec<(String, String)>>>) {
+type SentEvents = Arc<Mutex<Vec<(String, String)>>>;
+
+fn boot(app: &App) -> (Runner<Source>, SentEvents) {
     let (plan, _) = contract::compile_path_all(&app.0.join("app.contract"), false)
         .unwrap_or_else(|e| panic!("{e:?}"));
     let mut r = Runner::boot(
@@ -148,7 +150,7 @@ fn boot(app: &App) -> (Runner<Source>, Arc<Mutex<Vec<(String, String)>>>) {
     .unwrap();
     // The host's implementations: a stream for the microphone, a recorder
     // for it. Each call as the host saw it: its name and origin.
-    let sent: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+    let sent: SentEvents = Arc::default();
     let seen = sent.clone();
     r.bind_extensions(&[], &["media-capture", "recording"]);
     r.native_slot().host(Some(Arc::new(move |body: Vec<u8>, reply: Reply| {
@@ -225,7 +227,7 @@ fn only_a_recording_press_opens_the_microphone_out_of_the_foreground() {
     let logs = press(&mut r, "film");
     assert_eq!(refusals(&logs), 2, "and never the camera: {logs}");
     // A call of the same tool through a door is no press.
-    let opened = |sent: &Arc<Mutex<Vec<(String, String)>>>| {
+    let opened = |sent: &SentEvents| {
         sent.lock()
             .unwrap()
             .iter()
@@ -271,7 +273,7 @@ fn a_press_that_opened_the_app_starts_only_the_two_captures_and_only_while_it_ru
     );
     let granted = r#"{"op":"prefer","permission":{"microphone":"granted","camera":"granted"}}"#;
     r.extension_agent(granted).expect("a prefer").1.unwrap();
-    let opened = |sent: &Arc<Mutex<Vec<(String, String)>>>| {
+    let opened = |sent: &SentEvents| {
         let calls = sent.lock().unwrap().clone();
         calls
             .into_iter()

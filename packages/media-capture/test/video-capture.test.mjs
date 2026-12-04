@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { implementationSources } from '../../../host/apple/package-sources.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
 
@@ -121,7 +122,7 @@ private func drain(_ capture: VideoCapture) {
     run('xcrun', ['swiftc', '-parse-as-library', '-emit-library', '-static', '-module-name', 'ExactPackage', '-emit-module',
       '-emit-module-path', join(out, 'ExactPackage.swiftmodule'), 'host/apple/modules/ExactPackage.swift', '-o', join(out, 'libExactPackage.a')]);
     run('xcrun', ['swiftc', '-sanitize=thread', '-parse-as-library', '-swift-version', '5', '-I', out, '-L', out, '-lExactPackage',
-      'packages/media-capture/apple/MediaCapture.swift', 'packages/media-capture/apple/VideoCapture.swift', source, '-o', join(out, 'check')]);
+      ...implementationSources('packages/media-capture/apple', out, { clang: ['-fsanitize=thread'] }), source, '-o', join(out, 'check')]);
     const stdout = run(join(out, 'check'), []);
     expect(stdout).toContain('PASS Apple VideoCapture input serialization');
   } finally {

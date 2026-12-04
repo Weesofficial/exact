@@ -292,7 +292,7 @@ fn a_scrollers_node_reply_carries_its_terms() {
     };
     let list = exact_runner::agent::node(&r, id(&r, "list"));
     assert!(
-        list.contains("\"scrollTerms\":{\"reach\":[47,0,0,0],\"reserved\":[null,null,null,null],\"keyboard\":[0,0,0,0],\"bandReaches\":[true,true,true,true],\"container\":[true,true,true,true]}"),
+        list.contains("\"scrollTerms\":{\"reach\":[47,0,0,0],\"reserved\":[null,null,null,null],\"keyboard\":[0,0,0,0],\"bandReaches\":[true,true,true,true],\"container\":[true,true,true,true],\"pinnedDepth\":0}"),
         "{list}"
     );
     assert!(!exact_runner::agent::node(&r, id(&r, "plain")).contains("scrollTerms"));

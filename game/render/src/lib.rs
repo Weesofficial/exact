@@ -65,6 +65,7 @@ pub mod world;
 pub use exact_game;
 /// GPU surface ABI, also used by module! without a direct dependency.
 pub use exact_gpu;
+pub use exact_gpu::GpuTier;
 pub use hooks::{
     FrameView, FrameWork, HookGpu, HookTime, HookWork, Hooks, Needs, PostInputs, RenderWorld,
     SceneCopy,

@@ -127,25 +127,21 @@ impl WidthQuery {
 
     /// Whether a viewport of `width` CSS pixels satisfies this query.
     pub fn matches(&self, width: f64) -> bool {
-        if let Some(min) = self.min {
+        let min_ok = self.min.is_none_or(|min| {
             if min.inclusive {
-                if !(width >= min.px) {
-                    return false;
-                }
-            } else if !(width > min.px) {
-                return false;
+                width >= min.px
+            } else {
+                width > min.px
             }
-        }
-        if let Some(max) = self.max {
+        });
+        let max_ok = self.max.is_none_or(|max| {
             if max.inclusive {
-                if !(width <= max.px) {
-                    return false;
-                }
-            } else if !(width < max.px) {
-                return false;
+                width <= max.px
+            } else {
+                width < max.px
             }
-        }
-        true
+        });
+        min_ok && max_ok
     }
 
     /// Canonical CSS media query condition (without the leading `@media `).
@@ -213,14 +209,13 @@ impl WidthQuery {
                     px,
                     inclusive: false,
                 });
-            } else if let Some(v) = inner.strip_prefix("width < ") {
+            } else {
+                let v = inner.strip_prefix("width < ")?;
                 let px = parse_px(v)?;
                 q.tighten_max(WidthBound {
                     px,
                     inclusive: false,
                 });
-            } else {
-                return None;
             }
         }
         q.is_valid().then_some(q)
@@ -270,6 +265,50 @@ pub fn base_attr(attr: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nan_does_not_match_a_width_bound() {
+        let inclusivity = [None, Some(false), Some(true)];
+        for min_inclusive in inclusivity {
+            for max_inclusive in inclusivity {
+                if min_inclusive.is_none() && max_inclusive.is_none() {
+                    continue;
+                }
+                let query = WidthQuery {
+                    min: min_inclusive.map(|inclusive| WidthBound {
+                        px: 100.0,
+                        inclusive,
+                    }),
+                    max: max_inclusive.map(|inclusive| WidthBound {
+                        px: 200.0,
+                        inclusive,
+                    }),
+                };
+                assert!(query.matches(150.0), "{query:?}");
+                assert!(!query.matches(f64::NAN), "{query:?}");
+                if let Some(min) = query.min {
+                    let query = WidthQuery {
+                        min: Some(WidthBound {
+                            px: f64::NAN,
+                            ..min
+                        }),
+                        ..query
+                    };
+                    assert!(!query.matches(150.0), "{query:?}");
+                }
+                if let Some(max) = query.max {
+                    let query = WidthQuery {
+                        max: Some(WidthBound {
+                            px: f64::NAN,
+                            ..max
+                        }),
+                        ..query
+                    };
+                    assert!(!query.matches(150.0), "{query:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn width_query_round_trips_css_and_flags() {

@@ -34,10 +34,11 @@ extension NavigationHost {
     }
 
     /// The runner's rule where the device admits its split, for a stack outside a tab: an iPad's splits where the
-    /// root route asks or the rule finds a list whose rows push (LLP 1127 D19); any other device's only where the
-    /// route asks, since UIKit builds no split an app did not make (D1, D13).
+    /// root route asks, or the rule finds a list whose rows push and that is not written as a grid of columns
+    /// (LLP 1127 D19); any other device's only where the route asks, since UIKit builds no split an app did not
+    /// make (D1, D13).
     static func admitted(_ rule: StackSplit?, idiom: UIUserInterfaceIdiom = UIDevice.current.userInterfaceIdiom) -> StackSplit? {
-        rule?.asked == true || idiom == .pad ? rule : nil
+        rule?.asked == true || (idiom == .pad && rule?.grid == false) ? rule : nil
     }
 
     #if os(iOS)

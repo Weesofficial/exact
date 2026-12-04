@@ -556,45 +556,36 @@ mod tests {
             None,
             Some(PrepFailure::Emit("unsupported syntax".into())),
         )];
-        assert_eq!(
-            summarize_chunks(
-                &[&emit_entries],
-                vec![(Vec::new(), Vec::new())],
-                true,
-                false
-            )
-            .unwrap(),
+        assert!(!summarize_chunks(
+            &[&emit_entries],
+            vec![(Vec::new(), Vec::new())],
+            true,
             false
-        );
-        assert_eq!(
-            summarize_chunks(&[&emit_entries], vec![(Vec::new(), Vec::new())], true, true).unwrap(),
-            false
+        )
+        .unwrap());
+        assert!(
+            !summarize_chunks(&[&emit_entries], vec![(Vec::new(), Vec::new())], true, true)
+                .unwrap()
         );
         let refused_entries: Vec<Entry> = vec![(
             case("corpus/refused.contract:1"),
             None,
             Some(PrepFailure::Refused("compile error".into())),
         )];
-        assert_eq!(
-            summarize_chunks(
-                &[&refused_entries],
-                vec![(Vec::new(), Vec::new())],
-                true,
-                false
-            )
-            .unwrap(),
-            true
-        );
-        assert_eq!(
-            summarize_chunks(
-                &[&refused_entries],
-                vec![(Vec::new(), Vec::new())],
-                true,
-                true
-            )
-            .unwrap(),
+        assert!(summarize_chunks(
+            &[&refused_entries],
+            vec![(Vec::new(), Vec::new())],
+            true,
             false
-        );
+        )
+        .unwrap());
+        assert!(!summarize_chunks(
+            &[&refused_entries],
+            vec![(Vec::new(), Vec::new())],
+            true,
+            true
+        )
+        .unwrap());
     }
 
     #[test]

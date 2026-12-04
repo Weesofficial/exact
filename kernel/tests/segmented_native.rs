@@ -263,7 +263,7 @@ fn a_segmented_control_has_its_hosts_measured_size_until_its_host_reports() {
         segments: Vec::new(),
         control_size: ControlSize::Medium,
     };
-    assert_eq!(*asked.borrow(), [medium.clone()]);
+    assert_eq!(asked.borrow().as_slice(), std::slice::from_ref(&medium));
     assert_eq!(told(&mut k), [(2, draw(AppleKind::Segmented, false))]);
     k.apply(0, 2, &[prop(20, PropId::Text, "Read")]).unwrap();
     height(&mut k);

@@ -8068,6 +8068,10 @@ its value the same way, in a drive or a test (a tap does not open a native
 VoiceOver's reading order. An iOS simulator drive containing `tree --ax` enables
 UIKit's accessibility runtime before launch and restores the simulator's setting
 after launch. Library drives request this with `open({host: 'ios', ax: true})`.
+On iOS a bar button item made for a button of a route header, a bottom toolbar or a
+dialog header is joined to that button's node (the bar's own Back button is UIKit's);
+`coverage.excluded` names `bar-items` when UIKit shows such an item's control and the
+walk finds no element to join to its node.
 `verify` reads it once at each screen it checks and counts its findings as `check`'s:
 a control with no name, an element exposed while hidden, one reachable outside an open modal.
 Use `tree` to find targets, `state` for data and delivery, `layout` for

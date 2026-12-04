@@ -71,11 +71,22 @@ function launchLanguage(wanted, reveal = () => {}) {
   return page.languageLaunch = launch;
 }
 
-export function languageHead(rows, key, browserTag, entry) {
+// A release admits no agent mode (LLP 1069.007 D2): its build writes this false.
+const AGENT_ADMITTED = true;
+/** The language the host asks for: the browser's, or in agent mode the drive's `locale`, en-US where it names none,
+ * as the runtime's place is the drive's (host/web/navigation/environment.js `placeReporter`). Agent mode is the
+ * launch's, so the parameters are its navigation entry's (Navigation Timing). */
+function hostLanguage() {
+  // A function, so that a release, which asks nothing, parses no URL
+  const launched = () => new URL(globalThis.performance?.getEntriesByType?.('navigation')[0]?.name ?? location.href).searchParams;
+  return AGENT_ADMITTED && ['', '1'].includes(launched().get('agent')) ? launched().get('locale') ?? 'en-US' : navigator.language;
+}
+
+export function languageHead(rows, key, entry) {
   const page = globalThis.exact ??= {};
   page.languageDeadline = performance.now() + WAIT;
   const choice = key && storedLanguage(key);
-  const [lang, file] = lookupLanguage(rows, choice || browserTag);
+  const [lang, file] = lookupLanguage(rows, choice || hostLanguage());
   const html = document.documentElement;
   const hidden = html.dir && html.lang.toLowerCase() !== lang.toLowerCase();
   page.languageKey = key;

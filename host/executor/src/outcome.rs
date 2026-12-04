@@ -51,7 +51,7 @@ pub(super) fn retained(outcome: &Outcome) -> usize {
                 m.data
                     .capacity()
                     .saturating_add(m.event.capacity())
-                    .saturating_add(m.id.capacity())
+                    .saturating_add(m.id.len())
                     .saturating_add(m.binary.as_ref().map_or(0, Vec::capacity))
                     .saturating_add(head)
             })

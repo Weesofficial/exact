@@ -445,12 +445,11 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> WorldSurface<G, 
         });
         // A look frame is the world's picture: its rung's samples, clamps and
         // scale, as the live frame has them (LLP 1139.003 D3).
-        let game = G::render_scale(sim.args());
-        let factor = self
-            .rung
-            .map_or(crate::quality::unresolved_scale(game), |rung| {
-                rung.scale(game)
-            });
+        let factor = crate::quality::effective_scale(
+            self.rung,
+            G::render_scale(sim.args()),
+            self.hooks.render_scale(),
+        );
         let frame = Frame {
             width: points.0,
             height: points.1,
@@ -476,6 +475,7 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> WorldSurface<G, 
         };
         let mut input = feed.frame_pixels(sim.world(), sim.alpha(), points);
         input.headroom = frame.headroom;
+        renderer.rung = self.rung.map_or(crate::GpuTier::High, |rung| rung.level);
         if let Some(rung) = self.rung {
             let authored = sim.world().try_resource::<exact_game::Shadows>().is_some();
             rung.clamp(&mut input, authored);
@@ -511,7 +511,7 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> WorldSurface<G, 
             Some(sim.world()),
             hook_time,
             &self.hook_poses,
-            // A look is an observational read: it times nothing.
+            // Observational read: times nothing and does not wake a resting live canvas.
             None,
         );
         if let Err(e) = encoded {

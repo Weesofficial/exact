@@ -59,17 +59,60 @@ final class TextCSSTests: XCTestCase {
         let controlID: UInt16 = 9
         engine.registerControlFont(base, family: controlID)
         let family = Int(controlID)
-        var peak = 0
-        for i in 0..<1024 {
-            autoreleasepool {
-                let size = 14 + CGFloat(i) * 0.005
-                let font = engine.font(size: size, weight: 400, family: family, italic: false)
-                XCTAssertEqual(CTFontGetSize(font as CTFont), size, accuracy: 0.00001)
-                peak = max(peak, engine.fonts.count)
+        for axes in [false, true] {
+            var peak = 0
+            for i in 0..<1024 {
+                autoreleasepool {
+                    let size = 14 + CGFloat(i) * 0.005
+                    let font = engine.font(size: size, weight: 400, family: family, italic: false,
+                                           stretch: axes ? 75 + CGFloat(i % 501) * 0.1 : 100)
+                    XCTAssertEqual(CTFontGetSize(font as CTFont), size, accuracy: 0.00001)
+                    peak = max(peak, engine.fonts.count)
+                }
+            }
+            XCTAssertLessThanOrEqual(peak, 256, "axes: \(axes)")
+        }
+        XCTAssertTrue(engine.font(size: 16, weight: 400, family: family, italic: false) === base)
+    }
+
+    func testTheControlFontUsesAuthoredWidth() {
+        let family = UInt16.max
+        let base = FieldChromeCache().body
+        engine.registerControlFont(base, family: family)
+        let weight = TextEngine.controlWeight(base)
+        let wdth: UInt32 = 0x77647468
+        func width(_ font: PlatformFont) -> Double {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: "Handgloves", attributes: [.font: font]))
+            return CTLineGetTypographicBounds(line, nil, nil, nil)
+        }
+        for (stretch, axes) in [(CGFloat(75), []), (100, [FontAxis(tag: wdth, value: 75)])] {
+            let font = engine.font(size: base.pointSize, weight: weight, family: Int(family), italic: false,
+                                   stretch: stretch, variations: axes)
+            let drawn = CTFontCopyVariation(font as CTFont) as? [NSNumber: NSNumber]
+            XCTAssertEqual(drawn?[wdth as NSNumber]?.doubleValue, 75)
+            XCTAssertLessThan(width(font), width(base))
+        }
+    }
+
+    func testTheControlFontKeepsItsItalicWeight() throws {
+        let family = UInt16.max
+        let weights = Array(stride(from: 100, through: 900, by: 100)) + [550]
+        let bold = PlatformFont.boldSystemFont(ofSize: 17)
+        for (base, weights) in [(FieldChromeCache().body, weights), (bold, [300])] {
+            engine.registerControlFont(base, family: family)
+            for weight in weights {
+                let font = engine.font(size: 17, weight: weight, family: Int(family), italic: true)
+                let upright = engine.font(size: 17, weight: weight, family: Int(family), italic: false)
+                let detail = "Base \(base.fontName), weight \(weight), italic \(font.fontName), upright \(upright.fontName)"
+                let traits = CTFontGetSymbolicTraits(font as CTFont)
+                XCTAssertTrue(traits.contains(.traitItalic), detail)
+                let slantedWeight = try XCTUnwrap(TextEngine.cssWeight(of: font), detail)
+                let uprightWeight = try XCTUnwrap(TextEngine.cssWeight(of: upright), detail)
+                // The italic and upright faces can round the interpolated weight differently.
+                XCTAssertLessThanOrEqual(abs(slantedWeight - uprightWeight), weight.isMultiple(of: 100) ? 0 : 1, detail)
+                if weight == 300 { XCTAssertFalse(traits.contains(.traitBold), detail) }
             }
         }
-        XCTAssertLessThanOrEqual(peak, 256)
-        XCTAssertTrue(engine.font(size: 16, weight: 400, family: family, italic: false) === base)
     }
 
     func testFontCacheEvictionAndPressurePreserveLiveTextAndCheckpoints() {

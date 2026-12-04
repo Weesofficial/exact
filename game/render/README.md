@@ -45,14 +45,19 @@ writes that line ([game README](../README.md#exact2-integration)).
 See LLP 1046.006.000 and `tests/hooks.rs` for the independent public fixture.
 
 Hooks borrow `RenderWorld` for immutable extraction and `FrameView` for the exact
-engine camera, interpolation, viewport/capacity and clock-reset facts.
+engine camera, interpolation, viewport/capacity, resolved quality rung
+(`FrameView::rung`) and clock-reset facts.
 `FrameView.time` also carries the frame's timing: `interval_ms` since the
 canvas's previous drawn frame (0 after a rest), `display_period_ms`, the host's
 callback (`host.raw_ms`, `host.callback_ms`, `host.fastest_period_ms`) and
 `thermal_state` (Apple and Android live frames, `Unknown` elsewhere). Android
-moderate is `Serious`. A hook can adapt with `Hooks::max_fps`; the lower non-zero
-of it and `Game::max_fps` caps drawing. Register entities through `entities()`
-to get tick-interpolated `FrameView::pose`. Use
+moderate is `Serious`. A hook can adapt with `Hooks::max_fps` (the lower non-zero
+of it and `Game::max_fps` caps drawing) and `Hooks::render_scale` (a finite value
+in `(0, 1]` overrides `Game::render_scale` and the quality rung on the next frame).
+Pass `HookGpu::pipeline_cache()` to a hook's pipeline descriptors and count the
+pipelines in `Hooks::work`, so the engine's pipeline cache saves them with its
+own. Register entities through `entities()` to get tick-interpolated
+`FrameView::pose`. Use
 `Pipelines<T>` for asynchronous candidate validation, `Needs::PENDING` until ready,
 and `error()` for a named rejected replacement. Never step or mutate the simulation.
 

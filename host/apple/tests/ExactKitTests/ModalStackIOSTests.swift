@@ -263,7 +263,7 @@ final class ModalStackIOSTests: XCTestCase {
         let depth = try XCTUnwrap(before[owner]["depth"] as? Int)
         let buttons = before.dropFirst(owner + 1).prefix { ($0["depth"] as? Int ?? 0) > depth }
             .filter { $0["identifier"] as? String == "BackButton" && $0["type"] as? String == "Button" }
-        let back = try XCTUnwrap(buttons.count == 1 ? buttons.first : nil, "Back belongs to the active navigation container")
+        let back = try XCTUnwrap(buttons.count == 1 ? buttons.first : nil, "the active navigation container holds \(buttons.count) Back buttons")
         func at(_ element: [String: Any]) throws -> [String: Any] {
             let frame = try XCTUnwrap(element["frame"] as? [Double])
             return try TouchRunner.aim(CGPoint(x: frame[0] + frame[2] / 2, y: frame[1] + frame[3] / 2), in: XCTUnwrap(window))

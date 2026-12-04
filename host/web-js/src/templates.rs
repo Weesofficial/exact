@@ -161,6 +161,9 @@ impl Template {
     }
 }
 
+/// Each body's place in [`Templates::bodies`].
+type BodyIds = HashMap<Rc<[Part]>, usize>;
+
 #[derive(Default)]
 pub(super) struct Templates {
     /// Shared functions are declared here. A deeper binding must come from their caller.
@@ -169,7 +172,7 @@ pub(super) struct Templates {
     /// A shared computation takes this argument at the point it is evaluated.
     argument: Option<&'static str>,
     bodies: Vec<Template>,
-    index: HashMap<Option<Rc<[Part]>>, HashMap<Rc<[Part]>, usize>>,
+    index: HashMap<Option<Rc<[Part]>>, BodyIds>,
     calls: Vec<Call>,
 }
 

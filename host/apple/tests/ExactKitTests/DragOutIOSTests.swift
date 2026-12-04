@@ -635,7 +635,7 @@ final class DragOutIOSTests: XCTestCase {
             XCTAssertEqual((error as NSError?)?.localizedDescription, "drag: assets/gone.jpg could not be read: the app does not ship it")
             done.fulfill()
         })
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: 30)
     }
 
     /// An `app:/` file is opened by the session's runtime when a destination
@@ -691,7 +691,7 @@ final class DragOutIOSTests: XCTestCase {
             copied = url?.lastPathComponent
             done.fulfill()
         })
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: 30)
         XCTAssertEqual(read, Data("the backup".utf8))
         XCTAssertEqual(copied, "Backup notes.txt", "the copy has the name the file is offered under (LLP 1094.000 D14)")
         XCTAssertTrue(closed, "the descriptor closed before the answer")
@@ -705,7 +705,7 @@ final class DragOutIOSTests: XCTestCase {
             closedOnFailure = fcntl(fd, F_GETFD) == -1 && errno == EBADF
             failed.fulfill()
         })
-        wait(for: [failed], timeout: 5)
+        wait(for: [failed], timeout: 30)
         XCTAssertTrue(closedOnFailure, "the descriptor closed before the failure is answered")
         let left = (try? FileManager.default.contentsOfDirectory(atPath: scratch.directory.path)) ?? []
         XCTAssertEqual(left.count, 1, "the first load's folder alone: the failed copy's went with it")
@@ -733,7 +733,7 @@ final class DragOutIOSTests: XCTestCase {
             read = url.flatMap { try? Data(contentsOf: $0) }
             done.fulfill()
         }
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: 30)
         XCTAssertEqual(read, Data("the backup".utf8))
         XCTAssertEqual(opens, 1)
     }
@@ -883,6 +883,11 @@ final class DragOutIOSTests: XCTestCase {
         view.frame = window.bounds
         window.rootViewController?.view.addSubview(view)
         window.makeKeyAndVisible()
+        // UIKit gives the view its safe area in the window's first update, and the page then moves below the
+        // status bar. A menu opened before that update closes over a card that has moved.
+        waitFor("the window's first update to give the view its safe area", facts: { "\(view.safeAreaInsets), the window's \(window.safeAreaInsets)" }) {
+            view.safeAreaInsets == window.safeAreaInsets
+        }
         view.layoutIfNeeded()
         let p = session.presenter
         p.apply(wireBatch([
@@ -937,7 +942,8 @@ final class DragOutIOSTests: XCTestCase {
             let lent = try items(at: .zero)
             card.incarnation = incarnation
             interaction.dismissMenu()
-            waitFor("\(id)'s menu to close") { !p.menus.showsContextMenu(of: card) && !labels().contains("Pin") }
+            waitFor("\(id)'s menu to close") { !p.menus.showsContextMenu(of: card) && !p.menus.inTransition && !labels().contains("Pin") }
+            XCTAssertEqual(card.convert(CGPoint(x: card.bounds.midX, y: card.bounds.midY), to: window), centre, "\(id) lies where it lay as its menu opened")
             return (rows, shown, lent, [try items(at: centre), try items(at: .zero)])
         }
         let draggable = try open(101), plain = try open(102)

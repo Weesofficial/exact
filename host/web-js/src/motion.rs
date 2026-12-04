@@ -282,9 +282,9 @@ impl Em<'_> {
 
     /// Keyframe names in `plan` that rotate outside the screen plane, either
     /// directly (`spatial`) or by inheriting a non-Z `rotate` axis (`inherited`).
-    pub(super) fn spatial_svg_keyframes<'p>(
-        plan: &'p exact_plan::Plan,
-    ) -> Result<(Vec<&'p str>, Vec<&'p str>), String> {
+    pub(super) fn spatial_svg_keyframes(
+        plan: &exact_plan::Plan,
+    ) -> Result<(Vec<&str>, Vec<&str>), String> {
         let mut spatial = Vec::new();
         let mut inherited = Vec::new();
         for rule in &plan.keyframes {

@@ -21,17 +21,17 @@ impl<D: DataSource> Bridge<D> {
     }
 
     /// A request's outcome from the page (LLP 1016 D2): the input buffer
-    /// holds `hlen` bytes of header lines, then `blen` bytes of body.
+    /// holds header lines followed by the body, with their byte lengths in `lengths`.
     pub fn fulfill(
         &mut self,
         ticket: f64,
         kind: u32,
         status: u32,
-        hlen: usize,
-        blen: usize,
+        lengths: (usize, usize),
         now_ms: f64,
         fixture: (f64, u32, u32),
     ) -> u32 {
+        let (hlen, blen) = lengths;
         let n = self.input.len();
         let hlen = hlen.min(n);
         let blen = blen.min(n - hlen);

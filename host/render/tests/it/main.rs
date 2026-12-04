@@ -1389,7 +1389,7 @@ fn a_let_go_worker_turn_draw_marks_the_render_as_having_drawn() {
     let release_rx = std::sync::Mutex::new(Some(release_rx));
     let rendered = render(
         &plan,
-        &|| {
+        || {
             let gate = Gate {
                 url: format!("http://127.0.0.1:{port}/gate"),
                 grants: format!("net.fetch http://127.0.0.1:{port}\n"),

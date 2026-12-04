@@ -243,23 +243,23 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
         }
         if (candidate != null) {
             candidateEvents.add(MotionEvent.obtain(e))
-            val cross = crossingSample(e)
             if (candidateEvents.size >= 240 || e.actionMasked == MotionEvent.ACTION_CANCEL) admit(false)
             else if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) admit()
-            else if (cross >= 0) {
-                val dx = sampleX(e, cross) - downX; val dy = sampleY(e, cross) - downY
-                // Offered its down, the view may yet ask to keep the drag from a sheet or claim its own axis.
-                val axes = candidate?.let { view.natives?.dragAxes(it) } ?: 0
-                admit(!claimed(abs(dx), abs(dy), true, dy, axes))
-            } else if (e.actionMasked == MotionEvent.ACTION_UP) admit()
+            else {
+                val cross = crossingSample(e)
+                if (cross != null) {
+                    // Offered its down, the view may yet ask to keep the drag from a sheet or claim its own axis.
+                    val axes = candidate?.let { view.natives?.dragAxes(it) } ?: 0
+                    admit(!claimed(cross, true, axes))
+                } else if (e.actionMasked == MotionEvent.ACTION_UP) admit()
+            }
             return true
         }
         if (module.active && e.actionMasked == MotionEvent.ACTION_MOVE) {
             val cross = crossingSample(e)
-            if (cross >= 0) {
-                val dx = sampleX(e, cross) - downX; val dy = sampleY(e, cross) - downY
-                val keeps = kept(dx, dy)
-                if (engine && claimed(abs(dx), abs(dy), keeps, dy, hostedAxes)) {
+            if (cross != null) {
+                val keeps = kept(cross.dx, cross.dy)
+                if (engine && claimed(cross, keeps, hostedAxes)) {
                     module.clear(); hostedAxes = 0; scrollsAlong = null; releaseInterception()
                 } else {
                     if (engine) endEngine()
@@ -286,7 +286,7 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
         }
         val action = view.fingers.touch(e)
         if (action < 0) return true
-        if (action != 2 || crossingSample(e) >= 0) hold(null)
+        if (action != 2 || crossingSample(e) != null) hold(null)
         if (action == 1) Exact.touched = e.eventTime
         if (engine) view.fingers.forward(e, action)
         if (action == 1 || action == 3) engine = false
@@ -321,33 +321,26 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
         return false
     }
 
-    /** Index of the first sample in [e] (`0 until historySize`, or `historySize` for the current point) whose
-     * displacement from ([downX], [downY]) crosses [slop] on either axis, or `-1` if none does. */
-    private fun crossingSample(e: MotionEvent): Int {
-        val n = e.historySize
-        for (h in 0 until n) {
-            if (abs(e.getHistoricalX(h) - downX) > slop || abs(e.getHistoricalY(h) - downY) > slop) return h
-        }
-        return if (abs(e.x - downX) > slop || abs(e.y - downY) > slop) n else -1
-    }
+    private fun crossingSample(e: MotionEvent): Crossing? =
+        Crossing.of(downX, downY, slop.toFloat(), e.historySize + 1, { sampleX(e, it) }, { sampleY(e, it) })
 
     private fun sampleX(e: MotionEvent, index: Int) = if (index < e.historySize) e.getHistoricalX(index) else e.x
     private fun sampleY(e: MotionEvent, index: Int) = if (index < e.historySize) e.getHistoricalY(index) else e.y
 
-    /** Whether a drag past the slop, longer along [dx] or [dy], is Exact's and not the hosted view's. A gesture's claim
+    /** Whether a drag past the slop is Exact's and not the hosted view's. A gesture's claim
      * on that axis is (bits 0 and 1 of the hit reply's claims), except when [yields] marks a strict ancestor `pan` or
      * CSS `touch-action` claim and [axes] declares that axis (LLP 1133.008 D8 item 6). Bit 2 says the up-and-down claim
      * is a sheet's drag alone (`BottomSheetBehavior`), so not from a view that [kept] its touch. Bits 3 and 4 are the
      * sheet's upward and downward claims over a nested scroller. */
-    private fun claimed(dx: Float, dy: Float, kept: Boolean, vertical: Float, axes: Int): Boolean =
-        if (dx > dy) {
+    private fun claimed(crossing: Crossing, kept: Boolean, axes: Int): Boolean =
+        if (crossing.sideways) {
             claims and 1 != 0 && !(axes and NativeModule.DRAG_HORIZONTAL != 0 && yields and 1 != 0)
         } else {
             val exactY = claims and 2 != 0 && !(
                 (kept && claims and 4 != 0) ||
                 (axes and NativeModule.DRAG_VERTICAL != 0 && yields and 2 != 0)
             )
-            val nestedSheetY = !kept && claims and (if (vertical < 0f) 8 else 16) != 0
+            val nestedSheetY = !kept && claims and (if (crossing.dySign < 0) 8 else 16) != 0
             exactY || nestedSheetY
         }
 

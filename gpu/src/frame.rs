@@ -532,7 +532,7 @@ impl Module {
         // of their current picture (`presented`). A frame in a buffer is
         // presented when the reader is handed it (`Module::buffer`), once the
         // GPU has finished it, not here.
-        let mut first: Vec<(u32, First)> = open
+        let first: Vec<(u32, First)> = open
             .canvases
             .iter()
             .filter(|c| c.complete && (c.texture.is_some() || c.buffer.is_some_and(|(_, p)| p)))
@@ -558,6 +558,8 @@ impl Module {
         let submit = |commands: Vec<wgpu::CommandBuffer>| {
             crate::performance::time(!timed.is_empty(), || gpu.queue.submit(commands)).1
         };
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+        let mut first = first;
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
         let (rode, submit_ms, metal_gate) = {
             let ride = !commands.is_empty()
@@ -1254,7 +1256,11 @@ mod scene_tests {
         assert_eq!(m.render(id, &frame), Some(false));
         let (size, bytes) = m.sampled_frame(id).expect("the presented pixels");
         assert_eq!(&size[..2], [8, 8]);
-        assert!(bytes.chunks_exact(4).all(|p| p == [0, 255, 0, 255]));
+        assert!(bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [0, 255, 0, 255]));
         assert!(m.flush());
         assert!(m.sync());
         assert_eq!(m.take_error(), "");
@@ -1274,7 +1280,11 @@ mod scene_tests {
         let expected = [0x3e00u16, 0xb400, 0x3600, 0x3c00]
             .map(u16::to_le_bytes)
             .concat();
-        assert!(bytes.chunks_exact(8).all(|p| p == expected));
+        assert!(bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .all(|p| p.as_slice() == expected));
 
         m.instances.get_mut(&id).unwrap().surface = Box::new(Layer(true));
         assert_eq!(m.render_readback(id, &frame, None), Some(false));

@@ -65,7 +65,7 @@ fn next(core: &Core, woke: &Receiver<()>) -> Outcome {
 
 fn event(outcome: Outcome) -> (String, String, String) {
     match outcome {
-        Outcome::Message(m) => (m.event, m.id, m.data),
+        Outcome::Message(m) => (m.event, m.id.into_string(), m.data),
         other => panic!("expected an event, got {other:?}"),
     }
 }

@@ -61,6 +61,17 @@ pub trait Lists<D: DataSource> {
     ) -> Result<bool, crate::instance::InstanceError> {
         Ok(false)
     }
+    /// Continue realizing newly visible rows for list `view` after layout
+    /// updated mounted row heights.
+    fn continue_collection_visible(
+        &self,
+        _: &mut Tree,
+        _: &mut Update<'_>,
+        _view: ViewId,
+        _: CollectionFill,
+    ) -> Result<bool, crate::instance::InstanceError> {
+        Ok(false)
+    }
     /// A host's report on list `view`: whether it changed, and the edges it
     /// reached.
     fn update_collection(
@@ -504,6 +515,11 @@ impl<D: DataSource> Runner<D> {
         })?;
         self.collection_feedback_with_message(feedback, fill, "malformed collection feedback")
     }
+    /// Exact rows built or rebound for the addressed list in the most recent
+    /// collection feedback or continuation turn (before any edge action ran).
+    pub fn last_collection_built(&self) -> usize {
+        self.last_collection_built
+    }
     /// [`Runner::collection_feedback_filled`] with no limit and no motion.
     pub fn collection_feedback(
         &mut self,
@@ -535,6 +551,9 @@ impl<D: DataSource> Runner<D> {
             return Err(RunnerError::Poisoned);
         }
         let view = feedback.view;
+        if fill.continue_visible {
+            return self.continue_collection_visible_inner(view, fill);
+        }
         if feedback.validate_with_fill(fill).is_err() {
             let site = self
                 .kernel
@@ -564,6 +583,10 @@ impl<D: DataSource> Runner<D> {
             (self.seams.lists)
                 .update_collection(&mut tree, &mut update, feedback, fill)
                 .map(|changed| {
+                    let built = update
+                        .work
+                        .rows_built
+                        .saturating_add(update.work.rows_rebound);
                     (
                         changed,
                         update.ops,
@@ -572,13 +595,15 @@ impl<D: DataSource> Runner<D> {
                         update.renewed,
                         update.shown,
                         update.refused,
+                        built,
                     )
                 })
         };
         self.tree = Some(tree);
         self.ids = ids;
         let ((changed, edge), ops, surfaces) = match result {
-            Ok((changed, ops, surfaces, notes, renewed, shown, refused)) => {
+            Ok((changed, ops, surfaces, notes, renewed, shown, refused, built)) => {
+                self.last_collection_built = built;
                 self.notes = notes;
                 self.renewed = renewed;
                 self.shown.extend(shown);
@@ -628,6 +653,91 @@ impl<D: DataSource> Runner<D> {
         if let Some(edges) = edge {
             let lists = self.seams.lists;
             lists.collection_edges(self, view, edges, fill.act, &mut result);
+        }
+        result.now_ms = self.now_ms;
+        Ok(result)
+    }
+
+    fn continue_collection_visible_inner(
+        &mut self,
+        view: ViewId,
+        fill: CollectionFill,
+    ) -> Result<Advanced, RunnerError> {
+        let mut tree = self.tree.take().expect("booted");
+        let mut ids = std::mem::take(&mut self.ids);
+        let result = {
+            let cell_margins = |view| super::render::cell_margins(&self.kernel, view);
+            let scroll_margin = |view| super::render::scroll_margin(&self.kernel, view);
+            let scroll_padding =
+                |view, port| super::render::scroll_padding(&self.kernel, view, port);
+            let mut update = self.instance_update(&mut ids);
+            update.reuse = self.reuse;
+            update.scroll_padding = Some(&scroll_padding);
+            update.scroll_margin = Some(&scroll_margin);
+            if self.kernel.arena().env().cell_spaces {
+                update.cell_margins = Some(&cell_margins);
+            }
+            (self.seams.lists)
+                .continue_collection_visible(&mut tree, &mut update, view, fill)
+                .map(|changed| {
+                    let work = update.work;
+                    (
+                        changed,
+                        update.ops,
+                        update.surfaces,
+                        update.notes,
+                        update.renewed,
+                        update.shown,
+                        update.refused,
+                        work,
+                    )
+                })
+        };
+        self.tree = Some(tree);
+        self.ids = ids;
+        let (changed, ops, surfaces) = match result {
+            Ok((changed, ops, surfaces, notes, renewed, shown, refused, work)) => {
+                self.last_collection_built = work.rows_built.saturating_add(work.rows_rebound);
+                accumulate_work(&mut self.tree.as_mut().expect("booted").last_work, work);
+                self.notes.extend(notes);
+                self.renewed.extend(renewed);
+                self.shown.extend(shown);
+                for (list, why) in refused {
+                    self.record_refusal(&list, why);
+                }
+                (changed, ops, surfaces)
+            }
+            Err(error) => {
+                self.poison();
+                return Err(error.into());
+            }
+        };
+        let mut result = Advanced {
+            receipts: Vec::new(),
+            now_ms: self.now_ms,
+            error: None,
+            stopped_on_request: false,
+            needs_apply: false,
+        };
+        let revealed = self
+            .shown
+            .revealed
+            .iter()
+            .any(|v| self.kernel.is_awaiting(*v));
+        if changed || !ops.is_empty() || revealed {
+            match self.apply(ops) {
+                Ok(receipt) => {
+                    self.publish_surfaces(surfaces);
+                    result.receipts.push(Timed {
+                        at_ms: self.now_ms,
+                        receipt,
+                    });
+                }
+                Err(error) => {
+                    self.poison();
+                    return Err(error);
+                }
+            }
         }
         result.now_ms = self.now_ms;
         Ok(result)
@@ -975,4 +1085,17 @@ impl<D: DataSource> Runner<D> {
             .and_then(|n| n.props.str(PropId::Id).map(str::to_owned))
             .unwrap_or_default()
     }
+}
+
+fn accumulate_work(total: &mut crate::instance::InstanceWork, work: crate::instance::InstanceWork) {
+    total.nodes_visited += work.nodes_visited;
+    total.rows_keyed += work.rows_keyed;
+    total.rows_reused += work.rows_reused;
+    total.regions_skipped += work.regions_skipped;
+    total.bindings_evaluated += work.bindings_evaluated;
+    total.rows_scanned += work.rows_scanned;
+    total.derives_evaluated += work.derives_evaluated;
+    total.store_bytes_copied += work.store_bytes_copied;
+    total.rows_rebound += work.rows_rebound;
+    total.rows_built += work.rows_built;
 }

@@ -40,7 +40,7 @@ enum Opened {
     Bytes(StreamingResponse, usize),
     Socket(Box<dyn MessageSource>, usize),
     /// A long poll (LLP 1016.000 D8), asked by its own loop: its first request and per-reply ceiling.
-    LongPoll(Request, usize),
+    LongPoll(Box<Request>, usize),
 }
 pub(super) use socket::{close as close_sockets, release, Socket};
 
@@ -131,7 +131,7 @@ fn opened(
                         max_response_bytes as usize
                     }
                 };
-                Ok((Opened::LongPoll(request.clone(), limit), b))
+                Ok((Opened::LongPoll(Box::new(request), limit), b))
             }
             Ok(b) if is_socket(&request.url) => open_socket(&b, request, &abort).map(|s| (s, b)),
             // A body from an app file, read as the stream opens (LLP 1108 D6 R2).
@@ -206,7 +206,7 @@ fn opened(
             read_socket(shared, ticket, socket, limit, abort, quiet)
         }
         Ok((Opened::LongPoll(request, limit), bindings)) => {
-            long_poll::run(shared, ticket, request, forced, &bindings, limit, abort)
+            long_poll::run(shared, ticket, *request, forced, &bindings, limit, abort)
         }
         Err(outcome) => complete(shared, ticket, outcome),
     }
@@ -680,7 +680,7 @@ pub struct EventStream {
     event: String,
     data: String,
     has_data: bool,
-    id: String,
+    id: Box<str>,
     limit: usize,
 }
 
@@ -694,7 +694,7 @@ impl EventStream {
             event: String::new(),
             data: String::new(),
             has_data: false,
-            id: String::new(),
+            id: Box::default(),
             limit,
         }
     }
@@ -772,7 +772,7 @@ impl EventStream {
                 self.has_data = true;
             }
             "event" => self.event = value.to_string(),
-            "id" if !value.contains('\0') => self.id = value.to_string(),
+            "id" if !value.contains('\0') => self.id = value.into(),
             _ => {}
         }
         Ok(None)

@@ -254,9 +254,9 @@ fn layout<const PAINT: bool>(
     let mut breaks = breaks.into_iter().peekable();
     let mut cells = Vec::new();
     let mut offset = 0;
-    for index in 0..runs.len() {
+    for (index, run) in runs.iter().enumerate() {
         clusters(text(index), |cluster| {
-            let glyph = cell(cluster, index, &runs[index]);
+            let glyph = cell(cluster, index, run);
             if out.limit.is_none() {
                 out.cluster(glyph);
             } else {

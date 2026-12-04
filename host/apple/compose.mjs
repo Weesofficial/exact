@@ -8,6 +8,7 @@ import { within } from '../../scripts/paths.mjs';
 import { directDependencies, swiftPackageFiles, swiftPackageInventories, swiftPackageOutputs } from '../../scripts/package-libraries.mjs';
 import { spawn, spawnSync, swiftOptimization } from './toolchain.mjs';
 import { evictArms, isPathSensitive, packageKeyArgs, probeDigest } from './arms.mjs';
+import { hasObjc, objcFlags, objcModuleMap } from './package-sources.mjs';
 import { staleModuleCache } from './extensions.mjs';
 import { swiftPackagesProblems } from '../../scripts/app.mjs';
 import { baseManifest } from '../../scripts/variants.mjs';
@@ -138,6 +139,8 @@ export function composedModule(packages, ownModule, config = new Map()) {
  * The final app library supplies the seam; the stub permits app Swift to import a package
  * without a build-time link cycle (LLP 1067.000.001 D1, D5). */
 export function packageCompiler({ packages, packageDir, packageTargets, packageCopies, seam, packagesRoot, swiftc, production, distribution, ios, tv, frameworkBundles = ios && production, minimum, app, extensions, swiftInputs }) {
+  const compilesObjc = p => hasObjc(p, `${p.extension}'s Apple implementation`);
+  packages.forEach(compilesObjc); // a half-declared bridge is refused before anything compiles
   const destination = tv ? 'tvos' : ios ? 'ios' : 'macos';
   // The OS a package directory compiles for: the build's own, or a roster probe route's, which its triple names.
   const osOf = (dir, flags = packageTargets.get(dir)[1]) => dir === packageDir ? destination : /-apple-(tvos|ios)/.exec(flags[flags.indexOf('-target') + 1])?.[1] ?? 'macos';
@@ -497,7 +500,7 @@ export function packageCompiler({ packages, packageDir, packageTargets, packageC
       // Compile package Objective-C sources via Clang module.modulemap + -I (LLP 1156.008.001 A3).
       const objcImports = [], objcObjects = [], objcInputs = [];
       let objcSnap = null, objcCacheable = true, objcSdkInfo = null, objcModuleMapReal = null;
-      if (p.objc?.length && p.objcModule) {
+      if (compilesObjc(p)) {
         const objcDir = resolve(dir, `objc-${p.module}`);
         rmSync(objcDir, { recursive: true, force: true });
         mkdirSync(objcDir, { recursive: true });
@@ -505,7 +508,7 @@ export function packageCompiler({ packages, packageDir, packageTargets, packageC
         objcSnap = snap;
         objcCacheable = !snap.uncacheable;
         const moduleMapPath = resolve(objcDir, 'module.modulemap');
-        writeFileSync(moduleMapPath, `module ${p.objcModule.name} {\n  header ${JSON.stringify(snap.headerPath)}\n  export *\n}\n`);
+        writeFileSync(moduleMapPath, objcModuleMap(p.objcModule.name, snap.headerPath));
         objcModuleMapReal = realpathSync(moduleMapPath);
         objcImports.push('-I', objcDir);
         objcInputs.push([p.objcModule.name, basename(snap.headerPath), snap.digest]);
@@ -523,8 +526,7 @@ export function packageCompiler({ packages, packageDir, packageTargets, packageC
           const objName = `${p.module}_objc_${j}`;
           const objPath = resolve(dir, `${objName}.o`);
           const depPath = resolve(objcDir, `${objName}.d`);
-          const clangArgs = ['--sdk', sdkName, 'clang', '-O2', '-fobjc-arc', '-fobjc-arc-exceptions', '-fmodules',
-            `-fmodules-cache-path=${cp}`, ...clangTarget, ...clangSdk, ...clangFsys,
+          const clangArgs = ['--sdk', sdkName, 'clang', ...objcFlags, `-fmodules-cache-path=${cp}`, ...clangTarget, ...clangSdk, ...clangFsys,
             '-I', snap.headerDir, '-MD', '-MF', depPath, '-c', src, '-o', objPath];
           const objResult = await kept(objName, clangArgs, [src], [snap.digest], dir, () => {
             rmSync(depPath, { force: true });
@@ -601,9 +603,7 @@ export function packageCompiler({ packages, packageDir, packageTargets, packageC
     }
     return placed.get(dir);
   };
-  const objcImports = dir => packages
-    .filter(p => p.objc?.length && p.objcModule)
-    .flatMap(p => ['-I', resolve(dir, `objc-${p.module}`)]);
+  const objcImports = dir => packages.filter(compilesObjc).flatMap(p => ['-I', resolve(dir, `objc-${p.module}`)]);
   const imports = dir => [...(productsByDirectory.get(dir) ?? []).flatMap(p => p.imports), ...objcImports(dir)];
   const link = dir => (productsByDirectory.get(dir) ?? []).flatMap(p => p.link);
   const stamp = dir => JSON.stringify([

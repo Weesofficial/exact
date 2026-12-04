@@ -92,6 +92,12 @@ extension Presenter {
         #if os(macOS)
         // AppKit remakes segment objects on each read; native equality keeps their cell and slot identity.
         var projections: [NSObject: UInt32] = [:]
+        #else
+        var projections: [ObjectIdentifier: UInt32] = [:]
+        #endif
+        #if os(iOS)
+        /// The controls UIKit shows for bar button items, each owed an element joined to its node.
+        var shownBarControls: [(id: UInt32, control: UIView)] = []
         #endif
         #if os(iOS) || os(tvOS)
         var nativeTabBar: UIView?
@@ -161,23 +167,56 @@ extension Presenter {
         }
         #endif
         #if os(iOS) || os(tvOS)
+        /// Whether the walk's rules leave `start` exposed: no view at or above it is hidden, transparent or hidden
+        /// from accessibility, and none `stops` it.
+        func exposed(_ start: UIView, unless stops: (UIView) -> Bool) -> Bool {
+            sequence(first: start, next: \.superview).allSatisfy { view in
+                !view.isHidden && view.alpha != 0 && !view.accessibilityElementsHidden && !stops(view)
+            }
+        }
         w.nativeTabBar = navigation.tabController.flatMap { tabs -> UIView? in
             guard let owner = tabs.viewIfLoaded,
                   roots.contains(where: { ($0 as? UIView).map { owner.isDescendant(of: $0) } ?? false }),
                   let bar = tabs.projectedTabBar, bar.window != nil,
-                  sequence(first: bar, next: { $0.superview }).allSatisfy({ view in
-                      !view.isHidden && view.alpha != 0 && !view.accessibilityElementsHidden && (view === bar || !view.isAccessibilityElement)
-                  }) else { return nil }
+                  exposed(bar, unless: { $0 !== bar && $0.isAccessibilityElement }) else { return nil }
             return bar
         }
         #endif
         #if os(iOS)
+        // A bar button item and the control UIKit holds for it are its node's, by identity, wherever the control is
+        // (LLP 1080.002 D5): outside its bar, or after its route left the top of the stack.
+        for (id, item) in navigation.madeBarItems() {
+            w.projections[ObjectIdentifier(item)] = id
+            guard let control = item.customView ?? item.agentBackingView, control.window != nil else { continue }
+            w.projections[ObjectIdentifier(control)] = id
+            // Owed an element unless UIKit's documented properties hide it or it certainly shows nothing: it has area,
+            // and no empty view above it clips it (the walk lists what a view with area clips out of sight). An empty
+            // view above it that does not clip still owes it: the walk leaves that subtree out where UIKit may not,
+            // as it can the tab bar (`tab-bar`).
+            if scope?.contains(id) != false, !control.bounds.isEmpty, !control.convert(control.bounds, to: nil).isEmpty,
+               exposed(control, unless: { $0.clipsToBounds && $0.bounds.isEmpty }),
+               roots.contains(where: { ($0 as? UIView).map { control.isDescendant(of: $0) } ?? false }) {
+                w.shownBarControls.append((id, control))
+            }
+        }
         if w.nativeTabBar is UITabBar, let items = navigation.tabController?.tabBar.items {
             w.tabControls = Set(items.compactMap { $0.agentBackingView.map(ObjectIdentifier.init) })
             w.tabItems = items.count
         }
         #endif
         for root in roots where !w.stopped { visit(root, parent: nil, depth: 0, exclusion: [], into: &w) }
+        #if os(iOS)
+        // A shown control whose node owns no element: UIKit exposed something else for it, or nothing the walk reached.
+        // Without UIKit's accessibility runtime no control is an element, which `process` reports below.
+        if !w.stopped, w.more == 0, !w.shownBarControls.isEmpty, Self.axRuntimeLoaded {
+            let joined = Set(w.elements.compactMap { $0["excluded"] == nil && $0["via"] as? String == "owner" ? $0["id"] as? UInt32 : nil })
+            let unjoined = w.shownBarControls.filter { !joined.contains($0.id) }.count
+            if unjoined > 0 {
+                let controls = unjoined == 1 ? "control the walk could not join to its authored node" : "controls the walk could not join to their authored nodes"
+                w.limits.append(["root": "bar-items", "reason": "UIKit shows \(unjoined) bar button \(controls)"])
+            }
+        }
+        #endif
         #if os(iOS) || os(tvOS)
         // Report an unverified native projection when the walk excludes the controller's bar and
         // does not expose its items' controls elsewhere
@@ -303,11 +342,14 @@ extension Presenter {
         let kids = children(of: o, into: &w)
         // UIKit's documented rule: a visible modal view hides its siblings —
         // applied where the modal view is one of the session's own.
-        let modal = kids.first { Self.isModal($0) && axOwner($0).0 != nil }
+        let modal = kids.first { Self.isModal($0) && axOwner($0, projections: w.projections).0 != nil }
         for child in kids {
             if w.stopped { break }
             let hidden = modal != nil && child !== modal
             if hidden, let sibling = child as? UIView, w.nativeTabBar?.isDescendant(of: sibling) == true { w.nativeTabBar = nil }
+            #if os(iOS)
+            if hidden, let sibling = child as? UIView { w.shownBarControls.removeAll { $0.control.isDescendant(of: sibling) } }
+            #endif
             if hidden && !w.excluded { continue }
             visit(child, parent: here, depth: depth + 1, exclusion: hidden ? exclusion + ["modalSibling"] : exclusion, into: &w)
         }
@@ -419,11 +461,7 @@ extension Presenter {
         }
         let i = w.elements.count
         var e: [String: Any] = ["i": i, "parent": parent ?? NSNull()]
-        #if os(macOS)
         let (id, via) = axOwner(obj, projections: w.projections)
-        #else
-        let (id, via) = axOwner(obj)
-        #endif
         e["id"] = id ?? NSNull()
         e["via"] = via
         // A hatch's part, joined by its bound view (LLP 1075.003.000.001 §3.5).
@@ -567,20 +605,22 @@ extension Presenter {
         return i
     }
 
-    /// D5: the view an element is, the view that declared it, or the view above it.
-    private func axOwner(_ obj: AnyObject) -> (UInt32?, String) {
-        #if os(macOS)
-        return axOwner(obj, projections: [:])
-        #else
+    #if os(iOS) || os(tvOS)
+    /// D5: the view an element is, the view that declared it (a bar button item's control is its node's), or the view above it.
+    private func axOwner(_ obj: AnyObject, projections: [ObjectIdentifier: UInt32]) -> (UInt32?, String) {
         if let n = obj as? NodeView { return (n.id, "self") }
         if let placed = obj as? PlacedElement, let native = placed.native,
-           Self.underSegments(native) { return axOwner(native) }
+           Self.underSegments(native) { return axOwner(native, projections: projections) }
         if let owned = obj as? InspectionOwned, let id = owned.inspectionViewId { return (id, "owner") }
         if let e = obj as? UIAccessibilityElement, let n = e.accessibilityContainer as? NodeView { return (n.id, "owner") }
-        let element = (obj as? UIView) ?? ((obj as? UIAccessibilityElement)?.accessibilityContainer as? UIView)
+        // A bar button item, its control, or an element either one holds.
+        let container = (obj as? UIAccessibilityElement)?.accessibilityContainer.map { $0 as AnyObject }
+        if let id = projections[ObjectIdentifier(obj)] ?? container.flatMap({ projections[ObjectIdentifier($0)] }) { return (id, "owner") }
+        let element = (obj as? UIView) ?? (container as? UIView)
         var v = element?.superview
         let control = obj is UIControl
         while let s = v {
+            if let id = projections[ObjectIdentifier(s)] { return (id, "owner") }
             if let segments = s as? LabelledSegmentedControl, let element,
                let id = segments.segmentOwner(of: element, owners: segments.segmentOwners) { return (id, "owner") }
             #if os(iOS)
@@ -592,10 +632,8 @@ extension Presenter {
             v = s.superview
         }
         return (nil, "none")
-        #endif
     }
-
-    #if os(macOS)
+    #else
     private func axOwner(_ obj: AnyObject, projections: [NSObject: UInt32]) -> (UInt32?, String) {
         if let object = obj as? NSObject, let id = projections[object] { return (id, "owner") }
         if let n = obj as? NodeView { return (n.id, "self") }
@@ -653,7 +691,7 @@ extension Presenter {
     /// An element outside a session-owned modal view, and outside the
     /// siblings UIKit's rule hides, is reachable around it: `outsideModal`.
     private func markModalLeaks(_ w: inout AxWalk) {
-        guard let modal = w.modalView as? UIView, axOwner(modal).0 != nil else { return }
+        guard let modal = w.modalView as? UIView, axOwner(modal, projections: w.projections).0 != nil else { return }
         for (k, obj) in w.objects.enumerated() where w.elements[k]["excluded"] == nil {
             var view = obj as? UIView
             if view == nil, let e = obj as? UIAccessibilityElement { view = e.accessibilityContainer as? UIView }

@@ -163,6 +163,7 @@ final class NodeExtras {
     var contextTransform = CGAffineTransform.identity
     package var flightLook: FlightLook?
     var columnRecord: ColumnRecord?
+    var columnRulesLayer: CALayer?
     var liveText: String?
     var reorderPan: UIPanGestureRecognizer?
     var reorderPress: UILongPressGestureRecognizer?
@@ -213,6 +214,8 @@ final class NodeExtras {
     var listSymbol = false
     var listRow = false
     var focusRing: CAShapeLayer?
+    /// The keyboard, or tvOS's remote, moved the focus here and it stays: its ring shows wherever the style lets it (`showFocusRing`).
+    var focusVisible = false
     var scrollEventQueued: Bool = false
     /// The last `scroll` event's values (`sendScrollEvent`).
     var lastScrollEvent: [Double] = []
@@ -448,6 +451,7 @@ extension NodeView {
     package var flightLook: FlightLook? { get { extras?.flightLook } set { if newValue != nil || extras != nil { more.flightLook = newValue } } }
     /// LLP 1093 D7: fragments or columns.
     package var columnRecord: ColumnRecord? { get { extras?.columnRecord } set { if newValue != nil || extras != nil { more.columnRecord = newValue } } }
+    var columnRulesLayer: CALayer? { get { extras?.columnRulesLayer } set { if newValue != nil || extras != nil { more.columnRulesLayer = newValue } } }
     var liveText: String? { get { extras?.liveText } set { if newValue != nil || extras != nil { more.liveText = newValue } } }
     var swipeOrigin: Double { get { extras?.swipeOrigin ?? 0 } set { if newValue != 0 || extras != nil { more.swipeOrigin = newValue } } }
     var contextRecognizer: UILongPressGestureRecognizer? { get { extras?.contextRecognizer } set { if newValue != nil || extras != nil { more.contextRecognizer = newValue } } }
@@ -552,6 +556,7 @@ extension NodeView {
         }
     }
     var focusRing: CAShapeLayer? { get { extras?.focusRing } set { if newValue != nil || extras != nil { more.focusRing = newValue } } }
+    var focusVisible: Bool { get { extras?.focusVisible ?? false } set { if newValue || extras != nil { more.focusVisible = newValue } } }
     var scrollEventQueued: Bool { get { extras?.scrollEventQueued ?? false } set { if newValue || extras != nil { more.scrollEventQueued = newValue } } }
     var lastScrollEvent: [Double] { get { extras?.lastScrollEvent ?? [] } set { if !newValue.isEmpty || extras != nil { more.lastScrollEvent = newValue } } }
     var dispatchingScrollEvent: Bool { get { extras?.dispatchingScrollEvent ?? false } set { if newValue || extras != nil { more.dispatchingScrollEvent = newValue } } }

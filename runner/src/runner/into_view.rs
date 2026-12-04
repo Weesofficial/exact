@@ -253,6 +253,7 @@ impl<D: DataSource> Runner<D> {
                 total.derives_evaluated += work.derives_evaluated;
                 total.store_bytes_copied += work.store_bytes_copied;
                 total.rows_rebound += work.rows_rebound;
+                total.rows_built += work.rows_built;
             }
             statuses.push(status);
         }

@@ -454,6 +454,7 @@ final class KeyboardFocusIOSTests: XCTestCase {
 
     /// LLP 1104 D6 (amended 2026-11-05): `outline: none` takes the ring off a
     /// control Tab reached, which still takes the focus; unset, it is back.
+    /// A restyle moves the ring both ways, and rings no focus a touch gave.
     func testOutlineNoneShowsNoRingOnAControlTabReached() {
         let (p, first, _, _, _) = fixture()
         first.applyStyle(["outline_style": .string("none")])
@@ -461,10 +462,48 @@ final class KeyboardFocusIOSTests: XCTestCase {
         XCTAssertTrue(first.isFirstResponder)
         XCTAssertNil(first.focusRing, "no ring for outline: none")
         first.applyStyle([:])
-        first.showFocusRing(true)
         XCTAssertNotNil(first.focusRing, "the ring without it")
         first.applyStyle(["outline_style": .string("none")])
         XCTAssertNil(first.focusRing, "a restyle takes it off")
+        p.moveFocus(backward: true)
+        XCTAssertTrue(first.becomeFirstResponder())
+        first.applyStyle([:])
+        XCTAssertNil(first.focusRing, "a touch's focus stays unringed through a restyle")
+    }
+
+    /// A `focus` handler that sends the focus on leaves no ring on the control
+    /// Tab reached, and none for a restyle to draw there.
+    func testAFocusHandlerThatSendsTheFocusOnLeavesNoRing() {
+        let (p, first, _, _, last) = fixture()
+        first.handlers = ["press", "focus"]
+        last.applyProps(set: ["id": "last"], clear: [])
+        p.onFocus = { id in if id == first.id { p.focusElement(["last"]) } }
+        defer { p.onFocus = nil } // the handler holds the presenter
+        p.moveFocus(backward: false)
+        XCTAssertTrue(last.isFirstResponder, "the handler's focus() is where the focus ends")
+        XCTAssertNil(first.focusRing, "no ring on the control the focus left")
+        first.applyStyle(["outline_style": .string("none")])
+        first.applyStyle([:])
+        XCTAssertNil(first.focusRing, "nor one a restyle draws")
+    }
+
+    /// A menu sets a node's focus aside while it shows and gives it back as
+    /// it was (`MenuFocus`): with the ring Tab gave it, with none after a touch.
+    func testAMenuGivesTheFocusBackWithItsRing() {
+        let (p, first, _, _, _) = fixture()
+        p.moveFocus(backward: false)
+        p.menus.focus.setAside()
+        XCTAssertFalse(first.isFirstResponder)
+        XCTAssertNil(first.focusRing, "no ring while the menu has the focus")
+        p.menus.focus.restore()
+        XCTAssertTrue(first.isFirstResponder)
+        XCTAssertNotNil(first.focusRing, "the ring Tab gave it is back with the focus")
+        p.moveFocus(backward: true)
+        XCTAssertTrue(first.becomeFirstResponder())
+        p.menus.focus.setAside()
+        p.menus.focus.restore()
+        XCTAssertTrue(first.isFirstResponder)
+        XCTAssertNil(first.focusRing, "a touch's focus comes back unringed")
     }
 
     /// HTML's `tabindex` (LLP 1088 D7.3): an explicit value makes a plain box

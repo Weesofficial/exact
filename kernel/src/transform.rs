@@ -5,6 +5,10 @@ use crate::{
 };
 pub use exact_motion::{TransformClamp, TransformDragAxis, TransformDragBounds};
 
+/// The authored drag bounds invert or cannot resolve at the target's size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidTransformDragBounds;
+
 /// One coherent, generation-checked authored transform binding.
 ///
 /// This proves source eligibility only. Hosts separately validate current
@@ -32,9 +36,13 @@ impl TransformDragBinding {
     }
 
     /// Resolve a [`TransformClamp`] against the target's border-box dimensions
-    /// `[width, height]` at hold begin. Returns `None` if `axis == Both`, or
-    /// `Err(())` if authored percentage/calc bounds invert (`min > max`) at this size.
-    pub fn resolve_clamp(self, width: f64, height: f64) -> Result<Option<TransformClamp>, ()> {
+    /// `[width, height]` at hold begin. Returns `Ok(None)` if `axis == Both`.
+    /// Returns [`InvalidTransformDragBounds`] if the bounds invert or fail to resolve.
+    pub fn resolve_clamp(
+        self,
+        width: f64,
+        height: f64,
+    ) -> Result<Option<TransformClamp>, InvalidTransformDragBounds> {
         if !self.axis.is_confined() {
             return Ok(None);
         }
@@ -44,7 +52,7 @@ impl TransformDragBinding {
             TransformDragAxis::Both => return Ok(None),
         };
         let range = match self.bounds {
-            Some(bounds) => Some(bounds.resolve(extent).ok_or(())?),
+            Some(bounds) => Some(bounds.resolve(extent).ok_or(InvalidTransformDragBounds)?),
             None => None,
         };
         Ok(Some(TransformClamp {

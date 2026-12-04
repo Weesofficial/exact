@@ -974,7 +974,7 @@ impl Collection {
             // window's do: only rest keeps what travel built.
             let cap = if leaving_rows == Leaving::Retire {
                 usize::MAX
-            } else if limit == 0 || keeps_at_rest(fill) {
+            } else if leaving_rows == Leaving::Keep || limit == 0 || keeps_at_rest(fill) {
                 0
             } else {
                 (2 * limit as usize).max(4)
@@ -1122,6 +1122,7 @@ impl Collection {
             awaiting: false,
             held: false,
         };
+        u.work.rows_built += 1;
         self.count_row(u, |w| w.row_constructed += 1);
         self.mounted_shown(u, &mut mounted);
         Ok(mounted)

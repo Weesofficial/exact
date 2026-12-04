@@ -26,7 +26,7 @@ import UIKit
 import ExactKit
 
 /// A hidden tab bar's UIKit wrappers can remain visible to accessibility.
-/// Hide only its branch, stopping before any child controller's content.
+/// Hide only the wrappers that hold the bar alone.
 final class TabController: UITabBarController {
     private weak var hostRef: NavigationHost?
     var host: NavigationHost? {
@@ -79,17 +79,10 @@ final class TabController: UITabBarController {
         let hidden: Bool
         if #available(iOS 18.0, tvOS 18.0, *) { hidden = isTabBarHidden } else { hidden = tabBar.isHidden }
         guard hidden else { restoreBarAccessibility(); return }
-        // Stop before the branch that holds the accessory too, which UIKit keeps where the bar was
-        var accessory: UIView?
-        #if os(iOS)
-        if #available(iOS 26.0, *) { accessory = bottomAccessory?.contentView }
-        #endif
+        // A wrapper with another subview holds what UIKit still shows where the bar was: the accessory, or in a
+        // vertical bar (the iPhone Duo) the navigation's Back and bar buttons
         var group: UIView = tabBar
-        while let parent = group.superview, parent !== view,
-              !children.contains(where: { $0.viewIfLoaded?.isDescendant(of: parent) == true }),
-              accessory?.isDescendant(of: parent) != true {
-            group = parent
-        }
+        while let parent = group.superview, parent !== view, parent.subviews.count == 1 { group = parent }
         guard group !== tabBar else { restoreBarAccessibility(); return }
         if barGroup !== group {
             restoreBarAccessibility()

@@ -1,6 +1,8 @@
 //! The verified https links an app claims, as the compatibility identity records them (LLP 1038 D8).
 use serde_json::{json, Map, Value};
 
+type LinkScope = (String, Vec<String>, Vec<String>);
+
 fn sorted_strings(value: Option<&Value>) -> Vec<String> {
     let mut items: Vec<String> = value
         .and_then(Value::as_array)
@@ -22,9 +24,9 @@ fn normalize_origin(origin: &str) -> String {
         .to_owned()
 }
 
-fn canonical_link_scopes(json: &Value) -> Option<Vec<(String, Vec<String>, Vec<String>)>> {
+fn canonical_link_scopes(json: &Value) -> Option<Vec<LinkScope>> {
     let scopes = json.get("link_scopes")?.as_array()?;
-    let mut out: Vec<(String, Vec<String>, Vec<String>)> = scopes
+    let mut out: Vec<LinkScope> = scopes
         .iter()
         .filter_map(|entry| {
             let origin = normalize_origin(entry.get("origin")?.as_str()?);
@@ -38,7 +40,7 @@ fn canonical_link_scopes(json: &Value) -> Option<Vec<(String, Vec<String>, Vec<S
 }
 
 fn canonical_android_app_links(json: &Value) -> Vec<Value> {
-    let mut entries: Vec<(String, Vec<String>, Vec<String>)> = json
+    let mut entries: Vec<LinkScope> = json
         .pointer("/host/android/appLinks")
         .and_then(Value::as_array)
         .into_iter()

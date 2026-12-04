@@ -485,10 +485,17 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     }
     @objc func focusNextNode() { presenter?.moveFocus(backward: false) }
     @objc func focusPreviousNode() { presenter?.moveFocus(backward: true) }
+    /// The keyboard moved the focus here (Tab, an arrow in a radio group), or a focus it
+    /// moved comes back (`MenuFocus`, `CarriedFocus`): its ring, unless a `focus` handler
+    /// has already sent the focus on (`Presenter.focusElement`).
+    func keyboardFocused() { if isFirstResponder { showFocusRing(true) } }
     /// The ring a keyboard-focused control shows, as the web's `:focus-visible`
     /// and AppKit's focus ring do: drawn when Tab moved the focus here, never
-    /// for a touch, and inside the box so no clip hides it; none for `outlineNone`.
+    /// for a touch, and inside the box so no clip hides it; none under `outlineNone`.
+    /// While the focus stays (`focusVisible`), a restyle that sets `outline: none`
+    /// takes the ring off and one that unsets it puts the ring back (`applyStyle`).
     func showFocusRing(_ shown: Bool) {
+        focusVisible = shown
         guard shown, !isNativeTextControl, !outlineNone else { focusRing?.removeFromSuperlayer(); focusRing = nil; return }
         let ring = focusRing ?? CAShapeLayer()
         #if os(tvOS)
@@ -1137,7 +1144,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     }
     func applyStyle(_ s: NodeStyle) {
         defer { presenter?.noteOwedText(self) }
-        defer { video?.update(); layoutContent(); applyCssVisibility(); if columnRecord?.columns.isEmpty == false { layoutColumnRules() } }
+        defer { video?.update(); layoutContent(); applyCssVisibility() }
         let origin = style["transform_origin"]
         let old = style
         style = s
@@ -1167,6 +1174,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         applyAffordances()
         if textArea != nil { styleTextArea() }
         if field != nil { applyFieldStyle() }
+        if focusVisible, old["outline_style"] != s["outline_style"] { showFocusRing(true) } // LLP 1104 D6
         if s["transform_origin"] != origin { applyTransform() }
         applySpace(changedFrom: old)
         decorationChanged(from: old)
@@ -1251,6 +1259,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if materialView != nil, scroll == nil { rehomeMaterialChildren() }
         syncGlassGroup()
         settleVibrancy()
+        if columnRecord?.columns.isEmpty == false { layoutColumnRules() }
     }
 
     var scrollWaits: Bool { swipeOwner && !scrollNeeded && !handlers.contains("scroll") && !handlers.contains("scrollend") }

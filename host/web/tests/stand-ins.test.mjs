@@ -104,3 +104,18 @@ test('extracted text takes from its source only the imports it reads free, as th
   expect(glue.glueImports(source, 'const local = 1;')).toEqual({ names: [], code: '' });
   expect(() => glue.glueImports(source, 'function (')).toThrow('glue.js fixture: the text does not parse: ');
 });
+
+test('a page that serves only some modules takes only their imports, under a default export with no name', () => {
+  const source = `
+    import fallback, { driver } from './driver.js';
+    import * as tools from './tools.js';
+    export function run(request) {
+      switch (request.op) { case 'state': return driver(tools.pick, fallback, document.title); }
+    }
+  `;
+  const text = `const tools = {};\nexport default function (request) { switch (request.op) { ${glue.glueCase(source, 'state')} } }`;
+  expect(glue.glueImports(source, text, ['./tools.js'])).toEqual({ names: [], code: '' });
+  expect(glue.glueImports(source, text.replace('const tools = {};', ''), ['./tools.js'])).toEqual({ names: ['tools'], code: "import * as tools from './tools.js';" });
+  expect(glue.glueImports(source, text, ['./driver.js', './tools.js']).names).toEqual(['fallback', 'driver']);
+  expect(glue.glueImports(source, 'export default class { run() { return driver; } }').names).toEqual(['driver']);
+});

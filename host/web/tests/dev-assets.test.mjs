@@ -1,8 +1,9 @@
 // The dev page reads a generation's assets/ and deck/ files when the page asks for them (dev.js `later`).
 import {test, expect} from 'bun:test';
-import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {createHash} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+import {bundleHostModule} from '../../web-js/glue.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const encoder = new TextEncoder();
@@ -14,14 +15,17 @@ test('a generation reads its assets when asked, verified, and keeps them for the
   const context = {TextEncoder, TextDecoder, URL, URLSearchParams, AbortController, AbortSignal, Response, setTimeout, clearTimeout, performance, crypto,
     console: {error: (...a) => errors.push(a.join(' '))}, location: {origin: 'http://localhost', href: 'http://localhost/', search: ''},
     EventSource: class { constructor() { stream = this; } },
-    document: {body: {appendChild: el => el}, createElement: () => ({remove() {}}), querySelector: () => null},
+    // The root carries no boot time, so the page waits for one and watches no render (dev.js `watchBuild`)
+    document: {body: {appendChild: el => el}, createElement: () => ({remove() {}}), querySelector: () => null, getElementById: () => ({dataset: {}})},
+    MutationObserver: class { observe() {} disconnect() {} },
     navigator: {sendBeacon() {}}, requestAnimationFrame: callback => callback(), addEventListener() {},
     matchMedia: () => ({matches: false, addEventListener() {}}), localStorage: {getItem: () => '1', setItem() {}},
     fetch: async url => { const path = new URL(url, 'http://localhost/').pathname; if (path.startsWith('/g/')) fetched.push(path); return new Response(files.get(path) ?? '{}'); },
     exact: {ready: Promise.resolve(), compat: {inputs: {app: 'fixture'}},
       reloadGeneration: async (plan, assets) => { booted.push(assets); return true; }},
   };
-  runInNewContext(readFileSync(new URL('../dev.js', import.meta.url), 'utf8'), context);
+  // The dev client as the dev server serves it (host/web/dev.mjs): one script, its imports bundled in
+  runInNewContext(await bundleHostModule(fileURLToPath(new URL('../../..', import.meta.url)), 'dev.js'), context);
   const generation = async (corrupt = false) => {
     seq += 1;
     const prefix = `http://localhost/g/${seq}/`, plan = Uint8Array.of(seq);
@@ -39,6 +43,8 @@ test('a generation reads its assets when asked, verified, and keeps them for the
     stream.onmessage({data: JSON.stringify({...dev, envelope: prefix + 'exact.json'})});
     // The page hashes what it fetched on no fixed turn: wait for its boot, at most 2 s.
     for (let i = 0; i < 400 && booted.length === before; i++) await new Promise(r => setTimeout(r, 5));
+    // A generation that never booted would answer with the one before it
+    expect(booted.length).toBe(before + 1);
     return booted.at(-1);
   };
 

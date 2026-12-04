@@ -67,6 +67,36 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
         .expect("empty hooks cannot refuse")
     }
 
+    /// Total pipelines contributing to the shared pipeline cache:
+    /// engine pipelines plus monotonically accumulated hook pipelines.
+    pub(crate) fn pipeline_cache_work(&self) -> u64 {
+        self.residency_work()
+            .pipeline_creations
+            .saturating_add(self.hook_pipelines)
+            .saturating_add(
+                self.custom_material_pipelines
+                    .load(std::sync::atomic::Ordering::Relaxed),
+            )
+            .saturating_add(
+                self.hook_metrics
+                    .as_ref()
+                    .map_or(0, |metrics| metrics.engine.pipelines),
+            )
+    }
+
+    fn record_hook_pipelines<H: crate::Hooks>(&mut self, hooks: &H) {
+        if let Some(work) = hooks.work() {
+            let delta = if work.pipelines >= self.hook_pipelines_last {
+                work.pipelines - self.hook_pipelines_last
+            } else {
+                // A lower count is a new hook value (device loss or hot reload).
+                work.pipelines
+            };
+            self.hook_pipelines = self.hook_pipelines.saturating_add(delta);
+            self.hook_pipelines_last = work.pipelines;
+        }
+    }
+
     /// After the encoded frame's submit: map what it copied for reading.
     pub(crate) fn submitted(&mut self) {
         // A look keeps its saved levels until submission; it cannot validate
@@ -84,7 +114,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
         self.pipelines.reap_specializations();
         self.cull.map_counts();
         if self.pipelines.cache.handle.is_some() {
-            let work = self.residency_work().pipeline_creations;
+            let work = self.pipeline_cache_work();
             self.pipelines.cache.save(work);
         }
     }
@@ -125,6 +155,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             &mut ran_hook_stage,
         );
         if H::ENABLED {
+            self.record_hook_pipelines(hooks);
             self.hook_metrics.as_mut().unwrap().record_frame(
                 hooks,
                 ran_hook_stage,
@@ -165,6 +196,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             color_format: wgpu::TextureFormat::Rgba16Float,
             depth_format: wgpu::TextureFormat::Depth32Float,
             sample_count: self.pipelines.samples,
+            rung: self.rung,
             poses,
         };
         let mut times = [None; 6];
@@ -615,6 +647,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
                 models: &self.models,
                 pipelines: &self.pipelines,
                 instance: &binds.layout,
+                created: &self.custom_material_pipelines,
             })
         } else {
             None
@@ -625,6 +658,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             &self.queue,
             &binding.bind,
             &binding.layout,
+            self.pipelines.cache.handle.as_ref(),
         );
         let deadline = view.time.deadline;
         let start = (measure || deadline.is_some()).then(crate::perf::Stamp::now);
@@ -749,9 +783,10 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             );
             self.texture_creations += targets.texture_count();
             if let Some(metrics) = &mut self.hook_metrics {
+                let depth = u64::from(targets.has_depth_pipeline());
                 metrics.engine.textures += targets.texture_count();
-                metrics.engine.pipelines += u64::from(retained);
-                metrics.engine.buffers += u64::from(retained);
+                metrics.engine.pipelines += depth;
+                metrics.engine.buffers += depth;
             }
             self.hook_targets = Some(targets);
             self.bloom = None;

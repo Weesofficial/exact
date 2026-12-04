@@ -145,7 +145,8 @@ function freeReferences(root) {
       case 'FunctionDeclaration':
       case 'FunctionExpression':
       case 'ArrowFunctionExpression': {
-        if (node.type === 'FunctionDeclaration') frame.bindings.add(node.id.name);
+        // An `export default` declaration may have no name.
+        if (node.type === 'FunctionDeclaration' && node.id) frame.bindings.add(node.id.name);
         const params = scope(frame);
         if (node.id) params.bindings.add(node.id.name);
         if (node.type !== 'ArrowFunctionExpression') params.bindings.add('arguments');
@@ -155,7 +156,7 @@ function freeReferences(root) {
       }
       case 'ClassDeclaration':
       case 'ClassExpression':
-        if (node.type === 'ClassDeclaration') frame.bindings.add(node.id.name);
+        if (node.type === 'ClassDeclaration' && node.id) frame.bindings.add(node.id.name);
         frame = scope(frame);
         if (node.id) frame.bindings.add(node.id.name);
         visit(node.superClass, frame);
@@ -239,13 +240,14 @@ export function glueClosure(source, names, supplied = []) {
 
 // For a page served beside `source` that runs `text`, taken from it, over the real modules. `code`: the source's import
 // declarations narrowed to the bindings the text reads, so an import the source comes to read arrives with it.
-// `names`: those bindings, which `glueStandIns` takes as `imported`.
-export function glueImports(source, text) {
+// `names`: those bindings, which `glueStandIns` takes as `imported`. `modules`: the specifiers of the modules the page
+// serves, when it cannot serve them all. An import from any other is not taken, and the page binds its name itself.
+export function glueImports(source, text, modules) {
   const parsed = parseSync('fixture.js', text);
   if (parsed.errors.length) throw new Error(`glue.js fixture: the text does not parse: ${parsed.errors[0].message}`);
   const read = freeReferences(parsed.program), names = [], declarations = [];
   for (const entry of parseSync('glue.js', source).program.body) {
-    if (entry.type !== 'ImportDeclaration') continue;
+    if (entry.type !== 'ImportDeclaration' || modules && !modules.includes(entry.source.value)) continue;
     const taken = entry.specifiers.filter(specifier => read.has(specifier.local.name));
     const written = specifier => source.slice(specifier.start, specifier.end), from = `from ${source.slice(entry.source.start, entry.source.end)};`;
     // A default or a namespace specifier stands outside the braces the named ones share.

@@ -790,15 +790,17 @@ package final class TextEngine {
     }
 
     /// `stretch` is CSS `font-stretch`: it chooses among a declared family's
-    /// faces and sets a variable face's `wdth`, a platform family's too
-    /// (San Francisco's widths). `variations` is CSS
+    /// faces and sets a variable face's `wdth`, a platform family's and the
+    /// control font's too (San Francisco's widths). `variations` is CSS
     /// `font-variation-settings`, set after both.
     package func font(size: CGFloat, weight: Int, family: Int, italic: Bool, stretch: CGFloat = 100,
                       variations: [FontAxis] = []) -> PlatformFont {
-        if let f = presentation?.controlFont(self, size: size, weight: weight, family: family, italic: italic) { return f }
+        let control = presentation?.controlFont(self, size: size, weight: weight, family: family, italic: italic)
+        if let control, stretch == 100, variations.isEmpty { return control }
         let key = FontKey(family: family, size: size, weight: weight, italic: italic, stretch: stretch,
                           extra: variations.isEmpty ? nil : "v:\(FontAxis.key(variations))")
         if let f = fonts[key] { return f }
+        if let control { return cacheFont(TextEngine.cssAxes(control, stretch: stretch, variations: variations, size: size), for: key) }
         if let faces = catalog[family], !faces.isEmpty {
             let face = TextEngine.matched(faces, weight: weight, italic: italic, stretch: stretch)
             func candidate(_ face: RegisteredFace) -> PlatformFont {

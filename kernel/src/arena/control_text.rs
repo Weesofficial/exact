@@ -2,14 +2,32 @@
 use super::*;
 use crate::{Appearance, ControlFont, FieldKind};
 
-/// Contract has no word-spacing row. All its other UA typography rows stop.
-pub(crate) fn stopped_rows() -> StyleMask {
+/// A font's face: the rows that choose its family, size, weight, slant, width
+/// and axes. It stops whole at a native control (LLP 1104 D4) and at a
+/// readout a bar hosts (LLP 1141.004 D3). A font feature row
+/// (`font-variant-numeric`, `font-variant-ligatures`, `font-feature-settings`)
+/// is not among them: it applies in whatever face the text is drawn
+/// (LLP 1019 D13).
+pub(crate) fn face_rows() -> StyleMask {
     let mut rows = StyleMask::EMPTY;
     for id in [
         StyleId::FontFamily,
         StyleId::FontSize,
         StyleId::FontWeight,
         StyleId::FontStyle,
+        StyleId::FontStretch,
+        StyleId::FontVariationSettings,
+        StyleId::FontOpticalSizing,
+    ] {
+        rows.set(id);
+    }
+    rows
+}
+
+/// Contract has no word-spacing row. All its other UA typography rows stop.
+pub(crate) fn stopped_rows() -> StyleMask {
+    let mut rows = face_rows();
+    for id in [
         StyleId::LineHeight,
         StyleId::LetterSpacing,
         StyleId::TextTransform,

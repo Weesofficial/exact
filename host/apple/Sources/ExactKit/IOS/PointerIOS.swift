@@ -571,7 +571,9 @@ extension NodeView {
                 if pressed != overlayHoldsPress { pressed = overlayHoldsPress }
             }
         }
-        guard contact.routeActive else { return }
+        // A lift the route no longer takes is the route's cancel. Without it each node between this one and
+        // the one whose press was refused or cancelled keeps its contact, and a custom invoker its look.
+        guard contact.routeActive else { contact.destination?.touchesCancelled(touches, with: event); return }
         guard !disabled else { pressed = false; inlinePressed = nil; linkPressed = nil; svgPressed = nil; return }
         if let target = svgPressed {
             svgPressed = nil

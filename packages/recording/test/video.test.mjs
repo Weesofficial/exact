@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
+import { implementationSources } from '../../../host/apple/package-sources.mjs';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -17,8 +18,8 @@ test.skipIf(process.platform !== 'darwin')('Apple video recording writes a playa
     run(['swiftc', '-parse-as-library', '-emit-library', '-static', '-module-name', 'ExactPackage', '-emit-module',
       '-emit-module-path', join(out, 'ExactPackage.swiftmodule'), 'host/apple/modules/ExactPackage.swift', '-o', join(out, 'libExactPackage.a')]);
     run(['swiftc', '-parse-as-library', '-swift-version', '5', '-I', out, '-L', out, '-lExactPackage',
-      'packages/media-capture/apple/MediaCapture.swift', 'packages/media-capture/apple/VideoCapture.swift',
-      'packages/recording/apple/Recording.swift', 'packages/recording/apple/VideoRecorder.swift', 'packages/recording/test/Video.swift', '-o', join(out, 'video')]);
+      ...implementationSources('packages/media-capture/apple', out), ...implementationSources('packages/recording/apple', out),
+      'packages/recording/test/Video.swift', '-o', join(out, 'video')]);
     const results = ['', 'delayed', 'rate'].map(scenario => spawnSync(join(out, 'video'),
       [join(out, 'files'), ...(scenario ? [scenario] : [])], { encoding: 'utf8', timeout: 20000 }));
     expect(results.map(r => r.status), results.map(r => r.stderr).join('\n')).toEqual([0, 0, 0]);

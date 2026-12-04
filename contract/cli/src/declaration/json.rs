@@ -79,99 +79,6 @@ pub(super) fn shape_order(
         .collect())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn json_holds_a_json_values_type_and_nothing_else() {
-        for held in [
-            "PublicKeyCredentialCreationOptionsJSON",
-            "CloudRecordWrite[]",
-            "option<Record>[][]",
-            "any",
-            "number[]",
-            "bool",
-            "enum<a|b>",
-        ] {
-            assert!(json_holds(held), "{held}");
-        }
-        for held in [
-            "bytes",
-            "string|bytes",
-            "json<X>",
-            "handle<file>",
-            "unit",
-            "lower",
-            "Map<A>",
-            "",
-        ] {
-            assert!(!json_holds(held), "{held}");
-        }
-    }
-
-    #[test]
-    fn a_list_or_option_of_json_is_json() {
-        for ty in [
-            "json<X>",
-            "json<X[]>",
-            "json<X>[]",
-            "option<json<X>[]>",
-            "option<json<X>>",
-        ] {
-            assert!(is_json(&Value::from(ty)), "{ty}");
-        }
-        for ty in ["X", "option<X>", "X[]"] {
-            assert!(!is_json(&Value::from(ty)), "{ty}");
-        }
-    }
-
-    #[test]
-    fn ordinary_package_shapes_keep_their_name_order() {
-        use contract_syntax::Span;
-        for (text, name, expected) in [
-            (
-                include_str!("../../../../packages/health/exact.json"),
-                "HealthBucket",
-                vec!["end", "start", "value"],
-            ),
-            (
-                include_str!("../../../../packages/barcode-detection/exact.json"),
-                "Rect",
-                vec!["height", "width", "x", "y"],
-            ),
-            (
-                include_str!("../../../../packages/calls/exact.json"),
-                "CallEvent",
-                vec!["held", "muted"],
-            ),
-        ] {
-            let json = serde_json::from_str(text).unwrap();
-            let shapes = super::super::shapes(
-                &json,
-                &shape_order(text).unwrap(),
-                Span {
-                    line: 1,
-                    col: 0,
-                    end_col: 0,
-                    source_id: 0,
-                },
-            )
-            .unwrap();
-            let shape = shapes.iter().find(|s| s.name == name).unwrap();
-            assert_eq!(
-                shape
-                    .fields
-                    .iter()
-                    .map(|f| f.name.as_str())
-                    .collect::<Vec<_>>(),
-                expected,
-                "{name}"
-            );
-        }
-    }
-}
-
 /// Collect the interface's own and imported record declarations before checking its agent words.
 pub(crate) fn agent_shapes(root: &std::path::Path, package: &str) -> Result<Value, String> {
     let root = std::path::absolute(root.join(".")).map_err(|e| e.to_string())?;
@@ -320,4 +227,97 @@ pub(crate) fn agent_value_fits(ty: &str, value: &Value, shapes: &Value) -> Resul
         })
     }
     raw(ty, value, shapes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_holds_a_json_values_type_and_nothing_else() {
+        for held in [
+            "PublicKeyCredentialCreationOptionsJSON",
+            "CloudRecordWrite[]",
+            "option<Record>[][]",
+            "any",
+            "number[]",
+            "bool",
+            "enum<a|b>",
+        ] {
+            assert!(json_holds(held), "{held}");
+        }
+        for held in [
+            "bytes",
+            "string|bytes",
+            "json<X>",
+            "handle<file>",
+            "unit",
+            "lower",
+            "Map<A>",
+            "",
+        ] {
+            assert!(!json_holds(held), "{held}");
+        }
+    }
+
+    #[test]
+    fn a_list_or_option_of_json_is_json() {
+        for ty in [
+            "json<X>",
+            "json<X[]>",
+            "json<X>[]",
+            "option<json<X>[]>",
+            "option<json<X>>",
+        ] {
+            assert!(is_json(&Value::from(ty)), "{ty}");
+        }
+        for ty in ["X", "option<X>", "X[]"] {
+            assert!(!is_json(&Value::from(ty)), "{ty}");
+        }
+    }
+
+    #[test]
+    fn ordinary_package_shapes_keep_their_name_order() {
+        use contract_syntax::Span;
+        for (text, name, expected) in [
+            (
+                include_str!("../../../../packages/health/exact.json"),
+                "HealthBucket",
+                vec!["end", "start", "value"],
+            ),
+            (
+                include_str!("../../../../packages/barcode-detection/exact.json"),
+                "Rect",
+                vec!["height", "width", "x", "y"],
+            ),
+            (
+                include_str!("../../../../packages/calls/exact.json"),
+                "CallEvent",
+                vec!["held", "muted"],
+            ),
+        ] {
+            let json = serde_json::from_str(text).unwrap();
+            let shapes = super::super::shapes(
+                &json,
+                &shape_order(text).unwrap(),
+                Span {
+                    line: 1,
+                    col: 0,
+                    end_col: 0,
+                    source_id: 0,
+                },
+            )
+            .unwrap();
+            let shape = shapes.iter().find(|s| s.name == name).unwrap();
+            assert_eq!(
+                shape
+                    .fields
+                    .iter()
+                    .map(|f| f.name.as_str())
+                    .collect::<Vec<_>>(),
+                expected,
+                "{name}"
+            );
+        }
+    }
 }

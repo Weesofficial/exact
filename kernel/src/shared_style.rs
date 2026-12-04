@@ -143,11 +143,13 @@ impl<T> Interner<T> {
     }
 }
 
+type EncodedStyle = (Rc<StyleProps>, Box<[u8]>);
+
 /// Authored styles by content hash, caching each style's encoded value payload
 /// past its mask prefix so hits compare bytes without re-encoding.
 #[derive(Debug, Clone, Default)]
 struct StyleTable {
-    table: HashMap<u64, Bucket<(Rc<StyleProps>, Box<[u8]>)>, BuildHasherDefault<IdHasher>>,
+    table: HashMap<u64, Bucket<EncodedStyle>, BuildHasherDefault<IdHasher>>,
     entries: usize,
     swept: usize,
 }

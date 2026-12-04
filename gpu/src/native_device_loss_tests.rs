@@ -109,7 +109,7 @@ fn default_surface_reconstructs_on_device_loss_with_replayed_state_and_fresh_gpu
     }
 
     impl FormatOnly {
-        fn new() -> Box<dyn Surface> {
+        fn boxed() -> Box<dyn Surface> {
             let instance = NEXT_GEN.fetch_add(1, Ordering::Relaxed);
             LOG.lock().unwrap().push(format!("new:{instance}"));
             Box::new(Self {
@@ -345,7 +345,7 @@ fn default_surface_reconstructs_on_device_loss_with_replayed_state_and_fresh_gpu
 
     static TEST_REG: Registry = Registry {
         surfaces: &[
-            ("formatOnly", 1, FormatOnly::new),
+            ("formatOnly", 1, FormatOnly::boxed),
             ("retained", 0, || {
                 Box::new(Retained {
                     ticks: 0,

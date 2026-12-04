@@ -840,32 +840,26 @@ mod tests {
             prerendered: false,
         };
         let verdicts = [JsVerdict::Refused("syntax error".into())];
-        assert_eq!(
-            report(
-                Path::new("/unused"),
-                std::slice::from_ref(&case),
-                &verdicts,
-                None,
-                false,
-                true,
-                true,
-            )
-            .unwrap(),
-            false
-        );
-        assert_eq!(
-            report(
-                Path::new("/unused"),
-                std::slice::from_ref(&case),
-                &verdicts,
-                None,
-                false,
-                true,
-                false,
-            )
-            .unwrap(),
-            true
-        );
+        assert!(!report(
+            Path::new("/unused"),
+            std::slice::from_ref(&case),
+            &verdicts,
+            None,
+            false,
+            true,
+            true,
+        )
+        .unwrap());
+        assert!(report(
+            Path::new("/unused"),
+            std::slice::from_ref(&case),
+            &verdicts,
+            None,
+            false,
+            true,
+            false,
+        )
+        .unwrap());
     }
 
     #[test]

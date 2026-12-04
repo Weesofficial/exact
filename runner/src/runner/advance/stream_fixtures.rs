@@ -103,7 +103,7 @@ pub(in crate::runner) fn step_message(
             }
             Ok(Some(Message {
                 event: name.clone().unwrap_or_default(),
-                id: id.clone().unwrap_or_default(),
+                id: id.as_deref().map(Box::from).unwrap_or_default(),
                 data: data.clone(),
                 ..Default::default()
             }))

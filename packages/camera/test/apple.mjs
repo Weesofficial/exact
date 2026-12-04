@@ -27,10 +27,11 @@
 // simulator, which has no camera: `NotFoundError`.
 //
 // usage: bun packages/camera/test/apple.mjs [macos] [ios] [--sim <name|udid>] [--ask]
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { implementationSources } from '../../../host/apple/package-sources.mjs';
 import { checker, here, makeFixture, root, run } from './fixture.mjs';
 
 const argv = process.argv.slice(2), sim = argv.includes('--sim') ? argv[argv.indexOf('--sim') + 1] : process.env.EXACT_SIM;
@@ -38,57 +39,61 @@ const hosts = argv.filter((a, i) => ['macos', 'ios'].includes(a) && argv[i - 1] 
 const { check, failed } = checker();
 
 {
-  const out = mkdtempSync(join(tmpdir(), 'exact-camera-swift-')), packages = resolve(root, 'packages');
-  run('xcrun', ['swiftc', '-parse-as-library', '-emit-library', '-static', '-module-name', 'ExactPackage', '-emit-module', '-emit-module-path', join(out, 'ExactPackage.swiftmodule'),
-    resolve(root, 'host/apple/modules/ExactPackage.swift'), '-o', join(out, 'libExactPackage.a')], out);
-  const tests = {
-    interruptions: ['media-capture/apple/MediaCapture.swift', 'media-capture/apple/VideoCapture.swift'],
-    'agent-clip': ['camera/apple/Camera.swift', 'camera/apple/Viewfinder.swift', 'camera/apple/AgentClip.swift'],
-    'photo-failure': ['camera/apple/Camera.swift', 'camera/apple/Viewfinder.swift', 'camera/apple/AgentClip.swift'],
-    calibration: ['media-capture/apple/MediaCapture.swift', 'media-capture/apple/VideoCapture.swift',
-      'fixtures/camera-calibration/apple/CameraCalibration.swift'],
-  };
-  for (const [test, sources] of Object.entries(tests)) {
-    run('xcrun', ['swiftc', '-parse-as-library', '-swift-version', '5', '-I', out, '-L', out, '-lExactPackage', ...sources.map((f) => join(packages, f)),
-      join(here, `${test}.swift`), '-o', join(out, test)], out);
-    const r = spawnSync(join(out, test), test === 'agent-clip' ? [join(out, 'photo.jpg')] : [], { cwd: out, encoding: 'utf8' }), lines = r.stdout.trim().split('\n');
-    for (const line of lines) {
-      const [verdict, where, ...name] = line.split(' ');
-      if (verdict === 'PASS' || verdict === 'FAIL') check(where, name.join(' '), verdict === 'PASS', line);
+  const out = mkdtempSync(join(tmpdir(), 'exact-camera-swift-'));
+  try {
+    run('xcrun', ['swiftc', '-parse-as-library', '-emit-library', '-static', '-module-name', 'ExactPackage', '-emit-module', '-emit-module-path', join(out, 'ExactPackage.swiftmodule'),
+      resolve(root, 'host/apple/modules/ExactPackage.swift'), '-o', join(out, 'libExactPackage.a')], out);
+    const capture = implementationSources('packages/media-capture/apple', out), camera = implementationSources('packages/camera/apple', out);
+    const tests = {
+      interruptions: capture,
+      'agent-clip': camera,
+      'photo-failure': camera,
+      calibration: [...capture, ...implementationSources('packages/fixtures/camera-calibration/apple', out)],
+    };
+    for (const [test, sources] of Object.entries(tests)) {
+      run('xcrun', ['swiftc', '-parse-as-library', '-swift-version', '5', '-I', out, '-L', out, '-lExactPackage', ...sources,
+        join(here, `${test}.swift`), '-o', join(out, test)], out);
+      const r = spawnSync(join(out, test), test === 'agent-clip' ? [join(out, 'photo.jpg')] : [], { cwd: out, encoding: 'utf8' }), lines = r.stdout.trim().split('\n');
+      for (const line of lines) {
+        const [verdict, where, ...name] = line.split(' ');
+        if (verdict === 'PASS' || verdict === 'FAIL') check(where, name.join(' '), verdict === 'PASS', line);
+      }
+      // It exits 1 after a FAIL line; any other way it stopped short.
+      if (r.status !== 0 && !lines.some((l) => l.startsWith('FAIL '))) check(`apple-${test}`, 'runs to its end', false, `${r.status ?? r.signal}: ${r.stderr}`);
     }
-    // It exits 1 after a FAIL line; any other way it stopped short.
-    if (r.status !== 0 && !lines.some((l) => l.startsWith('FAIL '))) check(`apple-${test}`, 'runs to its end', false, `${r.status ?? r.signal}: ${r.stderr}`);
-  }
-  rmSync(out, { recursive: true, force: true });
+  } finally { rmSync(out, { recursive: true, force: true }); }
 }
 
 // The system camera UI's answer, compiled for the iOS simulator and run there (`simctl spawn`): the simulator has no
 // camera to show the UI with, so the delegate is handed what the picker would hand it.
 if (hosts.length === 0 || hosts.includes('ios')) {
-  const out = mkdtempSync(join(tmpdir(), 'exact-camera-ios-')), packages = resolve(root, 'packages'), target = 'arm64-apple-ios17.0-simulator';
-  const swiftc = (...args) => run('xcrun', ['-sdk', 'iphonesimulator', 'swiftc', '-target', target, '-parse-as-library', ...args], out);
-  swiftc('-emit-library', '-static', '-module-name', 'ExactPackage', '-emit-module', '-emit-module-path', join(out, 'ExactPackage.swiftmodule'),
-    resolve(root, 'host/apple/modules/ExactPackage.swift'), '-o', join(out, 'libExactPackage.a'));
-  swiftc('-swift-version', '5', '-I', out, '-L', out, '-lExactPackage', join(packages, 'camera/apple/Camera.swift'), join(packages, 'camera/apple/Viewfinder.swift'), join(packages, 'camera/apple/AgentClip.swift'),
-    join(here, 'camera-app.swift'), '-o', join(out, 'camera-app'));
-  swiftc('-swift-version', '5', '-I', out, '-L', out, '-lExactPackage', join(packages, 'media-capture/apple/MediaCapture.swift'),
-    join(packages, 'media-capture/apple/VideoCapture.swift'), join(packages, 'fixtures/camera-calibration/apple/CameraCalibration.swift'),
-    join(here, 'calibration.swift'), '-o', join(out, 'calibration'));
-  // The simulator the drive uses, booted and waited for (host/apple/devices.mjs, as build.mjs chooses it).
-  const { simulator } = await import(resolve(root, 'host/apple/devices.mjs'));
-  const device = simulator(sim);
-  const r = spawnSync('xcrun', ['simctl', 'spawn', device.udid, join(out, 'camera-app')], { encoding: 'utf8' }), lines = r.stdout.trim().split('\n');
-  for (const line of lines) {
-    const [verdict, where, ...name] = line.split(' ');
-    if (verdict === 'PASS' || verdict === 'FAIL') check(where, name.join(' '), verdict === 'PASS', line);
-  }
-  if (r.status !== 0 && !lines.some((l) => l.startsWith('FAIL '))) check('apple-camera-app', `runs to its end on ${device.name}`, false, `${r.status ?? r.signal}: ${r.stderr}`);
-  const calibration = spawnSync('xcrun', ['simctl', 'spawn', device.udid, join(out, 'calibration')], { encoding: 'utf8' });
-  check('apple-calibration', 'configuration and matrix decoding on iOS', calibration.status === 0, calibration.stdout + calibration.stderr);
-  rmSync(out, { recursive: true, force: true });
+  const out = mkdtempSync(join(tmpdir(), 'exact-camera-ios-')), target = 'arm64-apple-ios17.0-simulator';
+  try {
+    const implementation = (dir) => implementationSources(dir, out, { xcrun: ['-sdk', 'iphonesimulator'], clang: ['-target', target] });
+    const swiftc = (...args) => run('xcrun', ['-sdk', 'iphonesimulator', 'swiftc', '-target', target, '-parse-as-library', ...args], out);
+    swiftc('-emit-library', '-static', '-module-name', 'ExactPackage', '-emit-module', '-emit-module-path', join(out, 'ExactPackage.swiftmodule'),
+      resolve(root, 'host/apple/modules/ExactPackage.swift'), '-o', join(out, 'libExactPackage.a'));
+    swiftc('-swift-version', '5', '-I', out, '-L', out, '-lExactPackage', ...implementation('packages/camera/apple'),
+      join(here, 'camera-app.swift'), '-o', join(out, 'camera-app'));
+    swiftc('-swift-version', '5', '-I', out, '-L', out, '-lExactPackage', ...implementation('packages/media-capture/apple'),
+      ...implementation('packages/fixtures/camera-calibration/apple'), join(here, 'calibration.swift'), '-o', join(out, 'calibration'));
+    // The simulator the drive uses, booted and waited for (host/apple/devices.mjs, as build.mjs chooses it).
+    const { simulator } = await import(resolve(root, 'host/apple/devices.mjs'));
+    const device = simulator(sim);
+    const r = spawnSync('xcrun', ['simctl', 'spawn', device.udid, join(out, 'camera-app')], { encoding: 'utf8' }), lines = r.stdout.trim().split('\n');
+    for (const line of lines) {
+      const [verdict, where, ...name] = line.split(' ');
+      if (verdict === 'PASS' || verdict === 'FAIL') check(where, name.join(' '), verdict === 'PASS', line);
+    }
+    if (r.status !== 0 && !lines.some((l) => l.startsWith('FAIL '))) check('apple-camera-app', `runs to its end on ${device.name}`, false, `${r.status ?? r.signal}: ${r.stderr}`);
+    const calibration = spawnSync('xcrun', ['simctl', 'spawn', device.udid, join(out, 'calibration')], { encoding: 'utf8' });
+    check('apple-calibration', 'configuration and matrix decoding on iOS', calibration.status === 0, calibration.stdout + calibration.stderr);
+  } finally { rmSync(out, { recursive: true, force: true }); }
 }
 
 const { app } = makeFixture(), name = basename(app);
+// Removed on exit, which a build or drive that throws reaches too.
+process.on('exit', () => rmSync(dirname(app), { recursive: true, force: true }));
 Object.assign(process.env, { EXACT_APP_DIR: app, EXACT: root, HERMES_LEAN_SYS_OFFLINE: '1', EXACT_IDENTITY: process.env.EXACT_IDENTITY ?? '-' });
 const { open } = await import(resolve(root, 'scripts/agent.mjs'));
 
@@ -201,6 +206,5 @@ for (const host of hosts.length ? hosts : ['macos', 'ios']) {
     await s.close();
   }
 }
-if (existsSync(app)) rmSync(dirname(app), { recursive: true, force: true });
 console.log(failed() ? `${failed()} failed` : 'all passed');
 process.exit(failed() ? 1 : 0);

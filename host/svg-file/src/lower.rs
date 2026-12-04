@@ -14,8 +14,9 @@ use std::collections::HashMap;
 
 /// Elements past this count are a file no picture needs (D2's bound).
 pub const MAX_ELEMENTS: usize = 50_000;
-/// Nesting past this depth is a file no picture needs.
-pub const MAX_DEPTH: usize = 256;
+/// The deepest level a node of the document takes, which is the kernel's
+/// bound on its tree: the root view is level 0 and the `svg` level 1.
+pub const MAX_DEPTH: usize = exact_kernel::MAX_DEPTH as usize;
 
 /// Lower the events of a document to its ops.
 pub fn lower(events: Vec<Event>) -> Result<Document, Error> {
@@ -29,6 +30,7 @@ pub fn lower(events: Vec<Event>) -> Result<Document, Error> {
         text: false,
         fonts: Vec::new(),
         font_ids: HashMap::new(),
+        named: None,
     };
     // The sheet applies to every element, those before it too: read the
     // whole document's `style` elements first.
@@ -50,7 +52,7 @@ pub fn lower(events: Vec<Event>) -> Result<Document, Error> {
                     ));
                 }
                 let natural = Natural::read(attrs);
-                let (id, _) = l.element(&events, &mut i, None, 0, 400)?;
+                let (id, _) = l.element(&events, &mut i, None, 1, 400)?;
                 root = Some((id, natural));
             }
             Event::End { line, .. } => return Err(Error::at(*line, "an end tag at the root")),
@@ -102,6 +104,125 @@ struct Lowerer {
     text: bool,
     fonts: Vec<Vec<(bool, String)>>,
     font_ids: HashMap<Vec<(bool, String)>, u16>,
+    /// [`named`], once a `switch` bypasses a child.
+    named: Option<Vec<bool>>,
+}
+
+/// The element's `id`, trimmed as `attribute` trims a value. An empty one
+/// names nothing.
+fn element_id(attrs: &[(String, String)]) -> Option<&str> {
+    attrs
+        .iter()
+        .rev()
+        .find(|(name, _)| name == "id")
+        .and_then(|(_, value)| {
+            let id = value.trim();
+            (!id.is_empty()).then_some(id)
+        })
+}
+
+/// For each start event, whether its element or one below it makes a node
+/// with a non-empty `id`, the only name a reference takes.
+fn named(events: &[Event]) -> Vec<bool> {
+    fn close(open: &mut Vec<usize>, named: &mut [bool]) {
+        if let (Some(at), Some(&parent)) = (open.pop(), open.last()) {
+            named[parent] |= named[at];
+        }
+    }
+    let mut named = vec![false; events.len()];
+    let mut open = Vec::new();
+    let mut i = 0;
+    while i < events.len() {
+        match &events[i] {
+            Event::Start {
+                name, attrs, empty, ..
+            } => {
+                let nested = !open.is_empty();
+                // As `element` skips it, with what it holds.
+                let Ok((node_type, excluded)) = lowered_type(local(name), attrs, nested) else {
+                    Lowerer::skip(events, &mut i);
+                    continue;
+                };
+                named[i] = element_id(attrs).is_some();
+                // Nothing below a root whose conditions fail, or below a
+                // node that holds no children, makes a node.
+                if (excluded && !nested) || !node_type.can_hold_children() {
+                    if let Some(&parent) = open.last() {
+                        named[parent] |= named[i];
+                    }
+                    Lowerer::skip(events, &mut i);
+                    continue;
+                }
+                open.push(i);
+                if *empty {
+                    close(&mut open, &mut named);
+                }
+            }
+            Event::End { .. } => close(&mut open, &mut named),
+            Event::Text(_) => {}
+        }
+        i += 1;
+    }
+    debug_assert!(open.is_empty(), "the tokenizer closes every element");
+    named
+}
+
+/// Whether an element's conditional-processing attributes exclude it.
+/// No user languages reach this loader, so `systemLanguage` cannot match.
+fn is_excluded(node_type: NodeType, attrs: &[(String, String)]) -> bool {
+    let conditional = matches!(
+        node_type,
+        NodeType::Svg
+            | NodeType::SvgViewport
+            | NodeType::SvgGroup
+            | NodeType::SvgPath
+            | NodeType::SvgPolyline
+            | NodeType::SvgPolygon
+            | NodeType::SvgCircle
+            | NodeType::SvgEllipse
+            | NodeType::SvgLine
+            | NodeType::SvgRect
+            | NodeType::SvgText
+            | NodeType::SvgTSpan
+            | NodeType::SvgDefs
+            | NodeType::SvgUse
+            | NodeType::SvgMask
+            | NodeType::SvgPattern
+            | NodeType::SvgSymbol
+    );
+    conditional
+        && attrs
+            .iter()
+            .any(|(name, _)| matches!(name.as_str(), "requiredExtensions" | "systemLanguage"))
+}
+
+/// The node type an element lowers to and whether its conditions fail.
+/// An excluded non-root element lowers to `SvgDefs` so its descendants stay
+/// reference targets without inheriting the ancestor's condition.
+fn lowered_type(
+    tag: &str,
+    attrs: &[(String, String)],
+    nested: bool,
+) -> Result<(NodeType, bool), Option<&'static str>> {
+    let base = node_type(tag, nested)?;
+    let excluded = is_excluded(base, attrs);
+    let lowered = if excluded && nested {
+        NodeType::SvgDefs
+    } else {
+        base
+    };
+    Ok((lowered, excluded))
+}
+
+/// Refuse a node at a level past [`MAX_DEPTH`].
+fn check_depth(depth: usize, line: usize) -> Result<(), Error> {
+    if depth > MAX_DEPTH {
+        return Err(Error::at(
+            line,
+            format!("elements nested deeper than {MAX_DEPTH}"),
+        ));
+    }
+    Ok(())
 }
 
 /// The node type an element lowers to; `None` for one that is skipped
@@ -208,6 +329,19 @@ impl Lowerer {
         Ok(())
     }
 
+    /// Charge an element, or a node the lowerer adds, against
+    /// [`MAX_ELEMENTS`].
+    fn count(&mut self, line: usize) -> Result<(), Error> {
+        self.elements += 1;
+        if self.elements > MAX_ELEMENTS {
+            return Err(Error::at(
+                line,
+                format!("more than {MAX_ELEMENTS} elements"),
+            ));
+        }
+        Ok(())
+    }
+
     /// Skip the subtree from the start event at `*i`, leaving `*i` past it.
     fn skip(events: &[Event], i: &mut usize) {
         let mut depth = 0usize;
@@ -232,12 +366,13 @@ impl Lowerer {
     }
 
     /// Lower the element whose start event is at `*i`, leaving `*i` past
-    /// its end; its node id and whether its conditions pass.
+    /// its end; its node id and whether its conditions pass. `depth` is the
+    /// level its node takes.
     fn element(
         &mut self,
         events: &[Event],
         i: &mut usize,
-        parent: Option<&str>,
+        parent: Option<(&str, NodeType)>,
         depth: usize,
         inherited_weight: u16,
     ) -> Result<(u32, bool), Error> {
@@ -250,23 +385,10 @@ impl Lowerer {
         else {
             unreachable!("element starts at a start event");
         };
-        if depth > MAX_DEPTH {
-            return Err(Error::at(
-                *line,
-                format!("elements nested deeper than {MAX_DEPTH}"),
-            ));
-        }
-        self.elements += 1;
-        if self.elements > MAX_ELEMENTS {
-            return Err(Error::at(
-                *line,
-                format!("more than {MAX_ELEMENTS} elements"),
-            ));
-        }
+        self.count(*line)?;
         let tag = local(name).to_string();
-        let nested_svg = tag == "svg" && parent.is_some();
-        let node_type = match node_type(&tag, nested_svg) {
-            Ok(t) => t,
+        let (node_type, excluded) = match lowered_type(&tag, attrs, parent.is_some()) {
+            Ok(resolved) => resolved,
             Err(why) => {
                 if let Some(why) = why {
                     self.warn(|| format!("line {line}: `<{name}>` {why}"));
@@ -275,40 +397,22 @@ impl Lowerer {
                 return Ok((0, false));
             }
         };
-        // No user languages reach this loader, so `systemLanguage` cannot match.
-        let conditional = matches!(
-            node_type,
-            NodeType::Svg
-                | NodeType::SvgViewport
-                | NodeType::SvgGroup
-                | NodeType::SvgPath
-                | NodeType::SvgPolyline
-                | NodeType::SvgPolygon
-                | NodeType::SvgCircle
-                | NodeType::SvgEllipse
-                | NodeType::SvgLine
-                | NodeType::SvgRect
-                | NodeType::SvgText
-                | NodeType::SvgTSpan
-                | NodeType::SvgDefs
-                | NodeType::SvgUse
-                | NodeType::SvgMask
-                | NodeType::SvgPattern
-                | NodeType::SvgSymbol
-        );
-        let excluded = conditional
-            && attrs
-                .iter()
-                .any(|(name, _)| matches!(name.as_str(), "requiredExtensions" | "systemLanguage"));
+        if let Some((parent_tag, parent_type)) = parent {
+            // The kernel's shapes, `use` and `stop` hold no children, where
+            // SVG 2 lets a shape hold a paint server.
+            if !parent_type.can_hold_children() {
+                self.warn(|| {
+                    format!(
+                        "line {line}: `<{name}>` inside `<{parent_tag}>` is not read, so a reference to it finds nothing: move it out of `<{parent_tag}>`"
+                    )
+                });
+                Self::skip(events, i);
+                return Ok((0, false));
+            }
+        }
+        check_depth(depth, *line)?;
         let id = self.next;
         self.next += 1;
-        // Keep excluded subtrees as definitions so their descendants remain
-        // reference targets without inheriting the ancestor's condition.
-        let node_type = if excluded && parent.is_some() {
-            NodeType::SvgDefs
-        } else {
-            node_type
-        };
         self.ops.push(Op::CreateView { id, node_type });
         if excluded && parent.is_none() {
             // Nothing in this image can draw, but its natural size still applies.
@@ -347,24 +451,81 @@ impl Lowerer {
                         }
                         *i += 1;
                     }
-                    Event::Start { attrs, .. } => {
+                    Event::Start {
+                        name: child_name,
+                        attrs,
+                        line: child_line,
+                        ..
+                    } => {
                         // `switch`: the first child whose conditions pass
                         // draws (SVG 2 §5.6). Feature requirements cannot be
                         // evaluated here, so they select the fallback.
-                        if switched
-                            && (taken || attrs.iter().any(|(name, _)| name == "requiredFeatures"))
-                        {
+                        let bypassed = switched
+                            && (taken || attrs.iter().any(|(name, _)| name == "requiredFeatures"));
+                        // A bypassed child draws only through a reference,
+                        // and none reaches a subtree that names no node.
+                        if bypassed && !self.named.get_or_insert_with(|| named(events))[*i] {
                             Self::skip(events, i);
                             continue;
                         }
                         if !text.is_empty() {
-                            children.push(self.text_child(std::mem::take(&mut text), *line)?);
+                            children.push(self.text_child(
+                                std::mem::take(&mut text),
+                                depth + 1,
+                                *line,
+                            )?);
                         }
-                        let (child, passes) =
-                            self.element(events, i, Some(&tag), depth + 1, weight)?;
-                        if child != 0 {
+                        // A bypassed child that would draw where it stands
+                        // goes under a `defs` of its own. Any other draws only
+                        // through a reference as it is.
+                        let wrap = if bypassed {
+                            let Ok((child_type, _)) = lowered_type(local(child_name), attrs, true)
+                            else {
+                                unreachable!("a bypassed child that names a node lowers to one");
+                            };
+                            child_type.renders()
+                        } else {
+                            false
+                        };
+                        let (child, passes) = self.element(
+                            events,
+                            i,
+                            Some((&tag, node_type)),
+                            depth + 1 + usize::from(wrap),
+                            weight,
+                        )?;
+                        if child == 0 {
+                            debug_assert!(
+                                !bypassed,
+                                "a bypassed child that names a node makes one"
+                            );
+                            continue;
+                        }
+                        if wrap {
+                            // Under a `defs` of its own it keeps its place
+                            // among its siblings, which decides between two
+                            // elements of one `id`.
+                            assert!(
+                                depth < MAX_DEPTH,
+                                "the `defs` is above a child within the bound"
+                            );
+                            self.count(*child_line)?;
+                            let defs = self.next;
+                            self.next += 1;
+                            self.ops.push(Op::CreateView {
+                                id: defs,
+                                node_type: NodeType::SvgDefs,
+                            });
+                            self.ops.push(Op::SetChildren {
+                                id: defs,
+                                children: vec![child],
+                            });
+                            children.push(defs);
+                        } else {
                             children.push(child);
-                            taken |= passes;
+                            if !bypassed {
+                                taken |= passes;
+                            }
                         }
                     }
                 }
@@ -378,23 +539,22 @@ impl Lowerer {
                     value: PropValue::Str(text.into()),
                 });
             } else {
-                children.push(self.text_child(text, *line)?);
+                children.push(self.text_child(text, depth + 1, *line)?);
             }
         }
         if !children.is_empty() {
+            assert!(
+                node_type.can_hold_children(),
+                "{node_type:?} cannot hold children"
+            );
             self.ops.push(Op::SetChildren { id, children });
         }
         Ok((id, !excluded))
     }
 
-    fn text_child(&mut self, text: String, line: usize) -> Result<u32, Error> {
-        self.elements += 1;
-        if self.elements > MAX_ELEMENTS {
-            return Err(Error::at(
-                line,
-                format!("more than {MAX_ELEMENTS} elements"),
-            ));
-        }
+    fn text_child(&mut self, text: String, depth: usize, line: usize) -> Result<u32, Error> {
+        self.count(line)?;
+        check_depth(depth, line)?;
         let id = self.next;
         self.next += 1;
         self.ops.push(Op::CreateView {
@@ -444,7 +604,6 @@ impl Lowerer {
         };
         let mut style_attr = None;
         let mut class = None;
-        let mut element_id = None;
         // SVG 2 (the `href` attribute): a plain `href` wins over `xlink:href`.
         let has_href = attrs.iter().any(|(name, _)| name == "href");
         for (name, value) in attrs {
@@ -463,29 +622,37 @@ impl Lowerer {
             match key {
                 "style" => style_attr = Some(value.clone()),
                 "class" => class = Some(value.clone()),
-                "id" => {
-                    element_id = Some(value.clone());
-                    put("id".into(), value.clone());
-                }
+                "id" => {}
                 _ => put(key.into(), value.clone()),
             }
+        }
+        let element_id = element_id(attrs);
+        if let Some(id) = element_id {
+            put("id".into(), id.to_string());
         }
         let classes: Vec<&str> = class
             .as_deref()
             .map(|c| c.split_whitespace().collect())
             .unwrap_or_default();
+        // CSS has no `id` property. Only the attribute names the element,
+        // which is what `named` reads.
+        let mut declare = |name: String, value: String| {
+            if name != "id" {
+                put(name, value);
+            }
+        };
         for (name, value) in self
             .sheet
-            .matching(tag, element_id.as_deref(), &classes, &mut self.style_work)
+            .matching(tag, element_id, &classes, &mut self.style_work)
             .map_err(|limit| Error::at(line, limit.to_string()))?
         {
-            put(name.clone(), value.clone());
+            declare(name.clone(), value.clone());
         }
         if let Some(style) = &style_attr {
             for (name, value) in css::declarations_bounded(style, &mut self.style_work)
                 .map_err(|limit| Error::at(line, limit.to_string()))?
             {
-                put(name, value);
+                declare(name, value);
             }
         }
         let mut patch = StyleProps::default();
@@ -644,20 +811,25 @@ impl Lowerer {
             return Attr::Ignored;
         }
         if name == "href" {
-            // A reference into this file; anything else is external and
-            // dropped, as a browser drops it from a picture.
-            return if value.starts_with('#') {
+            // A reference into this file; an empty fragment names nothing,
+            // and anything else is external and dropped, as a browser drops
+            // it from a picture.
+            return if value.is_empty() || value == "#" {
+                Attr::Ignored
+            } else if value.starts_with('#') {
                 Attr::Prop(
                     PropId::from_name("href").expect("href"),
                     PropValue::Str(value.into()),
                 )
-            } else if value.is_empty() {
-                Attr::Ignored
             } else {
                 Attr::ExternalReference
             };
         }
         if let Some(prop) = PropId::from_name(name) {
+            debug_assert!(
+                prop != PropId::Id || !value.is_empty(),
+                "an empty `id` names no node"
+            );
             let value = match prop.kind() {
                 PropKind::Str => PropValue::Str(value.into()),
                 PropKind::Float => match exact_num::parse_f64(value) {

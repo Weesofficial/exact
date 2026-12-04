@@ -1109,20 +1109,7 @@ impl<D: DataSource> Host<D> {
                 Some("invalid collection feedback time".into()),
             );
         }
-        match self.runner.collection_feedback_bytes(bytes) {
-            Ok(mut result) => {
-                if result.receipts.is_empty() && result.error.is_none() {
-                    return self.finish_collection();
-                }
-                self.now_ms = self.now_ms.max(now_ms);
-                for timed in &mut result.receipts {
-                    timed.at_ms = self.now_ms;
-                }
-                let error = result.error.map(|e| format!("{e:?}"));
-                self.in_inert_entry(|host| host.commit(&result.receipts, error))
-            }
-            Err(error) => self.finish(Batch::new(), Some(format!("{error:?}"))),
-        }
+        self.commit_collection_feedback(bytes, now_ms)
     }
 
     /// The agent's `tap <list> into <key>` (LLP 1070.000 §5).

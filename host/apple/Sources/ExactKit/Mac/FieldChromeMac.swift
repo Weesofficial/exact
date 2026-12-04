@@ -149,8 +149,9 @@ extension TextEngine {
             return cacheFont(base, for: key)
         }
         let font = TextEngine.cssWeight(weight, size: size) { stop in
-            var descriptor = base.fontDescriptor.addingAttributes([.traits: [NSFontDescriptor.TraitKey.weight: TextEngine.namedWeight(stop).rawValue]])
-            if italic { descriptor = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.italic)) }
+            var traits: [NSFontDescriptor.TraitKey: Any] = [.weight: TextEngine.namedWeight(stop).rawValue]
+            if italic { traits[.symbolic] = base.fontDescriptor.symbolicTraits.subtracting(.bold).union(.italic).rawValue }
+            let descriptor = base.fontDescriptor.addingAttributes([.traits: traits])
             return NSFont(descriptor: descriptor, size: size) ?? self.font(size: size, weight: stop, family: 0, italic: italic)
         }
         return cacheFont(font, for: key)

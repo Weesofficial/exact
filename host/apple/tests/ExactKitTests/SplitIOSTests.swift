@@ -7,10 +7,11 @@ import ExactCore
 @testable import ExactGroupedLists
 
 /// LLP 1127 on UIKit: a stack whose root route asks (on an iPad outside a
-/// tab, also one whose list rows push) is a `.doubleColumn` split, the root
-/// route in the list's navigation controller (N0) and the routes above it in
-/// the detail's (N1). Collapsed (a compact width), UIKit nests N1 in N0, so
-/// Back from the detail is N0's pop of N1, with N1 still holding its routes.
+/// tab, also one `NavigationHost.admitted` admits unasked) is a
+/// `.doubleColumn` split, the root route in the list's navigation controller
+/// (N0) and the routes above it in the detail's (N1). Collapsed (a compact
+/// width), UIKit nests N1 in N0, so Back from the detail is N0's pop of N1,
+/// with N1 still holding its routes.
 /// The size class is set on the window or the split, as an unfolding display
 /// sets it, so each test runs the same on any simulator:
 /// bun host/apple/build.mjs --test --ios --only SplitIOSTests
@@ -293,15 +294,19 @@ final class SplitIOSTests: XCTestCase {
         XCTAssertFalse(try begins(split.list), "the list's would take the whole detail stack")
     }
 
-    /// An iPad splits a stack whose list rows push, asked or not, and any other
-    /// device only one whose root route asks (LLP 1127 D1, D19), whichever
-    /// device runs the test.
+    /// An iPad splits a stack whose list rows push, asked or not, unless the
+    /// list is written as a grid of columns, which only an ask splits; any
+    /// other device splits only a stack whose root route asks (LLP 1127 D1,
+    /// D19), whichever device runs the test.
     func testAnIPadSplitsAListWhoseRowsPushAndAnIPhoneOnlyWhereTheRouteAsks() {
         let found = StackSplit(list: 1, width: nil, rows: [:]), asked = StackSplit(asked: true, list: nil, width: nil, rows: [:])
+        let grid = StackSplit(list: 1, grid: true, width: nil, rows: [:]), askedGrid = StackSplit(asked: true, list: 1, grid: true, width: nil, rows: [:])
         XCTAssertNil(NavigationHost.admitted(found, idiom: .phone), "an iPhone pushes a stack whose route does not ask")
         XCTAssertEqual(NavigationHost.admitted(found, idiom: .pad), found, "an iPad splits the list the rule finds")
         for idiom in [UIUserInterfaceIdiom.phone, .pad] {
             XCTAssertEqual(NavigationHost.admitted(asked, idiom: idiom), asked, "a route that asks splits on either")
+            XCTAssertNil(NavigationHost.admitted(grid, idiom: idiom), "a grid of columns pushes on either")
+            XCTAssertEqual(NavigationHost.admitted(askedGrid, idiom: idiom), askedGrid, "a route that asks splits its grid on either")
             XCTAssertNil(NavigationHost.admitted(nil, idiom: idiom), "a stack the runner splits on no host pushes")
         }
     }

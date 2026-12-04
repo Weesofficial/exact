@@ -809,9 +809,9 @@ impl<D: DataSource> Runner<D> {
                 // the boot showed keeps the boot's; a peer's change to the
                 // store leaves none.
                 if let (true, Some(peer)) = (o.reasking, o.activating) {
-                    let own = (asked.iter().chain(waiting.iter())).map(|c| c.independent);
+                    let mut own = asked.iter().chain(waiting.iter());
                     let traced = match asked.is_some() || waiting.is_some() {
-                        true => own.fold(true, |a, b| a && b),
+                        true => own.all(|c| c.independent),
                         false => o.boot_asked.contains(&i),
                     };
                     cause.independent = traced && !peer;

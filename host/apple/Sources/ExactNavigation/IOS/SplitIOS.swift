@@ -1,6 +1,7 @@
 // @ref LLP 1127 D2, D5, D6 — a list and its detail on iOS are UIKit's
-// split view. Where a stack's root route holds a list whose rows push (the
-// runner's rule, `StackSplit`), the stack is the two columns of a
+// split view. Where a stack's root route asks, or holds a list whose rows
+// push that the device admits unasked (the runner's rule, `StackSplit`;
+// `NavigationHost.admitted`), the stack is the two columns of a
 // `.doubleColumn` `UISplitViewController`: the root route in the list's
 // navigation controller (N0), the routes above it in the detail's (N1). It
 // is installed at every size, and how many columns show, their widths and

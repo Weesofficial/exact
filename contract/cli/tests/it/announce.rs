@@ -626,7 +626,7 @@ fn mixed_and_placed_forward_changes_to_rust_sources() {
     assert_eq!(built_changed.lock().unwrap().len(), 0);
     placed_build.activate().unwrap();
     let start = std::time::Instant::now();
-    while built_changed.lock().unwrap().len() < 1 {
+    while built_changed.lock().unwrap().is_empty() {
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
         std::thread::sleep(std::time::Duration::from_millis(1));
     }

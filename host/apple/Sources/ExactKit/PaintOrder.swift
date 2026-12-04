@@ -10,6 +10,7 @@ package typealias PaintView = UIView
 
 private var paintRanksKey: UInt8 = 0
 private var paintForegroundKey: UInt8 = 0
+private var paintUnderlayKey: UInt8 = 0
 private final class DensePaintRanks {
     var positions: [Int64: CGFloat] = [0: 0]
     /// The highest depth a child was placed at.
@@ -239,6 +240,10 @@ extension NodeView {
             top = max(top, z)
         }
         dense?.top = top
+        if let under = parent.paintUnderlay {
+            let z = min(0, depths.min() ?? 0) - 0.001
+            if under.zPosition != z { under.zPosition = z }
+        }
         #if os(iOS) || os(tvOS)
         if parent.scrollHolder != nil || parent is PresentationMount { parent.keepPlatformViewsOver() }
         #endif
@@ -310,6 +315,20 @@ extension PaintView {
         return LayoutHits.at(self) == nil
     }
     #endif
+
+    /// A layer of this container's own that lies under every child, a negatively ranked one included, as
+    /// column rules lie just above their container's border (`layoutColumnRules`). It joins a step under
+    /// the origin, where the children of a container with no table of ranks all are: their ranking places
+    /// nothing (`rankChildren`). A ranking that places the children puts it a step under the lowest of them.
+    var paintUnderlay: CALayer? {
+        get { objc_getAssociatedObject(self, &paintUnderlayKey) as? CALayer }
+        set {
+            objc_setAssociatedObject(self, &paintUnderlayKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            guard let newValue else { return }
+            newValue.zPosition = -0.001
+            PaintOrder.changed(self)
+        }
+    }
 
     fileprivate var paintForeground: Bool { paintPlane != nil }
     private var paintPlane: Int64? { objc_getAssociatedObject(self, &paintForegroundKey) as? Int64 }

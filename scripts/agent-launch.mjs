@@ -428,6 +428,10 @@ export function launchFailure(error, log, { alive, chrome, env = process.env }) 
 // Desktop input, matching Viewport::default() even on headless Linux without devices.
 // Blink's ui::PointerType fine is 4; ui::HoverType hover is 2. CDP emulation can override them.
 export const DESKTOP_INPUT = '--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2';
+// A scrollbar takes no room in a page, whatever the machine shows: a Mac draws its scrollbars over the content or, with
+// a mouse attached or "Show scroll bars" set to Always, beside it, in 15 px of each scroller's box. Playwright's
+// headless launch passes the same flag.
+export const NO_SCROLLBARS = '--hide-scrollbars';
 
 /** The needs that take Playwright's full Chromium (Chrome for Testing, run with `--headless=new`) in place of its
  * headless shell: WebGPU and WebGL on the GPU (the shell has only SwiftShader, whose fallback adapter a GPU app takes
@@ -538,7 +542,7 @@ export async function cdpBrowser({ needs = [], args = [] } = {}) {
   if (!sharedCdpBrowsers.has(key)) {
     const profile = mkdtempSync(resolve(tmpdir(), 'exact-cdp-'));
     const child = spawn(executable, ['--headless=new', '--remote-debugging-pipe', `--user-data-dir=${profile}`, '--no-sandbox',
-      '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking', '--disable-component-update', ...args,
+      '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking', '--disable-component-update', NO_SCROLLBARS, ...args,
       'about:blank'],
     { detached: process.platform !== 'win32', stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
     const shared = { cdp: new Cdp(child.stdio[3], child.stdio[4]), lines: [] };

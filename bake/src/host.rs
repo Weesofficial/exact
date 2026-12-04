@@ -618,6 +618,6 @@ mod tests {
         let work = Named::new("koma_data::Work", WorkSource);
         assert!(crate::hands_out_work!(work));
         assert!(crate::hands_out_work!(&work));
-        assert!(<Named<WorkSource> as exact_runner::host_work::HostWork>::LOCAL);
+        const { assert!(<Named<WorkSource> as exact_runner::host_work::HostWork>::LOCAL) };
     }
 }

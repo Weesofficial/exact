@@ -1,7 +1,8 @@
 //! Source eligibility for the one centered-fill photo trial; geometry is host-owned.
 use exact_kernel::{
-    wire, BoxSizing, Dimension, Display, Kernel, NodeKey, NodeType, Op, Overflow, PropId,
-    PropValue, StyleId, StyleProps, TransformClamp, TransformDragAxis, TransformDragBinding, Vec2,
+    wire, BoxSizing, Dimension, Display, InvalidTransformDragBounds, Kernel, NodeKey, NodeType, Op,
+    Overflow, PropId, PropValue, StyleId, StyleProps, TransformClamp, TransformDragAxis,
+    TransformDragBinding, Vec2,
 };
 
 fn prop(id: u32, prop: PropId, value: impl Into<PropValue>) -> Op {
@@ -313,13 +314,15 @@ fn axis_and_bounds_resolve_and_reject_invalid_combinations() {
         }))
     );
 
-    // Inverted bounds at runtime (min > max) are rejected by resolve_clamp.
     apply(
         &mut k,
         &[prop(3, PropId::TransformDragBounds, "120px 100%")],
     );
     let inverted = k.transform_drag_binding(b.handle).unwrap();
-    assert!(inverted.resolve_clamp(80.0, 200.0).is_err());
+    assert_eq!(
+        inverted.resolve_clamp(80.0, 200.0),
+        Err(InvalidTransformDragBounds)
+    );
     assert_eq!(
         inverted.resolve_clamp(160.0, 200.0),
         Ok(Some(TransformClamp {

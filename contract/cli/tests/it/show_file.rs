@@ -191,7 +191,7 @@ fn runner_arm_and_agent_hold_enforce_grants_and_journal_outcomes() {
     };
     let hold = r
         .device_holds()
-        .into_iter()
+        .iter()
         .find(|h| h.ticket == ticket)
         .expect("hold present");
     assert_eq!(hold.capability, "showFile");

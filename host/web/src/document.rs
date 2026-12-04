@@ -909,10 +909,8 @@ impl<S: Source> Walk<'_, '_, S> {
         let z = assets::nodes::z_index(node.style).map_or_else(|| "null".into(), |z| z.to_string());
         let mut attrs: Vec<(String, Option<String>)> = Vec::new();
         if element == "img" {
-            let decoding = match props.get("decoding").map(String::as_str) {
-                Some(w @ ("sync" | "auto" | "async")) => w,
-                _ => "async",
-            };
+            let decoding =
+                super::element::image_decoding(props.get("decoding").map(String::as_str));
             attrs.push(("decoding".into(), Some(decoding.into())));
             if decoding != "sync" && (self.lazy)(id) {
                 attrs.push(("loading".into(), Some("lazy".into())));

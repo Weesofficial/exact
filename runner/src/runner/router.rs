@@ -20,6 +20,13 @@ use std::cell::RefCell;
 mod change;
 pub use change::{InputCommit, RouterChange};
 
+/// Share bindings as `(token, visit_id)`, `(token, uuid)`, and `(uuid, file_tokens)` lists.
+pub type ShareIdState = (
+    Vec<(String, u64)>,
+    Vec<(String, String)>,
+    Vec<(String, Vec<String>)>,
+);
+
 /// The router seam (LLP 1047 D4): what the runner and its VM ask of a plan's
 /// router. [`RouterContext`] is the one implementation, built by
 /// [`routing`]; a host that links no router passes none, and a plan that
@@ -107,13 +114,7 @@ pub trait Routing {
         claims: Option<crate::share_in::Claims>,
     );
     /// Snapshot bound `(token, visit_id)`, `(token, uuid)`, and `(uuid, file_tokens)` across a reload.
-    fn share_id_state(
-        &self,
-    ) -> (
-        Vec<(String, u64)>,
-        Vec<(String, String)>,
-        Vec<(String, Vec<String>)>,
-    );
+    fn share_id_state(&self) -> ShareIdState;
     /// Restore bound `(token, visit_id)`, `(token, uuid)`, and `(uuid, file_tokens)` from a reload.
     fn restore_share_id_state(
         &self,
@@ -586,13 +587,7 @@ impl Routing for RouterContext {
         }
     }
 
-    fn share_id_state(
-        &self,
-    ) -> (
-        Vec<(String, u64)>,
-        Vec<(String, String)>,
-        Vec<(String, Vec<String>)>,
-    ) {
+    fn share_id_state(&self) -> ShareIdState {
         (
             self.share_visits
                 .borrow()

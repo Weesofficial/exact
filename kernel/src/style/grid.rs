@@ -194,6 +194,8 @@ pub struct GridTracks {
     finite: bool,
     #[cfg(target_arch = "wasm32")]
     valid: bool,
+    #[cfg(target_arch = "wasm32")]
+    several: bool,
 }
 
 impl Default for GridTracks {
@@ -208,6 +210,8 @@ impl Default for GridTracks {
             finite: true,
             #[cfg(target_arch = "wasm32")]
             valid: true,
+            #[cfg(target_arch = "wasm32")]
+            several: false,
         }
     }
 }
@@ -227,6 +231,8 @@ impl GridTracks {
         let finite = tracks.iter().cloned().all(track_finite);
         #[cfg(target_arch = "wasm32")]
         let valid = tracks.len() <= MAX_GRID_TRACKS && tracks.iter().cloned().all(track_valid);
+        #[cfg(target_arch = "wasm32")]
+        let several = tracks.len() > 1;
         Self {
             #[cfg(not(target_arch = "wasm32"))]
             components: tracks.into_iter().map(GridTrackComponent::Single).collect(),
@@ -237,6 +243,8 @@ impl GridTracks {
             finite,
             #[cfg(target_arch = "wasm32")]
             valid,
+            #[cfg(target_arch = "wasm32")]
+            several,
         }
     }
 
@@ -275,6 +283,8 @@ impl GridTracks {
         #[cfg(target_arch = "wasm32")]
         let finite = components.iter().all(component_finite);
         let valid = tracks_valid(&components, &line_names, &css);
+        #[cfg(target_arch = "wasm32")]
+        let several = components_several(&components);
         let value = Self {
             #[cfg(not(target_arch = "wasm32"))]
             components,
@@ -285,6 +295,8 @@ impl GridTracks {
             finite,
             #[cfg(target_arch = "wasm32")]
             valid,
+            #[cfg(target_arch = "wasm32")]
+            several,
         };
         valid.then_some(value)
     }
@@ -374,6 +386,17 @@ impl GridTracks {
         })
     }
 
+    /// Whether the template can make two or more tracks: it names two or
+    /// more, a fixed `repeat()` naming its tracks once for each repetition,
+    /// or it repeats automatically (`auto-fill`, `auto-fit`), where the
+    /// container's size decides the count.
+    pub fn several(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        return self.several;
+        #[cfg(not(target_arch = "wasm32"))]
+        components_several(&self.components)
+    }
+
     /// `count` equal `1fr` tracks.
     pub fn equal(count: usize) -> Self {
         Self::from_tracks(vec![GridTrack::Fr(1.0); count.min(MAX_GRID_TRACKS)])
@@ -400,6 +423,24 @@ impl GridTracks {
         #[cfg(not(target_arch = "wasm32"))]
         self.line_names.clone()
     }
+}
+
+/// `GridTracks::several` of a template's components. A wasm kernel keeps no
+/// components, so it keeps this answer from the parse.
+fn components_several(components: &[GridTrackComponent]) -> bool {
+    let mut named = 0usize;
+    for component in components {
+        named = named.saturating_add(match component {
+            GridTrackComponent::Single(_) => 1,
+            GridTrackComponent::Repeat(GridRepeat {
+                count: GridRepeatCount::Count(count),
+                tracks,
+                ..
+            }) => usize::from(*count).saturating_mul(tracks.len()),
+            GridTrackComponent::Repeat(_) => return true,
+        });
+    }
+    named > 1
 }
 
 fn tracks_valid(components: &[GridTrackComponent], line_names: &[Vec<String>], css: &str) -> bool {

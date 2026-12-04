@@ -29,6 +29,8 @@ package final class MenuFocus {
     /// The held node's incarnation: a view the node pool has since lent to
     /// another node is not given the focus it set aside.
     private var heldIncarnation: UInt64?
+    /// The held node had the keyboard's focus (`NodeView.focusVisible`), so its ring comes back with it.
+    private var heldRinged = false
     /// While set, a node gaining or losing the focus dispatches nothing.
     private(set) var quiet = false
     private(set) var suspended = false
@@ -60,14 +62,17 @@ package final class MenuFocus {
             guard responder.resignFirstResponder() else { return }
             releaseView()
             held = presenter.session?.view
+            heldRinged = false
             untilNextTouch = held != nil
             return
         }
         quiet = true
         defer { quiet = false }
+        let ringed = node?.focusVisible == true // read before resigning clears it
         guard responder.resignFirstResponder() else { return }
         releaseView()
         held = responder
+        heldRinged = ringed
         untilNextTouch = untilTouch
     }
     /// A node that resigns hands the focus to the view, its nearest ancestor
@@ -100,14 +105,15 @@ package final class MenuFocus {
         defer { presenter?.session?.view?.syncKeyboardFocus(afterMenu: true) }
         #endif
         guard let responder = held else { return }
-        let incarnation = heldIncarnation
+        let incarnation = heldIncarnation, ringed = heldRinged
         held = nil
         guard let view = responder as? UIView, view.window != nil, responder.canBecomeFirstResponder else { return }
-        if let node = view as? NodeView, node.incarnation != incarnation || presenter?.views[node.id] !== node { return }
+        let node = view as? NodeView
+        if let node, node.incarnation != incarnation || presenter?.views[node.id] !== node { return }
         if let now = FirstResponder.current, !FirstResponder.standsInForAMenu(now) { return }
         quiet = true
         defer { quiet = false }
-        _ = responder.becomeFirstResponder()
+        if responder.becomeFirstResponder(), ringed { node?.keyboardFocused() }
     }
     func reset() { held = nil; suspended = false; untilNextTouch = false; waitsForTouch = false }
 

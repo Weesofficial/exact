@@ -294,7 +294,7 @@ extern "C" fn emit(ctx: *mut c_void, kind: u32, id: u64, data: *const u8, len: u
     let text = String::from_utf8_lossy(bytes).into_owned();
     let message = |event: &str, id: String, data: String| Message {
         event: event.into(),
-        id,
+        id: id.into_boxed_str(),
         data,
         ..Message::default()
     };

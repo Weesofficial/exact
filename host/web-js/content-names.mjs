@@ -390,11 +390,12 @@ export function splitLanguages(plan, files, out) {
   };
 }
 
-/** The shell and both renderers carry this script among their CSP-hashed head entries. */
-export async function languageHead(gen, names, storage, entry, development) {
+/** The shell and both renderers carry this script among their CSP-hashed head entries. It is bundled from `gen`'s
+ * modules, which a release has gated by then (build.mjs), so a release's head keeps no read of a drive's `locale`
+ * (language-assets.js `hostLanguage`; LLP 1069.007 D2). */
+export async function languageHead(gen, names, storage, entry) {
   const input = resolve(gen, 'language-head.js');
-  const browser = development ? '(["", "1"].includes(new URLSearchParams(location.search).get("agent")) ? new URLSearchParams(location.search).get("locale") ?? "en-US" : navigator.language)' : 'navigator.language';
-  writeFileSync(input, `import {languageHead} from './language-assets.js'; languageHead(${JSON.stringify(names)},${JSON.stringify(storage)},${browser},${JSON.stringify('./' + entry)});`);
+  writeFileSync(input, `import {languageHead} from './language-assets.js'; languageHead(${JSON.stringify(names)},${JSON.stringify(storage)},${JSON.stringify('./' + entry)});`);
   const build = await rolldown({ input, tsconfig: false, treeshake: { moduleSideEffects: false } });
   try {
     const {output} = await build.generate({format: 'iife', minify: true, codeSplitting: false});

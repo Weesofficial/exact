@@ -1011,7 +1011,7 @@ pub struct Message {
     pub event: String,
     /// The last event id (`id:`), the cursor a re-ask sends back as
     /// `Last-Event-ID` (LLP 1016.000 D6); empty when the stream set none.
-    pub id: String,
+    pub id: Box<str>,
     /// The event's data (`data:` lines joined by newlines).
     pub data: String,
     /// Messages the host folded into this one because the runner had not
@@ -1177,6 +1177,9 @@ pub enum Outcome {
         message: String,
     },
 }
+
+// Hosts return it as a `Result`'s error; clippy's `result_large_err` refuses 128 bytes or more.
+const _: () = assert!(std::mem::size_of::<Outcome>() < 128);
 
 impl Outcome {
     /// A native call the host cannot route. Package bindings read its error record

@@ -7,7 +7,110 @@ use super::*;
 #[path = "geometry_facts_tests.rs"]
 mod geometry_facts_tests;
 
+#[cfg(test)]
+#[path = "collection_settle_tests.rs"]
+mod collection_settle_tests;
+
 impl<D: DataSource> Host<D> {
+    /// Commit a collection feedback turn and, when post-layout measurement
+    /// (`measure_laid_out`) exposed newly visible unmounted rows in a
+    /// synchronous build, continue realizing them into the same batch.
+    pub(super) fn commit_collection_feedback(&mut self, bytes: &[u8], now_ms: f64) -> String {
+        let decoded = exact_runner::CollectionFeedback::decode_with_fill(bytes).ok();
+        match self.runner.collection_feedback_bytes(bytes) {
+            Ok(mut result) => {
+                let initial_built = self.runner.last_collection_built();
+                if result.receipts.is_empty() && result.error.is_none() {
+                    return self.finish_collection();
+                }
+                self.now_ms = self.now_ms.max(now_ms);
+                for timed in &mut result.receipts {
+                    timed.at_ms = self.now_ms;
+                }
+                let error = result.error.map(|e| format!("{e:?}"));
+                let can_continue = error.is_none();
+                self.in_inert_entry(|host| {
+                    let (mut batch, mut error) =
+                        host.commit_tree(&result.receipts, error, Batch::new());
+                    if can_continue
+                        && error.is_none()
+                        && !host.native_mode()
+                        && !host.layout_owed
+                        && !host.layout_withheld
+                    {
+                        if let Some((fb, fill)) = decoded {
+                            if !fill.create_only && !fill.no_build {
+                                let mut built_total = initial_built.min(u32::MAX as usize) as u32;
+                                let continuation = exact_runner::CollectionFeedback {
+                                    measurements: Vec::new(),
+                                    ..fb
+                                };
+                                for _ in 0..3 {
+                                    let next_fill = if fill.glimpse {
+                                        let Some(limit) = fill.limit else { break };
+                                        let remaining = limit.saturating_sub(built_total);
+                                        if remaining == 0 {
+                                            break;
+                                        }
+                                        exact_runner::CollectionFill {
+                                            limit: Some(remaining),
+                                            continue_visible: true,
+                                            ..fill
+                                        }
+                                    } else {
+                                        exact_runner::CollectionFill {
+                                            limit: fill.limit.map(|_| 0),
+                                            continue_visible: true,
+                                            ..fill
+                                        }
+                                    };
+                                    match host
+                                        .runner
+                                        .collection_feedback_filled(continuation.clone(), next_fill)
+                                    {
+                                        Ok(mut next) => {
+                                            if next.receipts.is_empty() {
+                                                break;
+                                            }
+                                            let added = host
+                                                .runner
+                                                .last_collection_built()
+                                                .min(u32::MAX as usize)
+                                                as u32;
+                                            built_total = built_total.saturating_add(added);
+                                            for timed in &mut next.receipts {
+                                                timed.at_ms = host.now_ms;
+                                            }
+                                            let (next_batch, next_err) =
+                                                host.commit_tree(&next.receipts, None, batch);
+                                            batch = next_batch;
+                                            error = error.or(next_err);
+                                            if added == 0
+                                                || error.is_some()
+                                                || host.layout_owed
+                                                || host.layout_withheld
+                                            {
+                                                break;
+                                            }
+                                        }
+                                        Err(e) => {
+                                            error.get_or_insert(format!("{e:?}"));
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let arrange = host.arrange_after_commit(&mut batch);
+                    host.group_after_commit(&mut batch);
+                    host.commit_finish(batch, error.or(arrange))
+                })
+            }
+            Err(error) => self.finish(Batch::new(), Some(format!("{error:?}"))),
+        }
+    }
+
     pub(super) fn finish_collection(&mut self) -> String {
         // Rearming an edge changes its window even without a view receipt.
         let mut batch = Batch::new();

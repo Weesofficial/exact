@@ -125,6 +125,10 @@ pub struct CollectionFill {
     /// dispatches and carry its lineage. Not carried on the wire, so a report decoded from
     /// bytes carries none.
     pub act: bool,
+    /// Continue realizing newly visible rows exposed after post-layout
+    /// `measure_laid_out_rows` shrank estimated heights in the same host turn.
+    /// Not carried on the wire.
+    pub continue_visible: bool,
 }
 /// A mounted row; unmounted keys and records never cross the host seam.
 #[derive(Debug, Clone, PartialEq)]
@@ -405,6 +409,7 @@ impl CollectionFeedback {
                 animating: flags & 128 != 0,
                 view_offset: None,
                 act: false,
+                continue_visible: false,
             };
             let count = r.u32()? as usize;
             if count

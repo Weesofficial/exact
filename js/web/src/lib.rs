@@ -585,7 +585,7 @@ fn outcome_json(outcome: Outcome) -> Result<Json, DataError> {
                 "message",
                 object([
                     ("event", m.event.into()),
-                    ("id", m.id.into()),
+                    ("id", String::from(m.id).into()),
                     ("data", "".into()),
                     ("coalesced", m.coalesced.into()),
                     ("protocol", m.protocol.to_string().into()),
@@ -603,7 +603,7 @@ fn outcome_json(outcome: Outcome) -> Result<Json, DataError> {
             "message",
             object([
                 ("event", m.event.into()),
-                ("id", m.id.into()),
+                ("id", String::from(m.id).into()),
                 ("data", m.data.into()),
                 ("coalesced", m.coalesced.into()),
                 ("protocol", m.protocol.to_string().into()),

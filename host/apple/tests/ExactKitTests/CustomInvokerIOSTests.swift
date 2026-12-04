@@ -201,6 +201,25 @@ final class CustomInvokerIOSTests: XCTestCase {
         XCTAssertFalse(parent.pressed)
     }
 
+    /// The ancestor's press cancelled under the finger (disabled) leaves the lift nothing to press, and the
+    /// invoker between the touched text and the ancestor still hears the contact end: no look stays.
+    func testALiftEndsTheInvokersLookAfterItsAncestorsPressWasCancelled() throws {
+        let p = page(), source = try XCTUnwrap(p.views[2]), parent = try XCTUnwrap(p.views[1]), text = try XCTUnwrap(p.views[3])
+        var presses = 0
+        p.onPress = { _ in presses += 1 }
+        let touch = Touch(text)
+        text.touchesBegan([touch], with: nil)
+        XCTAssertTrue(parent.pressed)
+        XCTAssertNotNil(source.press.dimmedAt)
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["disabled": "true"]]]))
+        XCTAssertFalse(parent.pressed)
+        text.touchesEnded([touch], with: nil)
+        delivered()
+        XCTAssertEqual(presses, 0)
+        XCTAssertNil(source.press.dimmedAt, "the invoker's look ends with the touch")
+        XCTAssertFalse(source.hasPressContact)
+    }
+
     /// The activation target is the nearest button naming a target, resolved
     /// after the press handler, which may mount it; a link's activation is its
     /// own; an agent tap at a point light-dismisses by what the point lands on.

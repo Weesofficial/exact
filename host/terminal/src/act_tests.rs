@@ -96,7 +96,9 @@ fn a_timer_due_before_the_persons_key_starts_no_work_of_theirs() {
     host.press(arm);
     host.tick(100.);
     host.live_from(Instant::now() - Duration::from_millis(200));
-    host.person(|host| drop(host.key(Key::Named("F9"))));
+    host.person(|host| {
+        let _ = host.key(Key::Named("F9"));
+    });
     assert_eq!(host.runner.slot("looping"), Some(&Value::Bool(true)));
     let after_key = width(&host);
     host.tick(host.runner.now_ms() + 2000.);
@@ -151,7 +153,9 @@ fn an_act_that_lays_out_nothing_compares_at_the_layout_it_left() {
     host.mark_inputs();
     host.resize(50, 8);
     let layouts = host.runner.kernel().layouts();
-    host.person(|host| drop(host.key(Key::Named("F9"))));
+    host.person(|host| {
+        let _ = host.key(Key::Named("F9"));
+    });
     assert_eq!(host.runner.kernel().layouts(), layouts);
 }
 

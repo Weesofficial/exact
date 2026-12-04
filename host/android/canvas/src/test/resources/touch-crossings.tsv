@@ -1,0 +1,129 @@
+# case	origin_px	slop_px	samples_px (history first)	first	axis	tie	dx_sign	dy_sign
+x-positive-current	0,0	8	10,0	0	X	0	1	0
+x-positive-at-slop	0,0	8	8,0	-	-	-	-	-
+x-positive-just-below	0,0	8	6,0	-	-	-	-	-
+x-positive-history-crosses	0,0	8	6,0 8,0 10,0 -10,0	2	X	0	1	0
+x-positive-current-crosses	0,0	8	0,0 8,0 10,0	2	X	0	1	0
+x-positive-history-returns	0,0	8	10,0 6,0 0,0	0	X	0	1	0
+x-positive-translated	113.5,-47.25	8	113.5,-47.25 123.5,-47.25	1	X	0	1	0
+x-negative-current	0,0	8	-10,0	0	X	0	-1	0
+x-negative-at-slop	0,0	8	-8,0	-	-	-	-	-
+x-negative-just-below	0,0	8	-6,0	-	-	-	-	-
+x-negative-history-crosses	0,0	8	-6,0 -8,0 -10,0 10,0	2	X	0	-1	0
+x-negative-current-crosses	0,0	8	0,0 -8,0 -10,0	2	X	0	-1	0
+x-negative-history-returns	0,0	8	-10,0 -6,0 0,0	0	X	0	-1	0
+x-negative-translated	113.5,-47.25	8	113.5,-47.25 103.5,-47.25	1	X	0	-1	0
+y-positive-current	0,0	8	0,10	0	Y	0	0	1
+y-positive-at-slop	0,0	8	0,8	-	-	-	-	-
+y-positive-just-below	0,0	8	0,6	-	-	-	-	-
+y-positive-history-crosses	0,0	8	0,6 0,8 0,10 0,-10	2	Y	0	0	1
+y-positive-current-crosses	0,0	8	0,0 0,8 0,10	2	Y	0	0	1
+y-positive-history-returns	0,0	8	0,10 0,6 0,0	0	Y	0	0	1
+y-positive-translated	113.5,-47.25	8	113.5,-47.25 113.5,-37.25	1	Y	0	0	1
+y-negative-current	0,0	8	0,-10	0	Y	0	0	-1
+y-negative-at-slop	0,0	8	0,-8	-	-	-	-	-
+y-negative-just-below	0,0	8	0,-6	-	-	-	-	-
+y-negative-history-crosses	0,0	8	0,-6 0,-8 0,-10 0,10	2	Y	0	0	-1
+y-negative-current-crosses	0,0	8	0,0 0,-8 0,-10	2	Y	0	0	-1
+y-negative-history-returns	0,0	8	0,-10 0,-6 0,0	0	Y	0	0	-1
+y-negative-translated	113.5,-47.25	8	113.5,-47.25 113.5,-57.25	1	Y	0	0	-1
+tie-positive-positive-current	0,0	8	10,10	0	Y	1	1	1
+tie-positive-positive-at-slop	0,0	8	8,8	-	-	-	-	-
+tie-positive-positive-just-below	0,0	8	6,6	-	-	-	-	-
+tie-positive-positive-history-crosses	0,0	8	6,6 8,8 10,10 -10,-10	2	Y	1	1	1
+tie-positive-positive-current-crosses	0,0	8	0,0 8,8 10,10	2	Y	1	1	1
+tie-positive-positive-history-returns	0,0	8	10,10 6,6 0,0	0	Y	1	1	1
+tie-positive-positive-translated	113.5,-47.25	8	113.5,-47.25 123.5,-37.25	1	Y	1	1	1
+tie-negative-positive-current	0,0	8	-10,10	0	Y	1	-1	1
+tie-negative-positive-at-slop	0,0	8	-8,8	-	-	-	-	-
+tie-negative-positive-just-below	0,0	8	-6,6	-	-	-	-	-
+tie-negative-positive-history-crosses	0,0	8	-6,6 -8,8 -10,10 10,-10	2	Y	1	-1	1
+tie-negative-positive-current-crosses	0,0	8	0,0 -8,8 -10,10	2	Y	1	-1	1
+tie-negative-positive-history-returns	0,0	8	-10,10 -6,6 0,0	0	Y	1	-1	1
+tie-negative-positive-translated	113.5,-47.25	8	113.5,-47.25 103.5,-37.25	1	Y	1	-1	1
+tie-positive-negative-current	0,0	8	10,-10	0	Y	1	1	-1
+tie-positive-negative-at-slop	0,0	8	8,-8	-	-	-	-	-
+tie-positive-negative-just-below	0,0	8	6,-6	-	-	-	-	-
+tie-positive-negative-history-crosses	0,0	8	6,-6 8,-8 10,-10 -10,10	2	Y	1	1	-1
+tie-positive-negative-current-crosses	0,0	8	0,0 8,-8 10,-10	2	Y	1	1	-1
+tie-positive-negative-history-returns	0,0	8	10,-10 6,-6 0,0	0	Y	1	1	-1
+tie-positive-negative-translated	113.5,-47.25	8	113.5,-47.25 123.5,-57.25	1	Y	1	1	-1
+tie-negative-negative-current	0,0	8	-10,-10	0	Y	1	-1	-1
+tie-negative-negative-at-slop	0,0	8	-8,-8	-	-	-	-	-
+tie-negative-negative-just-below	0,0	8	-6,-6	-	-	-	-	-
+tie-negative-negative-history-crosses	0,0	8	-6,-6 -8,-8 -10,-10 10,10	2	Y	1	-1	-1
+tie-negative-negative-current-crosses	0,0	8	0,0 -8,-8 -10,-10	2	Y	1	-1	-1
+tie-negative-negative-history-returns	0,0	8	-10,-10 -6,-6 0,0	0	Y	1	-1	-1
+tie-negative-negative-translated	113.5,-47.25	8	113.5,-47.25 103.5,-57.25	1	Y	1	-1	-1
+x-positive-positive-current	0,0	8	10,5	0	X	0	1	1
+x-positive-positive-at-slop	0,0	8	8,4	-	-	-	-	-
+x-positive-positive-just-below	0,0	8	6,3	-	-	-	-	-
+x-positive-positive-history-crosses	0,0	8	6,3 8,4 10,5 -10,-5	2	X	0	1	1
+x-positive-positive-current-crosses	0,0	8	0,0 8,4 10,5	2	X	0	1	1
+x-positive-positive-history-returns	0,0	8	10,5 6,3 0,0	0	X	0	1	1
+x-positive-positive-translated	113.5,-47.25	8	113.5,-47.25 123.5,-42.25	1	X	0	1	1
+x-positive-negative-current	0,0	8	10,-5	0	X	0	1	-1
+x-positive-negative-at-slop	0,0	8	8,-4	-	-	-	-	-
+x-positive-negative-just-below	0,0	8	6,-3	-	-	-	-	-
+x-positive-negative-history-crosses	0,0	8	6,-3 8,-4 10,-5 -10,5	2	X	0	1	-1
+x-positive-negative-current-crosses	0,0	8	0,0 8,-4 10,-5	2	X	0	1	-1
+x-positive-negative-history-returns	0,0	8	10,-5 6,-3 0,0	0	X	0	1	-1
+x-positive-negative-translated	113.5,-47.25	8	113.5,-47.25 123.5,-52.25	1	X	0	1	-1
+x-negative-positive-current	0,0	8	-10,5	0	X	0	-1	1
+x-negative-positive-at-slop	0,0	8	-8,4	-	-	-	-	-
+x-negative-positive-just-below	0,0	8	-6,3	-	-	-	-	-
+x-negative-positive-history-crosses	0,0	8	-6,3 -8,4 -10,5 10,-5	2	X	0	-1	1
+x-negative-positive-current-crosses	0,0	8	0,0 -8,4 -10,5	2	X	0	-1	1
+x-negative-positive-history-returns	0,0	8	-10,5 -6,3 0,0	0	X	0	-1	1
+x-negative-positive-translated	113.5,-47.25	8	113.5,-47.25 103.5,-42.25	1	X	0	-1	1
+x-negative-negative-current	0,0	8	-10,-5	0	X	0	-1	-1
+x-negative-negative-at-slop	0,0	8	-8,-4	-	-	-	-	-
+x-negative-negative-just-below	0,0	8	-6,-3	-	-	-	-	-
+x-negative-negative-history-crosses	0,0	8	-6,-3 -8,-4 -10,-5 10,5	2	X	0	-1	-1
+x-negative-negative-current-crosses	0,0	8	0,0 -8,-4 -10,-5	2	X	0	-1	-1
+x-negative-negative-history-returns	0,0	8	-10,-5 -6,-3 0,0	0	X	0	-1	-1
+x-negative-negative-translated	113.5,-47.25	8	113.5,-47.25 103.5,-52.25	1	X	0	-1	-1
+y-positive-positive-current	0,0	8	5,10	0	Y	0	1	1
+y-positive-positive-at-slop	0,0	8	4,8	-	-	-	-	-
+y-positive-positive-just-below	0,0	8	3,6	-	-	-	-	-
+y-positive-positive-history-crosses	0,0	8	3,6 4,8 5,10 -5,-10	2	Y	0	1	1
+y-positive-positive-current-crosses	0,0	8	0,0 4,8 5,10	2	Y	0	1	1
+y-positive-positive-history-returns	0,0	8	5,10 3,6 0,0	0	Y	0	1	1
+y-positive-positive-translated	113.5,-47.25	8	113.5,-47.25 118.5,-37.25	1	Y	0	1	1
+y-negative-positive-current	0,0	8	-5,10	0	Y	0	-1	1
+y-negative-positive-at-slop	0,0	8	-4,8	-	-	-	-	-
+y-negative-positive-just-below	0,0	8	-3,6	-	-	-	-	-
+y-negative-positive-history-crosses	0,0	8	-3,6 -4,8 -5,10 5,-10	2	Y	0	-1	1
+y-negative-positive-current-crosses	0,0	8	0,0 -4,8 -5,10	2	Y	0	-1	1
+y-negative-positive-history-returns	0,0	8	-5,10 -3,6 0,0	0	Y	0	-1	1
+y-negative-positive-translated	113.5,-47.25	8	113.5,-47.25 108.5,-37.25	1	Y	0	-1	1
+y-positive-negative-current	0,0	8	5,-10	0	Y	0	1	-1
+y-positive-negative-at-slop	0,0	8	4,-8	-	-	-	-	-
+y-positive-negative-just-below	0,0	8	3,-6	-	-	-	-	-
+y-positive-negative-history-crosses	0,0	8	3,-6 4,-8 5,-10 -5,10	2	Y	0	1	-1
+y-positive-negative-current-crosses	0,0	8	0,0 4,-8 5,-10	2	Y	0	1	-1
+y-positive-negative-history-returns	0,0	8	5,-10 3,-6 0,0	0	Y	0	1	-1
+y-positive-negative-translated	113.5,-47.25	8	113.5,-47.25 118.5,-57.25	1	Y	0	1	-1
+y-negative-negative-current	0,0	8	-5,-10	0	Y	0	-1	-1
+y-negative-negative-at-slop	0,0	8	-4,-8	-	-	-	-	-
+y-negative-negative-just-below	0,0	8	-3,-6	-	-	-	-	-
+y-negative-negative-history-crosses	0,0	8	-3,-6 -4,-8 -5,-10 5,10	2	Y	0	-1	-1
+y-negative-negative-current-crosses	0,0	8	0,0 -4,-8 -5,-10	2	Y	0	-1	-1
+y-negative-negative-history-returns	0,0	8	-5,-10 -3,-6 0,0	0	Y	0	-1	-1
+y-negative-negative-translated	113.5,-47.25	8	113.5,-47.25 108.5,-57.25	1	Y	0	-1	-1
+stationary	100,100	0	100,100	-	-	-	-	-
+negative-zero-delta	0,0	0	-0.0,1	0	Y	0	0	1
+slop-zero-smallest-f32	0,0	0	0,1e-45	0	Y	0	0	1
+radial-only	100,100	8	106,106	-	-	-	-	-
+fractional-slop-boundary	1.25,4.5	1.5	-0.25,6	-	-	-	-	-
+fractional-slop-crossed	1.25,4.5	1.5	-0.375,6	0	X	0	-1	1
+equal-after-f32-subtraction	-1,0	0.5	2.98023223876953125e-8,1	0	Y	1	1	1
+x-one-ulp-longer	0,0	21	32.000003814697266,32	0	X	0	1	1
+y-one-ulp-longer	0,0	21	32,-32.000003814697266	0	Y	0	1	-1
+density-2.625-exactly-at-slop	88,0	21	67,0	-	-	-	-	-
+density-2.625-at-slop-then-reverse	88,0	21	67,0 140,0	1	X	0	1	0
+density-2.625-adjacent-x	52,4	0	52.000003814697266,4	0	X	0	1	0
+density-2.625-adjacent-negative-x	52.000003814697266,4	21	52,30	0	Y	0	-1	1
+density-2.625-adjacent-negative-y	4,52.000003814697266	21	30,52	0	X	0	1	-1
+density-2.625-adjacent-y	4,52	21	-30,52.000003814697266	0	X	0	-1	1
+density-2.625-adjacent-axes-tied	52,52.000003814697266	0	52.000003814697266,52	0	Y	1	1	-1

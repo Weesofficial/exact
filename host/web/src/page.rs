@@ -984,12 +984,15 @@ pub fn route_location(plan: &Plan, name: &str, value: &str) -> Result<String, St
         .map_err(|e| e.message)
 }
 
+/// Locations with a flag for the not-found page, and the refused location and reason if any.
+pub type BuildLocations = (Vec<(String, bool)>, Option<(String, String)>);
+
 /// The locations a build renders: every route declared `render=build` but
 /// the ones whose pages a source lists (the render host asks it), and the
 /// not-found document when that route is declared so, at `/404.html`. Beside
 /// them, that location and why the not-found document can't be made there,
 /// if a pattern matches it: the document would be that route's page.
-pub fn build_locations(plan: &Plan) -> (Vec<(String, bool)>, Option<(String, String)>) {
+pub fn build_locations(plan: &Plan) -> BuildLocations {
     let table = route_table(plan);
     let (mut out, mut refused) = (Vec::new(), None);
     for row in plan

@@ -11,6 +11,8 @@ use exact_kernel::StyleId;
 use exact_plan::{BindingKind, BindingsRow};
 use std::collections::BTreeSet;
 
+pub(crate) type LoweredMediaRule = (u8, f64, f64, Vec<BindingsRow>);
+
 /// One `@media` block's normalized width query and its unwrapped style attributes.
 pub(crate) struct MediaBlock {
     pub query: WidthQuery,
@@ -102,7 +104,7 @@ impl Lowerer<'_> {
         scope: &Scope,
         locals: u16,
         font: &[FontUse],
-    ) -> Result<Vec<(u8, f64, f64, Vec<BindingsRow>)>, LowerError> {
+    ) -> Result<Vec<LoweredMediaRule>, LowerError> {
         if blocks.is_empty() {
             return Ok(Vec::new());
         }

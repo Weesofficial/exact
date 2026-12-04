@@ -25,6 +25,16 @@ pub fn tab_stop(tag: &str, first_root: bool, hears: &[EventKind]) -> bool {
     })
 }
 
+/// An image's `decoding` attribute (LLP 1145 D6): the keyword the author wrote, and `async`
+/// when none is written or the word is not one HTML defines.
+pub fn image_decoding(written: Option<&str>) -> &'static str {
+    match written {
+        Some("sync") => "sync",
+        Some("auto") => "auto",
+        _ => "async",
+    }
+}
+
 /// The layout row whose presentation belongs to the HTML element. An option
 /// remains visible in its native menu (LLP 1069.001 D2). A modal dialog's
 /// position that only lowering implied (LLP 1074 T1) is the browser's, and

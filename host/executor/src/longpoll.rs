@@ -120,7 +120,7 @@ pub(super) fn run(
                 Asked::Event(next, data) => {
                     failures = 0;
                     let m = Message {
-                        id: next.clone(),
+                        id: next.as_str().into(),
                         data,
                         ..Message::default()
                     };

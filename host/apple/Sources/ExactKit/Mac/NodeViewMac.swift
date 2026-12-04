@@ -72,6 +72,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     var keptRowCache: (epoch: UInt64, kept: Bool)?
     var flowShapes: [TextFlowShape] = []
     var columnRecord: ColumnRecord?  // LLP 1093 D7: fragments or columns
+    var columnRulesLayer: CALayer?
     var cachedTextLayout: (width: CGFloat, paragraph: Paragraph)?
     var liveText: String?
     package var props: [String: String] = [:] { didSet { presenter?.propsChanged(self); presenter?.mouseChain.bubbledPress?.validate() } }

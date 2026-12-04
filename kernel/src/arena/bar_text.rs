@@ -1,10 +1,10 @@
 //! A readout a navigation bar hosts takes the bar's type for what it leaves
 //! unsaid (LLP 1141.004 D3): its text's face, size, weight and style are a
 //! plain bar item's title's, which its host gives (`Env::bar_item_font`), its
-//! line height the face's own, its colour the label's in the bar's scheme,
-//! with no spacing or case added. A row written on the readout or inside it
-//! wins; one it would only inherit from the header or the page does not
-//! reach it, as a native control's does not (LLP 1115 D4).
+//! width, axes and line height the face's own, its colour the label's in the
+//! bar's scheme, with no spacing or case added. A row written on the readout
+//! or inside it wins; one it would only inherit from the header or the page
+//! does not reach it, as a native control's does not (LLP 1115 D4).
 use super::*;
 
 /// A hosted readout's start, from `Env::bar_item_font`, and the readouts
@@ -32,12 +32,8 @@ pub(crate) fn bar_type_changed(
 
 /// The rows a hosted readout's start says.
 pub(crate) fn rows() -> StyleMask {
-    let mut rows = StyleMask::EMPTY;
+    let mut rows = super::control_text::face_rows();
     for id in [
-        StyleId::FontFamily,
-        StyleId::FontSize,
-        StyleId::FontWeight,
-        StyleId::FontStyle,
         StyleId::LineHeight,
         StyleId::LetterSpacing,
         StyleId::TextTransform,

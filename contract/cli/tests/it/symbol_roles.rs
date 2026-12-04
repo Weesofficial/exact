@@ -21,7 +21,7 @@ fn globe_and_sim_card_roles_answer_by_role_apple_name_and_material_alias() {
         ));
         let plan = plan.unwrap_or_else(|e| panic!("{written}: {e}"));
         assert!(
-            plan.strings.iter().any(|x| x == &format!("symbol:{role}")),
+            plan.strings.iter().any(|x| x == format!("symbol:{role}")),
             "{written}: {:?}",
             plan.strings
         );
@@ -30,7 +30,7 @@ fn globe_and_sim_card_roles_answer_by_role_apple_name_and_material_alias() {
                 || !plan
                     .strings
                     .iter()
-                    .any(|x| x == &format!("symbol:{written}")),
+                    .any(|x| x == format!("symbol:{written}")),
             "{written}"
         );
         let said: Vec<_> = warnings

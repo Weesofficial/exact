@@ -18,7 +18,7 @@ fn prop_set(batch: &str, id: u32, key: &str) -> Option<Value> {
         .into_iter()
         .filter(|op| op["op"] == "props" && op["id"] == id)
         .filter_map(|op| op["set"].get(key).cloned())
-        .last()
+        .next_back()
 }
 
 fn frame_of(batch: &str, id: u32) -> Option<(f64, f64, f64, f64)> {

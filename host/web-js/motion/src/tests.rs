@@ -363,6 +363,8 @@ fn scale_spring_frames_keep_x_and_y() {
     assert_eq!(&out[..3], &[1., 1., 1.]);
     assert_eq!(&out[out.len() - 4..], &[3., 0., 0., 0.]);
     assert!(out[7..]
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .all(|v| (v[0] + 2. * v[1] - 3.).abs() < 1e-9));
 }

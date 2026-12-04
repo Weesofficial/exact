@@ -512,6 +512,17 @@ extension NavigationHost: NavigationHosting {
     }
 
     #if EXACT_AGENT
+    #if os(iOS)
+    func madeBarItems() -> [(id: UInt32, item: UIBarButtonItem)] {
+        var stores: [BarItemStore] = dialogBars.values.map { $0 }
+        for route in controllers.values {
+            stores.append(route)
+            if let toolbar = route.bottomToolbar { stores.append(toolbar) }
+        }
+        return stores.flatMap { store in store.barItemsMade.map { (id: $0.key, item: $0.value.bar) } }
+    }
+    #endif
+
     private func backButtonID(_ source: BarSource?) -> UInt32? {
         guard let source, source.bar == .header, source.canGoBack, let name = container?.props["navigationBack"] else { return nil }
         return source.placed.first { presenter.views[$0]?.props["id"] == name }

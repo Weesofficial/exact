@@ -137,9 +137,13 @@ test('the gallery: made only once a page asks through the gate, its own build, s
   rmSync(cache, { recursive: true, force: true });
 }, 900_000);
 
-/** The gallery's processes running now (its generator or its build), by pid. */
-const galleryProcesses = (cache) => spawnSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).stdout.split('\n')
-  .filter((l) => l.includes(cache) && !l.includes('ps -axo')).map((l) => Number(l.trim().split(/\s+/)[0])).filter(Boolean);
+/** The gallery's processes running now (its generator or its build), by pid. Every command line on a busy machine
+ * is megabytes (1.7 MB over 5,557 processes), and `spawnSync`'s default 1 MiB ends `ps` before it lists the newest. */
+function galleryProcesses(cache) {
+  const listed = spawnSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8', maxBuffer: 64 << 20 });
+  if (listed.status !== 0) throw new Error(`ps did not list the processes: ${listed.error?.message ?? listed.stderr}`);
+  return listed.stdout.split('\n').filter((l) => l.includes(cache) && !l.includes('ps -axo')).map((l) => Number(l.trim().split(/\s+/)[0])).filter(Boolean);
+}
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 test("a gallery that can't be made says so on its stream only, and is made once it can be; the loop interrupted mid-build leaves none of its processes", async () => {
@@ -681,7 +685,12 @@ for (const engine of await drivable(['chromium', 'webkit'])) test(`${engine}: th
       }
     }, paths.slice(1).map(path => loop.base + path));
     await until(async () => { const [, a, b] = await rows(); return a?.status.rendered === 1 && b; }, 60_000);
-    const viewport = frame => canvas.frame(frame).evaluate(() => [innerWidth, innerHeight, document.visibilityState]);
+    // A frame first loads a page that waits for its build, then reloads. The loop can list the reloaded document
+    // before Playwright hears of the reload, and an evaluation sent meanwhile fails with the first page's context.
+    const viewport = async name => {
+      const frame = await (await canvas.$(`iframe[name=${name}]`)).contentFrame();
+      return (await frame.waitForFunction(() => globalThis.exact && [innerWidth, innerHeight, document.visibilityState])).jsonValue();
+    };
     expect(await viewport('a')).toEqual([300, 150, 'visible']);
     expect(await viewport('b')).toEqual([0, 0, 'visible']);
     expect((await rows()).map(row => row.status.rendered)).toEqual([1, 1, undefined]);

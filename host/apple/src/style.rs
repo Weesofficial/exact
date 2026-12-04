@@ -468,7 +468,7 @@ fn style_json_rows_into(
             }
             RowValue::LineHeight(v) => {
                 match v {
-                    exact_kernel::LineHeight::Number(n) if n == 0.0 => {
+                    exact_kernel::LineHeight::Number(0.0) => {
                         out.push('0');
                     }
                     exact_kernel::LineHeight::Number(n) => {

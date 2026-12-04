@@ -607,7 +607,7 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, &'static str> {
         }
     };
     let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
-    for (i, chunk) in bytes.chunks_exact(4).enumerate() {
+    for (i, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
         let last = (i + 1) * 4 == bytes.len();
         let a = val(chunk[0]).ok_or("unexpected character")?;
         let b = val(chunk[1]).ok_or("unexpected character")?;

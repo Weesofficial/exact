@@ -14,6 +14,10 @@ use exact_plan::Value;
 
 /// A member's name, its files (each with the path it is copied from) and its dropped count.
 type MemberFiles = (String, Vec<(std::path::PathBuf, Picked)>, u32);
+type PendingAttachment = (std::path::PathBuf, String, String, u64);
+
+/// Landed files by token and the local paths created by the copy.
+pub type CheckedShareCopy = (Vec<(String, SharedFiles)>, Vec<std::path::PathBuf>);
 
 /// Where every shared file lands.
 pub const SHARED: &str = "app:/tmp/shared/";
@@ -535,18 +539,17 @@ impl Claims {
     ) -> Result<Claimed, String> {
         // Validate every file and member count before mutating `self.files` or
         // `self.tokens`, so a rejected claim never advances launch counters.
-        let mut by_member: Vec<(String, Vec<(std::path::PathBuf, String, String, u64)>, u32)> =
-            target
-                .files
-                .iter()
-                .map(|(name, _)| {
-                    (
-                        name.clone(),
-                        Vec::new(),
-                        share.dropped.get(name).copied().unwrap_or(0),
-                    )
-                })
-                .collect();
+        let mut by_member: Vec<(String, Vec<PendingAttachment>, u32)> = target
+            .files
+            .iter()
+            .map(|(name, _)| {
+                (
+                    name.clone(),
+                    Vec::new(),
+                    share.dropped.get(name).copied().unwrap_or(0),
+                )
+            })
+            .collect();
         let mut sizes = Vec::new();
         for file in share.files {
             let mime = file
@@ -700,10 +703,7 @@ impl Claimed {
     /// copied file, `shared_dir`, its parent, and any newly created ancestors.
     /// Returns `(landed, created_paths)` so a caller that fails a later step can
     /// remove newly created files and retry without losing attachment state.
-    pub fn copy_checked(
-        &self,
-        shared_dir: &std::path::Path,
-    ) -> Result<(Vec<(String, SharedFiles)>, Vec<std::path::PathBuf>), String> {
+    pub fn copy_checked(&self, shared_dir: &std::path::Path) -> Result<CheckedShareCopy, String> {
         let has_files = self.has_files();
         // Record ancestors that do not yet exist so every newly created directory
         // (and its pre-existing parent) is synced once files are written.

@@ -740,4 +740,35 @@ mod tests {
         p.pointer_cancel(6.).unwrap();
         assert!(p.brush.scrollbars.drag.is_none());
     }
+
+    #[test]
+    fn vertical_scrollbar_drag_ignores_nan_x_coordinate() {
+        let source = r#"component App
+  view
+    column width=240 height=200 overflow-y="auto" testId="list"
+      box width=240 height=1000 flex-shrink=0
+"#;
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(source),
+            (),
+            (240., 200.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none());
+        p.set_scrollbars(false);
+        p.frame();
+        let bar = p.brush.scrollbars.bars[0];
+        let (x, y) = (
+            bar.thumb.0 + bar.thumb.2 / 2.,
+            bar.thumb.1 + bar.thumb.3 / 2.,
+        );
+        p.pointer_down(x, y, 0.).unwrap();
+        assert!(p.brush.scrollbars.drag.is_some());
+        assert_eq!(p.pointer_move(f32::NAN, y + 20., 1.), Ok(true));
+        assert!(p.scroll_of(bar.id).1 > 0.);
+        p.pointer_cancel(2.).unwrap();
+    }
 }

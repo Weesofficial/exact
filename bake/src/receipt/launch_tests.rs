@@ -279,7 +279,7 @@ fn a_ground_something_may_paint_over_is_left_to_the_platform() {
         ("", format!("column height=\"env(safe-area-inset-top)\" {BLACK}")),
         ("", format!("row min-height=\"calc(44px + env(safe-area-inset-top))\" {BLACK}")),
         ("padding=\"1rem\"", format!("column flex=1 {BLACK}")),
-        ("", format!("scroll flex=1\n        svg width=\"100%\" height=220")),
+        ("", "scroll flex=1\n        svg width=\"100%\" height=220".to_owned()),
         ("", format!("scroll flex=1\n        column margin=16 {BLACK}")),
         ("", format!("column width=\"100%\" height=240 {BLACK}")),
         ("", format!("row padding=8 {BLACK}\n        text \"Tab\"")),

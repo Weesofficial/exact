@@ -203,7 +203,11 @@ final class NamedWindowsTests: XCTestCase {
 
     @MainActor
     func testLiveFramesLeavesACoveredPanelAtTheDrivenLevel() throws {
+        // `liveFrames` refuses a session that has no sampler before it looks at its window. One the agent launched
+        // under its clock has a sampler from boot (LLP 1079 D3).
+        sampleFramesFromBoot()
         let session = try boot(Delegate(), window: ("shortcuts", "/compose"))
+        XCTAssertNotNil(session.sampler, "the session samples from boot")
         let panel = RoutePanel(contentRect: NSRect(x: 10, y: 10, width: 390, height: 270), behind: true)
         panel.contentView = ExactView(session: session)
         panel.orderFront(nil)

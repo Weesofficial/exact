@@ -12,6 +12,7 @@ import { encodePng } from './png.mjs';
 import { join } from 'node:path';
 import { failureMark, backendFetchPrefixes, churnLines, disabledExpectation, focusedExpectation, layoutExpectation, nativeFetchOrigins, NO_FAILURES, perfExpectation, pickHint, propertyHolds, testMutationClock, refusalExpectation, refuseDisabled, reloadWeb, runTests, serverRequest, testScope, textExpectation, treeExpectation, unarranged } from './agent-test.mjs';
 import { axFindings } from './agent-ax.mjs';
+import { cargoEnvironment } from './cargo-check.mjs';
 import { withEpoch } from './agent-launch.mjs';
 import { serveBuildTree } from '../host/web/serve.mjs';
 import { sitePages } from '../host/web-js/render.mjs';
@@ -412,7 +413,7 @@ component App
       });
     };
     if (how === 'rust') {
-      const child = Bun.spawn(['cargo', 'build', '--profile', 'host-dev', '-p', 'caltrain-linux', '--bin', 'caltrain-render'], {cwd: root, stdout: 'pipe', stderr: 'pipe'});
+      const child = Bun.spawn(['cargo', 'build', '--profile', 'host-dev', '-p', 'caltrain-linux', '--bin', 'caltrain-render'], {cwd: root, env: cargoEnvironment(), stdout: 'pipe', stderr: 'pipe'});
       const [status, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
       expect(status, stdout + stderr).toBe(0);
     }

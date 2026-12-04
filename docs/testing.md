@@ -123,6 +123,13 @@ test or drive to investigate; it does not add another blocking check.
   hidden page. A check that something did *not* happen should wait until the
   work it watches has ended (a count of operations in flight, a join) and then
   check.
+- **A stream that stays quiet for minutes needs `timeout: false`.** Bun's `fetch`
+  times out a response that is quiet for 5 minutes, its default. On Bun 1.4.2
+  the body's reader rejected with `TimeoutError` after 6 quiet minutes, and a
+  `readline` iterator over `Readable.fromWeb(response.body)` only stopped, with
+  no line and no end. A test that reads an event stream through a longer quiet
+  passes `timeout: false` and bounds the wait itself, as
+  `host/web/deep-link.test.mjs` does for a dev loop's stream.
 - **An iOS XCTest that hangs fails at its time allowance.** `build.mjs --test --ios`
   sets the default per-test execution time allowance to 600 s: a test still
   running at its allowance fails with "Test exceeded execution time allowance",
@@ -348,9 +355,10 @@ active stack's Back control for 0.8 seconds. They require an exposed menu before
 selecting a destination, then check controller and visit identity with repeated
 URLs, with and without authored navigation. A missing menu keeps its accessibility
 snapshot and reports an unqualified interaction as a skip.
-On iPhone 18 Pro with iOS 27.0, the long press performs an adjacent Back in both
-fixtures and exposes no menu. Nonadjacent selection, repeated-URL identity and
-authored navigation through the menu remain unqualified there.
+On iPhone 18 Pro and iPhone 17 with iOS 27.0, and on a closed iPhone Duo with iOS 27.1,
+the long press performs an adjacent Back in both fixtures and exposes no menu.
+Nonadjacent selection, repeated-URL identity and authored navigation through the
+menu remain unqualified there.
 
 Tests that declare `missing("hinge", …)` need an open iPhone Duo's scene. A Duo
 simulator boots closed, and a clone is a boot. So on a simulator with a hinge the
@@ -447,6 +455,14 @@ change the native state inside that pair, then wait for the runner to apply it
   exit outside Bun's test runner. A test about the browser process (it kills
   the browser, or needs a kept profile, a headed window or flags of its own)
   launches its own.
+- **A test's Chromium lays out no scrollbar.** `cdpBrowser()` and the agent's
+  web host pass `--hide-scrollbars` (`NO_SCROLLBARS`), as Playwright's headless
+  launch does. A Mac draws its scrollbars over the content or, with a mouse
+  attached, beside it, where each takes 15 px of its scroller's box; hidden,
+  a page measures the same on both. A test that launches its own Chromium to
+  measure a page passes the flag too. A test about scrollbars that take room
+  gets them from `suiteBrowser('chromium', { args:
+  ['--disable-features=OverlayScrollbar'], ignoreDefaultArgs: [NO_SCROLLBARS] })`.
 - **Register a test per engine through `engineTests()`.** With `const
   engineTest = await engineTests()` (`scripts/coverage.mjs`),
   `engineTest[engine](name, fn)` (or `.each`) runs the test or, when that

@@ -101,7 +101,7 @@ impl Module {
     /// open frame's drawables before their surfaces ([`Drop`]), then its
     /// device destroyed, which frees the browser's GPU memory at once
     /// rather than when the device is collected.
-    #[cfg(any(target_arch = "wasm32", test))]
+    #[cfg(any(target_arch = "wasm32", all(test, target_os = "macos")))]
     pub(crate) fn unload(mut self) {
         self.device_lost = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let gpu = self.gpu.take();

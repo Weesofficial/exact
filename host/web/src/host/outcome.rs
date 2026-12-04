@@ -25,7 +25,7 @@ pub fn outcome_from(kind: u32, status: u32, headers: &str, body: Vec<u8>) -> Out
                     exact_runner::Message {
                         event: field("event"),
                         protocol: field("protocol").into(),
-                        id: field("id"),
+                        id: field("id").into_boxed_str(),
                         coalesced: field("coalesced").parse().unwrap_or(0),
                         data,
                         binary: None,

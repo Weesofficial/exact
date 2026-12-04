@@ -4,20 +4,21 @@
 // still finds nothing, and a file that exists is still that file.
 import {afterAll, afterEach, beforeAll, describe, test, expect, spyOn, mock} from 'bun:test';
 import { EXE } from '../../scripts/paths.mjs';
-import {mkdirSync, mkdtempSync, rmSync, readFileSync, realpathSync, renameSync, writeFileSync, symlinkSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, realpathSync, renameSync, writeFileSync, symlinkSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {createServer as httpServer} from 'node:http';
 import * as filesystem from '../../scripts/filesystem.mjs';
 import {spawnOwned, stopAll} from '../../scripts/test-children.mjs';
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {createInterface} from 'node:readline';
 import {Readable} from 'node:stream';
 import {createApp} from '../../game/new.mjs';
-import {HOST_DEV, developmentBuildEnv} from '../../scripts/app.mjs';
+import {developmentBuildEnv} from '../../scripts/app.mjs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {acceptsHTML, appDocumentPath, DirectoryOrigin, parseWebRoot, prefersMarkdown, sha256, webReleasePath, webRootPath} from '../../scripts/origin.mjs';
-import {publishRoot} from '../../scripts/deploy.mjs';
+import {canonicalBytes, publishRoot} from '../../scripts/deploy.mjs';
 import {canonical, locationOf, matchPattern} from '../web-js/route-pattern.js';
 import {buildTreeFile, buildTreeFileAsync, listPublicFiles, planRouteTable, readWebRequest, readModuleFile, serveBuildTree, serveStatic} from './serve.mjs';
 
@@ -398,38 +399,46 @@ test('the JS query reader agrees with the shared route corpus', async () => {
 });
 
 afterEach(() => stopAll());
-// Hold producer replies so navigation can be tested before admission and after a host rebuild.
+// Hold producer replies so navigation can be tested before admission and after a host rebuild. The loop
+// starts a producer when an asynchronous `cargo build` of it ends, which can be after it listens or says
+// `rebuilt`, so an `admit` may be typed before the producer it is for has started: the nth `admit` releases
+// the nth producer, in either order.
 const holdProducer = `
 import {ChildProcess} from 'node:child_process';
-const spawn = ChildProcess.prototype.spawn;
+const spawn = ChildProcess.prototype.spawn, releases = new Set();
+let admitted = 0, started = 0;
+process.stdin.on('data', input => {
+  admitted += String(input).split(/\\s+/).filter(word => word === 'admit').length;
+  for (const release of releases) release();
+});
 ChildProcess.prototype.spawn = function(options) {
   const result = spawn.call(this, options);
   if (options.file.endsWith('/exact-js-bake') && options.args.includes('--serve')) {
-    const stream = this.stdout, emit = stream.emit, buffered = [];
-    let held = true;
+    const stream = this.stdout, emit = stream.emit, buffered = [], turn = ++started;
     stream.emit = function(event, ...args) {
-      if (held && event === 'data') { buffered.push(args); return true; }
+      if (admitted < turn && event === 'data') { buffered.push(args); return true; }
       return emit.call(this, event, ...args);
     };
-    const admit = input => {
-      if (String(input).trim() !== 'admit') return;
-      held = false;
+    const release = () => {
+      if (admitted < turn) return;
+      releases.delete(release);
       for (const args of buffered.splice(0)) emit.call(stream, 'data', ...args);
     };
-    process.stdin.on('data', admit);
-    this.once('exit', () => process.stdin.off('data', admit));
+    releases.add(release);
+    this.once('exit', () => releases.delete(release));
   }
   return result;
 };
 `;
-// Fixture compilation is preparation; every wait on a running loop is bounded (30 s; the wasm loop's
-// stream waits 2 min). The wasm loop's case is in the slow lane (EXACT_SLOW_TESTS=1): its new app's
-// first start builds the module producer and the app's wasm crates cold (the warm-up below), and its
-// `r` rebuilds the wasm, which on a loaded machine runs past any cap the default lane can afford.
+// The wasm loop's case is in the slow lane (EXACT_SLOW_TESTS=1). A new app compiles its wasm crates cold, and
+// its loop's first start compiles the loop's tools cold: preparation, 7 to 10 minutes on a 36-core Mac at load
+// 300 to 600, which PREPARATION bounds at three times that. The test bounds each wait on the prepared loop.
 const SLOW = process.env.EXACT_SLOW_TESTS === '1';
+const PREPARATION = 1_800_000;
 for (const wasm of [false, true]) describe.skipIf(wasm && !SLOW)(`${wasm ? 'wasm' : 'JS'} dev routes`, () => {
-  let dir, app, dist, source, env, preload;
+  let dir, app, dist, source, env, preload, built, generations;
   const root = resolve(import.meta.dir, '../..');
+  const sequence = frame => wasm ? frame.seq : frame.reload;
   beforeAll(async () => {
     dir = mkdtempSync(resolve(tmpdir(), 'exact-deep-link-dev-'));
     app = resolve(dir, 'deep-links'); dist = resolve(dir, 'dist');
@@ -438,6 +447,8 @@ for (const wasm of [false, true]) describe.skipIf(wasm && !SLOW)(`${wasm ? 'wasm
       writeFileSync(preload, holdProducer);
       createApp(app, {id: 'com.exact.deep-links', title: 'Deep links'});
       writeFileSync(resolve(app, 'app.ts'), "export const appId = 'com.exact.deep-links';\nexport const grants = '';\nexport const answer = () => { throw new Error('no sources'); };\n");
+      // The loop keeps the generations it publishes in the checkout's target, under dev.mjs's `generationCache` key.
+      generations = resolve(root, 'target/dev-generations', createHash('sha256').update(canonicalBytes({app: 'com.exact.deep-links', path: realpathSync(app), dist})).digest('hex'));
     } else {
       mkdirSync(app);
       writeFileSync(resolve(app, 'app.json'), JSON.stringify({name: 'Deep links', app: {id: 'com.exact.deep-links', name: 'Deep links'}}));
@@ -446,44 +457,34 @@ for (const wasm of [false, true]) describe.skipIf(wasm && !SLOW)(`${wasm ? 'wasm
     writeFileSync(source, sourceFor('/profile/:handle'));
     env = {...developmentBuildEnv(), EXACT_APP_DIR: app, EXACT_WEB_DIST: dist,
       EXACT_UPDATE_TRUST: 'development', EXACT_WEB_LINK: 'all', EXACT_DEV_BAKE: resolve(dist, 'bake.json')};
-    const prepare = (command, args) => new Promise((ok, no) => {
-      const child = spawnOwned(command, args, {cwd: root, env, stdio: ['ignore', 'pipe', 'pipe']});
+    const began = performance.now();
+    await new Promise((ok, no) => {
+      const child = spawnOwned(process.execPath, ['host/web/build.mjs', app, '--render', 'none', ...(wasm ? ['--wasm'] : [])], {cwd: root, env, stdio: ['ignore', 'pipe', 'pipe']});
       let said = '';
       const hear = data => { said = (said + data).slice(-12000); };
       child.stdout.on('data', hear); child.stderr.on('data', hear);
       child.once('error', no);
       child.once('exit', code => code === 0 ? ok() : no(new Error(`fixture preparation failed: ${said}`)));
     });
-    await prepare(process.execPath, ['host/web/build.mjs', app, '--render', 'none', ...(wasm ? ['--wasm'] : [])]);
-    if (wasm) {
-      await prepare('cargo', ['build', '-q', '--profile', HOST_DEV, '-p', 'exact-js-bake']);
-      // A loop's first start builds the module producer and the app's wasm crates into the app's own target
-      // (dev.mjs `toolingEnv`), minutes for a new app on a loaded machine: preparation too, so start it once
-      // here, past the 30-second waits, until it listens.
-      const listener = createServer();
-      await new Promise(ok => listener.listen(0, '127.0.0.1', ok));
-      const port = listener.address().port;
-      await new Promise(ok => listener.close(ok));
-      const warm = spawnOwned(process.execPath, ['--preload', preload, 'host/web/dev.mjs', '--app', app, '--port', String(port), '--wasm'],
-        {cwd: root, env, stdio: ['pipe', 'pipe', 'pipe']});
-      await new Promise((ok, no) => {
-        let said = '';
-        const hear = data => { said = (said + data).slice(-12000); if (said.includes(`http://127.0.0.1:${port}/`)) ok(); };
-        warm.stdout.on('data', hear); warm.stderr.on('data', hear);
-        warm.once('exit', code => no(new Error(`the warm-up loop exited ${code}: ${said}`)));
-      });
-      await warm.stop(30_000);
-    }
-  }, 900_000);
-  afterAll(async () => { await stopAll(); if (dir) rmSync(dir, {recursive: true, force: true}); });
+    built = performance.now() - began;
+    // A loop listens before its tools are built: it compiles the module producer into the app's own target
+    // (dev.mjs `toolingEnv`) while it serves, minutes for a new app. So the loop runs here once to its first
+    // generation, by which every tool is built where a later start finds it.
+    if (wasm) await withLoop({hold: false, listen: PREPARATION, wait: PREPARATION}, ({next}) => next(frame => sequence(frame) > 0));
+  }, PREPARATION);
+  // The wasm app's target is 4 GB in 11,000 files: up to 5 s to remove on a loaded machine, a hook's default cap.
+  afterAll(async () => { await stopAll(); for (const path of [dir, generations]) if (path) rmSync(path, {recursive: true, force: true}); }, 60_000);
 
-  test('serves admitted routes after an edit and reports a failed rebuild', async () => {
+  // Runs `use` on the app's loop and its event stream, then ends both. The loop says its address within
+  // `listen` ms. `next` resolves with the first frame its predicate takes and rejects with a frame's error;
+  // `wait` ms bounds each call and what follows it until the next.
+  const withLoop = async ({hold, listen, wait}, use) => {
     const listener = createServer();
     await new Promise(ok => listener.listen(0, '127.0.0.1', ok));
     const port = listener.address().port;
     await new Promise(ok => listener.close(ok));
     const url = `http://127.0.0.1:${port}`;
-    const dev = spawnOwned(process.execPath, [...(wasm ? ['--preload', preload] : []), 'host/web/dev.mjs', '--app', app, '--port', String(port), ...(wasm ? ['--wasm'] : [])],
+    const dev = spawnOwned(process.execPath, [...(hold ? ['--preload', preload] : []), 'host/web/dev.mjs', '--app', app, '--port', String(port), ...(wasm ? ['--wasm'] : [])],
       {cwd: root, env, stdio: ['pipe', 'pipe', 'pipe']});
     const controller = new AbortController();
     let streamTimer;
@@ -496,23 +497,21 @@ for (const wasm of [false, true]) describe.skipIf(wasm && !SLOW)(`${wasm ? 'wasm
           dev.stdout.resume(); dev.stderr.resume();
           error ? no(error) : ok();
         };
-        const timer = setTimeout(() => finish(new Error(`dev did not listen: ${said}`)), 30_000);
+        const timer = setTimeout(() => finish(new Error(`dev did not listen: ${said}`)), listen);
         const exited = code => finish(new Error(`dev exited ${code}: ${said}`));
         const hear = data => { said = (said + data).slice(-12000); if (said.includes(url + '/')) finish(); };
         dev.stdout.on('data', hear); dev.stderr.on('data', hear); dev.once('exit', exited);
       });
-      // Each wait on the stream gets its own bound; a loaded box takes longer than that for the whole
-      // sequence of rebuilds. The wasm loop's waits include a wasm rebuild (about 16 s by hand at load ~20):
-      // 2 minutes each, in the slow lane where it runs.
-      const wait = wasm ? 120_000 : 30_000;
       const bound = () => { clearTimeout(streamTimer); streamTimer = setTimeout(() => controller.abort(new Error('dev build notification did not arrive')), wait); };
       // An abort ends the fetch, but a line iterator over its body does not end with it: race the two.
       const aborted = new Promise((_, no) => controller.signal.addEventListener('abort', () => no(controller.signal.reason), {once: true}));
       aborted.catch(() => {});
       bound();
-      const response = await fetch(url + (wasm ? '/__dev' : '/__dev/page'), {signal: controller.signal});
+      // Bun's fetch gives up on a response that is quiet for 5 minutes, its default timeout, and a cold producer
+      // build can be quiet for longer: `timeout: false` leaves the deadline to `bound`.
+      const response = await fetch(url + (wasm ? '/__dev' : '/__dev/page'), {signal: controller.signal, timeout: false});
       const lines = createInterface({input: Readable.fromWeb(response.body)})[Symbol.asyncIterator]();
-      const nextBuild = async predicate => {
+      const next = async predicate => {
         bound();
         for (;;) {
           const {value: line, done} = await Promise.race([lines.next(), aborted]);
@@ -523,7 +522,18 @@ for (const wasm of [false, true]) describe.skipIf(wasm && !SLOW)(`${wasm ? 'wasm
           if (predicate(frame)) return frame;
         }
       };
-      const sequence = frame => wasm ? frame.seq : frame.reload;
+      return await use({dev, url, next});
+    } finally {
+      clearTimeout(streamTimer); controller.abort();
+      await dev.stop(30_000);
+    }
+  };
+  test('serves admitted routes after an edit and reports a failed rebuild', async () => {
+    // A wasm loop's longest step is `r`'s rebuild, the fixture's own build again with nothing changed (44 s
+    // where the build took 153 s): each wait on its stream is as long as that build took here, and no shorter
+    // than 2 minutes.
+    const wait = wasm ? Math.max(120_000, built) : 30_000;
+    await withLoop({hold: wasm, listen: 30_000, wait}, async ({dev, url, next: nextBuild}) => {
       const status = async (path, accept = 'text/html') => (await fetch(url + path, {headers: {accept}, signal: AbortSignal.timeout(30_000)})).status;
       let initial;
       if (wasm) {
@@ -554,6 +564,7 @@ for (const wasm of [false, true]) describe.skipIf(wasm && !SLOW)(`${wasm ? 'wasm
       if (wasm) {
         expect(changed.digest).not.toBe(initial.digest);
         expect(readFileSync(resolve(dist, 'app.plan')).equals(before)).toBe(true);
+        expect(existsSync(generations)).toBe(true); // `afterAll` removes what the loop wrote
       }
       expect(await status('/changed/photos.zip')).toBe(200);
       expect(await status('/profile/photos.zip')).toBe(404);
@@ -561,11 +572,8 @@ for (const wasm of [false, true]) describe.skipIf(wasm && !SLOW)(`${wasm ? 'wasm
       await expect(nextBuild(frame => sequence(frame) > sequence(changed))).rejects.toThrow('syntax-expected-declaration');
       expect(dev.exitCode).toBe(null);
       expect(await status('/changed/photos.zip')).toBe(200);
-    } finally {
-      clearTimeout(streamTimer); controller.abort();
-      await dev.stop(30_000);
-    }
-  }, wasm ? 900_000 : 300_000); // (the slow lane's cap for the wasm loop's rebuilds, above)
+    });
+  }, wasm ? 900_000 : 300_000);
 });
 
 test('HTTP route caches read each plan asynchronously once and refresh after edits', async () => {

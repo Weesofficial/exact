@@ -562,7 +562,8 @@ mod tests {
         }
     }
 
-    fn shape_widths(text: &str) -> Vec<f32> {
+    /// The widths of the shapes each of the picture's top-level items draws.
+    fn scene_item_widths(loaded: &Loaded) -> Vec<Vec<f32>> {
         fn collect(items: &[scene::Item], widths: &mut Vec<f32>) {
             for item in items {
                 match &item.kind {
@@ -574,15 +575,28 @@ mod tests {
                 }
             }
         }
+        let scene = loaded.scene(20.0, 10.0);
+        let widths = |item| {
+            let mut widths = Vec::new();
+            collect(std::slice::from_ref(item), &mut widths);
+            widths
+        };
+        scene.items.iter().map(widths).collect()
+    }
+
+    /// [`scene_item_widths`] of a document that loads without a warning.
+    fn item_widths(text: &str) -> Vec<Vec<f32>> {
         let loaded = load(text).unwrap();
         assert!(
             loaded.document.warnings.is_empty(),
             "{text}: {:?}",
             loaded.document.warnings
         );
-        let mut widths = Vec::new();
-        collect(&loaded.scene(20.0, 10.0).items, &mut widths);
-        widths
+        scene_item_widths(&loaded)
+    }
+
+    fn shape_widths(text: &str) -> Vec<f32> {
+        item_widths(text).concat()
     }
 
     #[test]
@@ -597,6 +611,12 @@ mod tests {
                 r#"<svg><switch><rect {condition} width="5" height="10"/>
                 <rect width="10" height="10"/></switch></svg>"#
             ),
+            // A label as draw.io writes it.
+            format!(
+                r#"<svg><switch><foreignObject {condition} width="100%" height="100%">
+                <div xmlns="http://www.w3.org/1999/xhtml">Label</div></foreignObject>
+                <rect width="10" height="10"/></switch></svg>"#
+            ),
         ] {
             assert_eq!(shape_widths(&text), [10.0], "{text}");
         }
@@ -605,6 +625,323 @@ mod tests {
             width="10" height="10"/></switch></svg>"#
         )
         .is_empty());
+    }
+
+    /// SVG 2 §5.6.3: a `switch` renders one child and bypasses the others;
+    /// §5.6.1: what does not render where it stands can still be referenced.
+    /// The `switch` is each picture's first item.
+    #[test]
+    fn bypassed_switch_children_stay_reference_targets() {
+        let features = r#"requiredFeatures="http://www.w3.org/TR/SVG11/feature#Shape""#;
+        for (body, drawn) in [
+            (
+                r##"<switch><rect width="5" height="10"/>
+                <rect id="r" width="10" height="10"/></switch><use href="#r" x="5"/>"##
+                    .to_string(),
+                vec![vec![5.0], vec![10.0]],
+            ),
+            // A feature requirement bypasses a child on either side of the
+            // selected one, and a reference draws it: outside a `switch` the
+            // attribute excludes nothing.
+            (
+                format!(
+                    r##"<switch><rect id="a" {features} width="2" height="10"/>
+                    <rect width="5" height="10"/>
+                    <rect id="b" {features} width="10" height="10"/></switch>
+                    <use href="#a"/><use href="#b"/>"##
+                ),
+                vec![vec![5.0], vec![2.0], vec![10.0]],
+            ),
+            (
+                r##"<switch><g><use href="#r"/><use href="#r"/></g>
+                <rect id="r" width="10" height="10"/></switch>"##
+                    .to_string(),
+                vec![vec![10.0, 10.0]],
+            ),
+            (
+                r##"<switch><rect width="5" height="10"/>
+                <g id="g"><rect id="r" width="10" height="10"/></g></switch>
+                <use href="#g"/><use href="#r"/>"##
+                    .to_string(),
+                vec![vec![5.0], vec![10.0], vec![10.0]],
+            ),
+            // A bypassed child whose own condition fails is hidden from a
+            // reference as it is outside a `switch`; its descendant is not.
+            (
+                r##"<switch><rect width="5" height="10"/>
+                <g id="g" systemLanguage="fr"><rect id="r" width="10" height="10"/></g></switch>
+                <use href="#g"/><use href="#r"/>"##
+                    .to_string(),
+                vec![vec![5.0], vec![], vec![10.0]],
+            ),
+            // Elements with one `id`, equally near a reference, are taken in
+            // document order: a bypassed child keeps its place among its
+            // siblings.
+            (
+                format!(
+                    r##"<switch><rect id="r" {features} width="2" height="10"/>
+                    <rect id="r" width="5" height="10"/></switch><use href="#r"/>"##
+                ),
+                vec![vec![5.0], vec![2.0]],
+            ),
+            // A bypassed child is no nearer another than the document puts
+            // it: the `use` in the group finds the first `r`, not the bypassed
+            // one beside the group.
+            (
+                r##"<switch><rect id="r" width="5" height="10"/><g id="a"><use href="#r"/></g>
+                <rect id="r" width="9" height="10"/></switch><use href="#a"/>"##
+                    .to_string(),
+                vec![vec![5.0], vec![5.0]],
+            ),
+            // A bypassed `defs` before the selected child stands in the
+            // `switch` as it is, and the fallback is still selected.
+            (
+                format!(
+                    r##"<switch><defs {features}><rect id="a" width="2" height="10"/></defs>
+                    <rect width="5" height="10"/></switch><use href="#a"/>"##
+                ),
+                vec![vec![5.0], vec![2.0]],
+            ),
+            // An empty `id` names nothing and an empty fragment `#` references
+            // nothing.
+            (
+                r##"<switch><rect width="5" height="10"/>
+                <rect id="" width="9" height="10"/></switch><use href="#"/>"##
+                    .to_string(),
+                vec![vec![5.0]],
+            ),
+        ] {
+            let text = format!("<svg>{body}</svg>");
+            assert_eq!(item_widths(&text), drawn, "{text}");
+        }
+        // Outside a `switch`, an empty or blank `id` and an empty fragment `#`
+        // set no `id` or `href` prop, warn of nothing, and draw the rectangle
+        // once.
+        for text in [
+            r##"<svg><rect id="" width="9" height="10"/><use href="#"/></svg>"##,
+            r##"<svg><rect id="   " width="9" height="10"/><use href=" # "/></svg>"##,
+        ] {
+            let loaded = load(text).unwrap();
+            assert!(loaded.document.warnings.is_empty(), "{text}");
+            assert_eq!(scene_item_widths(&loaded), vec![vec![9.0]], "{text}");
+            assert!(
+                !loaded.document.ops.iter().any(|op| matches!(
+                    op,
+                    Op::SetProp {
+                        prop: exact_kernel::PropId::Id | exact_kernel::PropId::Href,
+                        ..
+                    }
+                )),
+                "{text}: {:?}",
+                loaded.document.ops
+            );
+        }
+    }
+
+    #[test]
+    fn a_gradient_in_a_bypassed_switch_child_fills_the_selected_one() {
+        let text = r##"<svg width="10" height="10"><switch color="red">
+            <rect width="10" height="10" color="green" fill="url(#g) blue"/>
+            <g><defs><linearGradient id="g">
+            <stop offset="0" stop-color="currentColor"/></linearGradient></defs>
+            <rect width="5" height="10"/></g>
+            </switch></svg>"##;
+        let loaded = load(text).unwrap();
+        assert!(
+            loaded.document.warnings.is_empty(),
+            "{:?}",
+            loaded.document.warnings
+        );
+        let scene = loaded.scene(10.0, 10.0);
+        let [scene::Item {
+            kind: scene::Kind::Group(children),
+            ..
+        }] = scene.items.as_slice()
+        else {
+            panic!("expected the switch: {scene:?}");
+        };
+        let [scene::Item {
+            kind: scene::Kind::Shape(shape),
+            ..
+        }] = children.as_slice()
+        else {
+            panic!("expected the selected rectangle alone: {children:?}");
+        };
+        // The stop's `currentColor` is the `switch`'s, inherited where the
+        // gradient stands, not the filled rectangle's.
+        assert_eq!(
+            shape.fill.as_ref().unwrap().color.resolve(false),
+            exact_kernel::Color(0xff0000ff)
+        );
+    }
+
+    /// No reference reaches a bypassed child that names no node, so `element`
+    /// does not read it: nothing in it warns, asks for text or meets a limit.
+    #[test]
+    fn a_bypassed_switch_child_is_read_only_where_a_reference_can_reach() {
+        let fallback = r#"<image href="fallback.png"/><text>Fallback</text>"#;
+        let document = |bypassed: &str| {
+            load(&format!(
+                r#"<svg><switch><rect width="10" height="10"/>{bypassed}</switch></svg>"#
+            ))
+            .unwrap()
+            .document
+        };
+        // The `id`s here are empty, or on and inside an element that makes no
+        // node.
+        let unread = document(&format!(
+            r#"<g id="">{fallback}<foreignObject id="html"><svg><rect id="r"/></svg></foreignObject></g>"#
+        ));
+        assert!(unread.warnings.is_empty(), "{:?}", unread.warnings);
+        assert!(!unread.text);
+        let read = document(&format!(r#"<g id="fallback">{fallback}</g>"#));
+        assert_eq!(read.warnings.len(), 1, "{:?}", read.warnings);
+        assert!(read.warnings[0].contains("`<image>` is dropped"));
+        assert!(read.text);
+
+        // A bypassed child that renders and is read is a level deeper under its
+        // `defs`, which is one more node.
+        let switch = |bypassed: &str| format!("<switch><rect/>{bypassed}</switch>");
+        let deepest = |bypassed: &str| {
+            // The `svg` is level 1, so the `switch`'s children are at the bound.
+            let groups = MAX_DEPTH - 3;
+            parse(&format!(
+                "<svg>{}{}{}</svg>",
+                "<g>".repeat(groups),
+                switch(bypassed),
+                "</g>".repeat(groups)
+            ))
+        };
+        let fullest = |bypassed: &str| {
+            let rest = MAX_ELEMENTS - 4;
+            parse(&format!(
+                "<svg>{}{}</svg>",
+                "<title/>".repeat(rest),
+                switch(bypassed)
+            ))
+        };
+        for (limit, refusal) in [
+            (&deepest as &dyn Fn(&str) -> _, "nested deeper"),
+            (&fullest, "more than"),
+        ] {
+            assert!(limit("<rect/>").is_ok());
+            let error = limit(r#"<rect id="r"/>"#).err().unwrap().to_string();
+            assert!(error.contains(refusal), "{error}");
+        }
+    }
+
+    /// The kernel's shapes, `use` and `stop` hold no children
+    /// (`NodeType::can_hold_children`): an element that would make a node
+    /// inside one is dropped with a warning, and `load` builds the rest.
+    #[test]
+    fn an_element_inside_a_shape_is_dropped_with_a_warning() {
+        // A bypassed shape that only holds an `id` names no node, so it is
+        // skipped unread.
+        assert_eq!(
+            shape_widths(
+                r#"<svg><switch><rect width="5" height="10"/><rect><linearGradient id="g"/></rect></switch></svg>"#
+            ),
+            [5.0]
+        );
+
+        // Read, the shape draws, and the warning names both elements and the
+        // line.
+        let loaded = load(
+            r#"<svg><rect width="3" height="4"><linearGradient id="g"><stop offset="0" stop-color="red"/></linearGradient></rect></svg>"#,
+        )
+        .unwrap();
+        assert_eq!(scene_item_widths(&loaded), vec![vec![3.0]]);
+        assert_eq!(
+            loaded.document.warnings.len(),
+            1,
+            "{:?}",
+            loaded.document.warnings
+        );
+        let warning = &loaded.document.warnings[0];
+        assert!(warning.contains("line 1:"), "{warning}");
+        assert!(warning.contains("`<linearGradient>`"), "{warning}");
+        assert!(warning.contains("`<rect>`"), "{warning}");
+
+        // A `use` and a `stop` likewise; no reference finds what is dropped.
+        let loaded = load(
+            r##"<svg><defs><rect id="a" width="4" height="4"/>
+            <linearGradient id="g"><stop offset="0" stop-color="red"><rect id="s" width="6" height="6"/></stop></linearGradient>
+            </defs><use href="#a"><rect id="u" width="5" height="5"/></use><use href="#u"/><use href="#s"/></svg>"##,
+        )
+        .unwrap();
+        assert_eq!(scene_item_widths(&loaded), vec![vec![4.0]]);
+        assert_eq!(
+            loaded.document.warnings.len(),
+            2,
+            "{:?}",
+            loaded.document.warnings
+        );
+        assert!(
+            loaded.document.warnings[0].contains("`<rect>`")
+                && loaded.document.warnings[0].contains("`<stop>`"),
+            "{:?}",
+            loaded.document.warnings
+        );
+        assert!(
+            loaded.document.warnings[1].contains("`<rect>`")
+                && loaded.document.warnings[1].contains("`<use>`"),
+            "{:?}",
+            loaded.document.warnings
+        );
+
+        // What makes no node is read as it is anywhere: a `title` silently,
+        // an `animate` with its own warning.
+        assert_eq!(
+            shape_widths(r#"<svg><rect width="3" height="4"><title>Box</title></rect></svg>"#),
+            [3.0]
+        );
+        let animated = load(
+            r#"<svg><rect width="3" height="4"><animate attributeName="width" to="10" dur="1s"/></rect></svg>"#,
+        )
+        .unwrap();
+        assert_eq!(scene_item_widths(&animated), vec![vec![3.0]]);
+        assert_eq!(
+            animated.document.warnings.len(),
+            1,
+            "{:?}",
+            animated.document.warnings
+        );
+        assert!(
+            animated.document.warnings[0].contains("animation inside an image is ignored"),
+            "{:?}",
+            animated.document.warnings
+        );
+
+        // A shape whose conditions fail is a `defs`, which holds its
+        // children: bypassed, it still names `r`.
+        assert_eq!(
+            item_widths(
+                r##"<svg><switch><rect width="5" height="10"/>
+                <rect systemLanguage="fr"><rect id="r" width="10" height="10"/></rect>
+                </switch><use href="#r"/></svg>"##
+            ),
+            vec![vec![5.0], vec![10.0]]
+        );
+    }
+
+    /// CSS has no `id` property, so a declaration names no element and the
+    /// attribute stands.
+    #[test]
+    fn an_id_declaration_names_nothing() {
+        for (text, drawn) in [
+            (
+                r##"<svg><style>rect { id: r }</style><defs>
+                <rect style="id: r" width="10" height="10"/></defs><use href="#r"/></svg>"##,
+                vec![],
+            ),
+            (
+                r##"<svg><defs><rect id="a" style="id: b" width="10" height="10"/></defs>
+                <use href="#a"/><use href="#b"/></svg>"##,
+                vec![vec![10.0]],
+            ),
+        ] {
+            assert_eq!(item_widths(text), drawn, "{text}");
+        }
     }
 
     #[test]
@@ -720,15 +1057,65 @@ mod tests {
             .unwrap_err()
             .message
             .contains("not `<svg>`"));
-        let mut deep = String::from("<svg>");
-        for _ in 0..=MAX_DEPTH {
-            deep.push_str("<g>");
+    }
+
+    /// The parser's depth bound is the kernel's (`exact_kernel::MAX_DEPTH`):
+    /// the deepest document it accepts is one `load` builds.
+    #[test]
+    fn the_deepest_document_the_parser_accepts_loads() {
+        let nested = |groups: usize, innermost: &str| {
+            format!(
+                "<svg>{}{innermost}{}</svg>",
+                "<g>".repeat(groups),
+                "</g>".repeat(groups)
+            )
+        };
+        // The `svg` is level 1 and the groups follow; `levels` is how many
+        // each case takes below them.
+        for (innermost, levels) in [
+            ("<rect/>", 1),
+            // A `title` a level past the bound makes no node.
+            ("<rect><title>R</title></rect>", 1),
+            // Nor does an element dropped from a shape.
+            (r#"<rect><linearGradient id="g"/></rect>"#, 1),
+            // Text beside a `tspan` is a node at the `tspan`'s level.
+            ("<text>a<tspan>b</tspan>c</text>", 2),
+            // Text around a `title` is spans below the `text`, as around a
+            // `tspan`.
+            ("<text>a<title/>b</text>", 2),
+            // A bypassed child that renders is under a `defs` of its own.
+            (r#"<switch><rect/><rect id="r"/></switch>"#, 3),
+            // `r` is at the bound and its `title` a level past it.
+            (
+                r#"<switch><rect/><rect id="r"><title>R</title></rect></switch>"#,
+                3,
+            ),
+            // A bypassed `defs`, or a child whose conditions fail, is not put
+            // under another `defs`.
+            (
+                r##"<switch><use href="#r"/><defs><rect id="r" width="5" height="10"/></defs></switch>"##,
+                3,
+            ),
+            (
+                r#"<switch><rect/><g systemLanguage="fr"><rect id="r"/></g></switch>"#,
+                3,
+            ),
+        ] {
+            let groups = MAX_DEPTH - 1 - levels;
+            assert_eq!(load(&nested(groups, innermost)).err(), None, "{innermost}");
+            let error = parse(&nested(groups + 1, innermost)).unwrap_err();
+            assert!(
+                error.message.contains("nested deeper"),
+                "{innermost}: {error}"
+            );
         }
-        for _ in 0..=MAX_DEPTH {
-            deep.push_str("</g>");
-        }
-        deep.push_str("</svg>");
-        assert!(parse(&deep).unwrap_err().message.contains("nested deeper"));
+        assert_eq!(
+            shape_widths(&nested(
+                MAX_DEPTH - 4,
+                r##"<switch><use href="#r"/><defs><rect id="r" width="5" height="10"/></defs></switch>"##,
+            )),
+            [5.0]
+        );
     }
 
     /// Files a few kilobytes long that name billions of items, dashes or

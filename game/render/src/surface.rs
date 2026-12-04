@@ -570,13 +570,15 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> Surface
         target: &wgpu::TextureView,
         format: wgpu::TextureFormat,
     ) -> bool {
+        // Read before rendering: the host sized this frame with it and hooks may change it.
+        let scale = self.raster_scale();
         // Pipeline time a frame leaves unread (it stopped before encoding)
         // counts in this canvas's next drawn frame.
         self.perf.measure_frame = !frame.seekable || self.perf.armed();
         let timing = crate::perf::PipelineTiming::start(self.perf.measure_frame);
         self.perf.live = !frame.seekable;
         self.perf.rendering = true;
-        let wants = self.render_frame(frame, device, queue, encoder, target, format);
+        let wants = self.render_frame(frame, device, queue, encoder, (target, format), scale);
         // Natively the module draws an incomplete frame again (gpu/src/frame.rs);
         // the web's host draws only what the surface asks for.
         self.still = !wants && (cfg!(target_arch = "wasm32") || self.frame_ready);
@@ -590,7 +592,6 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> Surface
         };
         self.perf.rendering = false;
         if self.encoded.is_some() && self.perf.reporting.is_some() {
-            let scale = self.raster_scale();
             let samples = self.samples.map_or(1, exact_game::SceneSamples::count);
             let cap = self.frame_cap();
             if let Some(report) = &mut self.perf.reporting {
@@ -862,8 +863,8 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> Surface
             } else {
                 ",\"device\":false"
             });
-            let scale = G::render_scale(sim.args());
-            crate::quality::row(self.rung, G::samples(sim.args()), scale, &mut reply);
+            let (game, hook) = (G::render_scale(sim.args()), self.hooks.render_scale());
+            crate::quality::row(self.rung, G::samples(sim.args()), game, hook, &mut reply);
             self.perf.append(&mut reply);
             reply.pop();
             reply.push_str(",\"tickSpans\":");

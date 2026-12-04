@@ -316,7 +316,7 @@ struct HeaderShape: Equatable {
         // the tablist's).
         let parts = buttons + rule.hosted + [rule.heading, rule.search, rule.segments].compactMap { $0 }
         func kept(in node: NodeView) -> [NodeView] {
-            NodeView.committed(node.container.subviews).flatMap { child -> [NodeView] in
+            Item.shown(node).flatMap { child -> [NodeView] in
                 if parts.contains(where: { $0 === child }) { return [] }
                 return keeps(child) ? [child] : kept(in: child)
             }

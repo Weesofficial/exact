@@ -275,7 +275,8 @@ fn reconciliation_keeps_the_newest_generation_and_forgets_a_changed_policy_unrea
 
 #[test]
 fn preview_snapshot_matches_reconcile_without_mutating_vault() {
-    let cases: &[(&str, Presence, Box<dyn Fn(&mut MemoryVault)>)] = &[
+    type Setup = Box<dyn Fn(&mut MemoryVault)>;
+    let cases: &[(&str, Presence, Setup)] = &[
         ("absent", optional(), Box::new(|_| {})),
         (
             "optional-plain",

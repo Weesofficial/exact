@@ -68,10 +68,10 @@ impl<D: DataSource> Runner<D> {
                 (Some(wake), Some(token)) => {
                     self.clock.data.wakes.push((r.ticket, token, wake as f64))
                 }
-                (Some(wake), None) => {
-                    if !self.clock.data.races.iter().any(|(t, _)| *t == r.ticket) {
-                        self.clock.data.races.push((r.ticket, wake as f64));
-                    }
+                (Some(wake), None)
+                    if !self.clock.data.races.iter().any(|(t, _)| *t == r.ticket) =>
+                {
+                    self.clock.data.races.push((r.ticket, wake as f64));
                 }
                 _ => {}
             }

@@ -302,12 +302,20 @@ final class NativeButtonFidelityMacTests: XCTestCase {
             for point in [NSPoint(x: 1, y: 1), NSPoint(x: expected.width - 1, y: expected.height - 1)] {
                 XCTAssertTrue(native.hitTest(node.convert(point, to: native.superview)) === native, name)
             }
-            let cell = try XCTUnwrap(native.cell as? NSButtonCell)
-            let inset = name == "padded" ? NSRect(x: 3, y: 2, width: native.bounds.width - 14, height: native.bounds.height - 7)
-                : name == "wide" ? NSRect(x: 3, y: 0, width: 26, height: native.bounds.height) : native.bounds
-            let reference = try XCTUnwrap(hand.cell as? NSButtonCell)
+            // The reference is a hand-built button in the same view whose alignment rectangle is the node's box
+            // inside the authored padding; the native button's is the whole box, its cell keeping the padding. A
+            // button's bounds exceed its alignment rectangle by its symbol's insets (half a point on one side at
+            // 2×), so the image rectangles are compared in the view's space.
+            let padding = ["padded": NSEdgeInsets(top: 2, left: 3, bottom: 5, right: 11), "wide": NSEdgeInsets(top: 0, left: 3, bottom: 0, right: 11)][name] ?? NSEdgeInsetsZero
+            let content = NSRect(x: padding.left, y: padding.top, width: expected.width - padding.left - padding.right, height: expected.height - padding.top - padding.bottom)
+            let mount = try XCTUnwrap(native.superview)
             hand.isBordered = false
-            XCTAssertEqual(cell.imageRect(forBounds: native.bounds), reference.imageRect(forBounds: inset), name)
+            mount.addSubview(hand)
+            defer { hand.removeFromSuperview() }
+            hand.frame = hand.frame(forAlignmentRect: node.convert(content, to: mount))
+            let cell = try XCTUnwrap(native.cell as? NSButtonCell), reference = try XCTUnwrap(hand.cell as? NSButtonCell)
+            XCTAssertEqual(native.convert(cell.imageRect(forBounds: native.bounds), to: mount),
+                hand.convert(reference.imageRect(forBounds: hand.bounds), to: mount), name)
         }
     }
     func testCacheKeysIncludeFaceRowsStyleSizeWidthAppearanceAndScale() throws {

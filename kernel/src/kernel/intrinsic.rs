@@ -259,7 +259,7 @@ impl Kernel {
     /// Whether a symbol's natural size is the one the kernel measured: for
     /// its role and font, under the traits its measurer measures under now.
     /// A host's report for it is not its size.
-    fn measures_symbol(&self, slot: u32) -> bool {
+    pub(super) fn measures_symbol(&self, slot: u32) -> bool {
         self.arena.measured_symbols.contains(slot)
             && self.symbol_revision == Some(self.measurer.measure_revision())
     }

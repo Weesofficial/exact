@@ -13,7 +13,7 @@ impl Collection {
     pub(in crate::instance) fn add_children_mut<'a>(&'a mut self, stack: &mut Vec<&'a mut Child>) {
         let Some(inner) = &self.inner else { return };
         for row in &mut self.mounted {
-            stack.extend(row.row.roots.iter_mut().filter(|c| inner.may_hold(&**c)));
+            stack.extend(row.row.roots.iter_mut().filter(|c| inner.may_hold(c)));
         }
     }
     /// How many rows the list has, mounted or not.

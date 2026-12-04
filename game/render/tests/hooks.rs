@@ -1346,3 +1346,59 @@ fn custom_coplanar_ties_keep_both_draw_orders_with_prepass_requested() {
         }
     }
 }
+
+#[test]
+fn public_hooks_api_reexports_gpu_tier_render_scale_and_pipeline_cache() {
+    use exact_game_render::GpuTier;
+
+    #[derive(Default)]
+    struct PublicScalingHook {
+        seen_rung: Option<GpuTier>,
+        seen_cache: Option<bool>,
+        scale: Option<f32>,
+    }
+    impl Hooks for PublicScalingHook {
+        fn prepare(
+            &mut self,
+            gpu: &HookGpu<'_>,
+            view: &FrameView<'_>,
+            _: &RenderWorld<'_>,
+        ) -> Result<(), RenderError> {
+            self.seen_rung = Some(view.rung);
+            let cache: Option<&wgpu::PipelineCache> = gpu.pipeline_cache();
+            self.seen_cache = Some(cache.is_some());
+            self.scale = Some(match view.rung {
+                GpuTier::Low => 0.5,
+                GpuTier::Mid => 0.75,
+                GpuTier::High => 0.875,
+            });
+            Ok(())
+        }
+        fn render_scale(&self) -> Option<f32> {
+            self.scale
+        }
+    }
+
+    let Some(gpu) = fixture::device_or_skip(fixture::device()) else {
+        return;
+    };
+    exact_gpu::set_thread_tier(Some(GpuTier::Mid));
+    let mut surface = WorldSurface::<TestGame, (), false, PublicScalingHook>::default();
+    surface.bind(&[], None).unwrap();
+    exact_gpu::set_thread_tier(None);
+    assert_eq!(surface.render_scale(), 0.75);
+    let (_, wants) = fixture::render(&gpu, &mut surface, &frame()).unwrap();
+    assert!(surface.error().is_none(), "{:?}", surface.error());
+    assert!(!wants, "scale stayed 0.75 on paused game");
+    assert_eq!(surface.render_hooks().seen_rung, Some(GpuTier::Mid));
+    if !gpu
+        .device
+        .features()
+        .contains(wgpu::Features::PIPELINE_CACHE)
+    {
+        assert_eq!(surface.render_hooks().seen_cache, Some(false));
+    } else {
+        assert!(surface.render_hooks().seen_cache.is_some());
+    }
+    assert_eq!(surface.render_scale(), 0.75);
+}

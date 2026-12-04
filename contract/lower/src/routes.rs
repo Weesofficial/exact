@@ -9,6 +9,15 @@ pub(crate) mod popover;
 pub(crate) mod split_items;
 pub(crate) mod tab_accessory;
 
+type ExternalRoutePolicy<'a> = (exact_plan::ExternalPolicy, Option<(&'a str, Span)>);
+type RoutePolicy<'a> = (
+    exact_plan::RenderPolicy,
+    exact_plan::ActivatePolicy,
+    exact_plan::PaintPolicy,
+    exact_plan::ExternalPolicy,
+    Option<(&'a str, Span)>,
+);
+
 impl Lowerer<'_> {
     pub(super) fn declare_routes(&mut self, file: &File) {
         let Some(routes) = &file.routes else { return };
@@ -60,9 +69,7 @@ impl Lowerer<'_> {
             }
         }
         let has_restricted = table_external == exact_plan::ExternalPolicy::None
-            || effective
-                .iter()
-                .any(|e| *e == exact_plan::ExternalPolicy::None);
+            || effective.contains(&exact_plan::ExternalPolicy::None);
         let table_fb_id = match table_fallback {
             Some((name, span)) if !has_restricted => {
                 self.errors.push(LowerError {
@@ -143,7 +150,7 @@ impl Lowerer<'_> {
 /// `external=link|none` (undeclared `link`) and optional `fallback=<route>`.
 fn routes_header_policy(
     routes: &contract_syntax::RoutesDecl,
-) -> Result<(exact_plan::ExternalPolicy, Option<(&str, Span)>), LowerError> {
+) -> Result<ExternalRoutePolicy<'_>, LowerError> {
     use exact_plan::ExternalPolicy;
     let mut external = ExternalPolicy::Link;
     let mut fallback = None;
@@ -232,20 +239,10 @@ fn resolve_fallback(
 /// interaction`, inferred when undeclared; `paint=settled|boot` (LLP 1048.005),
 /// undeclared `settled`; `external=link|none` (inherits the `routes` header's
 /// default) and optional `fallback=<route>` when `external=none`.
-#[allow(clippy::type_complexity)]
-fn route_policy<'a>(
-    row: &'a contract_syntax::RouteDecl,
+fn route_policy(
+    row: &contract_syntax::RouteDecl,
     table_external: exact_plan::ExternalPolicy,
-) -> Result<
-    (
-        exact_plan::RenderPolicy,
-        exact_plan::ActivatePolicy,
-        exact_plan::PaintPolicy,
-        exact_plan::ExternalPolicy,
-        Option<(&'a str, Span)>,
-    ),
-    LowerError,
-> {
+) -> Result<RoutePolicy<'_>, LowerError> {
     use exact_plan::{ActivatePolicy, ExternalPolicy, PaintPolicy, RenderPolicy};
     let mut render = RenderPolicy::Client;
     let mut activate = ActivatePolicy::Inferred;
@@ -826,9 +823,11 @@ impl NavPlace {
                     })
             }) {
                 // A placeholder written on the route is told where the box goes, as off a tab
-                let placeholder = (split_text(&a.value).as_deref() == Some("placeholder"))
-                    .then(|| format!(" `\"placeholder\"` marks a box, not a route, which it would hide. {PLACEHOLDER}"))
-                    .unwrap_or_default();
+                let placeholder = if split_text(&a.value).as_deref() == Some("placeholder") {
+                    format!(" `\"placeholder\"` marks a box, not a route, which it would hide. {PLACEHOLDER}")
+                } else {
+                    String::new()
+                };
                 return err("lower-tab-split", format!("a tab is a split or a stack by construction: write the literal \"split\", \"none\", or a width in px (for example, \"320\") for `navigationSplit`, or leave it out. To offer both, declare two tabs or two routes.{placeholder}"), a.span);
             }
         }

@@ -24,6 +24,9 @@ pub struct Call {
     pub answer: (TypesId, Value),
 }
 
+/// One step's commands: each one's name and its arguments' types as JSON.
+type StepCommandTypes = Vec<(String, Vec<String>)>;
+
 /// The data source.
 pub struct Oracle {
     seed: u64,
@@ -54,7 +57,7 @@ pub struct Oracle {
     pub(crate) commands: Vec<exact_runner::Command>,
     /// Per-step `(command_name, arg_type_json)` skeletons observed by the runner,
     /// so `js/drive.mjs` formats erased JS records/options/units as `observe.rs` does.
-    pub(crate) command_types: Rc<RefCell<Vec<Vec<(String, Vec<String>)>>>>,
+    pub(crate) command_types: Rc<RefCell<Vec<StepCommandTypes>>>,
     /// What a test's `answer source` lines set, by source: the answer to
     /// every call of it, a record's unnamed fields the seed's.
     answers: Rc<RefCell<Vec<SourceAnswer>>>,

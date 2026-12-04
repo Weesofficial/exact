@@ -148,7 +148,7 @@ impl HookTargets {
             });
             let pipeline = crate::pipeline::make_pipeline(
                 device,
-                None,
+                pipelines.cache.handle.as_ref(),
                 &shader,
                 "game depth resolve",
                 "vs",
@@ -182,6 +182,9 @@ impl HookTargets {
         self.scene.is_some() as u64 * 2
             + self.final_depth.is_some() as u64
             + self.post.is_some() as u64
+    }
+    pub fn has_depth_pipeline(&self) -> bool {
+        self.depth.is_some()
     }
     pub fn scene(&self) -> Option<SceneCopy<'_>> {
         self.scene

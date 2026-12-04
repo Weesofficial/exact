@@ -64,6 +64,24 @@ final class AgentBarPointerIOSTests: XCTestCase {
         try checkABarItemIsPlacedOnlyAtItsOwnControl()
     }
 
+    /// Without UIKit's accessibility no control of a bar is an element: the read names the missing runtime
+    /// (`process`), not the bar's buttons (`bar-items`) as controls the walk failed to join.
+    func testAReadWithoutAccessibilityNamesTheRuntimeNotTheBarsButtons() throws {
+        guard !Presenter.axRuntimeLoaded else { throw missing("bare process", "UIKit's accessibility is loaded here, and this covers a read without it") }
+        let session = try fixture("EXACT_BAR_OVERFLOW_PLAN"), p = session.presenter, agent = Agent(session: session)
+        p.press(try node(session, "open-board").id)
+        func shown() -> [UIView] {
+            (p.navigationHost.primaryNavigation?.topViewController?.navigationItem.rightBarButtonItems ?? []).compactMap { $0.agentBackingView }.filter { $0.window != nil }
+        }
+        until { !agent.nativeInFlight() && !shown().isEmpty }
+        // With no scene UIKit leaves the bar's content transparent (alpha 0 above each control, iOS 26.5), which the
+        // walk leaves out: show it, as an app's window does.
+        for control in shown() { for view in sequence(first: control, next: \.superview) where view.alpha == 0 { view.alpha = 1 } }
+        let ax = try XCTUnwrap(agent.accessibilityElementsTree(["ax": true])["ax"] as? [String: Any])
+        let coverage = try XCTUnwrap(ax["coverage"] as? [String: Any])
+        XCTAssertEqual((coverage["excluded"] as? [[String: Any]])?.compactMap { $0["root"] as? String }, ["process"])
+    }
+
     /// A bar item reporting the frame its test gives it, in its bar's space:
     /// the frames UIKit reports for an item it shows no control for.
     private final class PosedItem: UIBarButtonItem {

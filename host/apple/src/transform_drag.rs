@@ -19,7 +19,9 @@
 use super::transform_drag_wire::Input;
 use super::{Batch, Host, HostError};
 use crate::batch::WrappedBatch;
-use exact_kernel::{motion::motion_node, Kernel, NodeKey, TransformDragBinding, ViewId};
+use exact_kernel::{
+    motion::motion_node, InvalidTransformDragBounds, Kernel, NodeKey, TransformDragBinding, ViewId,
+};
 use exact_motion::{Engine, HoldEnd, Property, TransformHold};
 use exact_runner::{DataSource, Event, Timed};
 use std::collections::{BTreeMap, BTreeSet};
@@ -248,8 +250,9 @@ impl<D: DataSource> Host<D> {
             let Some(dims) = geometry.dimensions else {
                 return Ok(self.transform_refused());
             };
-            let Ok(clamp) = live_binding.resolve_clamp(dims[0], dims[1]) else {
-                return Ok(self.transform_refused());
+            let clamp = match live_binding.resolve_clamp(dims[0], dims[1]) {
+                Ok(clamp) => clamp,
+                Err(InvalidTransformDragBounds) => return Ok(self.transform_refused()),
             };
             let held = self
                 .engine

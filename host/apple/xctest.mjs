@@ -104,6 +104,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/bottom-toolbar.contract'), '-o', env[`${prefix}_BOTTOM_TOOLBAR_PLAN`] = resolve(dir, 'bottom-toolbar.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/bottom-toolbar-tabs.contract'), '-o', env[`${prefix}_BOTTOM_TOOLBAR_TABS_PLAN`] = resolve(dir, 'bottom-toolbar-tabs.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/bottom-toolbar-live.contract'), '-o', env[`${prefix}_BOTTOM_TOOLBAR_LIVE_PLAN`] = resolve(dir, 'bottom-toolbar-live.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/bottom-toolbar-split.contract'), '-o', env[`${prefix}_BOTTOM_TOOLBAR_SPLIT_PLAN`] = resolve(dir, 'bottom-toolbar-split.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/overflowing-tabs.contract'), '-o', env[`${prefix}_OVERFLOWING_TABS_PLAN`] = resolve(dir, 'overflowing-tabs.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/shop-scroll.contract'), '-o', env[`${prefix}_SHOP_SCROLL_PLAN`] = resolve(dir, 'shop-scroll.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/quiet-scroll.contract'), '-o', env[`${prefix}_QUIET_SCROLL_PLAN`] = resolve(dir, 'quiet-scroll.plan')]);
@@ -248,6 +249,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     ['split-boot', 'SPLIT_BOOT'],
     ['split-change', 'SPLIT_CHANGE'],
     ['split-late', 'SPLIT_LATE'],
+    ['split-grid', 'SPLIT_GRID'],
     ['split-ground', 'SPLIT_GROUND'],
     ['search-levels', 'SEARCH_LEVELS'],
   ];

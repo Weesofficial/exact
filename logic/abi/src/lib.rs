@@ -425,7 +425,7 @@ fn read_outcome(r: &mut Reader<'_>) -> Result<Outcome, String> {
         };
         return Ok(Outcome::Message(exact_runner::Message {
             event,
-            id,
+            id: id.into_boxed_str(),
             data,
             coalesced: r.u32().map_err(error)?,
             protocol: r.string().map_err(error)?.into(),

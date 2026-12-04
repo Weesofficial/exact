@@ -161,7 +161,7 @@ fn next(core: &Core, woke: &Receiver<()>) -> (u64, Outcome) {
 
 fn id(outcome: &Outcome) -> (&str, &str) {
     match outcome {
-        Outcome::Message(m) => (m.id.as_str(), m.data.as_str()),
+        Outcome::Message(m) => (m.id.as_ref(), m.data.as_str()),
         other => panic!("expected a message, got {other:?}"),
     }
 }
@@ -178,8 +178,8 @@ fn until_cursor(core: &Core, woke: &Receiver<()>, last: &str) -> Vec<(String, u3
             "expected a message, got {outcome:?}"
         );
         for m in outcome.messages() {
-            got.push((m.id.clone(), m.coalesced));
-            if m.id == last {
+            got.push((m.id.to_string(), m.coalesced));
+            if m.id.as_ref() == last {
                 return got;
             }
         }
@@ -294,7 +294,7 @@ fn under_same_cursor_event_a_reply_with_the_cursor_asked_with_is_delivered() {
         got.extend_from_slice(next(&core, &woke).1.messages());
     }
     let got: Vec<_> = (got.iter())
-        .map(|m| (m.id.as_str(), m.data.as_str(), m.coalesced))
+        .map(|m| (m.id.as_ref(), m.data.as_str(), m.coalesced))
         .collect();
     assert_eq!(
         got,

@@ -394,7 +394,7 @@ fn three_messages_then_a_close_and_the_worker_stays_free() {
         let (ticket, outcome) = next(&core, &woke);
         assert_eq!((ticket, data(&outcome)), (1, (format!("{n}0").as_str(), 0)));
         if let Outcome::Message(m) = outcome {
-            assert_eq!(m.id, n.to_string(), "the cursor");
+            assert_eq!(m.id.as_ref(), n.to_string(), "the cursor");
         }
     }
     // Both independent workers are free while the stream is open.
@@ -848,7 +848,7 @@ fn a_local_event_stream_arrives_message_by_message_on_the_platform_transport() {
             other => panic!("{other:?}"),
         }
     }
-    let ids: Vec<_> = seen.iter().map(|(id, ..)| id.as_str()).collect();
+    let ids: Vec<_> = seen.iter().map(|(id, ..)| id.as_ref()).collect();
     assert_eq!(ids, ["1", "2", "3"], "{seen:?}");
     assert!(settled(&core));
 }
@@ -951,7 +951,7 @@ fn a_local_socket_arrives_message_by_message_and_its_close_ends_it() {
     loop {
         match next(&core, &woke).1 {
             Outcome::Message(m) => {
-                assert_eq!((m.event.as_str(), m.id.as_str()), ("", ""));
+                assert_eq!((m.event.as_str(), m.id.as_ref()), ("", ""));
                 seen.push(m.data);
             }
             Outcome::Failed { kind, message } => {

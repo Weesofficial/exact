@@ -479,7 +479,7 @@ package final class Presenter {
         let responder: UIView = target.headerField ?? target.textArea ?? target.field ?? target.projectedReorderResponder() ?? target
         chooseFocus(target)
         let became = responder.becomeFirstResponder()
-        if became, responder === target { target.showFocusRing(true) }
+        if became, responder === target { target.keyboardFocused() }
         if became { reveal(target) }
         return became
     }

@@ -64,11 +64,11 @@ final class TabStacksIOSTests: XCTestCase {
         let style = list.style
         p.apply(wireBatch([["op": "style", "id": Int(list.id), "style": ["appearance": "none", "written": ["appearance"]]]]))
         XCTAssertFalse(tabs.tabBar.accessibilityElementsHidden, "suppression leaves the app's bar setting alone")
-        XCTAssertTrue(sequence(first: tabs.tabBar as UIView, next: \.superview)
-            .dropFirst().prefix(while: { $0 !== tabs.view }).contains { $0.accessibilityElementsHidden })
+        let unread = { sequence(first: tabs.tabBar as UIView, next: \.superview).prefix(while: { $0 !== tabs.view }).filter(\.accessibilityElementsHidden) }
+        XCTAssertFalse(unread().isEmpty)
         list.applyStyle(style)
         p.navigationHost.sync(wireBatch([]))
-        XCTAssertFalse(tabs.tabBar.accessibilityElementsHidden, "the native tabs are reachable when shown again")
+        XCTAssertTrue(unread().isEmpty, "the native tabs are reachable when shown again: \(unread())")
     }
 
     func testTabBarSuppressionPreservesAppAccessibilitySettings() throws {
@@ -109,6 +109,29 @@ final class TabStacksIOSTests: XCTestCase {
             tabs.view.layoutIfNeeded()
             XCTAssertEqual(bar.accessibilityElementsHidden, appHidden, "showing preserves an app write made while hidden")
         }
+    }
+
+    /// Under a vertical bar (the iPhone Duo) UIKit sets a pushed route's Back beside the tabs, in a view that one of
+    /// the tab bar's wrappers holds too.
+    func testBackInAVerticalBarStaysReadWhileItsRouteHidesTheTabBar() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("isTabBarHidden requires iOS 18") }
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit sets a vertical bar as in an app only in a scene's window") }
+        let session = try fixture("vertical-bar-back", plan: "EXACT_FIXTURE_PLAN"), navigation = session.presenter.navigationHost
+        let tabs = try XCTUnwrap(navigation.tabController)
+        guard tabs.tabBar.traitCollection.placesVerticalBar else { throw XCTSkip("this phone has no vertical bar") }
+        // Chat hides the tablist over Detail, which shows it
+        for (button, route) in [("detail", "route-detail"), ("detail-chat", "route-chat")] {
+            try press(session, button)
+            waitFor("\(route) is pushed") { navigation.activeRoute?.node.props["testId"] == route && !navigation.inTransition }
+        }
+        waitFor("Chat hides the tab bar") { tabs.isTabBarHidden }
+        tabs.view.setNeedsLayout()
+        tabs.view.layoutIfNeeded()
+        let bar = try XCTUnwrap(navigation.primaryNavigation).navigationBar
+        let back = try XCTUnwrap(bar.drawnBackControl(), "the route shows UIKit's Back")
+        XCTAssertFalse(back.isDescendant(of: bar), "Back is in the vertical bar")
+        let unread = sequence(first: back as UIView, next: \.superview).filter(\.accessibilityElementsHidden)
+        XCTAssertTrue(unread.isEmpty, "VoiceOver still reaches Back while the tab bar is hidden: \(unread)")
     }
 
     func testAClippedProjectedPanelKeepsContentBesideItsContainer() throws {

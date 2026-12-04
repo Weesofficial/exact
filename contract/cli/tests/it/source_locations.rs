@@ -103,7 +103,9 @@ fn conditional_action_bindings_name_the_callers_file_and_binding() {
     }
 }
 
-fn assert_locations(entry: &std::path::Path, expected: &[(&str, (&str, u32, u32, u32))]) {
+type ExpectedLocation<'a> = (&'a str, (&'a str, u32, u32, u32));
+
+fn assert_locations(entry: &std::path::Path, expected: &[ExpectedLocation<'_>]) {
     let errors = contract::compile_path_all(entry, false)
         .err()
         .expect("the fixture should report an error");

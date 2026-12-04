@@ -36,12 +36,13 @@ impl<D: DataSource> Runner<D> {
             return false;
         }
         let name = self.target_name(target);
+        let id = m.id.as_ref();
         if m.event != LISTEN_STATUS {
             let line = match m.event.as_str() {
                 "listening" => exact_num::text!("listen {} {} bound", name, m.data),
-                "connection" => exact_num::text!("listen {}: connection {} opened", name, m.id),
+                "connection" => exact_num::text!("listen {}: connection {} opened", name, id),
                 "end" => {
-                    exact_num::text!("listen {}: connection {} ended ({})", name, m.id, m.data)
+                    exact_num::text!("listen {}: connection {} ended ({})", name, id, m.data)
                 }
                 _ => return false,
             };
@@ -49,7 +50,7 @@ impl<D: DataSource> Runner<D> {
             return false;
         }
         if m.data == "took over" {
-            self.log(exact_num::text!("listen {} {}: took over", name, m.id));
+            self.log(exact_num::text!("listen {} {}: took over", name, id));
             return true;
         }
         let standing = match m.data.as_str() {
@@ -59,9 +60,9 @@ impl<D: DataSource> Runner<D> {
             _ => return true,
         };
         let line = match standing {
-            Standing::Waiting => exact_num::text!("listen {} {}: waiting for it", name, m.id),
-            Standing::Displaced => exact_num::text!("listen {} {}: taken over", name, m.id),
-            _ => exact_num::text!("listen {} {}: held again", name, m.id),
+            Standing::Waiting => exact_num::text!("listen {} {}: waiting for it", name, id),
+            Standing::Displaced => exact_num::text!("listen {} {}: taken over", name, id),
+            _ => exact_num::text!("listen {} {}: held again", name, id),
         };
         self.log(line);
         let count = self.pending[pos].stream.as_mut();

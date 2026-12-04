@@ -236,7 +236,7 @@ fn an_upload_parses_with_the_context_it_was_asked_at() {
     assert!(r.failed_resources().is_empty());
     assert!(r.take_requests().is_empty());
     let original = vec![Value::Number(1.0), Value::Number(0.0)];
-    assert_eq!(*asked.borrow(), [original.clone()]);
+    assert_eq!(asked.borrow().as_slice(), std::slice::from_ref(&original));
     assert_eq!(*parsed.borrow(), vec![original; 4]);
 }
 

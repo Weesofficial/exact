@@ -1302,5 +1302,143 @@ final class CollectionFillIOSTests: XCTestCase {
             XCTAssertEqual(p.listHost.rowsToCover(1, ahead: -200), 2)
         }
     }
+
+    func testGlimpseContinuesWithinBudgetWhenPassOneLeavesPortUncovered() throws {
+        let (p, window, scroll) = try fixture()
+        defer { p.reset(); window.isHidden = true }
+        var time = CACurrentMediaTime()
+        p.scrollPump.clock = { time }
+        func word(_ data: Data, _ at: Int) -> UInt32 {
+            data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: at, as: UInt32.self) }
+        }
+        // Seed a glimpse budget of 6 rows, then simulate Pass 1 mounting 3 short
+        // (40 pt) rows (leaving 80 pt of the 200 pt port uncovered). Pass 2
+        // should receive the remaining 3-row budget and cover the port, clearing
+        // the list from `glimpses`.
+        p.listHost.glimpse = { _ in 6 }
+        var reports: [(limit: UInt32, glimpse: Bool)] = []
+        var nextView: UInt32 = 200, rev = 2
+        p.listHost.onFeedback = { data in
+            let lim = word(data, 88), isGlimpse = (word(data, 92) & 16) != 0
+            reports.append((lim, isGlimpse))
+            guard reports.count <= 2 else { return }
+            let count = reports.count == 1 ? 3 : 3
+            let baseIdx = reports.count == 1 ? 20 : 23
+            let baseY: CGFloat = reports.count == 1 ? 900 : 1020
+            var ops: [[String: Any]] = []
+            var rows: [[String: Any]] = []
+            if reports.count == 2 {
+                for j in 0..<3 {
+                    rows.append(["view": 200 + j, "root": 200 + j, "epoch": 1, "index": 20 + j, "size": 40, "measured": true])
+                }
+            }
+            for j in 0..<count {
+                let id = Int(nextView); nextView += 1
+                ops.append(["op": "create", "id": id, "kind": "view"])
+                ops.append(["op": "frame", "id": id, "x": 10, "y": Double(baseY) + Double(j) * 40, "w": 280, "h": 40])
+                rows.append(["view": id, "root": id, "epoch": 1, "index": baseIdx + j, "size": 40, "measured": reports.count == 2])
+            }
+            let ids = rows.compactMap { $0["view"] as? Int }
+            ops.insert(["op": "collections", "items": [["view": 1, "revision": rev, "scrollSequence": 0,
+                "count": 100, "totalExtent": 7200, "pending": false, "rows": rows, "correction": NSNull()]]], at: 0)
+            rev += 1
+            ops.append(["op": "children", "id": 1, "ids": ids])
+            p.apply(wireBatch(ops))
+        }
+        scroll.contentOffset.y = 900
+        XCTAssertEqual(reports.count, 2, "Pass 2 continues with the remaining glimpse budget")
+        XCTAssertEqual(reports[0].limit, 6)
+        XCTAssertTrue(reports[0].glimpse)
+        XCTAssertEqual(reports[1].limit, 3)
+        XCTAssertTrue(reports[1].glimpse)
+        XCTAssertTrue(p.listHost.covers(1), "both passes together cover the 200 pt port")
+        XCTAssertFalse(p.listHost.glimpses.contains(1), "a covering glimpse clears sticky glimpse state")
+    }
+
+    func testNonGlimpseRescueCalibratesFirstGlimpseBudget() throws {
+        let (p, window, scroll) = try fixture()
+        defer { p.reset(); window.isHidden = true }
+        var time = CACurrentMediaTime()
+        p.scrollPump.clock = { time }
+        func word(_ data: Data, _ at: Int) -> UInt32 {
+            data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: at, as: UInt32.self) }
+        }
+        var reports: [Data] = []
+        var nextView: UInt32 = 300, rev = 2
+        p.listHost.onFeedback = { data in
+            reports.append(data)
+            if reports.count == 1 {
+                // Mount 4 fast rows covering y = 900...1188 on the lone jump.
+                var ops: [[String: Any]] = []
+                var rows: [[String: Any]] = []
+                for j in 0..<4 {
+                    let id = Int(nextView); nextView += 1
+                    ops.append(["op": "create", "id": id, "kind": "view"])
+                    ops.append(["op": "frame", "id": id, "x": 10, "y": 900.0 + Double(j) * 72, "w": 280, "h": 72])
+                    rows.append(["view": id, "root": id, "epoch": 1, "index": 20 + j, "size": 72, "measured": true])
+                }
+                let ids = rows.compactMap { $0["view"] as? Int }
+                ops.insert(["op": "collections", "items": [["view": 1, "revision": rev, "scrollSequence": 0,
+                    "count": 100, "totalExtent": 7200, "pending": false, "rows": rows, "correction": NSNull()]]], at: 0)
+                rev += 1
+                ops.append(["op": "children", "id": 1, "ids": ids])
+                p.apply(wireBatch(ops))
+            }
+        }
+        scroll.contentOffset.y = 10
+        reports.removeAll()
+        time += 1.0 / 60
+        scroll.contentOffset.y = 900
+        XCTAssertEqual(word(try XCTUnwrap(reports.first), 92) & 16, 0, "first port jump is a full rescue")
+        time += 1.0 / 60
+        scroll.contentOffset.y = 1800
+        let glimpse = try XCTUnwrap(reports.last)
+        XCTAssertEqual(word(glimpse, 92) & 16, 16, "second consecutive port jump enters glimpse mode")
+        XCTAssertGreaterThan(word(glimpse, 88), 2, "first glimpse uses calibrated cost from the preceding rescue")
+    }
+
+    func testDeferredMeasurementAfterExhaustedGlimpseKeepsGlimpseFlag() throws {
+        let (p, window, scroll) = try fixture()
+        defer { p.reset(); window.isHidden = true }
+        func word(_ data: Data, _ at: Int) -> UInt32 {
+            data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: at, as: UInt32.self) }
+        }
+        p.listHost.glimpse = { _ in 2 }
+        var reports: [(limit: UInt32, glimpse: Bool)] = []
+        p.listHost.onFeedback = { data in
+            let lim = word(data, 88), isGlimpse = (word(data, 92) & 16) != 0
+            reports.append((lim, isGlimpse))
+            if reports.count == 1 {
+                // Mount 2 unmeasured rows (e.g. photos awaiting decode) that do
+                // not cover the 200 pt port. Pass 1 exhausts the 2-row budget,
+                // so the unacknowledged measurements defer to the next turn.
+                var ops: [[String: Any]] = [
+                    ["op": "collections", "items": [["view": 1, "revision": 2, "scrollSequence": 0,
+                        "count": 100, "totalExtent": 7200, "pending": true,
+                        "rows": [
+                            ["view": 400, "root": 400, "epoch": 1, "index": 20, "size": 40, "measured": false],
+                            ["view": 401, "root": 401, "epoch": 1, "index": 21, "size": 40, "measured": false],
+                        ], "correction": NSNull()]]],
+                    ["op": "create", "id": 400, "kind": "view"],
+                    ["op": "frame", "id": 400, "x": 10, "y": 900, "w": 280, "h": 40],
+                    ["op": "create", "id": 401, "kind": "view"],
+                    ["op": "frame", "id": 401, "x": 10, "y": 940, "w": 280, "h": 40],
+                    ["op": "children", "id": 1, "ids": [400, 401]],
+                ]
+                p.apply(wireBatch(ops))
+            }
+        }
+        scroll.contentOffset.y = 900
+        XCTAssertEqual(reports.count, 1, "exhausted glimpse defers measurement-only pass off the scroll callback")
+        XCTAssertTrue(p.listHost.glimpses.contains(1))
+        // Cancel ScrollPump's queued afterScroll pump so only the deferred
+        // CollectionHost measurement turn runs on the next main-queue pass.
+        p.scrollPump.reset()
+        waitForMainQueue("deferred measurement pass after exhausted glimpse")
+        XCTAssertEqual(reports.count, 2, "scheduled turn delivers deferred measurements")
+        XCTAssertEqual(reports[1].limit, 0)
+        XCTAssertTrue(reports[1].glimpse, "deferred pass keeps glimpse=true so it cannot build the whole viewport")
+        XCTAssertTrue(p.listHost.glimpses.contains(1))
+    }
 }
 #endif

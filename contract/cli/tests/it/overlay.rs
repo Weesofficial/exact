@@ -621,7 +621,7 @@ fn message() -> Outcome {
     Outcome::Message(Message {
         protocol: Box::default(),
         event: String::new(),
-        id: String::new(),
+        id: Box::default(),
         data: "{}".into(),
         coalesced: 0,
         binary: None,

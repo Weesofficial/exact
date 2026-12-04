@@ -233,6 +233,44 @@ fn a_batched_sheet_drag_settles_at_the_pace_and_position_of_its_lift() {
     }
 }
 
+#[test]
+fn nan_x_move_while_sheet_drag_pending_reaches_pointer_validation() {
+    let mut p = phone_source(APP);
+    tap(&mut p, "open-info");
+    after(&mut p, 1000.);
+    let (_, frame) = p.top_sheet().unwrap();
+    let t = p.host().now();
+    let (x, y) = (200., frame.1 + 10.);
+    p.pointer_down(x, y, t).unwrap();
+    assert!(p.stage_drag_pending());
+
+    assert!(p.pointer_move(f32::NAN, y, t + 8.).is_err());
+    assert!(!p.stage_follows_finger());
+
+    p.pointer_move(x, y + 30., t + 16.).unwrap();
+    assert!(p.stage_follows_finger());
+    assert!(p.contact.is_none());
+    // Active vertical sheet drag keeps handling valid Y without falling into hover.
+    assert_eq!(p.pointer_move(f32::NAN, y + 40., t + 24.), Ok(true));
+    assert!(p.stage_follows_finger());
+    p.pointer_cancel(t + 32.).unwrap();
+}
+
+#[test]
+fn nan_xy_move_on_pending_sheet_starts_drag_as_main_does() {
+    let mut p = phone_source(APP);
+    tap(&mut p, "open-info");
+    after(&mut p, 1000.);
+    let (_, frame) = p.top_sheet().unwrap();
+    let t = p.host().now();
+    let (x, y) = (200., frame.1 + 10.);
+    p.pointer_down(x, y, t).unwrap();
+    assert!(p.stage_drag_pending());
+    assert_eq!(p.pointer_move(f32::NAN, f32::NAN, t + 8.), Ok(true));
+    assert!(p.stage_follows_finger());
+    p.pointer_cancel(t + 16.).unwrap();
+}
+
 /// A driver's contact is the stage's as a finger's is: a press on the scrim
 /// dismisses, and a drag on the handle moves the sheet.
 #[test]

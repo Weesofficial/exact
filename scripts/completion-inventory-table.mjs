@@ -297,6 +297,7 @@ export const classifications = [
     ["runner:runner/src/instance.rs", "Ids::fresh#next:1"],
     ["runner:runner/src/instance/collection/index.rs", "SizeIndex::invalidate_row#generation:1 SizeIndex::invalidate_row#next_generation:1 SizeIndex::replace_keys_indexed#next_generation:1 SizeIndex::splice_keys#next_generation:1"],
     ["runner:runner/src/instance/collection/into_view.rs", "Collection::begin_into_view#request:1"],
+    ["runner:runner/src/instance/collection/laid_out.rs", "Collection::continue_visible#scroll_sequence:1"],
     ["runner:runner/src/instance/collection/mod.rs", "Collection::feedback#scroll_sequence:1 Collection::update_data#data_generation:1 Collection::update_data#scroll_sequence:1"],
     ["runner:runner/src/instance/collection/traversal.rs", "Tree::collection_travel#scroll_sequence:1 Tree::update_collection#scroll_sequence:1"],
     ["runner:runner/src/instance/collection/nest.rs", "PinEpoch::bump#PIN_EPOCH.fetch_add:1"],
@@ -304,11 +305,11 @@ export const classifications = [
     ["runner:runner/src/runner/list_seam.rs",
       "Runner::collection_travel Runner::collection Runner::collection_data Runner::collection_feedback Runner::collection_feedback_bytes Runner::collection_feedback_filled " +
       "Runner::collection_live Runner::collection_mounted Runner::collection_shown Runner::collections Runner::collections_bounded Runner::collections_json Runner::collections_shallow " +
-      "Runner::kept_positions_json Runner::list_sections Runner::measure_laid_out_rows"],
+      "Runner::kept_positions_json Runner::last_collection_built Runner::list_sections Runner::measure_laid_out_rows Runner::continue_collection_visible_inner#last_collection_built:1 " +
+      "Runner::collection_snap Runner::collection_snap_areas Runner::collection_snap_stop Runner::list_index Runner::list_text"],
     ["runner:runner/src/runner/gates.rs", "Runner::collection_reply_key"],
     ["runner:runner/src/runner/foresee.rs", "Runner::foresee"],
     ["runner:runner/src/runner/into_view.rs", "Runner::into_view_json Runner::reveal_collection_index Runner::scroll_into_view Runner::scroll_into_view_at Runner::set_list_covered"],
-    ["runner:runner/src/runner/list_seam.rs", "Runner::collection_snap Runner::collection_snap_areas Runner::collection_snap_stop Runner::list_index Runner::list_text"],
     ["web:host/web/src/abi.rs", "exact_collection_feedback exact_into_view exact_list_index exact_list_text"],
   ]),
   group("frame landings", ["one-shot"], "submitted frame/window generation until presentation or release", "UI-owned",
@@ -1114,7 +1115,7 @@ export const classifications = [
     ["runner:runner/src/instance/children.rs", "needs_update#regions_skipped:1"],
     ["runner:runner/src/instance/collection/index.rs", "SumTree::fill#zeros:1"],
     ["runner:runner/src/instance/collection/into_view.rs", "Collection::settle_target#reports:1"],
-    ["runner:runner/src/instance/collection/mod.rs", "Collection::build_row#row_constructed:1 Collection::with_gaps#size:1 Collection::realize_window_with_row#rows_reused:1 Collection::update_data#regions_skipped:1"],
+    ["runner:runner/src/instance/collection/mod.rs", "Collection::build_row#row_constructed:1 Collection::build_row#rows_built:1 Collection::with_gaps#size:1 Collection::realize_window_with_row#rows_reused:1 Collection::update_data#regions_skipped:1"],
     ["runner:runner/src/instance/collection/nest.rs", "Kept::put#clock:1"],
     ["runner:runner/src/instance/collection/recalled.rs", "RecalledHeights::put#stamp:1"],
     ["runner:runner/src/instance/collection/rekey.rs", "Collection::rekey_full#rows_keyed:1 Collection::rekey_shared#rows_keyed:1"],
@@ -1131,10 +1132,9 @@ export const classifications = [
     ["runner:runner/src/runner/canvas2d.rs", "Canvases::reply#draws:1"],
     ["runner:runner/src/runner/faults.rs", "Faults::take_method#hits:1 Faults::take_method#failure_hits:1 Faults::take_source#hits:1 Faults::take_source#failure_hits:1 Faults::count_stream_hit#hits:1 Faults::count_stream_hit#failure_hits:1 Faults::count_stream_failure#failure_hits:1 Faults::count_fetch_delivery#hits:1 Faults::count_fetch_delivery#failure_hits:1 Faults::count_hold_hit#hits:1 Faults::count_hold_timeout#failure_hits:1 Runner::fault_dispatch#hits:1 Runner::fault_dispatch#failure_hits:1"],
     ["runner:runner/src/runner/into_view.rs",
-      "Runner::update_into_views_inner#batch:1 Runner::update_into_views_inner#bindings_evaluated:1 Runner::update_into_views_inner#derives_evaluated:1 " +
-      "Runner::update_into_views_inner#nodes_visited:1 Runner::update_into_views_inner#regions_skipped:1 Runner::update_into_views_inner#rows_keyed:1 " +
-      "Runner::update_into_views_inner#rows_rebound:1 Runner::update_into_views_inner#rows_reused:1 Runner::update_into_views_inner#rows_scanned:1 " +
-      "Runner::update_into_views_inner#store_bytes_copied:1"],
+      "Runner::update_into_views_inner#batch:1 Runner::update_into_views_inner#bindings_evaluated:1 Runner::update_into_views_inner#derives_evaluated:1 Runner::update_into_views_inner#nodes_visited:1 Runner::update_into_views_inner#regions_skipped:1 Runner::update_into_views_inner#rows_built:1 Runner::update_into_views_inner#rows_keyed:1 Runner::update_into_views_inner#rows_rebound:1 Runner::update_into_views_inner#rows_reused:1 Runner::update_into_views_inner#rows_scanned:1 Runner::update_into_views_inner#store_bytes_copied:1"],
+    ["runner:runner/src/runner/list_seam.rs",
+      "accumulate_work#bindings_evaluated:1 accumulate_work#derives_evaluated:1 accumulate_work#nodes_visited:1 accumulate_work#regions_skipped:1 accumulate_work#rows_built:1 accumulate_work#rows_keyed:1 accumulate_work#rows_rebound:1 accumulate_work#rows_reused:1 accumulate_work#rows_scanned:1 accumulate_work#store_bytes_copied:1"],
     ["runner:runner/src/runner/render.rs", "Runner::update_ops#rows_scanned:1"],
     ["runner:runner/src/runner/live_time.rs", "Runner::tick_live_times#batch:1"],
     ["runner:runner/src/runner/mapper_turns.rs", "Behind::hold#bytes:1 Behind::hold#messages:1 Behind::next#bytes:1 Behind::next#messages:1"],

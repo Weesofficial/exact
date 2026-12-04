@@ -1347,6 +1347,45 @@ class ScrollTouchTest {
         assertEquals("running(false) unpins immediately", false, thread.heldStates.lastOrNull())
     }
 
+    @Test fun historicalNaNDoesNotDropAValidCurrentMove() {
+        val (soon, late) = both(reply(scroller(1, 0f))) {
+            moves(listOf(100f to Float.NaN), listOf(100f to 340f))
+        }
+        assertEquals(60f - slop, late.first[1] ?: 0f, 0.01f)
+        assertEquals(soon.first, late.first)
+    }
+
+    @Test fun partialNaNHandoffPreservesVerticalScrolling() {
+        val (soon, late) = both(reply(scroller(1, 0f))) {
+            touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
+            touch(MotionEvent.ACTION_POINTER_UP, 100f to 400f, Float.NaN to 400f, index = 0)
+            touch(MotionEvent.ACTION_MOVE, 220f to 340f, ids = intArrayOf(1))
+            touch(MotionEvent.ACTION_MOVE, 220f to 280f, ids = intArrayOf(1))
+        }
+        assertEquals(120f - slop, late.first[1] ?: 0f, 0.01f)
+        assertEquals(soon.first, late.first)
+    }
+
+    @Test fun partialNaNHandoffSubSlopFirstMoveMatchesMain() {
+        val (soon, late) = both(reply(scroller(1, 0f))) {
+            touch(MotionEvent.ACTION_POINTER_DOWN, 100f to 400f, 220f to 400f, index = 1)
+            touch(MotionEvent.ACTION_POINTER_UP, 100f to 400f, Float.NaN to 400f, index = 0)
+            touch(MotionEvent.ACTION_MOVE, 220f to 399f, ids = intArrayOf(1))
+            touch(MotionEvent.ACTION_MOVE, 220f to 340f, ids = intArrayOf(1))
+        }
+        assertEquals(59f, late.first[1] ?: 0f, 0.01f)
+        assertEquals(soon.first, late.first)
+    }
+
+    @Test fun nonFiniteXMoveStartsVerticalDragAsMainDoes() {
+        val (soon, late) = both(reply(scroller(1, 0f))) {
+            touch(MotionEvent.ACTION_MOVE, Float.NaN to 400f)
+            touch(MotionEvent.ACTION_MOVE, 100f to 390f)
+        }
+        assertEquals(10f, late.first[1] ?: 0f, 0.01f)
+        assertEquals(soon.first, late.first)
+    }
+
     private fun ExactView.scrolling(): Scrolling =
         ExactView::class.java.getDeclaredField("scrolling").apply { isAccessible = true }.get(this) as Scrolling
 

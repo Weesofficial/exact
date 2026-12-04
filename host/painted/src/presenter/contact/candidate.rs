@@ -34,14 +34,14 @@ impl Candidate {
         }
     }
     /// The candidate's own axis rule, at the slop (LLP 1057.001 §1).
-    pub(super) fn accepts(&self, dx: f64, dy: f64) -> bool {
+    pub(super) fn accepts(&self, crossing: Crossing) -> bool {
         match self {
-            Candidate::Arrange(_) | Candidate::Height { .. } => dy.abs() > dx.abs(),
-            Candidate::Swipe(_) => dx.abs() > dy.abs(),
+            Candidate::Arrange(_) | Candidate::Height { .. } => crossing.vertical(),
+            Candidate::Swipe(_) => crossing.sideways,
             Candidate::Transform(b) => match b.axis {
                 exact_kernel::TransformDragAxis::Both => true,
-                exact_kernel::TransformDragAxis::X => dx.abs() > dy.abs(),
-                exact_kernel::TransformDragAxis::Y => dy.abs() > dx.abs(),
+                exact_kernel::TransformDragAxis::X => crossing.sideways,
+                exact_kernel::TransformDragAxis::Y => crossing.vertical(),
             },
             // A grouped row lifts in any direction (LLP 1094 D6).
             Candidate::Pan(_) | Candidate::Group(_) | Candidate::Lift { .. } => true,

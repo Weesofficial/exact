@@ -333,6 +333,31 @@ final class BarHostedIOSTests: XCTestCase {
         XCTAssertTrue(shape.placed.contains { $0.id == 5 })
     }
 
+    /// What `display: none` hides keeps no part of its header: an element its author keeps, hidden so or in a
+    /// box hidden so, leaves the bar the header whole.
+    func testAKeptElementDisplayNoneHidesKeepsNoPartOfTheHeader() throws {
+        let kept: [String: Any] = ["appearance": "none", "written": ["appearance"]]
+        let p = route([["op": "create", "id": 4, "kind": "view", "style": ["display": "none"]], text(5, "Draft", style: kept)],
+                      kids: [4], more: [["op": "children", "id": 4, "ids": [5]]])
+        let c = RouteController(try XCTUnwrap(p.views[1])), nav = UINavigationController(rootViewController: c)
+        c.host = p.navigationHost
+        p.navigationHost.registerStack(nav)
+        func display(_ box: String, _ element: String) {
+            p.apply(wireBatch([["op": "style", "id": 4, "style": ["display": box]],
+                               ["op": "style", "id": 5, "style": kept.merging(["display": element]) { $1 }]]))
+            p.navigationHost.prepareRoutes([c], in: nav)
+        }
+        p.navigationHost.prepareRoutes([c], in: nav)
+        XCTAssertEqual(try bar(p).authored.map(\.id), [], "in a box `display: none` hides")
+        XCTAssertTrue(c.lifted === p.views[2], "the bar takes the header whole")
+        display("block", "none")
+        XCTAssertEqual(try bar(p).authored.map(\.id), [], "itself `display: none`")
+        XCTAssertTrue(c.lifted === p.views[2], "the bar takes the header whole")
+        display("block", "block")
+        XCTAssertEqual(try bar(p).authored.map(\.id), [5], "shown, it is kept")
+        XCTAssertNil(c.lifted, "and its header stays in the page")
+    }
+
     /// The item holds the readout's own view, lifted out of the header; the
     /// next projection finds it at its place, and a bar that stops showing it
     /// puts it back there.

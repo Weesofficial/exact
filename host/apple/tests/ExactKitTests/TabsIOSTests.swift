@@ -229,6 +229,7 @@ final class TabsIOSTests: XCTestCase {
         XCTAssertEqual(tabs.barInsets(beside: farColumn), .zero)
         farColumn.removeFromSuperview()
         until("its content is laid out beside the sidebar") { text.convert(text.bounds, to: nil).minX >= sidebar }
+        waitFor("the sidebar beside the route is at rest") { !agent.nativeInFlight() }
         XCTAssertTrue(try node(session, "tabs").isHidden, "the sidebar takes the authored tablist's place")
         let footer = try node(session, "sidebar-footer"), account = try node(session, "account")
         let accessory = try XCTUnwrap(tabs.sidebar.bottomBarView, "the native sidebar holds the authored footer")
@@ -250,6 +251,70 @@ final class TabsIOSTests: XCTestCase {
         until("the app-drawn bar returns the footer to its parent") { tabs.sidebar.bottomBarView == nil && footer.superview === home }
         try tapNode(session, "account")
         until("Account selects Saved from the page") { self.topRoute(session) == "route-saved" }
+    }
+
+    /// `clock settle` waits while UIKit replaces an iPad's top tab bar with its sidebar, and the sidebar with
+    /// the bar: the list it replaced has left the window, and `layout` reads a tab at the row or the item
+    /// UIKit shows. With the sidebar's editor open, where UIKit shows both bars, one settle answers.
+    func testClockSettleWaitsForTheIPadTabListToBeReplaced() throws {
+        guard #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("UIKit replaces an iPad's tab list this way from iPadOS 26")
+        }
+        guard hostedWindowScene() != nil else {
+            throw missing("scene", "the iPad sidebar needs a window with the scene's regular width")
+        }
+        UIView.setAnimationsEnabled(true)
+        let session = try fixture("EXACT_SEARCH_TABS_PLAN"), agent = Agent(session: session)
+        let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
+        XCTAssertEqual(tabs.mode, .tabSidebar)
+        let home = try node(session, "tab-home")
+        func homeSize() -> CGSize {
+            let item = (agent.layout()["nodes"] as? [[String: Any]])?.first { $0["id"] as? Int == Int(home.id) }
+            return CGSize(width: item?["w"] as? Double ?? 0, height: item?["h"] as? Double ?? 0)
+        }
+        // While UIKit replaces the list, settle answers unsettled when a loaded machine outlasts its two-second
+        // bound on native work, and a driver settles again. At rest one settle answers.
+        func settle(_ what: String) {
+            var reply = agent.clock(["settle": true])
+            let deadline = Date().addingTimeInterval(30)
+            while reply["settled"] as? Bool != true, Date() < deadline { reply = agent.clock(["settle": true]) }
+            XCTAssertEqual(reply["settled"] as? Bool, true, "\(what): \(reply)")
+        }
+        func rests(_ what: String) { XCTAssertEqual(agent.clock(["settle": true])["settled"] as? Bool, true, what) }
+        // A window wider than it is tall starts with the sidebar shown
+        tabs.sidebar.isHidden = true
+        settle("starting from the top bar")
+        waitFor("UIKit shows the top bar's items") { homeSize().width > 0 }
+        let topBar = try XCTUnwrap(tabs.shownTabBar), topItem = homeSize()
+        XCTAssertGreaterThan(topBar.bounds.width, topBar.bounds.height, "the top bar is the list UIKit shows")
+
+        tabs.sidebar.isHidden = false
+        settle("showing the sidebar")
+        XCTAssertNil(topBar.window, "UIKit has taken the top bar's list away")
+        let sidebar = try XCTUnwrap(tabs.shownTabBar, "UIKit shows the sidebar's list")
+        let row = try XCTUnwrap(tabs.tabs.first?.frame(in: tabs.view))
+        XCTAssertGreaterThan(row.width, topItem.width, "a sidebar's row is wider than the top bar's item")
+        XCTAssertEqual(homeSize().width, row.width, accuracy: 0.5)
+        XCTAssertEqual(homeSize().height, row.height, accuracy: 0.5)
+        rests("the sidebar is at rest")
+
+        tabs.sidebar.isHidden = true
+        settle("hiding the sidebar")
+        XCTAssertNil(sidebar.window, "UIKit has taken the sidebar's list away")
+        XCTAssertEqual(homeSize().width, topItem.width, accuracy: 0.5)
+        XCTAssertEqual(homeSize().height, topItem.height, accuracy: 0.5)
+        rests("the top bar is at rest")
+
+        tabs.setEditing(true, animated: true)
+        rests("the sidebar's editor is at rest with both bars shown")
+        tabs.setEditing(false, animated: true)
+        settle("leaving the sidebar's editor")
+        XCTAssertEqual(homeSize().width, topItem.width, accuracy: 0.5)
+        rests("the top bar is at rest after the editor")
+
+        tabs.mode = .tabBar
+        rests("a tab bar that adapts to no sidebar is at rest")
+        XCTAssertEqual(tabs.mode, .tabBar)
     }
 
     /// A navigation root that scrolls moves the tab container with its content, the sidebar and its footer with it:
@@ -792,6 +857,48 @@ final class FloatingTabIOSTests: XCTestCase {
                     XCTAssertTrue(visited.insert(ObjectIdentifier(view)).inserted)
                 }
             }
+        }
+    }
+
+    /// UIKit replacing an iPad's tab list is told by the lists the controller itself holds, whatever their cells
+    /// draw: tabs with no title and no image are in flight like any others, and neither a collection the app
+    /// adds beside the bar nor the bar of a tab controller nested beside the page is a second list.
+    func testAReplacedTabListIsToldByTheListsTheControllerHolds() throws {
+        guard #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("UIKit replaces an iPad's tab list this way from iPadOS 26")
+        }
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "UIKit lays out its tab cells in a regular-width window")
+        }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let animations = UIView.areAnimationsEnabled
+        defer { UIView.setAnimationsEnabled(animations) }
+        UIView.setAnimationsEnabled(false)
+        let controller = UITabBarController(), nested = UITabBarController()
+        controller.mode = .tabSidebar
+        controller.tabs = (0..<3).map { index in UITab(title: "", image: nil, identifier: "panel-\(index)") { _ in UIViewController() } }
+        nested.tabs = [UITab(title: "Nested", image: nil, identifier: "nested") { _ in UIViewController() }]
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        let bounds = controller.view.bounds
+        let own = UICollectionView(frame: CGRect(x: 0, y: bounds.midY - 100, width: 100, height: 100), collectionViewLayout: UICollectionViewFlowLayout())
+        controller.view.addSubview(own)
+        controller.addChild(nested)
+        nested.view.frame = CGRect(x: 0, y: bounds.midY, width: bounds.width, height: bounds.height / 2)
+        controller.view.addSubview(nested.view)
+        nested.didMove(toParent: controller)
+        // A window wider than it is tall starts with the sidebar shown
+        controller.sidebar.isHidden = true
+        window.layoutIfNeeded()
+        waitFor("UIKit presents the nested controller's bar") { nested.shownTabBar is UICollectionView }
+        // A count that took in the app's collection or the nested controller's bar would never fall to one
+        waitFor("the app's collection and the nested controller's bar are not its lists") { !controller.replacingTabList }
+        UIView.setAnimationsEnabled(true)
+        for hidden in [false, true] {
+            controller.sidebar.isHidden = hidden
+            XCTAssertTrue(controller.replacingTabList, "UIKit holds both lists from the moment it \(hidden ? "hides" : "shows") the sidebar")
+            waitFor("UIKit has \(hidden ? "hidden" : "shown") the sidebar") { !controller.replacingTabList }
         }
     }
 }

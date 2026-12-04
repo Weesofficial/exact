@@ -109,7 +109,7 @@ pub(crate) fn prune_checked<'a>(checked: &Checked<'a>) -> Option<Checked<'a>> {
             }
         });
     }
-    if pruned_arms.len() > 0 {
+    if !pruned_arms.is_empty() {
         drop_dead_declarations(
             &mut next_expanded,
             &mut next_types.components[0],

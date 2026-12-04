@@ -17,6 +17,9 @@ pub(super) enum Leaving {
     Report,
     /// All retire, whatever the limit (the pins changed).
     Retire,
+    /// Continuation sub-round: keep leaving rows within the report's existing
+    /// retirement budget instead of reapplying the per-report retirement cap.
+    Keep,
     /// The runner's own: all, but a deep window at rest keeps them.
     Own,
 }

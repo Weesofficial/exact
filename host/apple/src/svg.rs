@@ -363,7 +363,7 @@ impl SvgState {
         batch: &mut Batch,
         material: impl Fn(ViewId) -> bool,
     ) {
-        for (id, _) in old.box_sent.iter() {
+        for id in old.box_sent.keys() {
             if material(*id) && !batch.creates(*id) && !self.box_sent.contains_key(id) {
                 batch.animations(*id, "[]");
             }

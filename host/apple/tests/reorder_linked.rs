@@ -90,7 +90,7 @@ fn u64_field(v: &serde_json::Value) -> u64 {
         .unwrap_or_else(|| panic!("invalid u64 field {v}"))
 }
 
-fn collection_item<'a>(batch: &'a serde_json::Value) -> Option<&'a serde_json::Value> {
+fn collection_item(batch: &serde_json::Value) -> Option<&serde_json::Value> {
     batch["ops"]
         .as_array()?
         .iter()
@@ -102,7 +102,7 @@ fn reorder_token(op: &serde_json::Value) -> u64 {
     u64_field(&op["token"])
 }
 
-fn reorder_op<'a>(batch: &'a serde_json::Value) -> &'a serde_json::Value {
+fn reorder_op(batch: &serde_json::Value) -> &serde_json::Value {
     batch["ops"]
         .as_array()
         .unwrap()

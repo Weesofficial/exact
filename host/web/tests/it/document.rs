@@ -109,7 +109,8 @@ fn raw_symbols_prerender_as_nonfetching_decorative_images() {
     assert_eq!(doc.matches("width='28' height='28'").count(), 3, "{doc}");
     assert!(!doc.contains("--exact-symbol-mask"), "{doc}");
     assert_eq!(
-        doc.matches("<img alt data-symbol-path ").count(),
+        doc.matches("<img decoding=\"async\" alt data-symbol-path ")
+            .count(),
         3,
         "{doc}"
     );

@@ -10,6 +10,8 @@ use contract_syntax::state::state_of;
 use contract_syntax::{Attr, Expr, Node, Span};
 use std::collections::BTreeSet;
 
+type ClassRowsWithFallbacks = (String, Vec<Attr>, BTreeSet<(String, Span)>);
+
 impl Lowerer<'_> {
     /// A node's class rows as attributes ([`rows`]), from this file's styles.
     pub(crate) fn class_rows(
@@ -41,7 +43,7 @@ pub(crate) fn rows<'s>(
 pub(crate) fn rows_with_fallbacks<'s>(
     attrs: &[Attr],
     style: &dyn Fn(&str) -> Option<&'s [Attr]>,
-) -> Result<Option<(String, Vec<Attr>, BTreeSet<(String, Span)>)>, LowerError> {
+) -> Result<Option<ClassRowsWithFallbacks>, LowerError> {
     let Some(c) = attrs.iter().find(|a| a.name == "class") else {
         return Ok(None);
     };

@@ -157,4 +157,172 @@ impl Collection {
         self.bump_revision()?;
         Ok(true)
     }
+
+    /// Continue realizing newly visible rows after `measure_laid_out` updated
+    /// mounted row sizes in the same commit: when unmeasured rows lay out
+    /// shorter than their estimate, `window.visible` expands into unmounted
+    /// rows before the host ever sees the batch. Realizes only those newly
+    /// visible rows (bounded by `fill.limit` when `fill.glimpse` is set, with
+    /// no optional lead rows otherwise), preserving any anchor correction
+    /// already planned for the current scroll sequence.
+    pub(super) fn continue_visible(
+        &mut self,
+        u: &mut Update<'_>,
+        frames: &[crate::vm::Frame],
+        fill: CollectionFill,
+    ) -> Result<bool, InstanceError> {
+        if self.fixed.is_some()
+            || self.at_end
+            || self.port_unknown
+            || self.animating
+            || self.target.is_some()
+            || self.preview.is_some()
+            || self.incoming.is_some()
+            || self.hidden.is_some()
+            || self.correction.is_some_and(|c| c.from.is_none())
+            || fill.create_only
+            || fill.no_build
+        {
+            return Ok(false);
+        }
+        if fill.glimpse && fill.limit.is_none_or(|limit| limit == 0) {
+            return Ok(false);
+        }
+        // An unlimited report builds overscan too; do not expand overscan on
+        // unmeasured host-size fallbacks (e.g. native switches before
+        // `set_intrinsics`), which would mount extra rows before real sizes land.
+        if fill.limit.is_none()
+            && self
+                .mounted
+                .iter()
+                .any(|m| !m.undisplayed && !self.index.is_measured_at(m.position))
+        {
+            return Ok(false);
+        }
+        let Some(g) = self.geometry.as_ref() else {
+            return Ok(false);
+        };
+        let pins = self.pins();
+        let focus = self.pin(pins[0]);
+        let interaction = self.pin(pins[1]);
+        let window = self
+            .index
+            .window_led(
+                g.offset,
+                g.port_main,
+                lead(g.port_main, fill),
+                [focus.as_deref(), interaction.as_deref()],
+            )
+            .map_err(index_error)?;
+        let has_unmounted = window.visible.clone().any(|p| {
+            self.index
+                .key(p)
+                .is_some_and(|key| !self.mounted.iter().any(|m| &*m.ident == key))
+        });
+        if !has_unmounted {
+            return Ok(false);
+        }
+        let previous = self.snapshot();
+        let prev_slack = self.slack_spacer.map_or(0.0, |(_, h)| h);
+        let leaving = if fill.glimpse {
+            Leaving::Keep
+        } else {
+            Leaving::Report
+        };
+        self.realize_window_with_row(u, frames, false, fill, None, leaving)?;
+        self.reveal_shown(u);
+        self.settle_start();
+        self.note_settled();
+        let mut now = self.snapshot();
+        now.scroll_sequence = previous.scroll_sequence;
+        let slack_changed = (self.slack_spacer.map_or(0.0, |(_, h)| h) - prev_slack).abs() > 0.01;
+        if slack_changed || previous != now {
+            advance(&mut self.revision)?;
+            self.offset_revision = self.revision;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+}
+
+impl Tree {
+    /// Continue realizing newly visible rows for list `view` after layout
+    /// updated mounted row heights (`Collection::continue_visible`).
+    pub(crate) fn continue_collection_visible(
+        &mut self,
+        u: &mut Update<'_>,
+        view: ViewId,
+        fill: CollectionFill,
+    ) -> Result<bool, InstanceError> {
+        if !self.has_collections {
+            return Ok(false);
+        }
+        let changed = continue_walk(&mut self.children, u, &[], view, fill)?.unwrap_or(false);
+        Ok(changed)
+    }
+}
+
+fn continue_walk(
+    children: &mut [Child],
+    u: &mut Update<'_>,
+    frames: &[crate::vm::Frame],
+    view: ViewId,
+    fill: CollectionFill,
+) -> Result<Option<bool>, InstanceError> {
+    for child in children {
+        let found = match child {
+            Child::Node(node) => {
+                if let Some(collection) = super::state::list_mut(&mut node.rare) {
+                    if collection.view == view {
+                        return collection
+                            .operate(|c| c.continue_visible(u, frames, fill))
+                            .map(Some);
+                    }
+                    if let Some(sites) = collection.inner.clone() {
+                        for row in &mut collection.mounted {
+                            if !row.row.roots.iter().any(|c| sites.may_hold(c)) {
+                                continue;
+                            }
+                            let mut inner = frames.to_vec();
+                            inner.push(row.row.frame.clone());
+                            if let Some(result) =
+                                continue_walk(&mut row.row.roots, u, &inner, view, fill)?
+                            {
+                                return Ok(Some(result));
+                            }
+                        }
+                    }
+                }
+                if node.contains_collections {
+                    continue_walk(&mut node.children, u, frames, view, fill)?
+                } else {
+                    None
+                }
+            }
+            Child::Region(region) if region.contains_collections => match &mut region.active {
+                Active::Arm { roots, frame, .. } => {
+                    let mut inner = frames.to_vec();
+                    inner.push(frame.scope());
+                    continue_walk(roots, u, &inner, view, fill)?
+                }
+                Active::Rows { rows } => {
+                    for row in rows {
+                        let mut inner = frames.to_vec();
+                        inner.push(row.frame.clone());
+                        if let Some(result) = continue_walk(&mut row.roots, u, &inner, view, fill)?
+                        {
+                            return Ok(Some(result));
+                        }
+                    }
+                    None
+                }
+            },
+            Child::Region(_) => None,
+        };
+        if found.is_some() {
+            return Ok(found);
+        }
+    }
+    Ok(None)
 }

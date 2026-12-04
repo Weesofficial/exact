@@ -738,20 +738,23 @@ extension NavigationHost {
         return result
     }
 
-    /// Show or hide a stack's bar for `c` (its top by default), on change.
+    /// Show or hide a stack's bar and bottom toolbar for `c` (its top by default), on change.
     /// Called from `willShow`, UIKit's place for it: the bar moves with the
     /// transition, an interactive pop's included, and back on a cancel.
     func showBar(_ nav: UINavigationController, for c: RouteController? = nil, animated: Bool) {
-        #if os(iOS)
-        showBottomToolbar(nav, for: c ?? barTop(nav), animated: animated)
-        #endif
         // Nested in a split's list column, the detail's column has its bar
         // hidden by UIKit, which shows its top in the list's: the route on top
         // decides that bar, under its own column's opt-outs (LLP 1127 D7)
-        if let ownerSplit = (split?.detail === nav ? split : tabSplits.values.first { $0.detail === nav }), ownerSplit.nested {
-            return showNavigationBar(ownerSplit.list, for: c, animated: animated)
-        }
-        showNavigationBar(nav, for: c, animated: animated)
+        let nesting = (split?.detail === nav ? split : tabSplits.values.first { $0.detail === nav }).flatMap { $0.nested ? $0.list : nil }
+        #if os(iOS)
+        // It decides both columns' toolbars as well (LLP 1123 C11b): UIKit draws its toolbar in the list's view and
+        // shows it by the detail's `isToolbarHidden`, and the list's, which `bottomItem` reads, is set with it at
+        // every change, a row's in place included
+        let top = c ?? barTop(nav)
+        showBottomToolbar(nav, for: top, animated: animated)
+        if let nesting { showBottomToolbar(nesting, for: top, animated: animated) }
+        #endif
+        showNavigationBar(nesting ?? nav, for: c, animated: animated)
     }
 
     private func showNavigationBar(_ nav: UINavigationController, for route: RouteController?, animated: Bool) {

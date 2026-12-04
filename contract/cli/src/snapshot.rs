@@ -296,7 +296,7 @@ fn referenced_styles(file: &File) -> (HashSet<String>, Vec<CompileError>) {
                         span,
                     }) => errors.push(refusal(
                         "snapshot-class",
-                        &format!("`class=` chooses among {count} style arms; at most {limit} are allowed"),
+                        format!("`class=` chooses among {count} style arms; at most {limit} are allowed"),
                         span,
                     )),
                     Err(contract_syntax::class::ClassError::Invalid(_)) => errors.push(refusal(

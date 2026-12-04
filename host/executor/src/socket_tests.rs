@@ -22,6 +22,7 @@ use std::{
 };
 
 type Feed = Sender<Result<Event, HostError>>;
+type DrainCallback = Arc<dyn Fn(usize, usize) + Send + Sync>;
 
 /// The far side: the test's feeds into each socket opened, what was sent,
 /// and the bytes the transport says it buffers.
@@ -35,7 +36,7 @@ struct Peer {
     flushed: (Mutex<bool>, Condvar),
     waiting_close: (Mutex<bool>, Condvar),
     reader_progress: Mutex<Option<Sender<bool>>>,
-    drain_cb: Mutex<Option<Arc<dyn Fn(usize, usize) + Send + Sync>>>,
+    drain_cb: Mutex<Option<DrainCallback>>,
     fail_on_send: Mutex<Option<String>>,
 }
 

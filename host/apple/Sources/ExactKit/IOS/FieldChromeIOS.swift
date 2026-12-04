@@ -198,8 +198,9 @@ extension TextEngine {
         let key = TextEngine.FontKey(family: family, size: size, weight: weight, italic: italic, control: true)
         if let font = fonts[key] { return font }
         let font = TextEngine.cssWeight(weight, size: size) { stop in
-            var descriptor = base.fontDescriptor.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: TextEngine.namedWeight(stop).rawValue]])
-            if italic, let d = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.traitItalic)) { descriptor = d }
+            var traits: [UIFontDescriptor.TraitKey: Any] = [.weight: TextEngine.namedWeight(stop).rawValue]
+            if italic { traits[.symbolic] = base.fontDescriptor.symbolicTraits.subtracting(.traitBold).union(.traitItalic).rawValue }
+            let descriptor = base.fontDescriptor.addingAttributes([.traits: traits])
             return UIFont(descriptor: descriptor, size: size)
         }
         return cacheFont(font, for: key)

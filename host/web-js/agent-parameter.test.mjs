@@ -2,12 +2,13 @@
 // other value, `agent=0` among them, asks for none. Only a development build admits it (LLP 1069.007 D2).
 import { test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { parseSync } from 'rolldown/utils';
 import { agentGuard, agentUse, gateAgent } from './agent-gate.mjs';
-import { bundleModuleGlue } from './glue.mjs';
+import { bundleHostModule, bundleModuleGlue } from './glue.mjs';
 import { webCompiler } from './module.mjs';
 import { chromium, suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { need } from '../../scripts/coverage.mjs';
@@ -37,8 +38,9 @@ chromeTest('every web reader of the agent parameter asks the one question, guard
   // agent-gate.mjs `gateAgent`), so that their AGENT_ADMITTED is written false; a source the build copies raw, the compiler
   // embeds or a package holds ships as written, so a reader goes here only once a release gates it, and any other
   // source may not read the parameter at all
-  const readers = ['host/web-js/clock.js', 'host/web-js/facts.js', 'host/web-js/ts-fetch.js', 'host/web/canvas2d-glue.js', 'host/web/document-glue.js',
-    'host/web/faults.js', 'host/web/glue.js', 'host/web/navigation/environment.js', 'host/web/navigation/routes.js', 'host/web/storage-environment.js'];
+  const readers = ['host/web-js/clock.js', 'host/web-js/facts.js', 'host/web-js/language-assets.js', 'host/web-js/ts-fetch.js', 'host/web/canvas2d-glue.js',
+    'host/web/document-glue.js', 'host/web/faults.js', 'host/web/glue.js', 'host/web/navigation/environment.js', 'host/web/navigation/routes.js',
+    'host/web/storage-environment.js'];
   // The sources whose held scripts run in development alone, unguarded: the client dev.mjs injects and what the
   // conformance driver and the agent's drivers (`scripts/`) evaluate in a page they drive
   const drivers = file => file.startsWith('scripts/') && file !== 'scripts/install-page.mjs';
@@ -277,17 +279,28 @@ test("the wasm host's data module glue admits agent mode in development and not 
 });
 
 // The readers the browser test below cannot reach, asked the same queries: the wasm host's seed for a Rust source's
-// entropy under either admission, a drive's store and seed, and the dev loop's reload when a rebuild comes
-test('the seed, the store and the dev reload ask the one question', () => {
-  const glue = readFileSync(resolve(root, 'host/web/glue.js'), 'utf8');
-  const imports = parseSync('glue.js', glue).program.body.map(entry => entry.declaration ?? entry)
-    .find(statement => statement.type === 'VariableDeclaration' && statement.declarations[0].id.name === 'dataImports');
-  const launchURL = parseSync('glue.js', glue).program.body.find(statement => statement.type === 'VariableDeclaration' && statement.declarations[0].id.name === 'launchURL');
+// entropy and the language a page's head starts with, each under either admission, a drive's store and seed, and the
+// dev loop's reload when a rebuild comes
+test('the seed, the language, the store and the dev reload ask the one question', async () => {
+  // The text of a host source's top-level declarations of these names, in this order
+  const declared = (file, ...names) => {
+    const code = readFileSync(resolve(root, file), 'utf8'), body = parseSync(file, code).program.body.map(entry => entry.declaration ?? entry);
+    return names.map(name => {
+      const { start, end } = body.find(statement => (statement.id ?? statement.declarations?.[0].id)?.name === name);
+      return code.slice(start, end);
+    }).join('\n');
+  };
   // The page's navigation entry names its launch URL (Navigation Timing)
   const navigation = launch => ({ now: () => performance.now(), getEntriesByType: type => type === 'navigation' ? [{ name: launch }] : [] });
-  const seed = (admitted, href, launch = href) => new Function('AGENT_ADMITTED', 'location', 'globalThis',
-    `${glue.slice(launchURL.start, launchURL.end)}\n${glue.slice(imports.start, imports.end)}\nreturn dataImports.agent_seed();`)(admitted, { href }, { performance: navigation(launch) });
-  const dev = readFileSync(resolve(root, 'host/web/dev.js'), 'utf8');
+  const asked = (source, admitted, href, launch, navigator) => new Function('AGENT_ADMITTED', 'location', 'globalThis', 'navigator', source)(
+    admitted, { href }, { performance: navigation(launch) }, navigator);
+  const seedOf = `${declared('host/web/glue.js', 'launchURL', 'dataImports')}\nreturn dataImports.agent_seed();`;
+  const seed = (admitted, href, launch = href) => asked(seedOf, admitted, href, launch);
+  // The browser's language here is one no query names
+  const languageOf = `${declared('host/web-js/language-assets.js', 'hostLanguage')}\nreturn hostLanguage();`;
+  const language = (admitted, href, launch = href) => asked(languageOf, admitted, href, launch, { language: 'fr-CA' });
+  // The dev client as the dev server serves it (host/web/dev.mjs): one script, its imports bundled in
+  const dev = await bundleHostModule(root, 'dev.js');
   const reloads = (search, launch = `http://127.0.0.1/${search}`) => {
     let stream, reloaded = false;
     runInNewContext(dev, {
@@ -305,23 +318,22 @@ test('the seed, the store and the dev reload ask the one question', () => {
   };
   const queries = ['', '?agent', '?agent=', '?agent=1', '?agent=0', '?agent=true'];
   const got = queries.map(query => {
-    const href = `http://127.0.0.1/${query}${query ? '&' : '?'}seed=7&storage=x`;
-    return [query, seed(true, href), seed(false, href), agentSeed(href), storageKey('test.agent', href), reloads(query)];
+    const href = `http://127.0.0.1/${query}${query ? '&' : '?'}seed=7&storage=x&locale=de`;
+    return [query, seed(true, href), seed(false, href), language(true, href), language(false, href), agentSeed(href), storageKey('test.agent', href), reloads(query)];
   });
   expect(got).toEqual(queries.map(query => {
     const asks = ['?agent', '?agent=', '?agent=1'].includes(query);
-    return [query, asks ? 7 : -1, -1, asks ? 7 : null, asks ? 'test.agent/agent/x' : 'test.agent', !asks];
+    return [query, asks ? 7 : -1, -1, asks ? 'de' : 'fr-CA', 'fr-CA', asks ? 7 : null, asks ? 'test.agent/agent/x' : 'test.agent', !asks];
   }));
   // Agent mode is the launch's: a route the app pushes with `?agent=1` turns no reader to it, and one it pushes without
-  // the parameter turns none from it
-  const clock = readFileSync(resolve(root, 'host/web-js/clock.js'), 'utf8');
-  const declared = parseSync('clock.js', clock).program.body.map(entry => entry.declaration ?? entry)
-    .find(statement => statement.type === 'VariableDeclaration' && statement.declarations[0].id.name === 'agentMode').declarations[0].init;
-  const agentMode = (search, launch) => new Function('AGENT_ADMITTED', 'location', 'globalThis', `return ${clock.slice(declared.start, declared.end)};`)(
-    true, { search, href: `http://127.0.0.1/${search}` }, { performance: navigation(launch) })();
-  const launched = (current, launch) => [seed(true, `http://127.0.0.1/${current}`, launch), reloads(current, launch), agentMode(current, launch)];
-  expect([launched('?agent=1&seed=7', 'http://127.0.0.1/?seed=7'), launched('?seed=7', 'http://127.0.0.1/?agent=1&seed=7')])
-    .toEqual([[-1, true, false], [7, false, true]]);
+  // the parameter turns none from it. A drive that names no `locale` reads en-US, as its place does.
+  const agentModeOf = `${declared('host/web-js/clock.js', 'agentLaunchURL', 'agentMode')}\nreturn agentMode();`;
+  const launched = (current, launch) => {
+    const href = `http://127.0.0.1/${current}`;
+    return [seed(true, href, launch), language(true, href, launch), reloads(current, launch), asked(agentModeOf, true, href, launch)];
+  };
+  expect([launched('?agent=1&seed=7&locale=de', 'http://127.0.0.1/?seed=7'), launched('?seed=7', 'http://127.0.0.1/?agent=1&seed=7')])
+    .toEqual([[-1, 'fr-CA', true, false], [7, 'en-US', false, true]]);
 });
 
 // The capture script starts a page that waits for the reader at once under agent mode, so a driver finds its runtime;
@@ -342,7 +354,15 @@ component App
   view
     main
       button "Add" press=add
+      text t("padding")
 `);
+    // Two tables, large enough that the build keeps the second apart (content-names.mjs `splitLanguages`), so the
+    // page's head has the script that starts its language. Every page's browser asks for the base table's language
+    // (`english`), whatever this machine's is: a head that starts another table hides the page and starts its runtime
+    // with no press.
+    mkdirSync(resolve(dir, 'strings'));
+    const padding = createHash('shake256', { outputLength: 6000 }).update('padding').digest('hex');
+    for (const tag of ['en', 'de']) writeFileSync(resolve(dir, `strings/${tag}.json`), JSON.stringify({ padding }));
     // The two builds write only their own output directories, so they run at once
     const build = async (out, args = []) => {
       const child = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'agent-parameter-test', '--out', out, '--render', 'js', ...args], {
@@ -351,7 +371,7 @@ component App
       const [status, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
       expect(status, stdout + stderr).toBe(0);
     };
-    const development = resolve(dir, 'development'), release = resolve(dir, 'release');
+    const development = resolve(dir, 'development'), release = resolve(dir, 'release'), english = { locale: 'en-US' };
     await Promise.all([build(development), build(release, ['--production'])]);
     // A release writes every admission false, in `.gen` and in what it serves, and what it serves keeps no read of the
     // parameter, each folded away behind its constant
@@ -359,6 +379,11 @@ component App
       const code = readFileSync(resolve(release, file), 'utf8');
       return /\bAGENT_ADMITTED(?:\$\d+)?\s*=\s*(?:true|!0)\b/.test(code) || !file.startsWith('.gen') && /\.(?:get|getAll|has)\(\s*(['"`])agent\1\s*\)/.test(code);
     })).toEqual([]);
+    // The head's language script is bundled from `.gen` once a release has gated it (content-names.mjs `languageHead`),
+    // so only a development page's keeps the read of a drive's `locale`
+    const headReads = dist => readFileSync(resolve(dist, 'index.html'), 'utf8').split('<script>').slice(1).map(rest => rest.split('</script>')[0])
+      .filter(script => script.includes('languageDeadline')).map(script => /\.get\((['"`])agent\1\)/.test(script));
+    expect([headReads(development), headReads(release)]).toEqual([[true], [false]]);
     browser = await suiteBrowser();
     for (const [build, dist] of [['development', development], ['release', release]]) {
       served[build] = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => new Response(Bun.file(resolve(dist, new URL(request.url).pathname.slice(1) || 'index.html'))) });
@@ -375,7 +400,7 @@ component App
       return [typeof globalThis.exact.agentSettled === 'function', globalThis.exact.clock.agent];
     });
     const got = await Promise.all(want.map(async ([build, query]) => {
-      const page = await browser.newPage();
+      const page = await browser.newPage(english);
       try {
         await page.goto(served[build].url.href + query);
         await page.evaluate(() => new Promise(done => {
@@ -394,7 +419,7 @@ component App
     expect(got).toEqual(want);
     // Agent mode is the launch's: a development page launched without the parameter, its URL rewritten to ask for it
     // before a press starts its runtime, stays out of agent mode, since its navigation entry names the launch
-    const page = await browser.newPage();
+    const page = await browser.newPage(english);
     try {
       await page.goto(served.development.url.href);
       await page.evaluate(() => history.replaceState(null, '', '?agent=1'));

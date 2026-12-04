@@ -19,6 +19,9 @@ struct StackSplit: Equatable {
     /// The list whose row pushes; nil where only the root route's ask (its
     /// `navigationSplit` or its placeholder box) splits the stack.
     let list: UInt32?
+    /// Whether the list is written as a grid of columns, which an iPad
+    /// outside a tab leaves pushed unless the root route asks (LLP 1127 D19).
+    let grid: Bool
     /// The first visible row the app marks current.
     let current: UInt32?
     /// The list column's width as `navigationSplit` names it.
@@ -29,8 +32,8 @@ struct StackSplit: Equatable {
     /// Each route above the root, by its id, with its location.
     let locations: [UInt32: String]
 
-    init(asked: Bool = false, placeholder: UInt32? = nil, list: UInt32?, width: Double?, rows: [UInt32: UInt32], locations: [UInt32: String] = [:], current: UInt32? = nil) {
-        (self.asked, self.placeholder, self.current) = (asked, placeholder, current)
+    init(asked: Bool = false, placeholder: UInt32? = nil, list: UInt32?, grid: Bool = false, width: Double?, rows: [UInt32: UInt32], locations: [UInt32: String] = [:], current: UInt32? = nil) {
+        (self.asked, self.placeholder, self.grid, self.current) = (asked, placeholder, grid, current)
         (self.list, self.width, self.rows, self.locations) = (list, width, rows, locations)
     }
 
@@ -41,7 +44,8 @@ struct StackSplit: Equatable {
             guard pair.count == 2, let route = pair[0] as? Int, let url = pair[1] as? String else { return nil }
             return (UInt32(route), url)
         }
-        self.init(asked: o["asked"] as? Bool ?? false, placeholder: (o["placeholder"] as? Int).map { UInt32($0) }, list: (o["list"] as? Int).map { UInt32($0) }, width: (o["width"] as? NSNumber)?.doubleValue,
+        self.init(asked: o["asked"] as? Bool ?? false, placeholder: (o["placeholder"] as? Int).map { UInt32($0) }, list: (o["list"] as? Int).map { UInt32($0) },
+                  grid: o["grid"] as? Bool ?? false, width: (o["width"] as? NSNumber)?.doubleValue,
                   rows: Dictionary(pairs, uniquingKeysWith: { first, _ in first }),
                   locations: Dictionary(located, uniquingKeysWith: { first, _ in first }), current: (o["current"] as? Int).map { UInt32($0) })
     }

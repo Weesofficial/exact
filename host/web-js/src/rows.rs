@@ -248,7 +248,7 @@ impl Em<'_> {
         let clock = |s: &str| s.trim_start().starts_with("-exact-clock(");
         let timeline = binding(StyleId::AnimationTimeline).is_some_and(|t| {
             style::literal(plan, plan.code(t.expr))
-                .map_or(true, |v| v.as_str().is_some_and(|s| !clock(s)))
+                .is_none_or(|v| v.as_str().is_some_and(|s| !clock(s)))
         });
         let id = StyleId::from_bit(b.id as u32).ok_or("unknown style row")?;
         let kind = NodeType::from_wire(row.node_type).ok_or("unknown node type")?;
@@ -1166,10 +1166,8 @@ pub(super) fn attributes(
     let mut attrs = Vec::new();
     // Off the page's thread by default, and always before `src` (LLP 1145 D3, D6).
     if element == "img" {
-        let decoding = match props.get("decoding").map(String::as_str) {
-            Some(w @ ("sync" | "auto" | "async")) => w,
-            _ => "async",
-        };
+        let decoding =
+            exact_web::host::template::image_decoding(props.get("decoding").map(String::as_str));
         attrs.push(("decoding".into(), decoding.into()));
     }
     let mut content = None;

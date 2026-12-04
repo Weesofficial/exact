@@ -178,5 +178,25 @@ final class PortalMoveTests: XCTestCase {
         XCTAssertFalse(focused(), "a hidden mover's field gives the focus up")
         XCTAssertEqual(heard, ["8:blur"], "hiding it is one loss")
     }
+
+    #if os(iOS)
+    /// D5: a button the keyboard focused keeps its ring through its mover's
+    /// move, as it keeps the focus (`CarriedFocus`).
+    func testAButtonTheKeyboardFocusedKeepsItsRingThroughItsMoversMove() throws {
+        let p = presenter()
+        defer { p.reset() }
+        boot(p)
+        p.apply(wireBatch([["op": "children", "id": 2, "ids": [4]]]))
+        let button = try XCTUnwrap(p.views[6])
+        XCTAssertTrue(button.becomeFirstResponder())
+        button.keyboardFocused()
+        XCTAssertNotNil(button.focusRing)
+        p.apply(wireBatch([["op": "children", "id": 3, "ids": [4]], ["op": "children", "id": 2, "ids": []]]))
+        waitForMainQueue()
+        XCTAssertTrue(shown(p, in: 3))
+        XCTAssertTrue(button.isFirstResponder, "the button keeps the focus in its new parent")
+        XCTAssertNotNil(button.focusRing, "and the ring the keyboard gave it")
+    }
+    #endif
 }
 #endif

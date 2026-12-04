@@ -251,3 +251,112 @@ fn provisional_positive_unsettled_rows_anchor_without_marking_measured() {
     assert!(h.tree.measure_laid_out(&h.kernel).unwrap());
     assert!(h.snapshot().rows.iter().all(|r| r.measured));
 }
+
+/// When `measure_laid_out` shrinks estimated rows and leaves unmounted rows
+/// visible in the port, `continue_collection_visible` mounts the remaining
+/// visible rows while strictly honoring a glimpse's row limit.
+#[test]
+fn continue_visible_fills_exposed_port_and_respects_glimpse_limit() {
+    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let num = b.primitive(TypeKind::Number);
+    let list_ty = b.list(num);
+    let initial = b.constant(&values(100));
+    let data = b.slot("items", list_ty, initial);
+    let enabled = b.constant(&Value::Bool(true));
+    let list_h = b.constant(&Value::Number(240.0));
+    let est = b.constant(&Value::Number(88.0));
+    let row_h = b.constant(&Value::Number(40.0));
+    let root = b.node(
+        NodeType::List as u8,
+        None,
+        None,
+        0,
+        &[
+            binding(BindingKind::Prop, PropId::Virtualized as u16, enabled),
+            binding(BindingKind::Prop, PropId::EstimatedItemHeight as u16, est),
+            binding(
+                BindingKind::Style,
+                exact_kernel::StyleId::Height as u16,
+                list_h,
+            ),
+        ],
+        &[],
+        None,
+    );
+    let subject = code(&mut b, |a| {
+        a.load_slot(data);
+    });
+    let key = code(&mut b, |a| {
+        a.load_item(0);
+    });
+    let (_, arms) = b.region(RegionKind::Each, Some(root), None, 0, subject, key, 1);
+    b.node(
+        NodeType::View as u8,
+        None,
+        Some(arms[0]),
+        0,
+        &[binding(
+            BindingKind::Style,
+            exact_kernel::StyleId::Height as u16,
+            row_h,
+        )],
+        &[],
+        None,
+    );
+    let mut h = Harness::from_parts(b.finish().unwrap(), vec![values(100)]);
+    let mut fb = h.feedback(3520.0);
+    fb.port_main = 240.0;
+    let glimpse = CollectionFill {
+        limit: Some(5),
+        glimpse: true,
+        ..CollectionFill::default()
+    };
+    h.send_filled(fb, glimpse);
+    lay_out(&mut h, 640.0);
+    // At estimated 88 pt, 240 pt only sees 3 rows (264 pt), leaving 2 rows in budget.
+    let before = h.snapshot();
+    assert_eq!(before.rows.len(), 3);
+    assert!(h.tree.measure_laid_out(&h.kernel).unwrap());
+    // Now those 3 rows measure 40 pt each (120 pt total), exposing 3 more visible rows.
+    let view = before.view;
+    let remaining = CollectionFill {
+        limit: Some(2),
+        glimpse: true,
+        ..CollectionFill::default()
+    };
+    let changed = {
+        let mut u = Update::new(
+            env_with(&h.plan, &h.slots, &h.strings),
+            &h.sites,
+            &mut h.ids,
+        );
+        let changed = h
+            .tree
+            .continue_collection_visible(&mut u, view, remaining)
+            .unwrap();
+        h.batch += 1;
+        h.kernel.apply(0, h.batch, &u.ops).unwrap();
+        changed
+    };
+    assert!(changed);
+    assert_eq!(
+        h.snapshot().rows.len(),
+        5,
+        "continuation builds exactly the 2 remaining rows in budget"
+    );
+    // A zero remaining glimpse limit builds nothing further.
+    let zero = CollectionFill {
+        limit: Some(0),
+        glimpse: true,
+        ..CollectionFill::default()
+    };
+    let mut u = Update::new(
+        env_with(&h.plan, &h.slots, &h.strings),
+        &h.sites,
+        &mut h.ids,
+    );
+    assert!(!h
+        .tree
+        .continue_collection_visible(&mut u, view, zero)
+        .unwrap());
+}

@@ -316,7 +316,7 @@ fn stream_open_delivers_standalone_head_before_events_and_bytes() {
         .collect();
     assert_eq!(rest_messages.len(), 2, "{rest_messages:?}");
     assert_eq!(rest_messages[0].event, "open");
-    assert_eq!(rest_messages[0].id, "srv-1");
+    assert_eq!(rest_messages[0].id.as_ref(), "srv-1");
     assert_eq!(rest_messages[0].data, "from-server");
     assert!(rest_messages[0].head.is_none());
     assert_eq!(rest_messages[1].data, "hello");

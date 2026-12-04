@@ -218,8 +218,7 @@ impl Use {
         const SOURCE: &str = "import{sources as $sources}from\"./image-source.js\";export{first}from\"./image-source.js\";";
         const PASS: &str = "import{rasters as $rasters}from\"./image-pass.js\";";
         let whole = |s: &str| named(s) && s != "symbol:" && s != "app:/";
-        let named =
-            self.names || plan.icons.iter().next().is_some() || plan.strings.iter().any(whole);
+        let named = self.names || !plan.icons.is_empty() || plan.strings.iter().any(whole);
         let rasters = match self.tinted {
             true => format!("$rasters({})", sheet.arguments()),
             false => String::new(),

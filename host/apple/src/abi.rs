@@ -1135,7 +1135,7 @@ impl<D: DataSource> Bridge<D> {
     /// close/quit drain and lands due queue turns and required `then`s.
     pub fn advance(&mut self, now_ms: f64, mode: u32) -> u32 {
         let out = self.host.as_mut().map_or_else(not_booted, |h| match mode {
-            2 | 3 | 4 => h.land_then(mode),
+            2..=4 => h.land_then(mode),
             1 => h.advance_until_request(now_ms),
             _ => h.advance(now_ms),
         });

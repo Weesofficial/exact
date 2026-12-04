@@ -515,7 +515,7 @@ fn android_settles_a_rejected_callback_with_502() {
 fn android_rejects_userinfo_on_the_live_callback_endpoint() {
     let mut r = boot();
     let mut out = press(&mut r, "go");
-    let reach = out.request.reach.clone();
+    let reach = out.request.reach;
     out.request =
         exact_data::auth::open_auth_session("https://as.test/a", "app.test://host/cb", "s1", false);
     out.request.reach = reach;
@@ -539,7 +539,7 @@ fn android_a_stale_callback_keeps_the_retry_until_its_own_callback() {
     auth::complete(&mut r, first.ticket, Err((499, "cancelled")));
     assert_eq!(deliver(&mut r), "499 cancelled");
     let mut next = press(&mut r, "go");
-    let reach = next.request.reach.clone();
+    let reach = next.request.reach;
     next.request =
         exact_data::auth::open_auth_session("https://as.test/a", "app.test:/cb", "s2", false);
     next.request.reach = reach;

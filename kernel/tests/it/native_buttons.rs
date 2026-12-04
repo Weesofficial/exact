@@ -623,6 +623,12 @@ fn env(size: f32) -> Env {
 #[test]
 fn computed_rows_keep_authored_provenance_and_the_child_wins() {
     let mut k = tree(Box::new(MonospaceMeasurer::default()));
+    let face_rows = [
+        (StyleId::FontStretch, "75%"),
+        (StyleId::FontVariationSettings, r#""wght" 300"#),
+        (StyleId::FontOpticalSizing, "none"),
+    ];
+    patch(&mut k, 1, &face_rows);
     let check_runs = |k: &Kernel| {
         let runs = k.node(2).unwrap().text_runs();
         assert_eq!(runs.len(), 2);
@@ -644,6 +650,18 @@ fn computed_rows_keep_authored_provenance_and_the_child_wins() {
     assert_eq!(s.title.font_size, 17.0, "Apple stops ancestor typography");
     assert_eq!(s.title.font_weight, 500);
     assert!(!s.title.mask.has(StyleId::FontSize));
+    let (defaults, authored) = (StyleProps::default(), rows(&face_rows));
+    let title = k.node(3).unwrap().computed_style(StyleMask::TEXT);
+    for (row, _) in face_rows {
+        assert_eq!(title.get(row), defaults.get(row), "{row:?} stops too");
+        assert_ne!(authored.get(row), defaults.get(row), "{row:?}");
+        assert!(title.mask.has(row), "hosts must receive reset {row:?}");
+    }
+    patch(&mut k, 2, &face_rows);
+    let title = k.node(3).unwrap().computed_style(StyleMask::TEXT);
+    for (row, _) in face_rows {
+        assert_eq!(title.get(row), authored.get(row), "{row:?} on the button");
+    }
     patch(
         &mut k,
         2,

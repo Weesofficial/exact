@@ -122,8 +122,8 @@ test('internal Rolldown host bundles and ambient checks ignore ancestor tsconfig
     writeFileSync(resolve(dir, 'tsconfig.json'), JSON.stringify({ extends: 'nonexistent-monorepo/tsconfig.base' }));
     const gen = resolve(dir, 'gen');
     mkdirSync(gen, { recursive: true });
-    writeFileSync(resolve(gen, 'language-assets.js'), 'export function languageHead(n, s, b, e) { globalThis.__lh = [n, s, b, e]; }\n');
-    const head = await languageHead(gen, [['en', null]], 'lang', 'app.js', false);
+    writeFileSync(resolve(gen, 'language-assets.js'), 'export function languageHead(n, s, e) { globalThis.__lh = [n, s, e]; }\n');
+    const head = await languageHead(gen, [['en', null]], 'lang', 'app.js');
     expect(head).toContain('<script>');
 
     // Host glue helpers also ignore an enclosing tsconfig.json when resolving local imports.

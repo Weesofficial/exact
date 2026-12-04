@@ -713,6 +713,13 @@ extension Agent {
     /// must finish before `clock settle` returns (LLP 1035.003 D5).
     func nativeInFlight() -> Bool {
         if hostsInTransition || nativeGeometryInFlight() { return true }
+        #if os(iOS)
+        // UIKit takes about 1.3 s to replace an iPad's top tab bar with its sidebar, or the sidebar with the
+        // bar (iPadOS 26.5, 27.2), and animates no layer the geometry walk sees. Exact's own tab controller
+        // is asked, the one `layout` reads the tabs from. A container the app's `tabContainer` returns is
+        // the app's: its bar is not read and its changes are not waited for.
+        if presenter.navigation.tabController?.replacingTabList == true { return true }
+        #endif
         // A smooth correction (a list following its end, a smooth
         // `scrollIntoView`) and an element reveal are UIKit's scroll
         // animation under platform timing (LLP 1070.000 §11, §14): the fixed

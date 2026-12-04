@@ -765,7 +765,7 @@ fn local_view_factories_and_guards_share_one_roster() {
         "      if enabled && page.platform != \"android\"\n        shared-view\n      else\n        phone-view",
         "      for page in [Page(platform=\"android\")] key=page.platform\n        if page.platform == \"android\"\n          phone-view",
     ] {
-        let e = compile(body).err().expect(body);
+        let e = compile(body).expect_err(body);
         assert_eq!(e.id, "bake-module-host", "{e}");
         let page = if body.contains("for page") { "hostPage" } else { "page" };
         assert!(e.message.contains("phone-view") && e.message.contains(&format!("if {page}.platform == \"android\"")));

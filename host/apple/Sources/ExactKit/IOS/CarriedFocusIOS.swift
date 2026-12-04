@@ -20,6 +20,8 @@ package final class CarriedFocus {
     weak var node: NodeView?
     weak var responder: UIView?
     let selection: UITextRange?
+    /// The node had the keyboard's focus (`NodeView.focusVisible`), so its ring comes back with it.
+    let ringed: Bool
     /// UIKit resigned it while it was carried.
     var resigned = false
     /// The edit commit its resigning asked for.
@@ -35,6 +37,7 @@ package final class CarriedFocus {
         self.node = node
         self.responder = responder
         selection = (responder as? UITextInput)?.selectedTextRange
+        ringed = node.focusVisible
         self.tabMove = tabMove
     }
 }
@@ -131,6 +134,7 @@ extension Presenter {
            let responder = carried.responder, responder.window != nil, responder.isDescendant(of: node),
            FirstResponder.current.map({ $0 === session?.view }) ?? true, responder.becomeFirstResponder() {
             if let selection = carried.selection, let input = responder as? UITextInput { input.selectedTextRange = selection }
+            if carried.ringed { node.keyboardFocused() }
             carriedFocus = nil
             if carried.tabMove { session?.view?.setNeedsLayout() }
             return

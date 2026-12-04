@@ -3,6 +3,8 @@
 use super::*;
 use crate::{HostCover, OwnerUpdate};
 
+type OwnerMeasureUpdate<'a> = (OwnerUpdate, &'a [(ViewId, Option<HostCover>)]);
+
 impl Kernel {
     /// The used size `view`'s subtree would have in `block`, had its host
     /// given that block instead of the one it holds: what `host_block_size`
@@ -271,7 +273,7 @@ impl Kernel {
         &mut self,
         view: ViewId,
         block: HostBlock,
-        candidate: Option<(OwnerUpdate, &[(ViewId, Option<HostCover>)])>,
+        candidate: Option<OwnerMeasureUpdate<'_>>,
     ) -> Result<BlockMeasure, KernelError> {
         let slot = self
             .arena

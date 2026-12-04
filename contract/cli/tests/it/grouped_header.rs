@@ -140,16 +140,17 @@ fn a_custom_headers_written_inline_padding_is_from_the_cards_edge() {
         let (f, p) = (header.frame, k.resolved_padding(header.key).unwrap());
         (f.x + p.0, f.x + f.width - p.2)
     };
-    let uikit = Some(GroupedMargins {
+    let uikit = GroupedMargins {
         card: [16.0, 16.0],
         cell: [20.0, 20.0],
         width: None,
-    });
+    };
     let both = " padding-left=16 padding-right=16";
     let measured = Some(GroupedMargins {
         width: Some(370.0),
-        ..uikit.unwrap()
+        ..uikit
     });
+    let uikit = Some(uikit);
     assert_eq!(ends("inset-grouped", "", measured), (20.0, 350.0));
     assert_eq!(ends("inset-grouped", both, measured), (16.0, 354.0));
     assert_eq!(

@@ -1,12 +1,17 @@
 //! One native primary contact; property-specific policy stays in its helper.
 use super::*;
 mod candidate;
+pub(super) mod crossing;
+#[cfg(test)]
+#[path = "contact/crossing_tests.rs"]
+mod crossing_tests;
 mod hold;
 mod mouse;
 mod pinch;
 mod time;
 use crate::host::press::Edge;
 pub(super) use candidate::Candidate;
+use crossing::Crossing;
 use exact_kernel::{NodeKey, TransformDragBinding};
 use exact_motion::{HoldEnd, HoldStart, Value, VelocityTracker};
 pub(super) use hold::Hold;
@@ -851,15 +856,12 @@ impl<D: DataSource> Presenter<D> {
             self.press_feedback(key, edge, now_ms);
             self.dirty = true;
         }
-        let (dx, dy) = (
-            x as f64 - contact.origin.0 as f64,
-            y as f64 - contact.origin.1 as f64,
-        );
-        let slop = self.slop;
-        if contact.hold.is_none()
-            && !contact.group
-            && !contact.panning
-            && dx.abs().max(dy.abs()) > slop
+        let origin = (contact.origin.0 as f64, contact.origin.1 as f64);
+        let dx = x as f64 - origin.0;
+        let crossing =
+            Crossing::of(origin, &[(x as f64, y as f64)], self.slop).map(|(_, crossing)| crossing);
+        if let Some(crossing) =
+            crossing.filter(|_| contact.hold.is_none() && !contact.group && !contact.panning)
         {
             // The first candidate whose axis rule accepts begins; the ones
             // before it fall away (LLP 1057.001 §1).
@@ -870,9 +872,9 @@ impl<D: DataSource> Presenter<D> {
                 rest.retain(takes_move);
             }
             let mut queue = contact.candidate.into_iter().chain(rest);
-            while let Some(next) = queue
-                .find(|c| c.accepts(dx, dy) && self.starts_toward(c, contact.retained.as_ref(), dx))
-            {
+            while let Some(next) = queue.find(|c| {
+                c.accepts(crossing) && self.starts_toward(c, contact.retained.as_ref(), dx)
+            }) {
                 contact.candidate = Some(next);
                 if !matches!(next, Candidate::Lift { .. }) {
                     break;
@@ -894,7 +896,7 @@ impl<D: DataSource> Presenter<D> {
             let dx = x as f64 - from.0 as f64;
             let dy = y as f64 - from.1 as f64;
             contact.position = (x, y);
-            if contact.panning || dx.abs().max(dy.abs()) > slop {
+            if contact.panning || crossing.is_some() {
                 contact.panning = true;
                 if let Some(key) = contact.feedback.take() {
                     self.press_feedback(key, Edge::Cancel, now_ms);
@@ -929,12 +931,10 @@ impl<D: DataSource> Presenter<D> {
             return moved;
         }
         if contact.hold.is_none() {
-            let dx = x as f64 - contact.origin.0 as f64;
-            let dy = y as f64 - contact.origin.1 as f64;
-            if dx.abs().max(dy.abs()) <= slop {
+            let Some(crossing) = crossing else {
                 self.contact = Some(contact);
                 return Ok(false);
-            }
+            };
             if contact.candidate.is_some() {
                 if let Some(key) = contact.feedback.take() {
                     self.press_feedback(key, Edge::Cancel, now_ms);
@@ -959,19 +959,19 @@ impl<D: DataSource> Presenter<D> {
                 };
             }
             let begin = match contact.candidate {
-                Some(Candidate::Arrange(binding)) if dy.abs() > dx.abs() => {
+                Some(Candidate::Arrange(binding)) if crossing.vertical() => {
                     self.begin_arrange(binding, now_ms)
                 }
                 Some(Candidate::Transform(binding))
-                    if Candidate::Transform(binding).accepts(dx, dy) =>
+                    if Candidate::Transform(binding).accepts(crossing) =>
                 {
                     self.begin_transform_drag(binding, now_ms, event_ms)
                 }
-                Some(Candidate::Height { handle, target }) if dy.abs() > dx.abs() => {
+                Some(Candidate::Height { handle, target }) if crossing.vertical() => {
                     self.begin_height_drag(handle, target, now_ms, event_ms)
                 }
                 Some(Candidate::Swipe(key))
-                    if dx.abs() > dy.abs()
+                    if crossing.sideways
                         && (contact.retained.is_some() || self.input_live(key)) =>
                 {
                     let ways = match &contact.retained {
@@ -1003,12 +1003,10 @@ impl<D: DataSource> Presenter<D> {
                     // except along an axis its `touch-action` keeps; which,
                     // by its first move past it, for the rest of the touch.
                     let touch = contact.touch;
-                    let kept = *contact
-                        .kept
-                        .get_or_insert_with(|| match dx.abs() > dy.abs() {
-                            true => touch.0,
-                            false => touch.1,
-                        });
+                    let kept = *contact.kept.get_or_insert(match crossing.sideways {
+                        true => touch.0,
+                        false => touch.1,
+                    });
                     if (contact.press_activates && contact.feedback.is_some())
                         || (contact.candidate.is_none()
                             && contact.retained.is_none()

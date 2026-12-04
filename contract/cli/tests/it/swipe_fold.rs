@@ -111,20 +111,17 @@ fn the_follow_selector_is_a_literal_written_on_the_element() {
         "`${side}`",
         r#"(n > 0 ? "right" : "left")"#,
     ] {
-        let body = format!("      Row(side=\"right\")\n");
         let comp = format!("\ncomponent Row\n  props\n    side: string\n  action a\n    let x = 1\n  view\n    box swipe=a swipe-follow={value}\n      text \"r\"\n");
-        refused(&app(&body, &comp));
+        refused(&app("      Row(side=\"right\")\n", &comp));
         let unused = comp.replace("component Row", "component Unused");
         refused(&app("      text \"plain\"\n", &unused));
     }
-    for side in ["side: enum<\"left\", \"right\">"] {
-        let comp = format!("\ncomponent Row\n  props\n    {side}\n  action a\n    let x = 1\n  view\n    box swipe=a swipe-follow=side\n      text \"r\"\n");
-        refused(&app("      Row(side=\"right\")\n", &comp));
-        refused(&app(
-            "      text \"plain\"\n",
-            &comp.replace("component Row", "component Unused"),
-        ));
-    }
+    let comp = "\ncomponent Row\n  props\n    side: enum<\"left\", \"right\">\n  action a\n    let x = 1\n  view\n    box swipe=a swipe-follow=side\n      text \"r\"\n";
+    refused(&app("      Row(side=\"right\")\n", comp));
+    refused(&app(
+        "      text \"plain\"\n",
+        &comp.replace("component Row", "component Unused"),
+    ));
 }
 
 #[test]

@@ -1156,6 +1156,79 @@ class HostedTouchTest {
         }
     }
 
+    @Test fun cancelWithoutCoordinatesDeclinesThePendingHostedView() {
+        val f = Fixture()
+        f.controller.setup(); f.activity.setContentView(f.parent)
+        try {
+            Engine.reply[Engine.reply.lastIndex] = 7
+            f.touch(MotionEvent.ACTION_DOWN)
+            assertTrue(f.events.isEmpty())
+            f.touch(MotionEvent.ACTION_CANCEL, x = Float.NaN, time = 110)
+            assertTrue(f.events.isEmpty())
+            assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL), Engine.touches)
+        } finally {
+            f.view.running(false, false); f.controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun nonFiniteMoveLeavesActiveHostedContactInPlace() {
+        val f = Fixture(scroller = false, claims = 1)
+        f.controller.setup(); f.activity.setContentView(f.parent)
+        try {
+            f.touch(MotionEvent.ACTION_DOWN)
+            assertEquals(listOf(MotionEvent.ACTION_DOWN), f.events)
+            f.touch(MotionEvent.ACTION_MOVE, x = Float.NaN, time = 110)
+
+            val subSlop = MotionEvent.obtain(100, 120, MotionEvent.ACTION_MOVE, 100f, Float.NaN, 0)
+            try {
+                subSlop.addBatch(130, 101f, 100f, 1f, 1f, 0)
+                assertTrue(f.view.dispatchTouchEvent(subSlop))
+                f.flush()
+            } finally { subSlop.recycle() }
+
+            assertTrue(Engine.deltas.isEmpty())
+            assertEquals(
+                listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_MOVE),
+                f.events,
+            )
+            f.touch(MotionEvent.ACTION_UP, x = 101f, time = 160)
+            assertEquals(MotionEvent.ACTION_UP, f.events.last())
+        } finally {
+            f.view.running(false, false); f.controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun nonFiniteYMoveDoesNotAwardHorizontalClaimToPage() {
+        val f = Fixture(claims = 1)
+        f.controller.setup(); f.activity.setContentView(f.parent)
+        try {
+            f.touch(MotionEvent.ACTION_DOWN, x = 100f, y = 100f, time = 100)
+            f.touch(MotionEvent.ACTION_MOVE, x = 140f, y = Float.NaN, time = 110)
+            f.touch(MotionEvent.ACTION_MOVE, x = 100f, y = 160f, time = 120)
+            f.touch(MotionEvent.ACTION_UP, x = 100f, y = 160f, time = 130)
+            assertEquals(
+                listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP),
+                f.events,
+            )
+        } finally {
+            f.view.running(false, false); f.controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun nonFiniteYMoveOnPendingCandidateKeepsVerticalPageClaim() {
+        val f = Fixture(claims = 2)
+        f.controller.setup(); f.activity.setContentView(f.parent)
+        try {
+            Engine.reply[Engine.reply.lastIndex] = 7
+            f.touch(MotionEvent.ACTION_DOWN, x = 100f, y = 100f, time = 100)
+            f.touch(MotionEvent.ACTION_MOVE, x = 140f, y = Float.NaN, time = 110)
+            assertTrue(f.events.isEmpty())
+            assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE), Engine.touches)
+        } finally {
+            f.view.running(false, false); f.controller.pause().stop().destroy()
+        }
+    }
+
     private fun secondPointerCancelsContextMenu(late: Boolean) {
         val f = Fixture(claims = 1, scroller = true)
         f.controller.setup()

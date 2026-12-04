@@ -403,7 +403,7 @@ impl<D: DataSource> Bridge<D> {
         // pattern takes its location: the render entry refuses it beside the build's other refusals.
         let found = exact_plan::Plan::decode(plan)
             .map_err(|e| format!("{e:?}"))
-            .and_then(|plan| {
+            .map(|plan| {
                 let (mut found, refused) = crate::document::build_locations(&plan);
                 found.extend(refused.map(|(location, _)| (location, true)));
                 for row in plan.routes.iter().filter(|r| {
@@ -411,7 +411,7 @@ impl<D: DataSource> Bridge<D> {
                 }) {
                     found.push((plan.str(row.pattern).to_string(), false));
                 }
-                Ok(found)
+                found
             });
         let out = match found {
             Ok(found) => {
@@ -1252,7 +1252,7 @@ macro_rules! host {
         /// body (or the message). Returns the batch's length.
         #[no_mangle]
         pub extern "C" fn exact_fulfill(ticket: f64, kind: u32, status: u32, hlen: u32, blen: u32, now_ms: f64, asked_at: f64, after_ms: u32, timeout_ms: u32) -> u32 {
-            EXACT_BRIDGE.with(|b| b.borrow_mut().fulfill(ticket, kind, status, hlen as usize, blen as usize, now_ms, (asked_at, after_ms, timeout_ms)))
+            EXACT_BRIDGE.with(|b| b.borrow_mut().fulfill(ticket, kind, status, (hlen as usize, blen as usize), now_ms, (asked_at, after_ms, timeout_ms)))
         }
 
         /// Whether the runner still holds request `ticket`: the page asks

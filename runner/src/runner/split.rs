@@ -26,7 +26,9 @@
 //! **Asked or found.** The answer says whether the root route asked
 //! (`StackSplit::asked`), and each host admits a stack by its own platform
 //! (LLP 1127 D22): the Mac and the painted hosts split one that asks or that
-//! this rule finds.
+//! this rule finds. An iPad outside a tab splits one that asks, or one this
+//! rule finds whose list is not written as a grid of columns
+//! (`StackSplit::grid`, D19).
 //!
 //! **Whose row a route is.** A route above the root whose location a row of
 //! the list links to is that row's detail: the row is the selected one while
@@ -42,8 +44,8 @@
 use super::{DataSource, Runner, RunnerError};
 use crate::instance::InstanceError;
 use exact_kernel::{
-    CommitReceipt, Display, FlexDirection, NodeType, Op, PropId, PropValue, StyleId, StyleProps,
-    ViewId,
+    CommitReceipt, Display, FlexDirection, GridAutoFlow, NodeType, Op, PropId, PropValue, StyleId,
+    StyleProps, ViewId,
 };
 use exact_plan::{EventKind, NodesId, Plan, Value};
 
@@ -90,6 +92,10 @@ pub struct StackSplit {
     /// The list whose row pushes; `None` where only the root route's ask (its
     /// `navigationSplit` or its placeholder box) splits the stack.
     pub list: Option<ViewId>,
+    /// Whether the list is written as a grid of columns (`grid_of_columns`),
+    /// which an iPad outside a tab leaves pushed unless the root route asks
+    /// (LLP 1127 D19). `false` with no list.
+    pub grid: bool,
     /// The first visible row whose outer press owner has a non-false `aria-current`.
     pub current: Option<ViewId>,
     /// The list column's width as `navigationSplit` names it, in CSS px.
@@ -231,6 +237,9 @@ impl<D: DataSource> Runner<D> {
             Some((list, rows)) => (Some(list), rows),
             None => (None, ListRows::default()),
         };
+        let grid = list
+            .and_then(|list| self.kernel.node(list))
+            .is_some_and(|list| grid_of_columns(&list));
         let locations = self.pane_locations(route);
         // A route whose location a row's link names is that row's detail.
         let rows = locations
@@ -244,6 +253,7 @@ impl<D: DataSource> Runner<D> {
             asked,
             placeholder,
             list,
+            grid,
             current: found_rows.current,
             width,
             rows,
@@ -527,4 +537,24 @@ fn sideways(list: &exact_kernel::NodeRef<'_>) -> bool {
         list.props.get(PropId::EstimatedItemWidth),
         Some(PropValue::Float(w)) if *w > 0.0
     )
+}
+
+/// Whether a list is written as a grid of columns: its `display` is `grid`,
+/// and its `grid-template-columns` can make two or more tracks
+/// (`GridTracks::several`) or its `grid-auto-flow` fills by column. It is
+/// read from what the author wrote, as `sideways` is, so it is known before
+/// any layout and is the same at every width: an `auto-fill` grid is one
+/// even where it is narrow enough to hold a single column, and a grid with
+/// one column or none (written for its `gap`) is not. A grouped list
+/// (`listStyle`) is its platform's own list whatever its `display` says. A
+/// row placed in a column of its own (`grid-column`) under a list that names
+/// none is not read.
+fn grid_of_columns(list: &exact_kernel::NodeRef<'_>) -> bool {
+    list.style.display == Display::Grid
+        && list.props.str(PropId::ListStyle).is_none()
+        && (list.style.rare.grid_template_columns.several()
+            || matches!(
+                list.style.grid_auto_flow,
+                GridAutoFlow::Column | GridAutoFlow::ColumnDense
+            ))
 }

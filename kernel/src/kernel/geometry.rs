@@ -525,18 +525,32 @@ impl Kernel {
     /// Whether layout under `key` still stands in for a size a host reports
     /// and has not yet: a replaced element's natural size, or a control's or a
     /// native module's (LLP 1069.001 D3, LLP 1024 D4), which until then lays
-    /// out at a fallback. A hidden node takes no room, and a determinate
-    /// progress bar's size is its own whatever its host reports.
+    /// out at a fallback. A hidden node takes no room, a determinate progress
+    /// bar's size is its own whatever its host reports, a symbol the kernel
+    /// measures itself awaits no host size, and an `svg` with definite point
+    /// dimensions on both axes is sized by style alone.
     pub fn awaits_host_size(&self, key: NodeKey) -> bool {
         let Some(slot) = self.arena.resolve(key) else {
             return false;
         };
         self.arena.subtree(slot).into_iter().any(|s| {
             let node_type = self.arena.node_type(s);
-            !self.arena.flags(s).has(NodeFlags::HIDDEN)
-                && self.arena.intrinsic(s).is_none()
-                && (node_type.is_replaced()
-                    || matches!(node_type, NodeType::Control | NodeType::NativeView))
+            if self.arena.flags(s).has(NodeFlags::HIDDEN)
+                || self.arena.intrinsic(s).is_some()
+                || self.measures_symbol(s)
+            {
+                return false;
+            }
+            if node_type == NodeType::Svg {
+                let style = self.arena.style(s);
+                if matches!(style.width, crate::Dimension::Points(_))
+                    && matches!(style.height, crate::Dimension::Points(_))
+                {
+                    return false;
+                }
+            }
+            (node_type.is_replaced()
+                || matches!(node_type, NodeType::Control | NodeType::NativeView))
                 && crate::ControlKind::of(node_type, self.arena.props(s))
                     != Some(crate::ControlKind::ProgressBar)
                 && self.arena.props(s).str(crate::PropId::SemanticTag) != Some("audio")
@@ -545,13 +559,15 @@ impl Kernel {
 
     /// Whether text under `slot` is estimated, or an image or video still
     /// waits for its natural size (LLP 1051.000 D5). An
-    /// `audio` has none to wait for (LLP 1042 §8).
+    /// `audio` has none to wait for (LLP 1042 §8), and a symbol the kernel
+    /// measures itself is already settled.
     fn unsettled(&self, slot: u32) -> bool {
         self.arena.subtree(slot).into_iter().any(|s| {
             !self.arena.flags(s).has(NodeFlags::HIDDEN)
                 && (self.arena.flags(s).has(NodeFlags::TEXT_PENDING)
                     || (matches!(self.arena.node_type(s), NodeType::Image | NodeType::Video)
-                        && self.arena.intrinsic(s).is_none()))
+                        && self.arena.intrinsic(s).is_none()
+                        && !self.measures_symbol(s)))
                 && self.arena.props(s).str(crate::PropId::SemanticTag) != Some("audio")
         })
     }

@@ -87,6 +87,68 @@ fn split(r: &Runner<Source>) -> Option<StackSplit> {
     r.stack_split(view(r, "home"), None)
 }
 
+/// The answer says whether the list it finds is written as a grid of columns
+/// (`StackSplit::grid`), which an iPad outside a tab leaves pushed (LLP 1127
+/// D19). It is read from what the author wrote: before any layout, and the
+/// same where an auto-fill grid is narrow enough to hold one column.
+#[test]
+fn the_answer_says_whether_the_list_is_written_as_a_grid_of_columns() {
+    use exact_kernel::Offer;
+
+    const AUTO_FILL: &str =
+        r#"display="grid" grid-template-columns="repeat(auto-fill, minmax(160px, 1fr))""#;
+    const AUTO_FIT: &str =
+        r#"display="grid" grid-template-columns="repeat(auto-fit, minmax(160px, 1fr))""#;
+    const GROUPED: &str =
+        r#"appearance="auto" listStyle="plain" display="grid" grid-template-columns="1fr 1fr""#;
+    const SECTIONS: &str = r#"              for id in ["a", "b"] key=id
+                section
+                  header
+                    text id
+                  link href=path("item", id) testId=`row-${id}`
+                    text id"#;
+    for (list, grid) in [
+        ("", false),
+        (r#"display="grid" gap=8"#, false),
+        (r#"display="grid" grid-template-columns="1fr""#, false),
+        (
+            r#"display="grid" grid-template-columns="repeat(1, 1fr)""#,
+            false,
+        ),
+        (r#"grid-template-columns="1fr 1fr""#, false),
+        (r#"display="grid" grid-template-columns="1fr 1fr""#, true),
+        (
+            r#"display="grid" grid-template-columns="repeat(2, 1fr)""#,
+            true,
+        ),
+        (AUTO_FILL, true),
+        (AUTO_FIT, true),
+        (r#"display="grid" grid-auto-flow="column""#, true),
+        (r#"display="grid" grid-auto-flow="column dense""#, true),
+        (GROUPED, false),
+    ] {
+        let rows = if list == GROUPED { SECTIONS } else { LINKS };
+        let r = boot(&app("", list, rows));
+        let found = split(&r).expect("the list's rows push");
+        assert_eq!(found.list, Some(view(&r, "rows")), "{list}");
+        assert_eq!(found.grid, grid, "{list}");
+    }
+
+    let mut r = boot(&app("", AUTO_FILL, LINKS));
+    r.set_viewport(200.0, 600.0).unwrap();
+    let root = r.kernel().roots()[0];
+    r.kernel_mut()
+        .compute_layout(root, Offer::definite(200.0, 600.0))
+        .unwrap();
+    let left = |row: &str| r.kernel().node(view(&r, row)).unwrap().frame.x;
+    assert_eq!(
+        (left("row-b"), left("row-c")),
+        (left("row-a"), left("row-a")),
+        "one column at 200 px"
+    );
+    assert!(split(&r).unwrap().grid);
+}
+
 #[test]
 fn a_list_whose_rows_link_to_a_route_splits_and_names_each_rows_detail() {
     let mut r = boot(&app("", "", LINKS));

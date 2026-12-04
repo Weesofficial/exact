@@ -503,3 +503,64 @@ fn reset_discards_unpublished_layout_before_trim() {
         (0.0, 0.0, 200.0, 0.0)
     );
 }
+
+#[test]
+fn sized_svg_does_not_await_host_size_while_unsized_svg_still_does() {
+    let mut k = Kernel::with_monospace();
+    k.apply(
+        0,
+        1,
+        &[
+            Op::CreateView {
+                id: 1,
+                node_type: NodeType::View,
+            },
+            Op::CreateView {
+                id: 2,
+                node_type: NodeType::View,
+            },
+            Op::CreateView {
+                id: 3,
+                node_type: NodeType::Svg,
+            },
+            Op::CreateView {
+                id: 4,
+                node_type: NodeType::View,
+            },
+            Op::CreateView {
+                id: 5,
+                node_type: NodeType::Svg,
+            },
+            style(
+                3,
+                &[
+                    (StyleId::Width, StyleValue::Number(16.0)),
+                    (StyleId::Height, StyleValue::Number(11.0)),
+                ],
+            ),
+            Op::SetChildren {
+                id: 2,
+                children: vec![3],
+            },
+            Op::SetChildren {
+                id: 4,
+                children: vec![5],
+            },
+            Op::SetChildren {
+                id: 1,
+                children: vec![2, 4],
+            },
+            Op::AttachRoot { id: 1 },
+        ],
+    )
+    .unwrap();
+    k.compute_layout(1, offer()).unwrap();
+    assert!(
+        !k.awaits_host_size(key(&k, 2)),
+        "definite point-sized svg needs no host intrinsic report"
+    );
+    assert!(
+        k.awaits_host_size(key(&k, 4)),
+        "unsized svg still awaits host intrinsic report"
+    );
+}

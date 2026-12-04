@@ -244,7 +244,7 @@ mod tests {
 
     fn message(id: u64, data: &str, coalesced: u32) -> Outcome {
         Outcome::Message(Message {
-            id: id.to_string(),
+            id: id.to_string().into_boxed_str(),
             data: data.into(),
             coalesced,
             ..Message::default()

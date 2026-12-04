@@ -17,6 +17,70 @@ final class InnerScrollMacTests: XCTestCase {
         return { method_exchangeImplementations(original, replacement) }
     }
 
+    /// A scroller's column rules scroll with its columns: across in either
+    /// direction, where six unbreakable rows make six columns, and down,
+    /// where two rows are taller than the scroller.
+    func testColumnRulesStayInTheirGapsWhileScrolling() throws {
+        let restore = try forceScrollerStyle()
+        defer { restore() }
+        let cases = [("ltr", "ltr", 150, 6), ("rtl", "rtl", 150, 6), ("vertical", "ltr", 400, 2)]
+        let plan = try compile("component App\n  view\n    column\n" + cases.map { name, direction, rowHeight, count in
+            "      view width=300 height=200 overflow=\"auto\" direction=\"\(direction)\" column-count=2 column-gap=20 column-rule=\"4px solid\" testId=\"\(name)\"\n"
+                + (0..<count).map { "        view height=\(rowHeight) testId=\"\(name)-\($0)\"\n" }.joined()
+        }.joined() + "\n")
+        let session = ExactApp.shared.makeSession(label: "column-rules-scroll")
+        defer { session.destroy() }
+        let size = NSSize(width: 400, height: 640)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = ExactView(session: session)
+        window.contentView = view
+        XCTAssertNil(session.boot(plan: plan, size: size).error)
+        window.orderFrontRegardless()
+        view.layoutSubtreeIfNeeded()
+        let p = session.presenter
+        func node(_ name: String) throws -> NodeView { try XCTUnwrap(p.views.values.first { $0.props["testId"] == name }) }
+        // Six 140-point columns 20 apart: the first rule is 148 to 152 across, and the second, 308 to 312,
+        // is past the 300-point port, which clips it. The capture's rows run down from the view's top.
+        let capture = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: capture)
+        let scale = CGFloat(capture.pixelsWide) / view.bounds.width, ltr = try node("ltr"), box = ltr.convert(ltr.bounds, to: view)
+        func color(_ x: CGFloat) throws -> NSColor {
+            try XCTUnwrap(capture.colorAt(x: Int((box.minX + x) * scale), y: Int((view.bounds.height - box.midY) * scale)))
+        }
+        XCTAssertNotEqual(try color(150), try color(100), "the first rule is drawn in its gap")
+        XCTAssertEqual(try color(310), try color(350), "no rule is drawn past the port")
+        for (name, _, _, count) in cases {
+            let parent = try node(name), scroll = try XCTUnwrap(parent.scroll)
+            let clip = scroll.contentView
+            let start = clip.bounds.origin
+            let offset = CGPoint(x: name == "rtl" ? -48 : name == "ltr" ? 48 : 0, y: name == "vertical" ? 48 : 0)
+            let target = CGPoint(x: start.x + offset.x, y: start.y + offset.y)
+            clip.scroll(to: target)
+            scroll.reflectScrolledClipView(clip)
+            XCTAssertEqual(clip.bounds.origin, target, name)
+
+            let host = try XCTUnwrap(scroll.documentView)
+            let rules = try XCTUnwrap(ruleLayer(in: host))
+            XCTAssertNil(ruleLayer(in: parent), name)
+            let ruleLayers = try XCTUnwrap(rules.sublayers)
+            let rows = try (0..<count).map { try node("\(name)-\($0)") }.map { $0.convert($0.bounds, to: nil) }
+            XCTAssertEqual(ruleLayers.count, rows.count - 1, name)
+            for (rule, pair) in zip(ruleLayers, zip(rows, rows.dropFirst())) {
+                let (left, right) = pair.0.minX < pair.1.minX ? pair : (pair.1, pair.0)
+                let frame = host.convert(host.convertFromLayer(rules.convert(rule.frame, to: host.layer)), to: nil)
+                XCTAssertEqual(frame.midX, (left.maxX + right.minX) / 2, accuracy: 0.001, name)
+                XCTAssertEqual(frame.maxY, left.maxY, accuracy: 0.001, name)
+                XCTAssertEqual(frame.maxY, right.maxY, accuracy: 0.001, name)
+            }
+        }
+    }
+
+    private func ruleLayer(in view: NSView) -> CALayer? {
+        view.layer?.sublayers?.first { $0.name == "exact-column-rules" }
+    }
+
     private func compile(_ source: String) throws -> Data {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -79,7 +143,7 @@ final class InnerScrollMacTests: XCTestCase {
         for name in ["fill", "ratio"] {
             let scroll = try XCTUnwrap(p.views.values.first { $0.props["testId"] == name }?.scroll)
             XCTAssertTrue(scroll.horizontalScroller!.isHidden, "\(name): nothing overflows horizontally")
-            if !ExactEnv.agentMode { XCTAssertEqual(p.covers.delivered[scroll.pointerOwner!.id], .gutter(right: scroll.verticalScroller!.frame.width, bottom: 0), name) }
+            if !ExactEnv.agentFreezes { XCTAssertEqual(p.covers.delivered[scroll.pointerOwner!.id], .gutter(right: scroll.verticalScroller!.frame.width, bottom: 0), name) }
         }
     }
 
@@ -111,7 +175,7 @@ final class InnerScrollMacTests: XCTestCase {
             for name in ["vertical", "horizontal", "hidden", "rtl"] {
                 let parent = try node(name), child = try node(name + "-child")
                 let scroll = try XCTUnwrap(parent.scroll)
-                XCTAssertEqual(scroll.scrollerStyle, ExactEnv.agentMode ? .overlay : style)
+                XCTAssertEqual(scroll.scrollerStyle, ExactEnv.agentFreezes ? .overlay : style)
                 XCTAssertEqual(scroll.userInterfaceLayoutDirection, name == "rtl" ? .rightToLeft : .leftToRight)
                 if name == "rtl" {
                     let drawn = child.convert(child.bounds, to: parent)
@@ -126,7 +190,7 @@ final class InnerScrollMacTests: XCTestCase {
                 } else {
                     XCTAssertEqual(child.frame.width, scroll.contentView.bounds.width, accuracy: 0.001)
                     XCTAssertTrue(scroll.horizontalScroller!.isHidden, "\(name): a vertical gutter must not create horizontal overflow; content \(parent.content), document \(scroll.documentView!.frame), clip \(scroll.contentView.frame), bounds \(scroll.contentView.bounds)")
-                    XCTAssertEqual(child.frame.width < 300, style == .legacy && name != "hidden" && !ExactEnv.agentMode)
+                    XCTAssertEqual(child.frame.width < 300, style == .legacy && name != "hidden" && !ExactEnv.agentFreezes)
                 }
             }
         }
@@ -158,25 +222,27 @@ final class InnerScrollMacTests: XCTestCase {
         window.orderFrontRegardless()
         let p = session.presenter
         func node(_ name: String) throws -> NodeView { try XCTUnwrap(p.views.values.first { $0.props["testId"] == name }) }
-        for style in [NSScroller.Style.overlay, .legacy] {
+        for style in [NSScroller.Style.overlay, .legacy, .overlay] {
             Self.preferredStyle = style
             NotificationCenter.default.post(name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
-            for _ in 0..<10 {
-                view.layoutSubtreeIfNeeded()
-                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-            }
             let parent = try node("columns"), scroll = try XCTUnwrap(parent.scroll)
-            let gutter = style == .legacy && !ExactEnv.agentMode
-            XCTAssertEqual(scroll.kernelDocumentOrigin.x > 0, gutter, "\(style): the gutter")
             let first = try node("first"), second = try node("second")
+            let gutter = style == .legacy && !ExactEnv.agentFreezes
+            waitFor("\(style) columns take the scrollbar gutter") {
+                view.layoutSubtreeIfNeeded()
+                let origin = scroll.kernelDocumentOrigin.x
+                return (origin > 0) == gutter && abs((second.grid?.layout.minX ?? .infinity) - origin) < 0.001
+            }
             let a = first.convert(first.bounds, to: parent), b = second.convert(second.bounds, to: parent)
             XCTAssertLessThan(b.maxX, a.minX, "\(style): the second column is left of the first")
-            let rules = try XCTUnwrap(parent.layer?.sublayers?.first { $0.name == "exact-column-rules" })
+            let document = try XCTUnwrap(scroll.documentView)
+            let rules = try XCTUnwrap(ruleLayer(in: document))
             let rule = try XCTUnwrap(rules.sublayers?.first)
+            let frame = document.convert(document.convertFromLayer(rules.convert(rule.frame, to: document.layer)), to: parent)
             // Exact on a 2x display. On a 1x one (a headless Mac's virtual display) the columns snap to whole points while
             // the rule, from the unsnapped column records (`layoutColumnRules`), stays: half a device pixel apart.
             let snap = window.backingScaleFactor >= 2 ? 0.001 : 0.5 / window.backingScaleFactor
-            XCTAssertEqual(rule.frame.midX, (b.maxX + a.minX) / 2, accuracy: snap, "\(style): the rule is in the gap")
+            XCTAssertEqual(frame.midX, (b.maxX + a.minX) / 2, accuracy: snap, "\(style): the rule is in the gap")
         }
     }
 

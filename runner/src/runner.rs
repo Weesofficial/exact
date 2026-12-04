@@ -409,6 +409,8 @@ pub struct Runner<D: DataSource> {
     reorder_owner: Option<exact_kernel::NodeKey>,
     reorder_target: Option<exact_kernel::NodeKey>,
     reorder_ops: Vec<exact_kernel::Op>,
+    // Keeping the boxes lets the next update reuse each patch allocation.
+    #[allow(clippy::vec_box)]
     pub(crate) patch_pool: Vec<Box<exact_kernel::StyleProps>>,
     /// The wide colours the queued patches hold, kept from the table's sweep.
     reorder_kept: exact_kernel::style::wide::Keep,
@@ -451,6 +453,8 @@ pub struct Runner<D: DataSource> {
     shown: crate::list_api::RowsShown,
     /// Retiring list rows are rebound to new items ([`Runner::set_row_reuse`]).
     reuse: bool,
+    /// Exact rows built or rebound by the last collection feedback or continuation turn.
+    last_collection_built: usize,
     /// The 2D canvases (LLP 1056 D4), when Canvas 2D is linked.
     canvases: Option<Box<dyn canvas2d::CanvasEngine>>,
     canvas_owner: std::sync::Arc<()>,
@@ -939,6 +943,7 @@ impl<D: DataSource> Runner<D> {
             renewed: Vec::new(),
             shown: Default::default(),
             reuse: false,
+            last_collection_built: 0,
             canvases: links.canvas.map(|engine| engine()),
             canvas_owner: std::sync::Arc::new(()),
             canvas_captures: Vec::new(),

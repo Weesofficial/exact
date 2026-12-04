@@ -1161,16 +1161,17 @@ uint32_t exact_radio_group(ExactRuntime rt, uint32_t view);
  * not the group's. */
 uint32_t exact_role_keys(ExactRuntime rt, uint32_t view, uint32_t focused, size_t len);
 /* The runner's answer for the stack whose root route is `view` (LLP 1115.002 D4, LLP 1127 D1), JSON in the
- * output buffer, not a batch: {"asked":bool,"placeholder":view|null,"list":view|null,"width":number|null,
- * "rows":[[route,row]...],"locations":[[route,url]...],"current":view|null}: whether
+ * output buffer, not a batch: {"asked":bool,"placeholder":view|null,"list":view|null,"grid":bool,
+ * "width":number|null,"rows":[[route,row]...],"locations":[[route,url]...],"current":view|null}: whether
  * the root route asks for the split (LLP 1127 D1), the route's own placeholder box, which the split shows
- * while nothing is selected, the list whose row pushes,
+ * while nothing is selected, the list whose row pushes, whether that list is written as a grid of columns,
  * the list column's width where `navigationSplit` names one, each route above the
  * root that is a row's detail with that row, each route above the root with its
  * location, and the current row. null for a view that is
  * no route, for a root route presented as a sheet (`modal`, `fullscreen`) or saying "none", and for one
  * that does not ask and has no list whose rows push, nor an eligible `retained` list. Each host admits a split from the answer by its own
- * rule (LLP 1127 D22): the Mac where `asked` or where `list` is found. */
+ * rule (LLP 1127 D22): the Mac where `asked` or where `list` is found, an iPad outside a tab where `asked` or
+ * where `list` is found and is no `grid` (D19). */
 /* `retained` is a previous list to keep while empty and still eligible, or 0; `results` is a subtree excluded from
  * the list search, or 0. */
 uint32_t exact_stack_split(ExactRuntime rt, uint32_t view, uint32_t retained, uint32_t results);

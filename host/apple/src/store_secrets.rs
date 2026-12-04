@@ -155,8 +155,11 @@ pub fn reconcile_presence<const PRESENCE: bool>(
 }
 
 #[cfg(test)]
+type DeleteLockedItem = fn(&str, &str) -> bool;
+
+#[cfg(test)]
 thread_local! {
-    pub(crate) static DELETE_LOCKED_ITEM: std::cell::RefCell<Option<fn(&str, &str) -> bool>> =
+    pub(crate) static DELETE_LOCKED_ITEM: std::cell::RefCell<Option<DeleteLockedItem>> =
         const { std::cell::RefCell::new(None) };
 }
 

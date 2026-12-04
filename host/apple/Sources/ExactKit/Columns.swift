@@ -6,7 +6,8 @@
 // by its offset, so the lines each column shows are the ones the kernel cut
 // there. Hits, selection and link offsets map a point through the fragment
 // it lands in; a point in the union's gap is no hit. `column-rule` is drawn
-// centred in each gap between two columns that both hold a box.
+// centred in each gap between two columns that both hold a box, in the
+// content a scroll container scrolls.
 import Foundation
 import CoreGraphics
 import CExact
@@ -163,47 +164,75 @@ extension NodeView {
                       width: f.rect.width * scale, height: f.rect.height * scale)
     }
 
+    /// Takes the rule layer out of the layer that holds it.
+    private func leaveColumnRulesHost() {
+        guard let rules = columnRulesLayer else { return }
+        (rules.superlayer?.delegate as? PaintView)?.paintUnderlay = nil
+        rules.removeFromSuperlayer()
+    }
+
     /// A multi-column container's `column-rule`: a layer under its children
     /// holding one rectangle per gap between two columns that both hold a
     /// box, as tall as the columns (D7). A rule wider than its gap moves no
-    /// column. The layer has no size and sits at the origin of this view's
-    /// layer's coordinates, so a rule's frame is in those coordinates even
-    /// when a reach (LLP 1123 D13) moves the view's bounds.
+    /// column. A scroll container's rules are in the view its scroller holds
+    /// its children in, so they scroll with the columns and its port clips
+    /// them ([CSS Multi-column Layout](https://drafts.csswg.org/css-multicol-1/#column-gaps-and-rules):
+    /// "the rules need to scroll along with the columns"). The layer has no
+    /// size and sits at the origin of its host layer's coordinates, so a
+    /// rule's frame is in those coordinates even when a reach (LLP 1123 D13)
+    /// moves the view's bounds.
     func layoutColumnRules() {
-        #if os(macOS)
-        guard let host = layer else { return }
-        #else
-        let host = layer
-        #endif
-        let old = host.sublayers?.first { $0.name == "exact-column-rules" }
-        // Linux `column_rules` returns when the container does not paint.
-        if cssVisibilityHidden { old?.removeFromSuperlayer(); return }
+        // A rule is placed, never animated to its place.
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         let width = CGFloat(number("column_rule_width", 3))
-        guard let columns = columnRecord?.columns, columns.count > 1, width > 0,
-              style["column_rule_style"]?.string == "solid" else { old?.removeFromSuperlayer(); return }
-        let rules = old ?? CALayer()
-        if old == nil { rules.name = "exact-column-rules"; host.insertSublayer(rules, at: 0) }
-        let c = channels("column_rule_color") ?? channels("text_color") ?? [0, 0, 0, 255]
-        // The records are where the kernel puts the columns' boxes; AppKit
-        // draws those boxes `kernelDocumentOrigin` to the left of that (its
-        // scroller is on the right where Taffy's right-to-left gutter is on
-        // the left), and the rules move with them.
+        // Linux `column_rules` returns when the container does not paint.
+        guard !cssVisibilityHidden, let columns = columnRecord?.columns, columns.count > 1, width > 0,
+              style["column_rule_style"]?.string == "solid" else {
+            leaveColumnRulesHost()
+            columnRulesLayer = nil
+            return
+        }
+        // A paragraph paints its own text, which its scroller does not move,
+        // and a zoomable scroller places its one child apart from the rest of
+        // its content (`ScrollZoom.swift`): their rules are in the node's own layer.
+        let own = isParagraph || zoomRange != nil
         #if os(macOS)
-        let dx = scroll?.kernelDocumentOrigin.x ?? 0
+        let view: NSView = own ? self : scroll?.documentView ?? self
+        // A document out of a window has no layer until it asks for one.
+        if view !== self, view.layer == nil { view.wantsLayer = true }
+        guard let host = view.layer else { return }
+        // The records are where the kernel puts the columns' boxes; AppKit
+        // draws those boxes `kernelDocumentOrigin` from there
+        // (`frameInScrollDocument`), and the rules go with them.
+        let origin = scroll?.kernelDocumentOrigin ?? .zero
         #else
-        let dx: CGFloat = 0
+        let view: UIView = own ? self : scroll?.content ?? self
+        let host = view.layer, origin = CGPoint.zero
         #endif
+        let rules = columnRulesLayer ?? CALayer()
+        if rules.superlayer !== host {
+            leaveColumnRulesHost()
+            rules.name = "exact-column-rules"
+            rules.zPosition = 0
+            host.insertSublayer(rules, at: 0)
+            columnRulesLayer = rules
+            // A scroller's children join that view at any time, at any rank:
+            // their ranking keeps the rules under them all (`paintUnderlay`).
+            if view !== self { view.paintUnderlay = rules }
+        }
+        let c = channels("column_rule_color") ?? channels("text_color") ?? [0, 0, 0, 255]
         rules.sublayers = zip(columns, columns.dropFirst()).compactMap { a, b in
             guard a.holds && b.holds else { return nil }
             // The gap's middle, whichever side the next column is on.
             let (left, right) = b.rect.minX >= a.rect.minX ? (a.rect.maxX, b.rect.minX) : (b.rect.maxX, a.rect.minX)
-            // In this view's coordinates, whose origin is its border box's corner.
-            let box = CGRect(x: (left + right - width) / 2 - dx, y: a.rect.minY, width: width, height: max(a.rect.height, b.rect.height))
+            let box = CGRect(x: (left + right - width) / 2 - origin.x, y: a.rect.minY - origin.y,
+                             width: width, height: max(a.rect.height, b.rect.height))
             let rule = CALayer()
             #if os(macOS)
             // The view says which way its layer's y runs, in a window's layer tree or not.
             // `contentsAreFlipped()` counts the layer's flipped ancestors, and out of the tree it has none.
-            rule.frame = convertToLayer(box)
+            rule.frame = view.convertToLayer(box)
             #else
             rule.frame = box
             #endif

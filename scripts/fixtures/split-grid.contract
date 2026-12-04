@@ -1,0 +1,32 @@
+// LLP 1127 D19: a root route that says nothing about a split, whose list of
+// links is an auto-fill grid until Rows makes it a plain list
+// (SplitIOSTests): an iPad outside a tab leaves the grid pushed at every
+// width and splits the plain list.
+routes nav
+  library "/"
+    book "/book/:id"
+
+component App
+  state tiles = true
+  action follow(url: string)
+    nav = go(nav, url)
+  action back
+    nav = back(nav)
+  action toggle
+    tiles = !tiles
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow testId="app" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "library"
+          column navigationKey=`${e.id}` position="absolute" inset=0 display="flex" flex-direction="column" testId="library"
+            header
+              text "Library" role="heading" aria-level=1
+            button press=toggle testId="toggle"
+              text "Rows"
+            list testId="books" flex=1 min-height=0 display=(tiles ? "grid" : "block") grid-template-columns="repeat(auto-fill, minmax(160px, 1fr))"
+              for id in ["a", "b", "c"] key=id
+                link href=path("book", id) testId=`row-${id}`
+                  text `Book ${id}`
+        if e.name == "book"
+          column navigationKey=`${e.id}` position="absolute" inset=0
+            text `Book ${e.params.id}` testId="book"

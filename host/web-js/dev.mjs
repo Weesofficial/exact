@@ -26,7 +26,7 @@ import { besidePattern } from '../web/beside.mjs';
 import { agentParameters, editQuery } from '../web/navigation/agent-parameters.js';
 import { cargoContractReads, changedContractReads, contractReadReceipt } from '../../scripts/web-build.mjs';
 import { partitionWebRoots, webSourceRoots } from '../web/build.mjs';
-import { shaderWatchRoots } from '../../scripts/app.mjs';
+import { cargoEnvironment, shaderWatchRoots } from '../../scripts/app.mjs';
 import { within } from '../../scripts/paths.mjs';
 import { localInstaller } from '../web/local-install.mjs';
 import { attachDevControls, createLaunchGate } from '../web/dev-keys.mjs';
@@ -247,12 +247,10 @@ const compilerCopy = (app) => resolve(app.target, `web-js-dev-compiler-${app.nam
 /** Build `app` on the JS target and serve it with reload, until the process ends. */
 export async function devJs({ app, dist, port, host, origins, gate, lan, allowHosts = [], remoteAsked = { remote: null, tunnel: null, plugin: false, hosts: [] }, residentPort = 0, pairTtlMs, devFlags = {} }) {
   let stopping = false, shutdown = null, controls = null;
-  // A design (`exact-web-js design`), read from the compiler with no build:
-  // a value-only edit's and a scrub's. Optimised (host-dev), built as the
-  // loop starts and again after any edit that is not a design's, so it is
-  // the compiler the builds use; until it is, the debug compiler answers.
-  // A verified tool set can supply the reader while the optimized build is
-  // stale (LLP 1174 D5).
+  // A design (`exact-web-js design`), read from the compiler with no build: a value-only edit's and a scrub's.
+  // Optimised (host-dev), built as the loop starts and again after any edit that is not a design's, so it is the
+  // compiler the builds use; until it is, the debug compiler answers. A verified tool set can supply the reader
+  // while the optimized build is stale (LLP 1174 D5).
   const ownTool = resolve(process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : resolve(root, 'target'), `host-dev/exact-web-js${EXE}`);
   const tool = { path: ownTool, ready: false, built: null, child: null, cleaner: null };
   const readerCompiler = () => webCompilerFrom(process.env, { rehash: true });
@@ -437,7 +435,9 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
     }
     tool.path = ownTool;
     const started = new Date();
-    const child = tool.child = spawn('cargo', ['build', '-q', '--profile', 'host-dev', '-p', 'exact-web-js'], { cwd: root, stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32', windowsHide: true });
+    // In the scripts' Cargo environment (`cargoEnvironment`): Cargo builds ibex2 and all above it again whenever a
+    // build into host-dev names another macOS deployment target than the last, and a design edit waits that out.
+    const child = tool.child = spawn('cargo', ['build', '-q', '--profile', 'host-dev', '-p', 'exact-web-js'], { cwd: root, env: cargoEnvironment(), stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32', windowsHide: true });
     let err = '';
     child.stderr.on('data', (d) => { err = (err + d).slice(-64000); });
     child.on('error', (e) => { if (tool.child === child) { tool.child = null; console.log(`the design reader did not build (design edits take the full build): ${e.message}`); resumeAfterReader(); } });

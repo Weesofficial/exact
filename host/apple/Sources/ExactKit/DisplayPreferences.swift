@@ -304,12 +304,16 @@ package enum DisplayPreferences {
 extension TextEngine {
     /// Whether Bold Text weights a run in stack `family` (LLP 1115.000
     /// D12.3), as the kernel weights its runs: the setting on, and the
-    /// stack the system's, a generic one or a list whose first member is a
+    /// stack the system's, a generic one, a list whose first member is a
     /// generic family (the catalog's first face, as a compiled or runtime
-    /// list registered it). A Markdown piece's own weight takes the step its
-    /// run's took.
+    /// list registered it), or the platform control font's. A Markdown
+    /// piece's own weight takes the step its run's took, and under the
+    /// control font's id every run took it: the kernel steps a hosted
+    /// readout's weight and one an author wrote, and UIKit reads its body
+    /// font at Bold Text's weight.
     package func boldTextSteps(_ family: Int) -> Bool {
         guard DisplayPreferences.boldText else { return false }
+        if family == platformControlID.map(Int.init) { return true }
         guard let faces = catalog[family] else { return family < 8 }
         return faces.first?.generic != nil
     }

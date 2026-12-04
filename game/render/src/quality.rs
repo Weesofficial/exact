@@ -112,12 +112,27 @@ impl Rung {
 
 /// The raster's scale before a binding resolved a rung: the game's, full
 /// size by default.
-pub(crate) fn unresolved_scale(game: f32) -> f32 {
+fn unresolved_scale(game: f32) -> f32 {
     if game == AUTO_RENDER_SCALE {
         1.0
     } else {
         game
     }
+}
+
+/// Valid presented raster scale: finite in `(0, 1]`.
+fn valid_scale(scale: f32) -> Option<f32> {
+    (scale.is_finite() && scale > 0.0 && scale <= 1.0).then_some(scale)
+}
+
+/// The resolved raster scale: the hook's override when finite in `(0, 1]`,
+/// else the rung's (or unresolved game's) scale, defaulting to `1.0` if out of range.
+pub(crate) fn effective_scale(rung: Option<Rung>, game: f32, hook: Option<f32>) -> f32 {
+    if let Some(scale) = hook.and_then(valid_scale) {
+        return scale;
+    }
+    let base = rung.map_or(unresolved_scale(game), |rung| rung.scale(game));
+    valid_scale(base).unwrap_or(1.0)
 }
 
 /// A renderer's scene samples: the rung's, under the game's; the game's
@@ -127,10 +142,17 @@ pub(crate) fn samples(rung: Option<Rung>, game: SceneSamples) -> SceneSamples {
 }
 
 /// The world state's `quality` row, once a binding resolved the rung.
-pub(crate) fn row(rung: Option<Rung>, game: SceneSamples, scale: f32, reply: &mut String) {
+pub(crate) fn row(
+    rung: Option<Rung>,
+    game: SceneSamples,
+    game_scale: f32,
+    hook_scale: Option<f32>,
+    reply: &mut String,
+) {
     if let Some(rung) = rung {
         reply.push_str(",\"quality\":");
-        reply.push_str(&rung.json(rung.samples(game), rung.scale(scale)));
+        let scale = effective_scale(Some(rung), game_scale, hook_scale);
+        reply.push_str(&rung.json(rung.samples(game), scale));
     }
 }
 
@@ -235,5 +257,81 @@ mod tests {
         assert_eq!(local(Quality::Low, 512), 512);
         assert_eq!(local(Quality::Mid, 4096), 2048);
         assert_eq!(local(Quality::High, 4096), 4096);
+    }
+
+    #[test]
+    fn effective_scale_validates_hook_overrides_and_falls_back_cleanly() {
+        use super::{effective_scale, row};
+        let low = Some(Rung::resolve(Quality::Low, GpuTier::High));
+        let mid = Some(Rung::resolve(Quality::Mid, GpuTier::High));
+        let high = Some(Rung::resolve(Quality::High, GpuTier::Low));
+
+        // None preserves existing rung / game / unresolved behavior.
+        assert_eq!(effective_scale(None, AUTO_RENDER_SCALE, None), 1.0);
+        assert_eq!(effective_scale(None, 0.6, None), 0.6);
+        assert_eq!(effective_scale(low, AUTO_RENDER_SCALE, None), 0.5);
+        assert_eq!(effective_scale(mid, AUTO_RENDER_SCALE, None), 0.75);
+        assert_eq!(effective_scale(high, AUTO_RENDER_SCALE, None), 1.0);
+        assert_eq!(effective_scale(low, 0.8, None), 0.8);
+
+        // Valid hook scales in (0, 1] override both rung and game scales.
+        assert_eq!(effective_scale(None, AUTO_RENDER_SCALE, Some(0.5)), 0.5);
+        assert_eq!(effective_scale(low, AUTO_RENDER_SCALE, Some(0.9)), 0.9);
+        assert_eq!(effective_scale(low, 1.0, Some(0.6)), 0.6);
+        assert_eq!(effective_scale(high, 0.8, Some(1.0)), 1.0);
+        assert_eq!(
+            effective_scale(high, AUTO_RENDER_SCALE, Some(f32::MIN_POSITIVE)),
+            f32::MIN_POSITIVE
+        );
+
+        // Non-finite or out-of-range hook scales are ignored and fall back.
+        for bad in [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            0.0,
+            -0.0,
+            -0.5,
+            1.0001,
+            2.0,
+        ] {
+            assert_eq!(
+                effective_scale(low, AUTO_RENDER_SCALE, Some(bad)),
+                0.5,
+                "bad hook scale {bad:?} must fall back to Low rung"
+            );
+            assert_eq!(
+                effective_scale(low, 0.8, Some(bad)),
+                0.8,
+                "bad hook scale {bad:?} must fall back to Game::render_scale"
+            );
+        }
+
+        // Invalid Game::render_scale falls back to 1.0 (matching Module::render_scale).
+        for bad in [f32::NAN, f32::INFINITY, 0.0, -0.25, 1.5] {
+            assert_eq!(effective_scale(low, bad, None), 1.0);
+            assert_eq!(effective_scale(None, bad, None), 1.0);
+        }
+
+        // Quality JSON row reports the effective hook scale and ignores invalid hook values.
+        let mut reply = String::from("{");
+        row(
+            low,
+            SceneSamples::Four,
+            AUTO_RENDER_SCALE,
+            Some(0.625),
+            &mut reply,
+        );
+        assert!(reply.contains(r#""scale":0.625}"#), "{reply}");
+
+        let mut reply = String::from("{");
+        row(
+            low,
+            SceneSamples::Four,
+            AUTO_RENDER_SCALE,
+            Some(f32::NAN),
+            &mut reply,
+        );
+        assert!(reply.contains(r#""scale":0.5}"#), "{reply}");
     }
 }

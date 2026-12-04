@@ -50,18 +50,19 @@ impl<D: DataSource> Runner<D> {
         // Each node's names, written after its files once the pass is done, and the markup ops left out
         let mut names_after = Vec::new();
         let mut removed = Vec::new();
-        for at in 0..ops.len() {
-            let (id, prop, value) = match &ops[at] {
+        for (at, op) in ops.iter_mut().enumerate() {
+            let (id, prop, value) = match &*op {
                 Op::CreateView { id, .. } => {
                     // A node made in this batch has refused nothing yet, whatever its id held before
                     self.drag_refused.retain(|(of, _), _| of != id);
                     self.drag_html.remove(id);
                     continue;
                 }
-                Op::SetProp { id, prop, value } if is_drag(*prop) => match value {
-                    PropValue::Str(value) => (*id, *prop, Some(&**value)),
-                    _ => continue,
-                },
+                Op::SetProp {
+                    id,
+                    prop,
+                    value: PropValue::Str(value),
+                } if is_drag(*prop) => (*id, *prop, Some(&**value)),
                 Op::ClearProp { id, prop } if is_drag(*prop) => (*id, *prop, None),
                 _ => continue,
             };
@@ -105,7 +106,7 @@ impl<D: DataSource> Runner<D> {
                     )
                 }
             };
-            ops[at] = replaced;
+            *op = replaced;
             if let Some(names) = names {
                 names_after.push((at, names));
             }

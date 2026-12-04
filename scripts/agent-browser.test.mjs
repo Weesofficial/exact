@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { hostname, tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { engineTests, need, notApplicable } from './coverage.mjs';
-import { chromium, driveStore, exclusiveWebStore, launchFacts, removeDriveStore, webNeeds, quitBrowser, pollUntil } from './agent-launch.mjs';
+import { cdpBrowser, chromium, driveStore, exclusiveWebStore, launchFacts, removeDriveStore, suiteBrowser, webNeeds, quitBrowser, pollUntil } from './agent-launch.mjs';
 import { resolveApp } from './app.mjs';
 import { open, webFrame } from './agent.mjs';
 import { crop, decodePng } from './png.mjs';
@@ -124,6 +124,25 @@ need('chrome', chromium().unavailable)('scaled avatars keep identical pixels aft
     try { await session?.close(); }
     finally { server.stop(true); rmSync(dir, {recursive:true, force:true}); }
   }
+}, 30000);
+
+// `--disable-features=OverlayScrollbar` has Chromium draw its scrollbars beside the content on any Mac, as a Mac with a
+// mouse attached does: 15 px of a scroller's width and of its height, unless the launch hides them.
+need('chrome', chromium().unavailable)('a suite\'s Chromium gives a scrollbar no room on a machine that always shows them', async () => {
+  const args = ['--disable-features=OverlayScrollbar'];
+  const room = `(() => {
+    const box = document.body.appendChild(document.createElement('div'));
+    box.style.cssText = 'width:100px;height:100px;overflow:scroll';
+    return [box.offsetWidth - box.clientWidth, box.offsetHeight - box.clientHeight];
+  })()`;
+  let cdp, playwright;
+  try {
+    cdp = await cdpBrowser({ args });
+    const { sessionId } = await cdp.page();
+    expect((await cdp.cdp.send('Runtime.evaluate', { expression: room, returnByValue: true }, sessionId)).result.value).toEqual([0, 0]);
+    playwright = await suiteBrowser('chromium', { args });
+    expect(await (await playwright.newPage()).evaluate(room)).toEqual([0, 0]);
+  } finally { await cdp?.close(); await playwright?.close(); }
 }, 30000);
 
 const bar = (at, color, top, height) => `<i style="position:absolute;left:${at}px;top:${top}px;width:100px;height:${height}px;background:${color}"></i>`;

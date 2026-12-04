@@ -263,6 +263,95 @@ final class NavigationScrollerIOSTests: XCTestCase {
         }
     }
 
+    func testToolbarButtonsJoinTheirAuthoredNodesAndReportAnUnjoinedControl() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit places the toolbar in a window") }
+        guard Presenter.axRuntimeLoaded else { throw missing("accessibility", "UIKit exposes the toolbar buttons through its accessibility runtime") }
+        let session = try fixture(scene, plan: "BOTTOM_TOOLBAR_TABS"), agent = Agent(session: session)
+        let window = try XCTUnwrap(window)
+        try press(session, "open-type")
+        let route = try XCTUnwrap(session.presenter.navigationHost.activeRoute)
+        let reshape = try node(session, "reshape"), widget = try node(session, "widget")
+        let reshapeItem = try XCTUnwrap(route.bottomToolbar?.barItemsMade[reshape.id]?.bar)
+        let widgetItem = try XCTUnwrap(route.bottomToolbar?.barItemsMade[widget.id]?.bar)
+        waitFor("UIKit shows both toolbar buttons") {
+            route.transitionCoordinator == nil && !agent.nativeInFlight()
+                && [reshapeItem, widgetItem].allSatisfy { RouteGeometry.shownBar($0.projectedControl(in: window)) != nil }
+        }
+        let shown = try readAX(agent)
+        checkBarButton("Reshape", testId: "reshape", id: reshape.id, in: shown.elements)
+        checkBarButton("Widget", testId: "widget", id: widget.id, in: shown.elements)
+        XCTAssertTrue(barItemLimits(shown.coverage).isEmpty)
+
+        let control = try XCTUnwrap(reshapeItem.projectedControl(in: window))
+        let parent = try XCTUnwrap(control.superview), declared = parent.accessibilityElements
+        do {
+            // The control's container declares an element of its own in the control's place: the walk never meets the control.
+            let stand = UIAccessibilityElement(accessibilityContainer: parent)
+            stand.accessibilityLabel = "Reshape"
+            stand.accessibilityIdentifier = "reshape"
+            stand.accessibilityTraits = .button
+            stand.accessibilityFrameInContainerSpace = control.frame
+            parent.accessibilityElements = parent.subviews.map { $0 === control ? stand : $0 }
+            defer { parent.accessibilityElements = declared }
+            let unjoined = try readAX(agent)
+            let limits = barItemLimits(unjoined.coverage)
+            XCTAssertEqual(limits.count, 1)
+            XCTAssertEqual(limits.first?["reason"] as? String, "UIKit shows 1 bar button control the walk could not join to its authored node")
+            XCTAssertEqual(unjoined.coverage["complete"] as? Bool, false)
+            XCTAssertTrue(unjoined.elements.contains { $0["name"] as? String == "Reshape" })
+            XCTAssertFalse(unjoined.elements.contains { $0["id"] as? UInt32 == reshape.id })
+            checkBarButton("Widget", testId: "widget", id: widget.id, in: unjoined.elements)
+        }
+        do {
+            // Accessibility hidden above the control: no element is owed.
+            let wasHidden = parent.accessibilityElementsHidden
+            parent.accessibilityElementsHidden = true
+            defer { parent.accessibilityElementsHidden = wasHidden }
+            let hidden = try readAX(agent)
+            XCTAssertTrue(barItemLimits(hidden.coverage).isEmpty)
+            XCTAssertFalse(hidden.elements.contains { $0["id"] as? UInt32 == reshape.id })
+        }
+        checkBarButton("Reshape", testId: "reshape", id: reshape.id, in: try readAX(agent).elements)
+    }
+
+    func testNavigationBarButtonJoinsItsAuthoredNode() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit places the navigation bar in a window") }
+        guard Presenter.axRuntimeLoaded else { throw missing("accessibility", "UIKit exposes the navigation bar buttons through its accessibility runtime") }
+        let session = try fixture(scene, plan: "HEADER_FAMILY"), agent = Agent(session: session)
+        let window = try XCTUnwrap(window)
+        try press(session, "open")
+        let route = try XCTUnwrap(session.presenter.navigationHost.activeRoute)
+        let save = try node(session, "save")
+        let item = try XCTUnwrap(route.barItemsMade[save.id]?.bar)
+        waitFor("UIKit shows the Save button") {
+            route.transitionCoordinator == nil && !agent.nativeInFlight() && RouteGeometry.shownBar(item.projectedControl(in: window)) != nil
+        }
+        let shown = try readAX(agent)
+        checkBarButton("Save", testId: "save", id: save.id, in: shown.elements)
+        XCTAssertTrue(barItemLimits(shown.coverage).isEmpty)
+    }
+
+    private func readAX(_ agent: Agent) throws -> (elements: [[String: Any]], coverage: [String: Any]) {
+        let ax = try XCTUnwrap(agent.accessibilityElementsTree(["ax": true])["ax"] as? [String: Any])
+        return (try XCTUnwrap(ax["elements"] as? [[String: Any]]), try XCTUnwrap(ax["coverage"] as? [String: Any]))
+    }
+
+    private func barItemLimits(_ coverage: [String: Any]) -> [[String: Any]] {
+        (coverage["excluded"] as? [[String: Any]] ?? []).filter { $0["root"] as? String == "bar-items" }
+    }
+
+    private func checkBarButton(_ name: String, testId: String, id: UInt32, in elements: [[String: Any]],
+                                file: StaticString = #filePath, line: UInt = #line) {
+        let matches = elements.filter { $0["name"] as? String == name || $0["testId"] as? String == testId }
+        XCTAssertEqual(matches.count, 1, name, file: file, line: line)
+        let button = matches.first
+        XCTAssertEqual(button?["role"] as? String, "button", file: file, line: line)
+        XCTAssertEqual(button?["id"] as? UInt32, id, file: file, line: line)
+        XCTAssertEqual(button?["name"] as? String, name, file: file, line: line)
+        XCTAssertEqual(button?["testId"] as? String, testId, file: file, line: line)
+        XCTAssertEqual(button?["via"] as? String, "owner", file: file, line: line)
+    }
+
     func testToolbarPointerDeliveryDoesNotWaitForGlassToFadeIn() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit draws the toolbar button in its window") }
         let session = try fixture(scene, plan: "BOTTOM_TOOLBAR"), agent = Agent(session: session)

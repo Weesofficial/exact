@@ -338,7 +338,7 @@ fn paints(
     let colour = style(node, StyleId::BackgroundColor);
     let same = colour == Some(ground)
         && !effect(plan, node)
-        && std::iter::once(node.clone())
+        && std::iter::once(*node)
             .chain(between.iter().map(|n| plan.node(*n)))
             .all(|n| style(&n, StyleId::ColorScheme).is_none());
     drawn

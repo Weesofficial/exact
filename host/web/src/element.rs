@@ -18,7 +18,9 @@ pub use button_css::{button_size_words, is_native_button};
 use exact_kernel::svg::Paint;
 use exact_kernel::SortedMap;
 use exact_kernel::{Kernel, NodeFacts, NodeRef, NodeType, PropId, PropValue, StyleId};
-pub use semantic::{as_popover_position, attributes_by_data, tab_stop, tags_by_data};
+pub use semantic::{
+    as_popover_position, attributes_by_data, image_decoding, tab_stop, tags_by_data,
+};
 pub(super) use svg::svg_props;
 pub use svg::{attribute_rows, svg_props_of};
 
@@ -969,11 +971,7 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
             PropId::Lang => "lang",
             PropId::ImageSource => "src",
             PropId::Decoding => {
-                let word = match value.as_str() {
-                    Some(w @ ("sync" | "auto" | "async")) => w,
-                    _ => "async",
-                };
-                out.insert("decoding".into(), word.into());
+                out.insert("decoding".into(), image_decoding(value.as_str()).into());
                 continue;
             }
             PropId::Src => "src",

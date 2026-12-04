@@ -8,6 +8,7 @@ use std::process::Command;
 /// `swift -e <source>`, with a TMPDIR of its own that goes when it exits:
 /// `swift` leaves a `TemporaryDirectory.*` in TMPDIR each time it hands a
 /// run to the frontend.
+#[cfg(target_os = "macos")]
 fn swift_e(source: &str) -> std::process::Output {
     struct Dir(std::path::PathBuf);
     impl Drop for Dir {

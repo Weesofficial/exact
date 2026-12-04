@@ -36,6 +36,7 @@ pub struct MaterialGpu<'a> {
     pub(crate) models: &'a crate::models::Models,
     pub(crate) pipelines: &'a crate::pipeline::Pipelines,
     pub(crate) instance: &'a wgpu::BindGroupLayout,
+    pub(crate) created: &'a std::sync::atomic::AtomicU64,
 }
 impl MaterialGpu<'_> {
     /// Resolve a loaded model's stable material handle.
@@ -84,7 +85,7 @@ impl MaterialGpu<'_> {
             blend: None,
             write_mask: wgpu::ColorWrites::ALL,
         })];
-        crate::perf::pipeline(|| {
+        let pipeline = crate::perf::pipeline(|| {
             self.device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("game custom material"),
@@ -117,9 +118,12 @@ impl MaterialGpu<'_> {
                         ..Default::default()
                     },
                     multiview_mask: None,
-                    cache: None,
+                    cache: self.pipelines.cache.handle.as_ref(),
                 })
-        })
+        });
+        self.created
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        pipeline
     }
 }
 /// A custom opaque material replaces the shading of an existing model material.

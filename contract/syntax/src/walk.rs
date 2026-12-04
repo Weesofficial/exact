@@ -741,6 +741,7 @@ impl Expr {
 
 /// Result of one top-down step in [`Node::rewrite_tree`].
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)] // Boxing `Keep` would allocate for each node a walk keeps.
 pub enum Rewrite {
     /// Keep the node and descend into its child lists.
     Keep(Node),
