@@ -1007,7 +1007,8 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                     Ty::Bool
                 }
                 BinOp::Eq | BinOp::Ne => {
-                    if ta.unify(&tb).is_none() {
+                    // An action is no value (`held`): it has no equality.
+                    if ta.unify(&tb).is_none() || matches!(ta, Ty::Action(_)) {
                         let note = records::nominal_note(&ta, &tb, shapes);
                         return err(
                             "type-operand",

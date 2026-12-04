@@ -133,6 +133,20 @@ fn expression_let_protects_calls_from_a_prop_named_like_an_app_fn() {
     );
 }
 
+/// An action is no value, so two are not compared: `go() == go()` typed
+/// as a `bool`, and lowering read each `go()` as the router's `go`.
+#[test]
+fn actions_are_not_compared() {
+    for derive in ["go() == go()", "go != bump", "bump(1) == bump(2)"] {
+        let src = format!(
+            "component App\n  state n = 0\n  action go\n    n = 1\n  action bump(k: number)\n    n = k\n  derive same = {derive}\n  view\n    text `${{same}}`\n"
+        );
+        let file = contract_syntax::parse(&src).unwrap();
+        let e = crate::check(&file, |_| false).err().unwrap();
+        assert_eq!((e.id, e.span.line), ("type-operand", 7), "{derive}: {e}");
+    }
+}
+
 /// Check one component, recording each refusal in `sink` and carrying on
 /// with `?` wherever a type could not be found, so one run reports every
 /// independent mistake (a consequence of an earlier one mentions `?`, and
