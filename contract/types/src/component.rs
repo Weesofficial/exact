@@ -133,6 +133,36 @@ fn expression_let_protects_calls_from_a_prop_named_like_an_app_fn() {
     );
 }
 
+/// The plan has no type for an action, and only a used child's derive is
+/// substituted where it binds one: a root derive that holds one is refused
+/// at its line, not by lowering with none.
+#[test]
+fn a_root_derive_that_holds_an_action_is_refused_at_its_line() {
+    let app = |derive: &str, view: &str| {
+        format!(
+            "component App\n  state n = 0\n  state on = true\n  action a\n    n = 1\n  action b(k: number)\n    n = k\n  derive chosen = {derive}\n  view\n    {view}\n"
+        )
+    };
+    for (derive, view) in [
+        ("a", "text `${n}`"),
+        ("b(1)", "text `${n}`"),
+        ("on ? a : b(2)", "text `${n}`"),
+        ("a", "text `${chosen == chosen}`"),
+    ] {
+        let file = contract_syntax::parse(&app(derive, view)).unwrap();
+        let e = crate::check(&file, |_| false).err().unwrap();
+        assert_eq!(
+            (e.id, e.span.line, e.span.col),
+            ("type-action-held", 8, 19),
+            "{derive} / {view}: {e}"
+        );
+    }
+    // A used child's derive still aliases an action for the use it binds.
+    let child = "component App\n  view\n    Wrap()\ncomponent Wrap\n  state n = 0\n  action a\n    n = 1\n  derive chosen = a\n  view\n    Child(tap=chosen)\ncomponent Child\n  props\n    tap: action\n  view\n    button \"go\" press=tap\n";
+    let file = contract_syntax::parse(child).unwrap();
+    assert!(crate::check(&file, |_| false).is_ok());
+}
+
 /// Check one component, recording each refusal in `sink` and carrying on
 /// with `?` wherever a type could not be found, so one run reports every
 /// independent mistake (a consequence of an earlier one mentions `?`, and
