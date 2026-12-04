@@ -607,9 +607,19 @@ pub(crate) fn state_holds(
     values: &[String],
 ) -> bool {
     use contract_syntax::StateComparison as C;
+    // Numbers compare as numbers, as the device's `===` does: -0 equals 0, NaN nothing.
+    let equal = |got: &str, value: &str| match (
+        crate::property::number(got),
+        crate::property::number(value),
+    ) {
+        (Some(got), Some(value)) => got == value,
+        _ => got == value,
+    };
     match comparison {
-        C::NotEqual => got.is_some_and(|got| values.first().is_some_and(|value| value != got)),
-        C::Equal | C::In => got.is_some_and(|got| values.iter().any(|value| value == got)),
+        C::NotEqual => {
+            got.is_some_and(|got| values.first().is_some_and(|value| !equal(got, value)))
+        }
+        C::Equal | C::In => got.is_some_and(|got| values.iter().any(|value| equal(got, value))),
         C::AtLeast | C::AtMost => got
             .and_then(crate::property::number)
             .zip(
@@ -632,6 +642,21 @@ mod tests {
     use super::*;
 
     const APP: &str = "component App\n  state n = 0\n  action add\n    n = n + 1\n  view\n    button \"add\" testId=\"add\" press=add\n";
+
+    #[test]
+    fn state_equality_treats_signed_zeros_as_equal() {
+        use crate::observe::number;
+        use contract_syntax::StateComparison as C;
+        let (zero, negative) = (number(0.0), number(-0.0));
+        assert!(state_holds(Some(&negative), C::Equal, &[zero.clone()]));
+        assert!(state_holds(Some(&zero), C::In, &[negative.clone()]));
+        assert!(!state_holds(Some(&negative), C::NotEqual, &[zero]));
+        assert!(!state_holds(
+            Some(&number(f64::NAN)),
+            C::Equal,
+            &[number(f64::NAN)]
+        ));
+    }
 
     #[test]
     fn land_printers_use_the_semantics_label() {
