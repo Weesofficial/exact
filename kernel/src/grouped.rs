@@ -572,6 +572,18 @@ impl Kernel {
         }
         out.custom = parts.iter().any(|part| stands_alone(self, part, acts));
         let mut markdown = false;
+        // UIKit's content configuration draws none of the row's box: a row
+        // with an authored edge keeps its views, a column's too (LLP 1084 D7).
+        let w = &row.style.written;
+        let edged = out.authored_edge
+            || [
+                (StyleId::BorderWidthTop, StyleId::BorderStyleTop),
+                (StyleId::BorderWidthRight, StyleId::BorderStyleRight),
+                (StyleId::BorderWidthBottom, StyleId::BorderStyleBottom),
+                (StyleId::BorderWidthLeft, StyleId::BorderStyleLeft),
+            ]
+            .iter()
+            .any(|&(width, line)| w.has(width) || w.has(line));
         // A row that lays out as a column (a `column`, LLP 1116 D2) stacks
         // its parts: one or two texts are the subtitle cell's lines, and
         // anything else is its own layout.
@@ -584,6 +596,7 @@ impl Kernel {
             if (1..=2).contains(&parts.len())
                 && parts.iter().all(|p| p.node_type == NodeType::Text)
                 && !authored_row_box(row.style.written, true)
+                && !edged
             {
                 markdown = out.texts(&parts[0], parts.get(1), true);
             }
@@ -697,20 +710,8 @@ impl Kernel {
         if out.title.is_none() && !markdown {
             out.custom = true;
         }
-        // UIKit's content configuration draws none of the row's box: a row
-        // with an authored box or edge keeps its views (LLP 1084 D7).
-        let w = &row.style.written;
-        if out.authored_edge
-            || authored_row_box(row.style.written, false)
-            || [
-                (StyleId::BorderWidthTop, StyleId::BorderStyleTop),
-                (StyleId::BorderWidthRight, StyleId::BorderStyleRight),
-                (StyleId::BorderWidthBottom, StyleId::BorderStyleBottom),
-                (StyleId::BorderWidthLeft, StyleId::BorderStyleLeft),
-            ]
-            .iter()
-            .any(|&(width, line)| w.has(width) || w.has(line))
-        {
+        // An authored box keeps its views too (LLP 1084 D7).
+        if edged || authored_row_box(row.style.written, false) {
             out.custom = true;
         }
         // A row that says whether it is selected (`aria-selected`, true or
