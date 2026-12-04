@@ -336,6 +336,10 @@
     function escapeParam(s) {
       return s.replace(/\r/g, "%0D").replace(/\n/g, "%0A").replace(/"/g, "%22");
     }
+    // HTML's multipart/form-data encoding makes every line break CRLF, in names and string values, a filename's none
+    function crlf(s) {
+      return s.replace(/\r\n|\r|\n/g, "\r\n");
+    }
     function encodeMultipart(entries) {
       var boundary = "----ExactFormBoundary" + (++boundaryCounter).toString(16).padStart(16, "0");
       var chunks = [],
@@ -348,7 +352,7 @@
       for (var i = 0; i < entries.length; i++) {
         var e = entries[i],
           fs = files.get(e.value);
-        pushStr("--" + boundary + '\r\nContent-Disposition: form-data; name="' + escapeParam(e.name) + '"');
+        pushStr("--" + boundary + '\r\nContent-Disposition: form-data; name="' + escapeParam(crlf(e.name)) + '"');
         if (fs) {
           var bs = requireSlot(blobs, e.value, "Blob");
           pushStr('; filename="' + escapeParam(fs.name) + '"\r\nContent-Type: ' + (bs.type || "application/octet-stream") + "\r\n\r\n");
@@ -358,7 +362,7 @@
           pushStr("\r\n");
         } else {
           pushStr("\r\n\r\n");
-          pushStr(String(e.value).replace(/\r\n|\r|\n/g, "\r\n"));
+          pushStr(crlf(String(e.value)));
           pushStr("\r\n");
         }
       }
