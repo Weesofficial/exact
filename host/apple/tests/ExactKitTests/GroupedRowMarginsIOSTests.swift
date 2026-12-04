@@ -7,10 +7,12 @@ import XCTest
 
 /// A custom grouped row beside hand-built list cells (LLP 1084 §2). One whose author says nothing keeps the room above
 /// and below its content and the minimum height of a `UIHostingConfiguration` cell, which are a SwiftUI `List` row's;
-/// one whose author writes no padding and no minimum is a view pinned to its cell's layout margins guide. `short` is
-/// compared at the default size only: UIKit's minimum follows the text size (59 pt at `.accessibilityLarge`) and
-/// Exact's is 52 pt at every size. `line` compares the room around its text, since a line of Exact's text is not as
-/// tall as SwiftUI's at every size.
+/// one whose author writes no padding and no minimum is a view pinned to the top and bottom of its cell's content
+/// view. `short` is compared at the default size only: UIKit's minimum follows the text size (59 pt at
+/// `.accessibilityLarge`) and Exact's is 52 pt at every size. `line` compares the row's height and where the text's
+/// baseline stands in it, which is what shows: Exact's line box is the body's line pitch (LLP 1115.000 D12.2), 22 pt
+/// at the default size, where SwiftUI's `Text` leaves the leading off and is 20 pt tall, with the glyphs at the same
+/// place in the row.
 /// UIKit, so a simulator runs it: bun host/apple/build.mjs --test --ios
 final class GroupedRowMarginsIOSTests: XCTestCase {
     private enum Row: String, CaseIterable {
@@ -67,11 +69,11 @@ final class GroupedRowMarginsIOSTests: XCTestCase {
                 let list = try XCTUnwrap(host.lists.values.first { $0.model.style == style }, context)
                 list.collection.layoutIfNeeded()
 
-                let boxProbe = UIView(), textProbe = UIView()
+                let boxProbe = UIView(), baselineProbe = UIView()
                 let reference = UICollectionView(frame: list.collection.convert(list.collection.bounds, to: root.view),
                     collectionViewLayout: UICollectionViewCompositionalLayout.list(using: .init(appearance: appearance)))
                 root.view.insertSubview(reference, belowSubview: view)
-                let source = referenceRows(in: reference, boxProbe: boxProbe, textProbe: textProbe)
+                let source = referenceRows(in: reference, boxProbe: boxProbe, baselineProbe: baselineProbe)
                 window.layoutIfNeeded()
                 reference.layoutIfNeeded()
                 XCTAssertEqual(list.collection.traitCollection.preferredContentSizeCategory, category, context)
@@ -86,22 +88,34 @@ final class GroupedRowMarginsIOSTests: XCTestCase {
                     let (exactHeight, nativeHeight) = (exact.bounds.height, native.bounds.height)
                     let heights = "\(name) row height \(pair(exactHeight, nativeHeight))"
                     XCTAssertTrue(exactRow.isDescendant(of: exact.contentView), name)
-                    if row != .line && (row != .short || category == .large) {
+                    if row != .short || category == .large {
                         XCTAssertEqual(exactHeight, nativeHeight, accuracy: 0.5, heights)
                     }
-                    if row == .unsaid || row == .line {
-                        let content = try node(row == .line ? "line-text" : "unsaid-box")
-                        let probe = row == .line ? textProbe : boxProbe
+                    if row == .unsaid {
+                        let content = try node("unsaid-box")
                         XCTAssertTrue(content.isDescendant(of: exactRow), name)
-                        XCTAssertTrue(probe.isDescendant(of: native.contentView), name)
+                        XCTAssertTrue(boxProbe.isDescendant(of: native.contentView), name)
                         let exactContent = content.convert(content.bounds, to: exact)
-                        let nativeContent = probe.convert(probe.bounds, to: native)
+                        let nativeContent = boxProbe.convert(boxProbe.bounds, to: native)
                         let message = "\(heights), content height \(pair(exactContent.height, nativeContent.height))"
                         XCTAssertEqual(exactContent.minY, nativeContent.minY, accuracy: 0.5, "\(message), space above")
                         XCTAssertEqual(exactHeight - exactContent.maxY, nativeHeight - nativeContent.maxY,
                                        accuracy: 0.5, "\(message), space below")
-                        // Within a point, so the text is at this size on both sides
-                        XCTAssertEqual(exactContent.height, nativeContent.height, accuracy: 1, "\(message), content height")
+                        XCTAssertEqual(exactContent.height, nativeContent.height, accuracy: 0.5, "\(message), content height")
+                    }
+                    if row == .line {
+                        let text = try node("line-text")
+                        XCTAssertTrue(text.isDescendant(of: exactRow), name)
+                        XCTAssertTrue(baselineProbe.isDescendant(of: native.contentView), name)
+                        // Where the renderer paints the line: the paragraph's box on the pixel grid, and the baseline in it.
+                        let paragraph = try XCTUnwrap(text.paragraphLayout(), name)
+                        let scale = text.traitCollection.displayScale
+                        let painted = TextEngine.paintedLine(try XCTUnwrap(paragraph.baselines.first, name), top: text.textPlace(scale: scale).y,
+                                                             scale: scale, lineScale: paragraph.lineScale)
+                        let exactBaseline = text.convert(CGPoint(x: 0, y: painted), to: exact).y
+                        let nativeBaseline = baselineProbe.convert(CGPoint.zero, to: native).y
+                        XCTAssertEqual(exactBaseline, nativeBaseline, accuracy: 0.5,
+                                       "\(heights), baseline \(pair(exactBaseline, nativeBaseline))")
                     }
                 }
                 reference.removeFromSuperview()
@@ -109,7 +123,7 @@ final class GroupedRowMarginsIOSTests: XCTestCase {
         }
     }
 
-    private func referenceRows(in collection: UICollectionView, boxProbe: UIView, textProbe: UIView)
+    private func referenceRows(in collection: UICollectionView, boxProbe: UIView, baselineProbe: UIView)
         -> UICollectionViewDiffableDataSource<Int, Row> {
         let registration = UICollectionView.CellRegistration<UICollectionViewListCell, Row> { cell, _, row in
             switch row {
@@ -120,19 +134,24 @@ final class GroupedRowMarginsIOSTests: XCTestCase {
             case .beside:
                 cell.contentConfiguration = UIHostingConfiguration { Color.clear.frame(width: 40, height: 40) }
             case .line:
+                // The probe has no height, so it lies on the text's baseline whichever of its edges SwiftUI aligns.
                 cell.contentConfiguration = UIHostingConfiguration {
-                    Text("One line").background(ContentProbe(view: textProbe))
+                    Text("One line").background(alignment: Alignment(horizontal: .leading, vertical: .firstTextBaseline)) {
+                        ContentProbe(view: baselineProbe).frame(width: 1, height: 0)
+                    }
                 }
             case .short:
                 cell.contentConfiguration = UIHostingConfiguration { Color.clear.frame(height: 10) }
             case .flush:
-                let box = UIView()
+                // The content view's margins guide has the list's margins at the sides. Above and below it has a
+                // plain view's 8 pt on an iPhone 17 Pro (iOS 26.5 and 27.0) and none on an iPhone Duo (iOS 27.1),
+                // so the cell with no room of its own is pinned to the content view's edges there.
+                let box = UIView(), content = cell.contentView, guide = content.layoutMarginsGuide
                 box.translatesAutoresizingMaskIntoConstraints = false
-                cell.contentView.addSubview(box)
-                let guide = cell.contentView.layoutMarginsGuide
+                content.addSubview(box)
                 NSLayoutConstraint.activate([
                     box.leadingAnchor.constraint(equalTo: guide.leadingAnchor), box.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
-                    box.topAnchor.constraint(equalTo: guide.topAnchor), box.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
+                    box.topAnchor.constraint(equalTo: content.topAnchor), box.bottomAnchor.constraint(equalTo: content.bottomAnchor),
                     box.heightAnchor.constraint(equalToConstant: 40),
                 ])
             }

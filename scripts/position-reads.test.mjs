@@ -1,5 +1,6 @@
 // HTML's top layer on kernel hosts: an open or closed popover lays out
-// absolute (kernel/src/style/top_layer.rs), so how a box is positioned for
+// absolute unless its author wrote `position: sticky`
+// (kernel/src/style/top_layer.rs), so how a box is positioned for
 // layout is not always its authored `position`. Every layout read goes
 // through one accessor: `style::top_layer::layout_position` (or `of`) in the
 // kernel, `NodeRef::layout_position` on the Rust hosts, `NodeView.layoutPosition`
@@ -226,7 +227,7 @@ export function directReads(root = ROOT) {
 
 test('every direct read of the authored position is on the allowlist, with its reason', () => {
   const stray = directReads().filter(r => r.refused || !ALLOWED.some(a => a.file === r.file && r.text.includes(a.text)));
-  assert.deepEqual(stray, [], 'a layout read goes through layout_position / layoutPosition (kernel/src/style/top_layer.rs); a read that means the author\'s value goes on ALLOWED with why');
+  assert.deepEqual(stray, [], 'a layout read goes through layout_position / layoutPosition, and whether the author wrote `sticky` through wrote_sticky (kernel/src/style/top_layer.rs); any other read that means the author\'s value goes on ALLOWED with why');
 });
 
 test('each allowlist entry names one read that is still there', () => {

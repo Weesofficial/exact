@@ -1192,13 +1192,15 @@ fn for_data_bind_keeps_source_signatures_without_ui_tables_or_strings() {
 /// every plan-reading host rebuilds for it.
 /// The `-apple-system` stack member kind (`StackMemberKind`, last;
 /// expo/exact#2626): every plan-reading host rebuilds for it.
+/// `EventKind::Keyboardgeometrychange`, a change in the keyboard's resting overlap
+/// (LLP 1039 D11, expo/exact#3279): every plan-reading host rebuilds for it.
 /// Manifest document language (header `lang`; LLP 1069.000 D2, LLP 1115.000
 /// D4.6, expo/exact#2794): every plan-reading host rebuilds for it.
 /// The digest covers all of `tables/format.json`, including comments.
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x89cd_1510_76a4_096c,
+        FORMAT_DIGEST, 0x0710_03d4_d5f6_a742,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

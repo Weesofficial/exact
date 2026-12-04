@@ -1316,8 +1316,11 @@ inherits the page's font and colour. Tab/menu projections keep the existing
 ancestor `text-transform` on their projected title. `white-space="nowrap"` is one truncated
 line; `line-clamp=2` caps wrapping; `text-align="start"` places the face at the
 start of the box. An image can set its own `-exact-tint-color`, `font-size` and
-`font-weight`; otherwise its symbol follows the title. Image `width`, `height`
-and `object-fit` are refused.
+`font-weight`; otherwise its symbol follows the title. One exception: where iOS
+draws `buttonStyle="glass"` as glass (iOS 26's design), UIKit keeps the symbol in
+the glass's own ink whatever the title's `color`, and the image's own
+`-exact-tint-color` colours it. Image `width`, `height` and `object-fit` are
+refused.
 
 `gap`, or the gap for the chosen axis (`column-gap` in a row, `row-gap` in a
 column), sets image-to-title spacing. Leave it absent for the platform's

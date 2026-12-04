@@ -442,11 +442,8 @@ impl Module {
             .then(|| ring.target())
             .flatten();
         let format = ring.format;
-        let Some((slot, view)) = target else {
-            inst.surface.advance(frame, &gpu.device, &gpu.queue);
-            return Some(true);
-        };
-        inst.surface.prepare_assets(&gpu.device, &gpu.queue, format);
+        // `advance` brings the surface up to this frame, so it carries the
+        // module's clock and period as a rendered frame does.
         let frame = Frame {
             seekable: self.seekable,
             period_ms: self.period_ms,
@@ -455,6 +452,11 @@ impl Module {
             headroom: 1.0,
             ..*frame
         };
+        let Some((slot, view)) = target else {
+            inst.surface.advance(&frame, &gpu.device, &gpu.queue);
+            return Some(true);
+        };
+        inst.surface.prepare_assets(&gpu.device, &gpu.queue, format);
         let mut recording = Recording::begin(&gpu.device);
         #[cfg(exact_android_draw_trace)]
         let reasons = inst.trace_draw_begin(id, &frame);

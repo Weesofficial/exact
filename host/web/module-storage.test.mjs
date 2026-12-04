@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import vm from 'node:vm';
 import { modulePrelude } from '../web-js/glue.mjs';
-import { isolatedAbortSignal, moduleRealm, race, secretEnvironment, TASK_DELAYED_LOCKS } from './module-storage-harness.mjs';
+import { isolatedAbortSignal, moduleRealm, ORIGIN, race, secretEnvironment, TASK_DELAYED_LOCKS } from './module-storage-harness.mjs';
 
 const ROOT = resolve(import.meta.dir, '../..');
 // The runner's normalized set for `net.fetch https://api.castle.test` (as tests/it/request.rs's batch carries it).
@@ -593,6 +593,21 @@ for (const placement of ['main', 'worker']) test(`${placement}: module read flag
       expect(result.externalRead).toBe(externalRead);
     }
   } finally { w.done(); environment.restore(); }
+}, 20000);
+
+// The prelude asks the door for a render's `locale` as it builds each fetched reply's headers (prelude.js
+// `responses`). A browser realm has none, and the question is no read of the device: a door that counted one
+// would make every source that fetches a reader of the store.
+for (const placement of ['main', 'worker']) test(`${placement}: the door counts a read for each of the device's facts and none for a fetched reply`, async () => {
+  const w = await moduleRealm(`if (source === 'feed') return fetch('https://api.castle.test/feed').then(r => r.text());
+    return source === 'host' ? exactHost() : source === 'process' ? typeof exactProcess().id : authCallback();`, { placement });
+  try {
+    expect((await w.ask('feed')).tag).toBe(1);
+    expect(await race(w.resume('feed'))).toMatchObject({ value: 'fresh', externalRead: false });
+    for (const [source, value] of [['host', 'web'], ['process', 'string'], ['callback', `${ORIGIN}/.exact/auth/callback`]]) {
+      expect(await race(w.ask(source))).toMatchObject({ value, externalRead: true });
+    }
+  } finally { w.done(); }
 }, 20000);
 
 // These are the real OAuth package, browser prelude, module turns and worker protocol. Only the

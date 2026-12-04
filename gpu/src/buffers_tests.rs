@@ -5,7 +5,10 @@
 //! the binary under `adb shell`.
 use crate::buffers::IN_FLIGHT;
 use crate::{fixture, wgpu, Frame, Module, Registry, Surface, SurfaceError, Value};
+use std::cell::Cell;
 use std::ffi::c_void;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 /// Clears its target.
 struct Clearing;
@@ -117,10 +120,40 @@ impl Surface for Busy {
     }
 }
 
+thread_local! {
+    /// The clock and period of the frame an `Advancing` surface last advanced to.
+    static ADVANCED: Cell<Option<(bool, f64)>> = const { Cell::new(None) };
+}
+
+/// Clears its target, and records the frames it advances to.
+struct Advancing;
+
+impl Surface for Advancing {
+    fn bind(&mut self, _: &[Value], _: Option<f64>) -> Result<(), SurfaceError> {
+        Ok(())
+    }
+    fn render(
+        &mut self,
+        _: &Frame,
+        _: &wgpu::Device,
+        _: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        _: wgpu::TextureFormat,
+    ) -> bool {
+        pass(encoder, target);
+        true
+    }
+    fn advance(&mut self, frame: &Frame, _: &wgpu::Device, _: &wgpu::Queue) {
+        ADVANCED.set(Some((frame.seekable, frame.period_ms)));
+    }
+}
+
 static REGISTRY: Registry = Registry {
     surfaces: &[
         ("clear", 0, || Box::new(Clearing)),
         ("busy", 0, || Box::<Busy>::default()),
+        ("advancing", 0, || Box::new(Advancing)),
     ],
     shaders: &[],
 };
@@ -278,4 +311,27 @@ fn the_agents_frames_keep_the_ring_within_its_bound() {
     }
     assert!(m.sync());
     assert!(m.buffer(id).is_some(), "a frame is published");
+}
+
+/// A frame the full ring does not render brings the surface up to the
+/// module's clock and period, not the bare frame's: here the agent's clock,
+/// whose wait for the GPU freed no slot.
+#[test]
+fn a_frame_a_full_ring_skips_advances_on_the_modules_clock_and_period() {
+    let Some(mut m) = module() else {
+        return;
+    };
+    let period = 1000. / 60.;
+    m.set_period(period);
+    let id = canvas(&mut m, "advancing");
+    assert!(m.attach_buffers(id, 8, 8));
+    let ring = m.instances.get_mut(&id).unwrap().ring.as_mut().unwrap();
+    for _ in 0..IN_FLIGHT {
+        let slot = ring.order.target().unwrap();
+        // A frame the GPU never reports done.
+        ring.order
+            .submitted(slot, Arc::new(AtomicBool::new(false)), true, None);
+    }
+    assert_eq!(m.render(id, &frame(8.)), Some(true));
+    assert_eq!(ADVANCED.get(), Some((true, period)));
 }

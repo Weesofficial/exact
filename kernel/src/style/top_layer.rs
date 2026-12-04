@@ -22,13 +22,21 @@ pub(crate) fn layout_position(arena: &NodeArena, slot: u32) -> PositionType {
 /// no author's, and the box goes to the top layer as any other popover.
 pub(crate) fn of(style: &crate::StyleProps, props: &crate::PropList) -> PositionType {
     let authored = style.position_type;
-    let sticky =
-        authored == PositionType::Sticky && style.written.has(crate::StyleId::PositionType);
-    if props.str(crate::PropId::Popover).is_some() && !sticky {
+    if props.str(crate::PropId::Popover).is_some() && !wrote_sticky(style) {
         PositionType::Absolute
     } else {
         authored
     }
+}
+
+/// Whether the author wrote `position: sticky` in `style`. A platform
+/// start's sticky is not the author's: `written` names none of its rows.
+/// A popover keeps this sticky and no other ([`of`]), so a grouped list's
+/// section header that is also a popover answers as its layout does: `true`
+/// with an authored sticky, which keeps it in its section's flow, and
+/// `false` without one, which puts it in the top layer.
+pub(crate) fn wrote_sticky(style: &crate::StyleProps) -> bool {
+    style.position_type == PositionType::Sticky && style.written.has(crate::StyleId::PositionType)
 }
 
 /// Whether `slot` is in the top layer: a popover its author didn't make

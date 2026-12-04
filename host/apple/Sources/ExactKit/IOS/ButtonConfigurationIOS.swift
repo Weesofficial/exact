@@ -166,6 +166,9 @@ package enum ButtonConfigurationIOS {
         let config = button.configuration
         func row(_ authored: Bool, _ drawn: Any) -> [String: Any] { ["authored": authored, "drawn": drawn] }
         let rows = face.rows
+        // UIKit inks a template image in the configuration's foreground, which is the title's colour. The regular
+        // glass alone keeps its own ink for the image whatever the foreground; the prominent and clear ones take it.
+        let inkedBy = config?.image?.renderingMode == .alwaysOriginal ? "original" : ControlHost.configuration(face).1 == "glass" ? "glass" : "title"
         var result: [String: Any] = [
             "gap": row(rows.imageGap != nil, config?.imagePadding ?? 0),
             "font-size": row(rows.title["font_size"] != nil, button.titleLabel?.font.pointSize ?? 0),
@@ -179,7 +182,7 @@ package enum ButtonConfigurationIOS {
             "border-radius": row(rows.button.keys.contains { $0.hasPrefix("border_radius_") }, config?.background.cornerRadius ?? 0),
             "symbol.font-size": row(rows.symbol["font_size"] != nil, rows.symbol["font_size"]?.number ?? button.titleLabel.map { Double($0.font.pointSize) } ?? 0),
             "symbol.font-weight": row(rows.symbol["font_weight"] != nil, rows.symbol["font_weight"]?.number ?? 400),
-            "symbol.-exact-tint-color": row(rows.symbol["tint_color"] != nil, config?.image?.renderingMode == .alwaysOriginal ? "original" : "title")
+            "symbol.-exact-tint-color": row(rows.symbol["tint_color"] != nil, inkedBy)
         ]
         if rows.button.keys.contains(where: { $0.hasPrefix("border_radius_") }), uniformRadius(face) == nil {
             result["border-radius"] = ["authored": true, "drawn": config?.background.cornerRadius ?? 0,
@@ -359,20 +362,14 @@ package enum ButtonConfigurationIOS {
             } else {
                 config.imageColorTransformer = UIConfigurationColorTransformer { [weak button] _ in own ?? button?.tintColor ?? .tintColor }
             }
-        } else if path != nil, let template = config.image {
+        } else if path != nil {
             // An unsaid path takes the title's foreground, as an untinted symbol does (D14): UIKit gives a
             // configuration's foreground to a symbol image only, so the path asks for it (the colour UIKit
-            // proposes, greyed when disabled or dimmed). Glass ignores that: there the path is drawn in the
-            // glass's ink, white on a prominent glass, else the label, grey when disabled.
-            if drawn.lowercased().hasSuffix("glass"), let native {
-                let ink = !button.isEnabled ? UIColor.tertiaryLabel : config.baseForegroundColor ?? (filledStyles.contains(drawn) ? .white : .label)
-                let drawnInk = NativeButtonIOS.Ink(template: template, color: ink, alpha: nil)
-                native.noteTint()
-                native.symbolInk = drawnInk
-                config.image = drawnInk.drawn(in: native)
-            } else {
-                config.imageColorTransformer = UIConfigurationColorTransformer { $0 }
-            }
+            // proposes, greyed when disabled or dimmed). A glass configuration draws a template image as it
+            // draws a symbol, with or without the request, and its ink is no colour an image could be drawn in
+            // beforehand: over white, the regular glass's label reads 0.098 on iOS 26.5 and 0.059 on iOS 27.0.
+            assert(config.image.map { $0.renderingMode == .alwaysTemplate } ?? true, "the configuration inks a template only")
+            config.imageColorTransformer = UIConfigurationColorTransformer { $0 }
         }
         button.configuration = config
         // Only the sides change, so the button keeps UIKit's height; a symbol too wide for its height to

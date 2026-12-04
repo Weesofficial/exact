@@ -1154,11 +1154,14 @@ fn a_header_its_author_made_sticky_is_said_so() {
     let section = k.grouped_list(1).unwrap().sections.remove(0);
     assert_eq!(section.header.as_deref(), Some("Landmarks"));
     assert!(!section.header_sticky, "unsaid: the host's own choice");
-    k.apply(
-        1,
-        2,
-        &[style(3, &[(StyleId::PositionType, "sticky")], true)],
-    )
-    .unwrap();
-    assert!(k.grouped_list(1).unwrap().sections[0].header_sticky);
+    let sticky = |authored| style(3, &[(StyleId::PositionType, "sticky")], authored);
+    let said = |k: &Kernel| k.grouped_list(1).unwrap().sections[0].header_sticky;
+    k.apply(1, 2, &[sticky(false)]).unwrap();
+    assert!(!said(&k), "a sticky row its author did not write");
+    k.apply(2, 3, &[sticky(true)]).unwrap();
+    assert!(said(&k));
+    // The sticky its author wrote is the one a popover keeps in layout.
+    k.apply(3, 4, &[prop(3, PropId::Popover, "auto")]).unwrap();
+    let layout = k.node(3).unwrap().layout_position();
+    assert_eq!((said(&k), layout), (true, crate::PositionType::Sticky));
 }

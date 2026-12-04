@@ -8,8 +8,8 @@
 use crate::arena::NodeArena;
 use crate::control::ControlKind;
 use crate::generated::{
-    Display, FlexDirection, FontStyle, NodeType, Overflow, PositionType, PropId, StyleId,
-    StyleMask, TextOverflow, WhiteSpace,
+    Display, FlexDirection, FontStyle, NodeType, Overflow, PropId, StyleId, StyleMask,
+    TextOverflow, WhiteSpace,
 };
 use crate::id::ViewId;
 use crate::kernel::{Kernel, NodeRef};
@@ -413,8 +413,7 @@ impl Kernel {
                 for part in nodes(section) {
                     match part.props.str(PropId::SemanticTag) {
                         Some("header") => {
-                            out.header_sticky = part.style.position_type == PositionType::Sticky
-                                && part.style.written.has(StyleId::PositionType);
+                            out.header_sticky = crate::style::top_layer::wrote_sticky(part.style);
                             let parts = nodes(&part);
                             let custom = !parts.is_empty()
                                 && !matches!(&parts[..], [t] if t.node_type == NodeType::Text);

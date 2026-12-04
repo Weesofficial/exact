@@ -3223,7 +3223,10 @@ projected title, which the face query reads as painted.
 and `text-align="start"` places the face at the start of its box. The symbol
 admits its own `-exact-tint-color`, `font-size`, `font-weight` and
 `-exact-symbol-rendering`; a non-template icon keeps its colours under `multicolor`.
-Absent symbol rows follow the title. Its `width`, `height` and `object-fit` are refused.
+Absent symbol rows follow the title. One exception: where iOS draws `buttonStyle="glass"`
+as glass (iOS 26's design), UIKit keeps the symbol in the glass's own ink whatever the
+title's `color`, and the symbol's own `-exact-tint-color` colours it. Its `width`,
+`height` and `object-fit` are refused.
 Apple rasterizes non-template icon SVGs into its asset catalog, so editing one
 requires a native rebuild. Linux-hosted Apple builds use the installed Chromium
 (`CHROME` can select it).

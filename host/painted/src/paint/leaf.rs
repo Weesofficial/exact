@@ -101,7 +101,7 @@ impl Painter {
             || s.overflow_x != Overflow::Visible
             || s.overflow_y != Overflow::Visible
             || matches!(
-                s.position_type,
+                node.layout_position(),
                 exact_kernel::PositionType::Fixed | exact_kernel::PositionType::Sticky
             )
             || s.mask.has(StyleId::ViewTransitionNew)

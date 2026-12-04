@@ -36,7 +36,7 @@ build with a `lower-symbol-alias` warning naming the role.
 - A symbol-only button needs an `aria-label`. A tab is a symbol over its text. A symbol beside
   text that says the same is decoration: `aria-hidden=true`, so VoiceOver reads it once.
 - `activity` is an ECG trace (heart, workouts). Done or not done is `DoneMark` (`exact:content`).
-- Leave a symbol's colour unsaid: in a button it is the tint, and it follows dark mode.
+- Leave a symbol's colour unsaid: in a plain button it is the tint, and it follows dark mode.
   A `color` written on the symbol is its colour, as `currentcolor` paints an icon on the
   web; a row's `forward-chevron` is already grey.
   Emoji and characters (▦ ☏) aren't icons: they ignore the tint and differ by browser.

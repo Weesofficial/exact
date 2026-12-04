@@ -533,55 +533,86 @@ final class FaceSymbolIOSTests: XCTestCase {
 
     // MARK: - A button's pixels
 
-    /// The colour at the middle of the button's image as drawn in `w`.
-    @MainActor private func ink(_ button: UIButton, in w: UIWindow) throws -> [CGFloat] {
-        w.layoutIfNeeded(); button.layoutIfNeeded()
-        let view = try XCTUnwrap(button.imageView)
+    /// The colour at the middle of each button's image, all read from one capture of `w`.
+    @MainActor private func inks(_ buttons: [UIButton], in w: UIWindow) throws -> [[CGFloat]] {
+        w.layoutIfNeeded()
+        for button in buttons { button.layoutIfNeeded() }
         let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = false
-        let shot = UIGraphicsImageRenderer(bounds: w.bounds, format: format).image { _ in w.drawHierarchy(in: w.bounds, afterScreenUpdates: true) }
-        let at = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: w)
+        let shot = try XCTUnwrap(UIGraphicsImageRenderer(bounds: w.bounds, format: format)
+            .image { _ in w.drawHierarchy(in: w.bounds, afterScreenUpdates: true) }.cgImage)
+        func pixel(_ at: CGPoint) throws -> [UInt8] {
+            var px = [UInt8](repeating: 0, count: 4)
+            let ctx = try XCTUnwrap(CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.draw(shot, in: CGRect(x: -floor(at.x), y: floor(at.y) - w.bounds.height + 1, width: w.bounds.width, height: w.bounds.height))
+            XCTAssertTrue(CapturePixels.painted(px, at: 0), "the sample at \(at) is painted")
+            return px
+        }
         // The ground (the window's corner) is the window's colour: a drawing, not a blank capture.
-        var ground = [UInt8](repeating: 0, count: 4)
-        let groundContext = try XCTUnwrap(CGContext(data: &ground, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
-                                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        groundContext.draw(try XCTUnwrap(shot.cgImage), in: CGRect(x: -2, y: 3 - w.bounds.height, width: w.bounds.width, height: w.bounds.height))
-        let expected: UInt8 = w.overrideUserInterfaceStyle == .dark ? 0 : 255
+        let ground = try pixel(CGPoint(x: 2, y: 2)), expected: UInt8 = w.overrideUserInterfaceStyle == .dark ? 0 : 255
         XCTAssertEqual(ground.prefix(3).map { abs(Int($0) - Int(expected)) < 8 }, [true, true, true], "a drawn window: \(ground)")
-        var px = [UInt8](repeating: 0, count: 4)
-        let ctx = try XCTUnwrap(CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        ctx.draw(try XCTUnwrap(shot.cgImage), in: CGRect(x: -floor(at.x), y: floor(at.y) - w.bounds.height + 1, width: w.bounds.width, height: w.bounds.height))
-        XCTAssertTrue([ground, px].allSatisfy { CapturePixels.painted($0, at: 0) }, "the window and symbol samples are painted")
-        return px.prefix(3).map { CGFloat($0) / 255 }
+        return try buttons.map { button in
+            let view = try XCTUnwrap(button.imageView)
+            return try pixel(view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: w)).prefix(3).map { CGFloat($0) / 255 }
+        }
     }
 
-    /// An unsaid path is drawn in the colour UIKit draws an SF Symbol in the same configuration: plain, filled
-    /// (white), gray, light and dark, disabled, and glass (its ink) where the design draws glass.
+    /// An unsaid path is drawn as UIKit draws an SF Symbol in the same configuration: plain, filled (white),
+    /// gray and tinted, light and dark, disabled, behind a modal, with a colour written on the title, and on
+    /// each glass where the design draws glass. Glass has an ink of its own for a symbol, which is no colour:
+    /// over white, a label-coloured symbol reads 0.098 on iOS 26.5 and 0.059 on iOS 27.0, and a white one over
+    /// a prominent glass in the accent reads red 0.52 and 0.94. Both sides are UIKit's drawing: every pair
+    /// read equal on both releases, and the 0.02 allows only for rounding. A plain button's symbol is the
+    /// tint, so there each state must change it: the state was drawn. The face's report names the title as
+    /// what colours the symbol where a written title colour reaches it, and the glass where UIKit keeps the
+    /// glass's ink: the regular glass alone, on both releases.
     @MainActor func testAnUnsaidPathsPixelsAreAnSFSymbolsInTheSameButton() throws {
         guard let scene else { throw missing("scene", "a button's pixels are drawn only in a scene's window") }
         var styles = ["plain", "filled", "gray", "tinted"]
-        if #available(iOS 26.0, *), LinkedDesign.liquidGlass { styles += ["glass", "prominentGlass"] }
+        if #available(iOS 26.0, *), LinkedDesign.liquidGlass { styles += ["glass", "prominentGlass", "clearGlass", "prominentClearGlass"] }
+        let green = BatchValue.array([.number(52), .number(199), .number(89), .number(255)])
+        let states: [(name: String, enabled: Bool, dimmed: Bool, titleColor: BatchValue?)] = [
+            ("enabled", true, false, nil), ("disabled", false, false, nil), ("behind a modal", true, true, nil),
+            ("a green title", true, false, green),
+        ]
+        let titled = try XCTUnwrap(states.firstIndex { $0.titleColor != nil })
         for style in styles {
             for dark in [false, true] {
-                for enabled in [true, false] {
-                    let w = sceneWindow(scene, dark: dark)
-                    let host = try XCTUnwrap(w.rootViewController?.view)
-                    let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
-                    var made: [UIButton] = []
-                    for (i, symbol) in [token, "square.fill"].enumerated() {
+                // One window holds every state, the path and the symbol side by side, and is captured once.
+                let w = sceneWindow(scene, dark: dark)
+                let host = try XCTUnwrap(w.rootViewController?.view)
+                let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
+                var made: [UIButton] = [], inkedBy: String?
+                for (row, state) in states.enumerated() {
+                    // A modal dims the views behind it: each state's buttons are in a view of their own.
+                    let behind = UIView(frame: CGRect(x: 0, y: 20 + CGFloat(row) * 80, width: w.bounds.width, height: 60))
+                    host.addSubview(behind)
+                    for (column, symbol) in [token, "square.fill"].enumerated() {
                         var f = face(symbol, title: "Go"); f.ios = style; f.iosBefore26 = style
+                        f.rows.title["text_color"] = state.titleColor
                         let b = NativeButtonIOS(configuration: ControlHost.configuration(f).0)
-                        b.isEnabled = enabled
-                        b.frame = CGRect(x: 20, y: 20 + CGFloat(i) * 80, width: 160, height: 60)
-                        host.addSubview(b)
+                        b.isEnabled = state.enabled
+                        b.frame = CGRect(x: 20 + CGFloat(column) * 180, y: 0, width: 160, height: 60)
+                        behind.addSubview(b)
                         ButtonConfigurationIOS.apply(f, to: b, traits: traits, accent: nil)
                         made.append(b)
+                        guard row == titled, column == 0 else { continue }
+                        let report = ButtonConfigurationIOS.observation(f, button: b)["symbol.-exact-tint-color"] as? [String: Any]
+                        inkedBy = report?["drawn"] as? String
                     }
-                    let path = try ink(made[0], in: w), symbol = try ink(made[1], in: w)
-                    let label = "\(style) \(dark ? "dark" : "light") \(enabled ? "enabled" : "disabled"): \(path) vs \(symbol)"
-                    for (a, b) in zip(path, symbol) { XCTAssertEqual(a, b, accuracy: 0.08, label) }
-                    w.isHidden = true
+                    if state.dimmed { behind.tintAdjustmentMode = .dimmed }
                 }
+                let colours = try inks(made, in: w)
+                w.isHidden = true
+                let scheme = "\(style) \(dark ? "dark" : "light")"
+                let symbols = states.indices.map { colours[$0 * 2 + 1] }
+                for (row, state) in states.enumerated() {
+                    let path = colours[row * 2]
+                    for (a, b) in zip(path, symbols[row]) { XCTAssertEqual(a, b, accuracy: 0.02, "\(scheme) \(state.name): \(path) vs \(symbols[row])") }
+                    if style == "plain", row > 0 { XCTAssertNotEqual(symbols[row], symbols[0], "\(scheme): \(state.name) is drawn") }
+                }
+                let reached = zip(symbols[titled], symbols[0]).contains { abs($0 - $1) > 0.02 }
+                XCTAssertEqual(inkedBy, reached ? "title" : "glass", "\(scheme): the green title's symbol \(symbols[titled]), unsaid \(symbols[0])")
             }
         }
     }

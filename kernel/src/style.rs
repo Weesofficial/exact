@@ -396,12 +396,15 @@ impl StyleValue<'_> {
         let value = match self {
             Self::Number(n) if *n >= 0.0 => Some(LineHeight::Number(f64::from(*n as f32))),
             Self::Text(t) if t.trim().eq_ignore_ascii_case("normal") => Some(LineHeight::Normal),
-            Self::Text(t) => t
-                .trim()
-                .strip_suffix("px")
-                .and_then(|n| exact_num::parse_f64(n).ok())
+            // The CSS number grammar and case-insensitive unit every px row reads
+            Self::Text(t) => Some(t.trim())
+                .filter(|t| {
+                    let unit = t.get(t.len().saturating_sub(2)..);
+                    t.len() > 2 && unit.is_some_and(|u| u.eq_ignore_ascii_case("px"))
+                })
+                .and_then(parse_pixel_length)
                 .filter(|n| *n >= 0.0)
-                .map(|n| LineHeight::Length(n as f32)),
+                .map(LineHeight::Length),
             _ => None,
         };
         value

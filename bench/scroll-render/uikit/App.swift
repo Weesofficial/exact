@@ -438,7 +438,8 @@ final class ScreenController: UIViewController, UIScrollViewDelegate, UICollecti
                 contentView.addSubview(v)
                 // In an inset-grouped list, within the cell's side margins and 15 pt from its top and bottom, where a
                 // standard cell, a `UIHostingConfiguration` cell and SwiftUI's `List` put a row's content (the margins
-                // guide has no top or bottom margin); edge to edge in a plain one, whose rows draw no list chrome
+                // guide's own top and bottom differ by device: none on an iPhone Duo, 8 pt on an iPhone 17 Pro); edge
+                // to edge in a plain one, whose rows draw no list chrome
                 let grouped = spec.container == "grouped", room: CGFloat = grouped ? 15 : 0
                 let sides: (leading: NSLayoutXAxisAnchor, trailing: NSLayoutXAxisAnchor) = grouped
                     ? (contentView.layoutMarginsGuide.leadingAnchor, contentView.layoutMarginsGuide.trailingAnchor)

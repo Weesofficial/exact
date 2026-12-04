@@ -7,6 +7,8 @@ import vm from 'node:vm';
 import { modulePrelude } from '../web-js/glue.mjs';
 
 const ROOT = resolve(import.meta.dir, '../..');
+// The fixture page's origin, and so its worker's.
+export const ORIGIN = 'http://127.0.0.1';
 // The Rust grant parser's seal (grant-admission.js `grantFNV`) over a test's entries.
 const sealed = entries => ({ version: 1, entries, error: null, seal: new TextEncoder().encode(JSON.stringify({ version: 1, entries, error: null }))
   .reduce((hash, byte) => BigInt.asUintN(64, (hash ^ BigInt(byte)) * 1099511628211n), 14695981039346656037n).toString(16).padStart(16, '0') });
@@ -44,7 +46,10 @@ export async function moduleRealm(script, {
   };
   try {
     stageHostHelpers(dir);
-    for (const name of ['module-glue.js', 'module-worker.js', 'agent-stream.js', 'storage.js', 'grant-admission.js', 'faults.js', 'navigation.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
+    for (const name of ['module-glue.js', 'agent-stream.js', 'storage.js', 'grant-admission.js', 'faults.js', 'navigation.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
+    // A browser's worker has its script's `location` (HTML, WorkerGlobalScope), on the page's origin; Bun's has none.
+    writeFileSync(resolve(dir, 'module-worker.js'), `Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin: ${JSON.stringify(ORIGIN)} } });
+${readFileSync(resolve(ROOT, 'host/web/module-worker.js'), 'utf8')}`);
     writeFileSync(resolve(dir, 'storage-environment.js'), `export const directories = Object.freeze({ data: 'app:/data', cache: 'app:/cache', temporary: 'app:/tmp' });
 export const storageKey = () => ${JSON.stringify(key)}; export const agentStorageRefusal = 'no store'; export const agentReads = ['readdir']; export const emptyRead = () => []; export const agentSeed = () => null;
 export const keyStore = () => ({}); export const now = () => 0;
@@ -84,8 +89,8 @@ export const createFileSystem = () => {
 } };
 ${top}`);
     const sha = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
-    globalThis.fetch = async url => { const r = new Response(String(url).endsWith('module-prelude.js') ? prelude : String(url).endsWith('module-binary.js') ? binary : 'never'); Object.defineProperty(r, 'url', { value: 'http://127.0.0.1/x' }); return r; };
-    globalThis.location = { href: 'http://127.0.0.1/', origin: 'http://127.0.0.1' };
+    globalThis.fetch = async url => { const r = new Response(String(url).endsWith('module-prelude.js') ? prelude : String(url).endsWith('module-binary.js') ? binary : 'never'); Object.defineProperty(r, 'url', { value: ORIGIN + '/x' }); return r; };
+    globalThis.location = { href: ORIGIN + '/', origin: ORIGIN };
     const page = { baseURI: globalThis.location.href };
     Object.defineProperty(globalThis, 'document', { configurable: true, value: page });
     globalThis.exact = {};
