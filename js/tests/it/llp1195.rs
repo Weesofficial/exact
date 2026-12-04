@@ -527,6 +527,8 @@ fn d5_p0a_events_blob_file_formdata_request_and_response() {
     assert_eq!(rr["header"], "stage1");
     assert_eq!(rr["copyText"], "payload-bytes");
     assert_eq!(rr["copyUsed"], true);
+    // A fetch its own checks refuse leaves the request's body unread, as constructing a Request does.
+    assert_eq!(rr["refusals"], serde_json::json!(["TypeError", "TypeError"]));
     assert_eq!(rr["reqUsedBefore"], false);
     assert_eq!(rr["reqUsedAfter"], true);
     assert_eq!(rr["blobSize"], 3);

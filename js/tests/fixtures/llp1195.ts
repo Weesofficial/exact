@@ -165,6 +165,10 @@ async function requestResponseTest(): Promise<string> {
   const copy = req.clone();
   const copyText = await copy.text();
   const copyUsed = copy.bodyUsed;
+  const refusals = [
+    await fetch(req, { method: "GET" }).then(() => "sent", (e) => e.name),
+    await fetch(req, { redirect: "bogus" as RequestRedirect }).then(() => "sent", (e) => e.name),
+  ];
   const reqUsedBefore = req.bodyUsed;
   const res = await fetch(req);
   const reqUsedAfter = req.bodyUsed;
@@ -176,6 +180,7 @@ async function requestResponseTest(): Promise<string> {
     header: req.headers.get("x-tag"),
     copyText,
     copyUsed,
+    refusals,
     reqUsedBefore,
     reqUsedAfter,
     blobSize: resBlob.size,

@@ -39,9 +39,10 @@ test('a Request from a Request takes its body for a null init body, and uses it 
       said(() => new Request(refused, { method: 'HEAD', body: null })),
     ];
     const input = post(), carried = new Request(input, { body: null });
-    const fetched = post(), init = blob.unwrapRequest(fetched, { body: null }).init;
+    const fetched = post(), unwrapped = blob.unwrapRequest(fetched, { body: null }), checked = fetched.bodyUsed;
+    unwrapped.take();
     return [checks, refused.bodyUsed, await text(refused), input.bodyUsed, await text(carried),
-      fetched.bodyUsed, init.body && new TextDecoder().decode(init.body)];
+      checked, fetched.bodyUsed, unwrapped.init.body && new TextDecoder().decode(unwrapped.init.body)];
   })()`, context);
   expect(result).toEqual([
     [
@@ -49,6 +50,6 @@ test('a Request from a Request takes its body for a null init body, and uses it 
       'TypeError: Request: redirect must be follow, manual or error',
       'TypeError: Request with GET/HEAD method cannot have body',
     ],
-    false, 'a', true, 'a', true, 'a',
+    false, 'a', true, 'a', false, true, 'a',
   ]);
 });

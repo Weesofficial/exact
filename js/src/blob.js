@@ -677,11 +677,9 @@
       if (!s) return null;
       var given = init || {},
         options = Object.create(given);
-      var hasBody = given.body != null;
-      if (!hasBody && s.body !== null) {
-        if (s.used) throw new TypeError("fetch(): the Request's body was already read");
-        s.used = true;
-      }
+      var hasBody = given.body != null,
+        taking = !hasBody && s.body !== null;
+      if (taking && s.used) throw new TypeError("fetch(): the Request's body was already read");
       Object.defineProperties(options, {
         method: { value: given.method === undefined ? s.method : given.method, enumerable: true },
         headers: { value: given.headers === undefined ? copyHeaders(s.headers) : given.headers, enumerable: true },
@@ -690,7 +688,14 @@
         cache: { value: given.cache === undefined ? s.cache : given.cache, enumerable: true },
         redirect: { value: given.redirect === undefined ? s.redirect : given.redirect, enumerable: true },
       });
-      return { url: s.url, init: options };
+      // `take` uses the body, which fetch() calls once its checks have passed
+      return {
+        url: s.url,
+        init: options,
+        take: function () {
+          if (taking) s.used = true;
+        },
+      };
     }
     return Object.freeze({
       extractBody: extractBody,
