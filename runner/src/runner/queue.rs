@@ -579,7 +579,7 @@ impl<D: DataSource> Runner<D> {
             p.in_flight()
                 && p.refusal.is_none()
                 && !p.refused
-                && p.reask_at.is_none()
+                && !p.unsent()
                 && p.target
                     .mutation()
                     .is_some_and(|m| self.mutation_row(m).mode == MutationMode::Queue)

@@ -1129,9 +1129,8 @@ impl<D: DataSource> Runner<D> {
     /// every request in flight and every handler running, with all their
     /// causes; none when nothing is in flight. It holds no press record.
     pub(in crate::runner) fn data_cause(&self) -> Cause {
-        // (a re-ask's wait runs nothing, `overrun.rs`)
         let tickets = (self.pending.iter())
-            .filter(|p| p.reask_at.is_none())
+            .filter(|p| !p.unsent())
             .map(|p| self.ticket_cause(p.ticket));
         let folded = (self.origins.current.into_iter())
             .chain(tickets)

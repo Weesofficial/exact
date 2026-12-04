@@ -201,7 +201,7 @@ impl<D: DataSource> Runner<D> {
     fn report_cause(&mut self, by: Reporter) -> Cause {
         match by {
             Reporter::Answer(target) => (self.pending.iter())
-                .filter(|p| p.target == target && p.reask_at.is_none())
+                .filter(|p| p.target == target && !p.unsent())
                 .map(|p| self.ticket_cause(p.ticket))
                 .fold(self.cause_for(target), |a, b| self.join_causes(a, b)),
             Reporter::Tool => {
