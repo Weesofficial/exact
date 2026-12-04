@@ -521,7 +521,7 @@ fn a_drag_timeline_holds_its_consumer_at_the_drag() {
 // LLP 1057.003 D5: a scroll or view timeline holds its consumer at its
 // scroller's offset on one axis, over the offsets layout placed, the moment
 // the host gives the offset; the clock never moves it, the other axis
-// repaints nothing, and a zero-length range is an inactive timeline.
+// repaints nothing, and a zero-length range is a step at its offset.
 #[test]
 fn a_scroll_timeline_holds_its_consumer_at_its_scrollers_offset() {
     const SCROLLER: u64 = 9;
@@ -552,11 +552,17 @@ fn a_scroll_timeline_holds_its_consumer_at_its_scrollers_offset() {
     assert_eq!(opacity(&mut e), None, "the clock does not move it");
     e.set_scroll_offset(SCROLLER, 150.0, f64::NAN);
     assert_eq!(opacity(&mut e), None, "a non-finite offset is ignored");
-    e.set_animation_timeline(NODE, Some((scroll, [100.0, 100.0])));
+    e.set_animation_timeline(NODE, Some((scroll, [400.0, 400.0])));
     assert_eq!(
         opacity(&mut e),
-        Some(0.25),
-        "a zero-length range is inactive"
+        Some(0.0),
+        "short of a zero-length range, the fill holds the start"
+    );
+    e.set_scroll_offset(SCROLLER, 400.0, 80.0);
+    assert_eq!(
+        opacity(&mut e),
+        Some(1.0),
+        "at a zero-length range's offset, the animation is past it"
     );
     e.set_animation_timeline(
         NODE,
@@ -957,8 +963,8 @@ fn paused_animation_on_inactive_scroller_samples_once_scroller_becomes_active() 
     };
     let mut e = Engine::new();
     observe(&mut e, Property::Opacity, 0.9);
-    // Bind inactive (zero-length range) before installing paused animation.
-    e.set_animation_timeline(NODE, Some((scroll, [0.0, 0.0])));
+    // Bind inactive before installing paused animation.
+    e.set_animation_timeline(NODE, Some((NamedTimeline::Inactive, [0.0, 100.0])));
     e.set_animations(NODE, &row("fade 1s linear both paused"))
         .unwrap();
     e.frame();
