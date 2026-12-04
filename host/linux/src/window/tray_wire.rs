@@ -87,7 +87,7 @@ pub(crate) fn escape_dbusmenu_label(label: &str) -> String {
 pub(crate) fn dbus_app_id(app_id: &str) -> String {
     let parts: Vec<&str> = app_id.split('.').filter(|s| !s.is_empty()).collect();
     if parts.len() >= 2 && parts.iter().all(|p| is_valid_bus_element(p)) {
-        return app_id.to_owned();
+        return parts.join(".");
     }
     let mut sanitized: Vec<String> = parts
         .into_iter()
@@ -476,6 +476,10 @@ mod tests {
         assert_eq!(dbus_app_id("com.example.my-app"), "com.example.my-app");
         assert_eq!(dbus_app_id("caltrain"), "dev.exact.caltrain");
         assert_eq!(dbus_app_id("123app"), "dev.exact._123app");
+        // D-Bus bus names have no empty element: no `..`, no leading or trailing `.`.
+        for id in ["dev..exact", ".dev.exact", "dev.exact."] {
+            assert_eq!(dbus_app_id(id), "dev.exact", "{id}");
+        }
         assert_eq!(
             dbus_app_object_path("com.example.my-app"),
             "/com/example/my_app"
