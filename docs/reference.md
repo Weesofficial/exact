@@ -7805,11 +7805,15 @@ rebuilds faster. It carries a custom section, `exact.dev-module`, and a producti
 it: give `--data` or `--plan` a build made without `--dev`.
 
 The crate sits beside app.json and joins the workspace exact2 generates: its `Cargo.toml` sets
-`package.workspace = "../.exact/shells"` and takes exact2's crates as workspace dependencies
-(`exact-runner.workspace = true`; `contract.workspace = true` for a build script). Any other crate of
-exact2's is taken the same way (`exact-canvas.workspace = true`), never by a path through
-`.exact/checkout`: the workspace names exact2 by its real path, and a second path to the same crate is a
-second package to Cargo, so a build refuses one and `bun exact.mjs update` rewrites it. The host crates are
+`package.workspace = "../.exact/shells"` and takes any crate of exact2 by `<name>.workspace = true`
+(`exact-runner.workspace = true`, `contract.workspace = true` for a build script, or
+`exact-data.workspace = true` for storage and `crypto::random_bytes`); the generated
+`.exact/shells/Cargo.toml` declares each exact2 crate a member takes this way under
+`[workspace.dependencies]`. Do not name an exact2 crate by path: a relative path depends on where the
+checkout sits, and a path through `.exact/checkout` is refused because the generated workspace names
+exact2 by its real path (`names exact2's <name> through the app's .exact/checkout link, a second copy
+of the one the generated workspace names; take it from that workspace: <name>.workspace = true`;
+`bun exact.mjs update` rewrites it). The host crates are
 generated under `.exact/shells/` and link it; without `app.ts` they link no JavaScript engine. With
 `app.ts` beside it the two compose: Rust answers the sources the crate lists in `pub const RUST_SOURCES:
 &[&str]`, TypeScript the rest. `exact new <path> --rust` writes such an app: `data/`, whose type answers
@@ -8072,7 +8076,9 @@ that names no scratch store: there `response` is an error, and the source
 answers as if nothing were kept. `--storage <name>` gives a drive a store kept
 between native drives (`--reset-storage` empties it); on the web the next drive
 keeps it with `--keep-storage`. An authored test gets an empty one, and its `reload` restarts
-on it. A game's data crate takes these crates from the SDK
+on it. An app's data crate takes `exact-data` from its generated workspace
+(`exact-data.workspace = true`) and adds `serde_json = "1"` (which resolves
+against exact2's lock); a game's data crate takes both from the SDK
 (`exact-data.workspace = true`, `serde_json.workspace = true`).
 
 Best times, one row a level, decided in SQL. This is the platformer's source
