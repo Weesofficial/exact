@@ -460,6 +460,28 @@ mod tests {
     }
 
     #[test]
+    fn a_range_whose_end_is_before_its_start_is_not_run_backwards() {
+        link();
+        // A timeline from 100 to 300 whose `exit` runs 250 to 300 and
+        // `entry` 100 to 150.
+        let named = |n: RangeName| match n {
+            RangeName::Exit => Some([250.0, 300.0]),
+            RangeName::Entry => Some([100.0, 150.0]),
+            _ => None,
+        };
+        let place = |text: &str| {
+            AnimationRange::parse(text)
+                .unwrap()
+                .place([100.0, 300.0], named)
+        };
+        // CSS gives the animation a zero active duration at its start, as
+        // Chrome shows: before it, then after it, never between.
+        assert_eq!(place("50px 10%"), [150.0, 150.0]);
+        assert_eq!(place("exit entry"), [250.0, 250.0]);
+        assert_eq!(place("80% 20%"), [260.0, 260.0]);
+    }
+
+    #[test]
     fn the_named_ranges_are_csss() {
         // A 100-long subject 400 into its scroller's content, a 300-long
         // scrollport, insets 10 at the start and 20 at the end.

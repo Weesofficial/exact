@@ -269,16 +269,19 @@ impl AnimationRange {
     /// The scroll offsets where the animations are at 0% and 100% on a
     /// timeline whose whole runs from `whole[0]` to `whole[1]`, with
     /// `named` giving a named range's offsets (`None` for a timeline with
-    /// none, where a name stands for the whole).
+    /// none, where a name stands for the whole). An end before the start
+    /// is at the start: the animation's duration is never negative, so it
+    /// is not run backwards (Chrome holds its start, then its end).
     pub fn place(
         &self,
         whole: [f64; 2],
         named: impl Fn(RangeName) -> Option<[f64; 2]>,
     ) -> [f64; 2] {
         let ends = self.0.unwrap_or([RangeEdge::START, RangeEdge::END]);
-        ends.map(|edge| {
+        let [start, end] = ends.map(|edge| {
             let [a, b] = edge.name.and_then(&named).unwrap_or(whole);
             edge.offset.along(a, b)
-        })
+        });
+        [start, end.max(start)]
     }
 }
