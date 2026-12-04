@@ -57,7 +57,7 @@ impl Spatial {
                 let lo = reference.min(self.max_distance);
                 let hi = reference.max(self.max_distance);
                 if lo == hi {
-                    return 1.;
+                    return 1. - self.rolloff_factor.min(1.);
                 }
                 1. - self.rolloff_factor.min(1.) * (distance.clamp(lo, hi) - lo) / (hi - lo)
             }

@@ -665,6 +665,23 @@ fn finite_attached_sources_refuse_by_name_even_when_created_late() {
 }
 
 #[test]
+fn linear_model_with_equal_ref_and_max_distance_is_one_minus_rolloff() {
+    use exact_game::audio::{DistanceModel, Spatial};
+    // Web Audio: when d'ref = d'max the linear model is 1 - f, f clamped to [0, 1].
+    let linear = |rolloff_factor| Spatial {
+        distance_model: DistanceModel::Linear,
+        ref_distance: 5.,
+        max_distance: 5.,
+        rolloff_factor,
+    };
+    assert_eq!(linear(0.25).attenuation(2.), 0.75);
+    assert_eq!(linear(0.25).attenuation(50.), 0.75);
+    assert_eq!(linear(1.).attenuation(50.), 0.);
+    assert_eq!(linear(3.).attenuation(50.), 0.);
+    assert_eq!(linear(0.).attenuation(50.), 1.);
+}
+
+#[test]
 fn spatial_controls_are_saved_and_distance_models_have_no_hidden_cutoff() {
     use exact_game::audio::{DistanceModel, Spatial};
     let inverse = Spatial::default();
