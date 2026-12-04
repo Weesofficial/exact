@@ -23,7 +23,9 @@ pub(super) use svg::svg_props;
 pub use svg::{attribute_rows, svg_props_of};
 
 /// How a projection finds the element an SVG reference names: the kernel's
-/// `resolve_id`, or a tree's own (LLP 1055.000 D3).
+/// `resolve_id`, or a tree's own (LLP 1055.000 D3). The answer is the view
+/// the page names that element's DOM id for, which a document for the
+/// JavaScript runtime takes from the element's plan node (`NodeTables::view`).
 pub type Resolve<'r> = &'r dyn Fn(exact_kernel::ViewId, &str) -> Option<exact_kernel::ViewId>;
 
 /// A canvas's element hosts its surface element under its children
@@ -729,8 +731,9 @@ pub fn css_style_of<'a>(
     std::borrow::Cow::Owned(style)
 }
 
-/// The DOM id of an SVG element: unique by construction, so forty
-/// instances of one component's `id="fade"` are forty ids (LLP 1055.000 D3).
+/// The DOM id of an SVG element named for `view`. Named for its own view it
+/// is unique by construction, so forty instances of one component's
+/// `id="fade"` are forty ids (LLP 1055.000 D3).
 fn dom_id(view: exact_kernel::ViewId) -> String {
     format!("x{view}")
 }

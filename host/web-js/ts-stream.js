@@ -4,11 +4,12 @@
 import { streamed } from './http-body.js';
 import { answering, answers, isSignal, letGo, ownSignal, SOCKET_AND_FETCH } from './ts-fetch.js';
 import { rt } from './rt-link.js'; // (rt.js's own, as a lazy chunk takes them: rt-link.js)
-const { clock, journal } = rt;
 import { failureCode, failureReason } from './shape.js';
 import { bodyFromRefusal, methodOf, readBodyFile } from './ts-body-from.js';
 import { refuseStreamBody } from './uploads.js';
 
+// The runner's journal line (rt.js `say`).
+const say = line => rt.journal.push(`t=${rt.clock.now} ${line}`);
 const KINDS = ['Response', 'Network', 'Refused', 'Unsupported', 'Aborted', , , , , , 'Timeout'], said = new TextDecoder(), utf8 = new TextEncoder();
 // Hermes's checks and words on `init` (js/src/fetch.js `request`): a
 // refusal ends the stream with that message, which fails the answer.
@@ -137,7 +138,7 @@ const publish = (operations, call) => onRefused => {
           transport.notifyWhenLow?.(x.data);
         } else {
           transport[x.op](x.data, x.reason);
-          journal.push(`t=${clock.now} socket ${x.op}: ${x.size} bytes (${x.owner.streamName})`);
+          say(`socket ${x.op}: ${x.size} bytes (${x.owner.streamName})`);
         }
       } catch (e) {
         if (hasData) transport.fail?.(e?.name === 'QuotaExceededError' || e?.name === 'InvalidStateError' ? 2 : 1, e?.message ?? String(e));
@@ -158,7 +159,7 @@ function later(call) {
   if (!batch) return; // the turn's end already took it
   call.laterOps = null;
   const go = publish(batch, call);
-  const said = why => journal.push(`t=${clock.now} answer ${call.name} failed: ${why}; socket frames were refused`);
+  const said = why => say(`answer ${call.name} failed: ${why}; socket frames were refused`);
   const refused = why => {
     if (call.unsent) call.unsent = call.unsent.filter(x => !batch.includes(x));
     discardSocketOps(batch, why);
@@ -264,7 +265,7 @@ export function open({ input, init, redirect, protocols, origin }, conv, grantSe
   // An HTTP body that is not events is a byte stream (http-body.js `readBytes`).
   const protocol = /^wss?:/i.test(req.url) ? { socket: transport => { socket = handle(transport, controller); controller.socket = transport; } } : { bytes: true };
   // A mapper call's replies are refused with the frame: the journal says so.
-  const refused = why => journal.push(`t=${clock.now} mapper ${controller.streamName} failed: ${why}; socket frames were refused`);
+  const refused = why => say(`mapper ${controller.streamName} failed: ${why}; socket frames were refused`);
   // `frame`: the socket's `open` or a `message`, which its mapper may answer
   // with replies on it (D7). They ride the frame's answer as effects
   // (rt.js `reply`), sent once its commit stands. A mapper that returns a
@@ -365,7 +366,7 @@ export function open({ input, init, redirect, protocols, origin }, conv, grantSe
   const mapEnd = o => {
     gate()?.ended(controller.streamName);
     if (o.refused) return o;
-    if (o.close) journal.push(`t=${clock.now} socket close: ${o.close.code} ${o.close.reason} (${controller.streamName})`);
+    if (o.close) say(`socket close: ${o.close.code} ${o.close.reason} (${controller.streamName})`);
     const end = () => value(o.close ? { type: 'close', data: '', lastEventId: '', coalesced: 0, ...o.close } : o.kind
       ? { type: 'error', data: '', lastEventId: '', coalesced: 0, kind: KINDS[o.kind], message: said.decode(o.body), status: 0 }
       : req.upload ? { type: 'load', status: o.status, data: said.decode(o.body), lastEventId: '', coalesced: 0 }

@@ -791,14 +791,14 @@ impl<S: Source> Walk<'_, '_, S> {
             "button" if self.buttons > 0 => return Err(refuse("a button inside a button")),
             _ => {}
         }
-        // The runtime's template names a reference's target among the literal ids (`NodeTables::binds_id`).
-        let own = |v| {
-            self.tables
-                .is_some_and(|t| (self.site_of)(v).is_some_and(|site| t.binds_id(site)))
-        };
+        // The runtime's template names a reference's target among the literal ids, each for its plan node
+        // (`NodeTables::binds_id`, `NodeTables::view`).
+        let site = |v| self.tables.zip((self.site_of)(v));
+        let own = |v| site(v).is_some_and(|(t, site)| t.binds_id(site));
+        let named = |v| site(v).map_or(v, |(_, site)| NodeTables::view(site));
         let resolve = |from: ViewId, target: &str| match src.resolve(from, target) {
-            Some(to) if own(to) => src.resolve_among(from, target, &|v| !own(v)),
-            to => to,
+            Some(to) if own(to) => src.resolve_among(from, target, &|v| !own(v)).map(named),
+            to => to.map(named),
         };
         let mut props = props_of(&node);
         let symbol_style = symbol_style.at(&node, tag, &props);
@@ -810,8 +810,7 @@ impl<S: Source> Walk<'_, '_, S> {
             }
         }
         super::element::router_press(&mut props, self.presses.get(&id).copied());
-        let own_id = !(node.props.str(exact_kernel::PropId::Id).is_some() && own(id));
-        svg_props_of(&resolve, &node, &mut props, own_id);
+        svg_props_of(&resolve, &node, &mut props, (!own(id)).then(|| named(id)));
         // A page scroller in a route `navigation.project` hides is off the
         // page (`markDocument`): an inner scroller, not the document's.
         let route_hidden = self.routes.get(&id).is_some_and(|r| r.hidden);
@@ -907,14 +906,7 @@ impl<S: Source> Walk<'_, '_, S> {
                 node.style.display,
                 exact_kernel::Display::Flex | exact_kernel::Display::Grid
             )) << 12);
-        let z = node
-            .style
-            .mask
-            .has(exact_kernel::StyleId::ZIndex)
-            .then_some(node.style.z_index)
-            .flatten()
-            .map(|z| z.clamp(-paint_order::Z_MAX, paint_order::Z_MAX));
-        let z = z.map_or_else(|| "null".into(), |z| z.to_string());
+        let z = assets::nodes::z_index(node.style).map_or_else(|| "null".into(), |z| z.to_string());
         let mut attrs: Vec<(String, Option<String>)> = Vec::new();
         if element == "img" {
             let decoding = match props.get("decoding").map(String::as_str) {

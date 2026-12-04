@@ -1198,7 +1198,7 @@ impl Em<'_> {
                     .map_err(|x| format!("node {i}: {x}"))?;
                 self.counted(i, &e, k, scope, f)
             };
-            self.paint_binding(node_type, &b, &e, &f);
+            self.paint_binding(i, node_type, &b, &e, &f);
             match b.kind {
                 BindingKind::Prop if markdown && b.id == PropId::Text as u16 => {
                     self.markdown(i, &e, &f, plan.code(b.expr))

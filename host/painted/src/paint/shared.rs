@@ -194,7 +194,10 @@ impl Painter {
         let rect = self.node_rect(&node, offset, &shown);
         let paint = BoxPaint::capture(&node, walk.scene.kernel, shown.dark.unwrap_or(self.dark));
         let geometry = paint.geometry(rect);
-        let transform = if shown.lowered & crate::host::lower::LOWER_TRANSFORM == 0 {
+        let transform = if shown.lowered
+            & (crate::host::lower::LOWER_TRANSFORM | crate::host::lower::LOWER_DRAG_TRANSFORM)
+            == 0
+        {
             ts.pre_concat(
                 shown.transform(rect, node.style.transform_origin.resolve(rect.2, rect.3)),
             )
@@ -237,7 +240,9 @@ impl Painter {
         // one's arrives (LLP 1013.000 D4 item 4).
         let turned_by_reader = |id| {
             let p = (walk.scene.presented)(id);
-            p.lowered & crate::host::lower::LOWER_TRANSFORM != 0
+            p.lowered
+                & (crate::host::lower::LOWER_TRANSFORM | crate::host::lower::LOWER_DRAG_TRANSFORM)
+                != 0
                 && (p.rotate != 0.0 || p.scale.0 * p.press <= 0.0 || p.scale.1 * p.press <= 0.0)
         };
         let upright = transform.kx == 0.0

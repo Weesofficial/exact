@@ -532,4 +532,115 @@ class LayersTest {
         opacityLayers.sample(250_000_000L)
         assertEquals(0.25f, opacityLayers.node(9).alpha, 1e-3f)
     }
+
+    @Test fun layerBaseUpdatesTransformAndAlphaWithoutRerecording() {
+        var recorded = 0
+        val layers = Layers({ _, _, _, _, _, _ -> recorded++ })
+        val header = intArrayOf(
+            2f.toRawBits(), 0, 0, 2f.toRawBits(), 0, 0, // scale 2x
+            0, 0, // pivot
+            0, 0, 1f.toRawBits(), 0, 1f.toRawBits(), 0, 0, 1f.toRawBits(), // identity base
+            -1, // no dash
+        )
+        layers.set(5, IntBuffer.wrap(header), 0, header.size)
+        layers.sample(0L)
+        assertEquals(0f, layers.node(5).translationX, 1e-3f)
+        assertEquals(1f, layers.node(5).alpha, 1e-3f)
+
+        val baseUpdate = intArrayOf(
+            30f.toRawBits(), 0, 1f.toRawBits(), 0, 0.4f.toRawBits(), 0, 0, 1f.toRawBits()
+        )
+        layers.base(5, IntBuffer.wrap(baseUpdate), 0)
+        assertTrue(layers.playing())
+        assertFalse(layers.sample(16_000_000L))
+        assertEquals(60f, layers.node(5).translationX, 1e-3f)
+        assertEquals(0.4f, layers.node(5).alpha, 1e-3f)
+        assertEquals(0, recorded)
+
+        // Resetting back to 0 translation also updates the node in place.
+        val zeroBase = intArrayOf(
+            0, 0, 1f.toRawBits(), 0, 1f.toRawBits(), 0, 0, 1f.toRawBits()
+        )
+        layers.base(5, IntBuffer.wrap(zeroBase), 0)
+        assertFalse(layers.sample(32_000_000L))
+        assertEquals(0f, layers.node(5).translationX, 1e-3f)
+        assertEquals(1f, layers.node(5).alpha, 1e-3f)
+        assertEquals(0, recorded)
+    }
+
+    @Test fun layerBaseWithNegativeTranslationWalksThroughAllFourStreamWalkers() {
+        val baseNeg = intArrayOf(
+            34, 1, (-1f).toRawBits(), 0, 1f.toRawBits(), 0, 0.5f.toRawBits(), 0, 0, 1f.toRawBits()
+        )
+        // 1. Structure.end consumes 10 words even with negative tx bits.
+        val replayOps = intArrayOf(29, 1) + baseNeg + intArrayOf(29, 2)
+        val replayBuf = IntBuffer.wrap(replayOps)
+        assertEquals(12, Structure().end(replayBuf, 2))
+
+        // 2. Player.replay continues past op 34 and draws subsequent layer references.
+        val visited = ArrayList<Int>()
+        val n1 = RenderNode("l1").apply { setPosition(0, 0, 10, 10); beginRecording(); endRecording() }
+        val n2 = RenderNode("l2").apply { setPosition(0, 0, 10, 10); beginRecording(); endRecording() }
+        val player = Player(emptyMap()).apply {
+            width = 100; height = 100
+            layer = { id -> visited.add(id); if (id == 1) n1 else n2 }
+        }
+        val host = RenderNode("host").apply { setPosition(0, 0, 100, 100) }
+        val c = host.beginRecording()
+        player.replay(c, replayBuf, 0, replayOps.size)
+        host.endRecording()
+        assertEquals(listOf(1, 2), visited)
+
+        // 3. Bounds.measure skips op 34 and bounds shapes that follow it.
+        val fillAfterBase = baseNeg + intArrayOf(
+            2, 0xff0000ff.toInt(), 10f.toRawBits(), 10f.toRawBits(), 20f.toRawBits(), 20f.toRawBits()
+        ) + IntArray(8)
+        val out = android.graphics.RectF()
+        assertTrue(Bounds().measure(IntBuffer.wrap(fillAfterBase), 0, fillAfterBase.size, out))
+        assertEquals(8f, out.left, 1e-3f)
+        assertEquals(32f, out.right, 1e-3f)
+
+        // An unclipped row (e.g. UNCLIPPED bit 30) must measure as unbounded so enclosing layers don't clip it.
+        val unclippedRow = RenderNode("row").apply { setPosition(0, 0, 100, 116); setClipToBounds(false) }
+        val rowBounds = Bounds().apply { row = { if (it == 5) unclippedRow else null } }
+        assertFalse(rowBounds.measure(IntBuffer.wrap(intArrayOf(17, 5, 0, 0)), 0, 4, android.graphics.RectF()))
+
+        // 4. ExactView.keepSlots walks past op 34 with negative tx and keeps later slot sets.
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).get()
+        activity.intent.putExtra("async", "0")
+        val view = ExactView(activity, false) {}
+        val viewLayers = ExactView::class.java.getDeclaredField("layers").apply { isAccessible = true }.get(view) as Layers
+        val viewSlots = ExactView::class.java.getDeclaredField("slots").apply { isAccessible = true }.get(view) as Slots
+        viewLayers.set(1, IntBuffer.wrap(layerWords), 0, layerWords.size)
+        val slotNode = viewSlots.node(9)
+        val slotBody = intArrayOf(24, 9, background.size) + background
+        val setsOps = baseNeg + slotBody
+        val later = Structure.Later(IntBuffer.wrap(setsOps), 0, 0).apply { end = setsOps.size }
+        view.keepSlots(later)
+        viewLayers.sample(16_000_000L)
+        assertEquals(-1f, viewLayers.node(1).translationX, 1e-3f)
+        assertEquals(0.5f, viewLayers.node(1).alpha, 1e-3f)
+        assertTrue(slotNode.hasDisplayList())
+    }
+
+    @Test fun deferredLayerSetSurvivesFreedRowAndReplacementLayerBase() {
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).get()
+        activity.intent.putExtra("async", "0")
+        val view = ExactView(activity, false) {}
+        val viewLayers = ExactView::class.java.getDeclaredField("layers").apply { isAccessible = true }.get(view) as Layers
+        val layerSetOp = intArrayOf(30, 7, layerWords.size) + layerWords
+        val baseOp = intArrayOf(34, 7, 25f.toRawBits(), 0, 1f.toRawBits(), 0, 0.75f.toRawBits(), 0, 0, 1f.toRawBits())
+
+        // A waiting row carrying LAYER_SET freed before being made must still record its layer.
+        val freedRow = Structure.Later(IntBuffer.wrap(layerSetOp), 0, 0).apply {
+            end = layerSetOp.size
+            after.add(baseOp)
+        }
+        view.keepSlots(freedRow)
+        viewLayers.sample(16_000_000L)
+        val node = viewLayers.node(7)
+        assertTrue("deferred LAYER_SET kept when waiting row is freed", node.hasDisplayList())
+        assertEquals(25f, node.translationX, 1e-3f)
+        assertEquals(0.75f, node.alpha, 1e-3f)
+    }
 }

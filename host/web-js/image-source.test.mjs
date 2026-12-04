@@ -3,7 +3,7 @@
 // in a browser, under the agent, and as served pages.
 import { afterAll, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { open } from '../../scripts/agent.mjs';
@@ -490,4 +490,32 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a se
     await twoFrames(page);
     expect([await shown(page), await marks()]).toEqual([{ ...file, loads: '1', symbols: 'function' }, ['data-symbol-sized']]);
   } finally { late.release(); await browser.close(); server.stop(true); }
+}, 90000);
+
+// GitHub #3281's app, as a development build: its plan binds a tinted picture's source and reads `exactTime()`, and
+// Rolldown gives image-pass.js a chunk of its own, which the browser runs before the entry has filled the runtime link.
+const OWN_CHUNK = `shape Now
+  epochAtZero: number
+
+component App
+  resource now = exactTime() as shape Now
+  view
+    image (now.epochAtZero > 0 ? "assets/a.svg" : "assets/b.svg") -exact-tint-color="currentcolor" width=16 height=16 testId="pic"
+`;
+let ownChunk;
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a page boots where image-pass.js is a chunk that runs before the entry`, async () => {
+  const dist = (ownChunk ??= build('own-chunk', OWN_CHUNK, 'js')), server = serve(dist), browser = await suiteBrowser(engine);
+  try {
+    // Without that chunk the page boots whatever the module reads as it loads.
+    expect(readdirSync(dist).filter(name => /^image-pass-.*\.js$/.test(name)).length).toBe(1);
+    const page = await browser.newPage(), errors = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    await page.goto(server.url.href);
+    await page.waitForFunction(() => globalThis.exact?.ready === true);
+    const template = await page.evaluate(() => {
+      const e = document.querySelector('[data-testid="pic"]');
+      return [e.hasAttribute('data-exact-tinted'), e.style.getPropertyValue('mask-image') === `url(${JSON.stringify(e.getAttribute('src'))})`];
+    });
+    expect([engine, template, errors]).toEqual([engine, [true, true], []]);
+  } finally { await browser.close(); server.stop(true); }
 }, 90000);

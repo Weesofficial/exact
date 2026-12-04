@@ -112,7 +112,7 @@ internal class Structure {
         13 -> skipPath(b, i + 6); 14 -> i + 18; 15 -> i + 6 + b.get(i + 5); 16 -> i + 1; 17 -> i + 4; 18 -> i + 2
         19 -> i + 26; 20 -> i + 2; 21 -> i + 1; 23 -> i + 2; 24, 30, 31 -> i + 3 + b.get(i + 2); 25 -> i + 3 + b.get(i + 2); 43 -> i + 2 + b.get(i + 1); 44 -> i + 2
         26 -> i + 3 + (b.get(i + 2) + 3) / 4; 27 -> i + 14; 42 -> i + 14 + 2 * b.get(i + 1); 28 -> i + 16 + (b.get(i + 15) + 3) / 4; 29 -> i + 2
-        32 -> i + 2; 33 -> i + 3; 40 -> i + 27; 41 -> fontAxesEnd(b, i)
+        32 -> i + 2; 33 -> i + 3; 34 -> i + 10; 40 -> i + 27; 41 -> fontAxesEnd(b, i)
         45 -> i + 2 + b.get(i + 1)
         46 -> i + 1
         47, 49 -> i + 2
@@ -190,7 +190,7 @@ internal class Structure {
             val outer = top?.outer ?: 0
             when (op) {
                 // Definitions: the reader's kept things, not this drawing.
-                10, 11, 12, 15, 18, 24, 26, 30, 31, 32, 33, 41 -> {}
+                10, 11, 12, 15, 18, 24, 26, 30, 31, 32, 33, 34, 41 -> {}
                 17, 55 -> {
                     val id = b.get(i + 1)
                     put(op)

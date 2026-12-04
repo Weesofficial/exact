@@ -13,9 +13,9 @@ pub(crate) struct Table(
 );
 
 impl Table {
-    /// Node `node`'s runtime writes `name` beside its bound style row `row`: a mark, or the property a bound font
-    /// size keeps a text style's fill in, `shell` where that fill is conditional on the control's shell. In the
-    /// order the runtime's bindings run.
+    /// Node `node`'s runtime writes `name` beside its bound style row `row`: a mark, a bound z-index's
+    /// `data-exact-zi`, or the property a bound font size keeps a text style's fill in, `shell` where that fill
+    /// is conditional on the control's shell. In the order the runtime's bindings run.
     pub(crate) fn bind(&mut self, node: u32, row: u16, name: &str, shell: bool) {
         let bound = self.1.entry(node).or_default();
         if !bound.iter().any(|(r, n, _)| *r == row && n == name) {
@@ -74,6 +74,8 @@ impl Table {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     /// A node's entry holds what `h` gives its element: the class of its static rows and its `data-` attributes, the
     /// look set among them; a development build says its elements name their nodes; a node with neither a class nor a
     /// mark has no entry.
@@ -158,6 +160,29 @@ mod tests {
         );
     }
 
+    /// A bound `z-index` is served as the runtime writes it for the paint pass (`data-exact-zi`): the integer the
+    /// node holds, clamped as the paint summary's, whether or not it applies to the box. `auto` and a value the
+    /// row does not take are no attribute.
+    #[test]
+    fn a_served_element_carries_its_bound_z_index() {
+        let (root, bare) = served(
+            "component App\n  state layer = 20\n  state top = 2147483647\n  state flat = \"auto\"\n  state far = 3000000000\n  view\n    column\n      view position=\"relative\" z-index=layer testId=\"layered\"\n      view position=\"relative\" z-index=top testId=\"top\"\n      view position=\"relative\" z-index=flat testId=\"flat\"\n      view position=\"relative\" z-index=far testId=\"far\"\n      view\n        view z-index=layer testId=\"unapplied\"\n",
+        );
+        let z = |id: &str| {
+            let at = root.find(&format!(" data-testid=\"{id}\"")).unwrap();
+            let tag = &root[root[..at].rfind('<').unwrap()..at + root[at..].find('>').unwrap()];
+            let z = tag.split_once(" data-exact-zi=\"")?.1;
+            Some(z[..z.find('"')?].to_string())
+        };
+        let served: Vec<_> = ["layered", "top", "flat", "far", "unapplied"]
+            .map(z)
+            .into_iter()
+            .map(|z| z.unwrap_or_default())
+            .collect();
+        assert_eq!(served, ["20", "2147483645", "", "", "20"], "{root}");
+        assert!(!bare.contains("data-exact-zi"), "{bare}");
+    }
+
     /// A row that waits to adopt is decided by its served paint summary, which says that a bound row makes it
     /// stack. A `z-index` beside that row does not stand for it: it applies only to a positioned node or a flex
     /// or grid item, which the runtime decides from the summary's other facts.
@@ -215,6 +240,48 @@ mod tests {
             root.contains(" id=\"icon\"") && root.contains(" href=\"#icon\""),
             "{root}"
         );
+    }
+
+    /// A literal SVG `id` is served under the DOM id the runtime's template names its plan node by, which the
+    /// node's static class and `href` name too, however many views come before the element: a keyed list's rows,
+    /// and the earlier copies of what a list repeats. The wasm runtime's document names each element for its view.
+    #[test]
+    fn a_served_literal_svg_id_is_the_templates() {
+        let source = "component App\n  state items = [\"a\", \"b\"]\n  view\n    column\n      for t in items key=t\n        text t\n      for t in items key=t\n        svg viewBox=\"0 0 24 24\"\n          defs\n            linearGradient id=\"fade\"\n              stop offset=0 stop-color=\"#000000\"\n            linearGradient id=\"again\" href=\"#fade\"\n          path d=\"M0 0H24V24H0Z\" fill=\"url(#fade)\" stroke=\"url(#again)\"\n";
+        let css = crate::emit::emit(&contract::compile(source).unwrap(), false, false)
+            .unwrap()
+            .css;
+        let (root, bare) = served(source);
+        let ids = |html: &str, name: &str| -> Vec<String> {
+            html.split(&format!(" data-exact-id=\"{name}\""))
+                .filter_map(|before| {
+                    let tag = &before[before.rfind('<')?..];
+                    let id = &tag[tag.find(" id=\"")? + 5..];
+                    Some(id[..id.find('"')?].to_string())
+                })
+                .collect()
+        };
+        let (fade, again) = (ids(&root, "fade"), ids(&root, "again"));
+        assert_eq!((fade.len(), again.len()), (2, 2), "{root}");
+        assert!(fade[0] == fade[1] && again[0] == again[1], "{root}");
+        for class in [
+            format!("fill:url(#{});", fade[0]),
+            format!("stroke:url(#{});", again[0]),
+        ] {
+            assert!(css.contains(&class), "{class}: {css}");
+            assert_eq!(root.matches(&class).count(), 2, "{class}: {root}");
+        }
+        assert_eq!(
+            root.matches(&format!(" href=\"#{}\"", fade[0])).count(),
+            2,
+            "{root}"
+        );
+        let views: BTreeSet<&str> = bare
+            .split(" id=\"x")
+            .skip(1)
+            .filter_map(|id| id.split('"').next())
+            .collect();
+        assert_eq!(views.len(), 4, "{bare}");
     }
 
     /// The runtime's template names a reference's target among the literal ids alone, so a bound `id` that holds

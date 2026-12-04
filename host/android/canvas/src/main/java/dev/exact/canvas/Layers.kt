@@ -398,6 +398,17 @@ internal class Layers(
         l.settled = l.tracks.isEmpty() && !hadTracks && !wasPending && !l.resetTurns
     }
 
+    /** Op 34: layer [id]'s base values updated without re-recording its drawing. */
+    fun base(id: Int, b: IntBuffer, at: Int) {
+        val l = layers[id] ?: return
+        for (k in 0 until 8) l.base[k] = java.lang.Float.intBitsToFloat(b.get(at + k))
+        val hadTransform = !l.tx.isNaN()
+        val baseTurns = l.base[0] != 0f || l.base[1] != 0f || l.base[2] != 1f || l.base[3] != 0f || l.base[7] != 1f
+        if ((hadTransform || baseTurns) && !l.turns) l.resetTurns = true
+        val needsAlphaSync = if (l.alpha.isNaN()) l.base[4] != 1f else l.alpha != l.base[4]
+        if (!l.settled || l.tracks.isNotEmpty() || l.resetTurns || hadTransform || needsAlphaSync || l.composited) l.settled = false
+    }
+
     /** Op 32: freed with the next stream (a row recorded before may still draw it this frame). */
     fun free(id: Int) { freeing.add(id) }
 

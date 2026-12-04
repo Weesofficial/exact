@@ -139,7 +139,8 @@ pub fn element_children(plan: &Plan, sites: &crate::emit::Sites) -> Vec<Vec<u32>
 /// with its literal rows and props, under its element parent with every
 /// region's arms flattened in; with each node's element children. Its
 /// rows are what the parts are made from, and what the inspect table
-/// (inspect.rs) reads.
+/// (inspect.rs) reads. An SVG element's DOM id is named for its view here,
+/// which a served document follows (`exact_web` `NodeTables::view`).
 pub fn static_tree(
     plan: &Plan,
     sites: &crate::emit::Sites,

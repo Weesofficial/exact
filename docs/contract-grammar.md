@@ -1940,11 +1940,14 @@ variant for each member (the first is the `Default`), `as_str`, `Display`,
 `String` there. Two members that become one Rust variant name are refused,
 naming both.
 
-`Router`, `Tab`, `Entry`, and `Params` are introduced by routes. The compiler
-also declares `Geometry` (geometry reads), `Failure` (`failure(x)`'s
+`Router`, `Tab`, `Entry`, `Params` and `SharedFiles` are introduced by routes. The
+compiler also declares `Geometry` (geometry reads), `Failure` (`failure(x)`'s
 `{ code: string, message: string, reason: string }`), `MarkdownSelection` (the `select`
-payload) and `Picked` (a file input's `change` payload). None of these is
-constructible. The actual sources are [`format.json`](../plan/tables/format.json),
+payload), `Picked` (a file input's `change` payload) and others, such as `Selection`
+and `MouseEvent`. None of these is constructible, and an app's `shape` cannot take the
+name of one: a name of routes is refused in an app that declares `routes`
+(`type-shape-reserved`), and each other name in every app (`type-duplicate-shape`).
+The actual sources are [`format.json`](../plan/tables/format.json),
 [`runner/src/stdlib.rs`](../runner/src/stdlib.rs), and the compiler's type/lowering
 modules. A function available in JavaScript, CSS, Swift, or a data module does
 not automatically become a Contract function.

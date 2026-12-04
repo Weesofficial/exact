@@ -5,7 +5,7 @@
 //! that draws what the last stream drew and defines nothing new (a touch
 //! down that changes nothing shown, after a stream that defined rows) is no
 //! new frame for the reader: no ingest, no replay, no redraw of the window.
-use super::layer::{CLOCK, LAYER_FREE, LAYER_REF, LAYER_SET, TRACKS};
+use super::layer::{CLOCK, LAYER_BASE, LAYER_FREE, LAYER_REF, LAYER_SET, TRACKS};
 use super::*;
 use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard};
@@ -103,6 +103,7 @@ pub(crate) fn end(b: &[u32], i: usize) -> Option<usize> {
         RING => i + 26,
         SLOT_SET | LAYER_SET | TRACKS => i + 3 + at(2)?,
         CLOCK => i + 3,
+        LAYER_BASE => i + 10,
         shared::STATE | shared::SET => i + 2 + at(1)?,
         shared::DRAW => i + 3,
         _ => return None,
@@ -142,6 +143,7 @@ fn defines(op: u32) -> bool {
             | ROW_FREE
             | SLOT_SET
             | LAYER_SET
+            | LAYER_BASE
             | TRACKS
             | LAYER_FREE
             | CLOCK
@@ -195,7 +197,7 @@ fn carry_definitions(older: &[u32], newer: &mut Vec<u32>) -> bool {
         if defines(older[i]) {
             row_sets = match older[i] {
                 ROW_BEGIN => older[i + 2] & (1 << 31) == 0,
-                SLOT_SET | LAYER_SET | TRACKS | CLOCK => row_sets,
+                SLOT_SET | LAYER_SET | LAYER_BASE | TRACKS | CLOCK => row_sets,
                 _ => false,
             };
             definitions.extend_from_slice(&older[i..j]);
@@ -208,7 +210,7 @@ fn carry_definitions(older: &[u32], newer: &mut Vec<u32>) -> bool {
     if row_sets
         && newer
             .first()
-            .is_some_and(|op| matches!(*op, SLOT_SET | LAYER_SET | TRACKS | CLOCK))
+            .is_some_and(|op| matches!(*op, SLOT_SET | LAYER_SET | LAYER_BASE | TRACKS | CLOCK))
     {
         return false;
     }

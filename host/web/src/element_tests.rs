@@ -589,7 +589,7 @@ fn svg_geometry_attributes_preserve_css_lengths() {
             has_looks: false,
         };
         let mut out = super::SortedMap::new();
-        super::svg_props_of(&|_, _| None, &facts, &mut out, true);
+        super::svg_props_of(&|_, _| None, &facts, &mut out, Some(facts.id));
         assert_eq!(
             out.get("height").map(String::as_str),
             Some(expected),
@@ -639,7 +639,7 @@ fn complex_svg_geometry_attributes_take_the_initial_value() {
                 has_looks: false,
             };
             let mut out = super::SortedMap::new();
-            super::svg_props_of(&|_, _| None, &facts, &mut out, true);
+            super::svg_props_of(&|_, _| None, &facts, &mut out, Some(facts.id));
             assert!(out.get(name).is_none(), "{kind:?}: {length}");
         }
     }

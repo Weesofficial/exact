@@ -1,11 +1,9 @@
 import { symbolPlaceholder, tintPass } from "../web/symbol-geometry.js";
 // The pass over the pictures a page keeps, on the JS target: a tinted raster's template (LLP 1011 §3), and, where
 // symbols.js is on the page, its symbols and `app:/` files. Imported by an app's module whose plan tints a raster and
-// draws no symbol (symbols.rs `Use::link`), and by symbols.js. The app fills the runtime link through image-link.js
-// before this module runs.
+// draws no symbol (symbols.rs `Use::link`), and by symbols.js. The app fills the runtime link through image-link.js;
+// a bundler may run this module's chunk before the app's, so each name is read off the link where it is used.
 import { rt } from "./rt-link.js";
-
-const { After, Hooks, clock, onEnd } = rt;
 
 // The commit pass visits symbols, app:/ images and tinted rasters until their
 // scope ends, in place of document-wide queries (LLP 1071.001 A7).
@@ -15,7 +13,7 @@ export const image = e => {
   Dirty.add(e);
   if (!Images.has(e)) {
     Images.add(e);
-    onEnd(() => {
+    rt.onEnd(() => {
       Images.delete(e);
       Dirty.delete(e);
       PendingConnect.delete(e);
@@ -149,7 +147,7 @@ function flush() {
 // there no such pass waits. The rasters' pass (`plain`) writes none, and waits in every engine.
 let Framed = 0, Sized;
 function framed() {
-  if (!Images.size || clock.agent || document.visibilityState !== "visible") return false;
+  if (!Images.size || rt.clock.agent || document.visibilityState !== "visible") return false;
   if (Framed) return true;
   const e = globalThis.event;
   if (!(e instanceof UIEvent) || e instanceof FocusEvent || !e.isTrusted && !rt.isInputClick(e)) return false;
@@ -268,7 +266,7 @@ export function watch(refresh) {
   // A frame the pass before this one waits for (the rasters', where symbols.js arrives after a press) is not this
   // one's to keep: its first run is scheduled as its own writes need (`framed`).
   if (Framed) { cancelAnimationFrame(Framed); Framed = 0; schedule(); }
-  if (!After.includes(schedule)) After.push(schedule);
+  if (!rt.After.includes(schedule)) rt.After.push(schedule);
   if (typeof window !== "undefined" && !globalThis.__exactRender) {
     (globalThis.exact ??= {}).refreshSymbols = scheduleAll;
     // A bare plan need not commit on resize, nor when the colour scheme or the
@@ -300,7 +298,7 @@ export const prepare = () => void tints();
  * a file goes through (image-source.js). */
 export function rasters() {
   // A literal raster as it is built or adopted; symbols.js takes a symbol and an `app:/` file too.
-  Hooks.image = e => template(e, e.getAttribute("src"), true);
+  rt.Hooks.image = e => template(e, e.getAttribute("src"), true);
   if (typeof document === "undefined") return template;
   watch(targets => {
     if (typeof window === "undefined" || globalThis.__exactRender) return; // the render host's document computes no style

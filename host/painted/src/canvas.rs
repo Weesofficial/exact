@@ -902,8 +902,7 @@ impl Backend for Recorder {
             return 0;
         };
         // The reader's node reaches from the origin to the far edge of what
-        // the row covers; a row that recorded nothing (a list's spacer for
-        // the rows it has not mounted, a million px tall) covers nothing.
+        // the row covers; an empty row covers nothing.
         let s = self.scale;
         let (w, h) = if self.ops.len() == at + 6 {
             (1.0, 1.0)
@@ -912,8 +911,6 @@ impl Backend for Recorder {
         };
         self.ops[at + 3] = (w.max(1.0) * s).to_bits();
         self.ops[at + 4] = (h.max(1.0) * s).to_bits();
-        // The node cannot reach further left or up than the pad: a filter that
-        // does is drawn unclipped (LLP 1172.023.001 D1).
         if filtered && (bounds.0 < -ROW_PAD || bounds.1 < -ROW_PAD) {
             self.ops[at + 2] |= UNCLIPPED;
         }

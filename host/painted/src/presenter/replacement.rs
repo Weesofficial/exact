@@ -288,7 +288,11 @@ impl<D: DataSource> Presenter<D> {
     /// replacement was waiting, and so wants a turn.
     pub fn set_touching(&mut self, on: bool) -> bool {
         self.touching = on;
-        !on && self.replacement_pending().is_some()
+        let freed = !on && self.host.end_drag_layers();
+        if freed {
+            self.dirty = true;
+        }
+        freed || (!on && self.replacement_pending().is_some())
     }
 
     /// Record whether a native package holds warm OTA replacement (LLP 1030.003 D5).

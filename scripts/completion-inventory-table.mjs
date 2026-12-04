@@ -438,7 +438,7 @@ export const classifications = [
       "Host::agent Host::app_files Host::app_roots Host::carry Host::content_region Host::engine Host::executor Host::executor_with Host::grants Host::kernel Host::log " +
       "Host::now Host::preorder Host::presented Host::roots Host::runner Host::size_new_symbols Host::take_commands Host::take_surface_updates Host::viewport Host::wants_frames"],
     ["painted:host/painted/src/host_navigation.rs", "Host::project_navigation Host::router_op"], ["painted:host/painted/src/host_dispatch.rs", "Host::document_value Host::mark_inputs"],
-    ["painted:host/painted/src/lower.rs", "Host::layer_tracks Host::lower_eligibility Host::spinner_tracks"],
+    ["painted:host/painted/src/lower.rs", "Host::drag_layer_eligible Host::drag_layer_eligible_self Host::drag_row_ancestors Host::layer_tracks Host::lower_eligibility Host::reconcile_drag_layers Host::spinner_tracks Host::waiting_playable_transition_mask"],
     ["painted:host/painted/src/media_session.rs", "handled"],
     ["painted:host/painted/src/paint_motion.rs", "Host::inheritors_of Host::presented_path"],
     ["painted:host/painted/src/presenter.rs",

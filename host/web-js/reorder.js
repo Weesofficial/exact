@@ -7,14 +7,13 @@
 // carries none of it.
 import { inertAncestor } from './navigation.js';
 import { rt } from "./rt-link.js"; // (rt.js's own, as a lazy chunk takes them: rt-link.js)
-const { clock, every, commit, journal, Origin } = rt;
-const asPerson = f => Origin ? Origin.as(Origin.person(), f) : f();
 import { dragTarget } from './drag-target.js';
 
-// The runner's journal line (rt.js `say`).
-const say = line => journal.push(`t=${clock.now} ${line}`);
-
 export function install({ internals: { Collection, SizeIndex, Lists: windowed, Views, viewId, noise, find, minEpoch, settled, controller } }, hooks, After) {
+  const { clock, every, commit, journal, Origin } = rt;
+  const asPerson = f => Origin ? Origin.as(Origin.person(), f) : f();
+  // The runner's journal line (rt.js `say`).
+  const say = line => journal.push(`t=${clock.now} ${line}`);
   const sections = new WeakMap();
   let candidate = null;
   const local = view => [ReorderOwner, candidate].find(c => c?.card && c.view === view && c.card.isConnected);

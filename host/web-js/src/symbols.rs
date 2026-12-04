@@ -140,8 +140,9 @@ impl Use {
     }
 
     /// The modules the app imports and their call in the app's body. A link
-    /// module comes first: symbols.js and image-pass.js read the runtime's
-    /// objects off the link as they start (symbols-link.js, image-link.js).
+    /// module comes first: symbols.js reads the runtime's objects off the
+    /// link as it starts (symbols-link.js). image-pass.js reads them where it
+    /// uses them (image-link.js).
     ///
     /// A plan with an image whose written source is a symbol or an `app:/`
     /// file links symbols.js. One that only binds sources links

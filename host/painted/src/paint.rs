@@ -481,6 +481,7 @@ struct Walk<'a, 'b> {
     scrollbar_cover: bool,
     scroll_grids: Vec<(ViewId, Option<f32>)>,
     hit_space: Option<(Transform, Option<Rect4>)>,
+    in_drag_transform: bool,
     boxes: Vec<PaintedBox>,
     text: BTreeMap<exact_kernel::NodeKey, Rc<Paragraph>>,
     fields: HashMap<ViewId, Rc<field::PaintedField>>,
@@ -777,6 +778,7 @@ impl Painter {
             scrollbar_cover: self.scrollbars.enabled,
             scroll_grids: grid::page_scroll_grid(self.grid()),
             hit_space: None,
+            in_drag_transform: false,
             boxes: Vec::with_capacity(self.boxes_hint),
             text: BTreeMap::new(),
             fields: HashMap::new(),
@@ -953,29 +955,17 @@ impl Painter {
         let (hit_parent, hit_clip) = walk.hit_space.unwrap_or((ts, clip_rect));
         let mut hit_p = p;
         hit_p.press_translate = [0.; 4];
-        let layer = match flat {
-            true => layer::Opened { lowered: 0 },
-            false => self.box_layer(node.key, &p, (x, y, w, h), origin, ts),
-        };
-        self.damage.unsupported |= layer.lowered != 0;
-        let ts = if layer.transform() {
-            // The layer turns it; a layout transition's offset is drawn.
-            ts.pre_translate(p.layout[0], p.layout[1])
-        } else if p.moves() && !flat {
-            // About `transform-origin`, the centre unless authored (LLP 1061 D6).
-            ts.pre_concat(p.transform((x, y, w, h), origin))
-        } else {
-            ts
-        };
-        let hit_ts = if flat {
-            hit_parent
-        } else if layer.transform() {
-            hit_parent.pre_translate(p.layout[0], p.layout[1])
-        } else if !hit_p.moves() {
-            hit_parent
-        } else {
-            hit_parent.pre_concat(hit_p.transform((x, y, w, h), origin))
-        };
+        let (layer, ts, hit_ts, prev_drag) = self.enter_box_layer(
+            walk,
+            node.key,
+            &p,
+            &hit_p,
+            (x, y, w, h),
+            origin,
+            ts,
+            hit_parent,
+            flat,
+        );
         walk.hit_space = (hit_ts != ts || hit_clip != clip_rect).then_some((hit_ts, hit_clip));
         let scrolls = {
             let (ox, oy) = effective_overflow(&node);
@@ -997,7 +987,10 @@ impl Painter {
                 && visible,
             visible,
             projective: None,
-            affine: Some((ts, (x, y, w, h))),
+            affine: Some((
+                if walk.in_drag_transform { hit_ts } else { ts },
+                (x, y, w, h),
+            )),
             // A reaching box takes the hits in its reached frame, snapped outward as it is painted; what reads its
             // geometry keeps its laid-out box
             hit: (walk.hit_space.is_some() || p.claimed()).then(|| {
@@ -1026,8 +1019,15 @@ impl Painter {
                         .unwrap_or_default(),
                 )
             }),
-            rect: bbox(ts, (x, y, w, h)),
-            clip: clip_rect,
+            rect: bbox(
+                if walk.in_drag_transform { hit_ts } else { ts },
+                (x, y, w, h),
+            ),
+            clip: if walk.in_drag_transform {
+                hit_clip
+            } else {
+                clip_rect
+            },
             scroll: scrolls.then(|| walk.scene.scroll.get(&id).copied().unwrap_or((0.0, 0.0))),
             claim: p.scroll.map(Box::new),
         });
@@ -1100,6 +1100,7 @@ impl Painter {
             None => {}
         }
         self.layer_close(layer);
+        walk.in_drag_transform = prev_drag;
     }
 
     #[allow(clippy::too_many_arguments)]

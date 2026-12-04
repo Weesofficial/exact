@@ -137,6 +137,8 @@ impl<D: DataSource> Host<D> {
         committed: Option<Box<dyn FnOnce(exact_runner::InputCommit) + Send>>,
     ) -> Option<String> {
         let event = self.document_value(view, event);
+        let pan = matches!(event, Event::Pan(..));
+        let pan_release = matches!(event, Event::PanRelease(..));
         let press = matches!(event, Event::Press | Event::PressWith(_));
         let refused = |host: &Self, dialog| {
             let refusal = if host.neutral_dialog_invoker(view) {
@@ -159,14 +161,47 @@ impl<D: DataSource> Host<D> {
         // At the event's time: an action's `performanceNow()` is the host's (LLP 1096 D3).
         // The checks above read the event as it is; the person's act marks it for the runner.
         let event = event.acted(self.acts.open);
-        let a = crate::traced(c"exact dispatch", || match committed {
-            Some(committed) => {
+        let this_pan = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let a = crate::traced(c"exact dispatch", || {
+            if pan || pan_release {
+                let flag = std::sync::Arc::clone(&self.pan_state);
+                let this_pan_cb = std::sync::Arc::clone(&this_pan);
+                let pending = std::sync::Arc::clone(&self.pending_pan_releases);
+                if pan_release {
+                    pending.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
                 self.runner
-                    .dispatch_at_with_receipt(view, event, self.now_ms, committed)
+                    .dispatch_at_with_receipt(view, event, self.now_ms, move |ic| {
+                        if pan && matches!(ic, exact_runner::InputCommit::Committed { .. }) {
+                            this_pan_cb.store(true, std::sync::atomic::Ordering::Relaxed);
+                            flag.fetch_or(
+                                crate::host::PAN_COMMITTED,
+                                std::sync::atomic::Ordering::Relaxed,
+                            );
+                        } else if pan_release {
+                            pending.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                            flag.fetch_or(
+                                crate::host::PAN_RELEASE_DONE,
+                                std::sync::atomic::Ordering::Relaxed,
+                            );
+                        }
+                        if let Some(cb) = committed {
+                            cb(ic);
+                        }
+                    })
+            } else {
+                match committed {
+                    Some(committed) => {
+                        self.runner
+                            .dispatch_at_with_receipt(view, event, self.now_ms, committed)
+                    }
+                    None => self.runner.dispatch_at(view, event, self.now_ms),
+                }
             }
-            None => self.runner.dispatch_at(view, event, self.now_ms),
         });
+        self.pan_dispatch = pan && this_pan.load(std::sync::atomic::Ordering::Relaxed);
         let err = self.commit(&a.receipts, a.error.map(|e| format!("{e:?}")));
+        self.pan_dispatch = false;
         if err.is_none() && !a.receipts.is_empty() {
             if let Some(cause) = reveal {
                 self.reveal_cause = Some(cause);

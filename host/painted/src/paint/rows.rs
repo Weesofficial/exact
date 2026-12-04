@@ -260,6 +260,7 @@ pub(super) struct Rows {
     chosen: std::collections::BTreeMap<ViewId, (String, String)>,
     active: bool,
     recording: Option<Capture>,
+    pub(super) uncached_drag: IdSet<ViewId>,
     freed: Vec<u32>,
     /// The rows drawings kept apart hold, by id.
     pins: HashMap<u32, std::rc::Weak<RowPin>>,
@@ -386,7 +387,7 @@ pub(super) fn union(a: Option<Rect4>, b: Rect4) -> Rect4 {
     }
 }
 
-fn within(a: Option<Rect4>, outer: Option<Rect4>) -> Option<Rect4> {
+pub(super) fn within(a: Option<Rect4>, outer: Option<Rect4>) -> Option<Rect4> {
     match (a, outer) {
         (Some(a), Some(b)) => Some(intersect(a, b)),
         (a, None) => a,
@@ -1096,6 +1097,7 @@ impl Painter {
             || ts.ky != 0.0
             || (walk.scene.hidden)(id)
             || matches!(node.layout_position(), Fixed | Sticky)
+            || self.rows.uncached_drag.contains(&id)
             || (!split_sections
                 && self.backend.rows()
                 && self.backend.can_group()
@@ -1165,7 +1167,7 @@ impl Painter {
             for b in &row.boxes {
                 let mut b = b.clone();
                 b.place_row(dx, dy);
-                b.clip = within(b.clip, clip_rect);
+                b.clip_within(clip_rect);
                 walk.boxes.push(b);
             }
             for (k, p) in &row.text {
@@ -1292,14 +1294,8 @@ impl Painter {
         let row_unsupported = std::mem::replace(&mut self.damage.unsupported, unsupported);
         self.damage.unsupported |= row_unsupported;
         for b in &mut walk.boxes[start..] {
-            b.clip = within(b.clip, clip_rect);
-            if let Some(hit) = b.hit.as_mut() {
-                hit.clip = within(hit.clip, clip_rect);
-            }
+            b.clip_within(clip_rect);
         }
-        // What the row can draw: each box within its clip (a scroller's
-        // content box is its whole extent, a horizontal list's thousands of
-        // px wide; only its port shows), one clipped away entirely nothing.
         let covered = boxes
             .iter()
             .filter_map(|b| match b.clip {

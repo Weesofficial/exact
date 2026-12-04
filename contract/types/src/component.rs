@@ -147,7 +147,7 @@ fn a_root_derive_that_holds_an_action_is_refused_at_its_line() {
         ("a", "text `${n}`"),
         ("b(1)", "text `${n}`"),
         ("on ? a : b(2)", "text `${n}`"),
-        ("a", "text `${chosen == chosen}`"),
+        ("a", "button \"go\" press=chosen"),
     ] {
         let file = contract_syntax::parse(&app(derive, view)).unwrap();
         let e = crate::check(&file, |_| false).err().unwrap();
@@ -161,6 +161,29 @@ fn a_root_derive_that_holds_an_action_is_refused_at_its_line() {
     let child = "component App\n  view\n    Wrap()\ncomponent Wrap\n  state n = 0\n  action a\n    n = 1\n  derive chosen = a\n  view\n    Child(tap=chosen)\ncomponent Child\n  props\n    tap: action\n  view\n    button \"go\" press=tap\n";
     let file = contract_syntax::parse(child).unwrap();
     assert!(crate::check(&file, |_| false).is_ok());
+}
+
+/// An action is no value, so two are not compared: `go() == go()` typed
+/// as a `bool`, and lowering read each `go()` as the router's `go`.
+#[test]
+fn actions_are_not_compared() {
+    let root = |derive: &str| {
+        format!(
+            "component App\n  state n = 0\n  action go\n    n = 1\n  action bump(k: number)\n    n = k\n  derive same = {derive}\n  view\n    text `${{same}}`\n"
+        )
+    };
+    let props = "component App\n  state n = 0\n  action go\n    n = 1\n  view\n    Row(tap=go, hold=go)\ncomponent Row\n  props\n    tap: action\n    hold: action\n  view\n    text `${tap == hold}`\n";
+    for (src, line) in [
+        (root("go() == go()"), 7),
+        (root("go != bump"), 7),
+        (root("bump(1) == bump(2)"), 7),
+        (props.to_string(), 12),
+    ] {
+        let file = contract_syntax::parse(&src).unwrap();
+        let e = crate::check(&file, |_| false).err().unwrap();
+        assert_eq!((e.id, e.span.line), ("type-operand", line), "{src}: {e}");
+        assert!(e.message.contains("has no equality"), "{e}");
+    }
 }
 
 /// Check one component, recording each refusal in `sink` and carrying on

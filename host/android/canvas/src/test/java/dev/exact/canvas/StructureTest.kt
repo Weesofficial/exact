@@ -97,4 +97,14 @@ class StructureTest {
         assertArrayEquals(innerNow, s.groupSigs.getValue(2))
         assertArrayEquals(root, s.read(stream, token = token))
     }
+
+    @Test fun layerBaseRemainsADefinitionOutsideTheDrawingSignature() {
+        val s = Structure()
+        val drawOnly = IntBuffer.wrap(intArrayOf(29, 4))
+        val withBase = IntBuffer.wrap(
+            intArrayOf(29, 4, 34, 4, 42f.toRawBits(), 0, 1f.toRawBits(), 0, 0.5f.toRawBits(), 0, 0, 1f.toRawBits())
+        )
+        assertEquals(12, s.end(withBase, 2))
+        assertArrayEquals(s.read(drawOnly) { it }, s.read(withBase) { it })
+    }
 }

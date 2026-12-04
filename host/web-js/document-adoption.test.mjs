@@ -4,6 +4,7 @@ import { beforeAll, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { need } from '../../scripts/coverage.mjs';
+import { decodePng } from '../../scripts/png.mjs';
 import { chromium, suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { renderedPages, warmRustRenderer } from './rendered-pages.mjs';
 import vectors from './served-keys.json';
@@ -180,7 +181,8 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a page ${how === 'js' ? "
 // in while the line height is bound too (conditional on a control's shell where the runtime's template has one, and
 // the row's own value while the row holds none), a bound top border's mark, and the sizing mark of a picture, once
 // for rows that disagree. An element's bound `id` is the id it is served with, and a reference to it its author's
-// unless a literal id has that name.
+// unless a literal id has that name. A bound `z-index` is served as the attribute the paint pass reads: its integer,
+// clamped, on a box it applies to and on one it does not, and none while it is `auto` or out of the row's range.
 const BOUND = `routes nav
   home "/" render=build activate=idle
 
@@ -200,9 +202,17 @@ component Page
   state plain = "none"
   state pick = "a"
   state day = "2026-01-02"
+  state layer = 20
+  state top = 2147483647
+  state far = 3000000000
+  state lift = "5"
+  state flat = "auto"
   action press
     s = "b"
     turn = "45deg"
+    layer = 31
+    lift = "auto"
+    flat = "7"
   view
     column testId="page"
       head title=(s == "a" ? "Adopt" : "Pressed")
@@ -241,6 +251,14 @@ component Page
         option "A" value="a"
       input type="date" value=day appearance=plain font-size=size line-height=lead aria-label="day"
       text "unheld" font-size=size line-height=(off ? 2 : none) font-weight=(off ? 600 : none)
+      view
+        view z-index=layer testId="unapplied"
+      column position="relative"
+        view position="relative" z-index=layer testId="layered"
+        view position="relative" z-index=lift testId="lift"
+        view position="relative" z-index=flat testId="flat"
+        view position="relative" z-index=top testId="top"
+        view position="relative" z-index=far testId="far"
 `;
 
 for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound rows ${how === 'js' ? "Bun's renderer" : 'the render host'} served writes nothing`, async () => {
@@ -268,6 +286,11 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound 
         return [fill('shaded'), href('again'), fill('toned'), href('instance')];
       });
       expect([how, named]).toEqual([how, ['shade', 'shade', 'literal', 'icon']]);
+      const layers = () => page.evaluate(() => ['unapplied', 'layered', 'lift', 'flat', 'top', 'far'].map(id => {
+        const box = document.querySelector(`[data-testid="${id}"]`);
+        return [box.getAttribute('data-exact-zi'), getComputedStyle(box).zIndex];
+      }));
+      expect([how, await layers()]).toEqual([how, [['20', '20'], ['20', '20'], ['5', '5'], [null, 'auto'], ['2147483645', '2147483645'], [null, 'auto']]]);
       // The adopted head and rows follow their state: the served comment is the head's, the lowered rows give
       // way to their arm's class, and the angle is the bound one.
       await page.getByTestId('press').click();
@@ -278,20 +301,133 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound 
           [...document.querySelector('[data-testid="page"]').childNodes].filter(n => n.nodeType !== 1).map(n => n.nodeType)];
       });
       expect([how, shown]).toEqual([how, ['rgb(0, 122, 255)', '600', '', '45deg', [8]]]);
+      expect([how, await layers()]).toEqual([how, [['31', '31'], ['31', '31'], [null, 'auto'], ['7', '7'], ['2147483645', '2147483645'], [null, 'auto']]]);
     } finally { await browser.close(); server.stop(true); }
   }, { 'assets/caltrain.png': readFileSync(resolve(import.meta.dir, '../../apps/caltrain/assets/caltrain.png')) }, {}, how);
+}, 240000);
+
+// An SVG element's literal `id` is served under the DOM id the runtime's template gives its plan node, which is not
+// its view's once a keyed list or a repeated component comes before it. Adoption then writes no `id`, `href` or
+// `style`, and each reference names its element before and after: a literal and a bound `fill`, a `stroke`, a
+// `clip-path`, a `mask`, a `filter`, a marker and an `href`, in the page and in a component a list shows three times,
+// and a literal `fill` mounted once the page is adopted.
+const IDS = `routes nav
+  home "/" render=build activate=idle
+
+component Page
+  state items = ["a", "b"]
+  state copies = ["one", "two", "three"]
+  state on = true
+  state more = false
+  action press
+    more = true
+  view
+    column
+      for t in items key=t
+        text t
+      svg viewBox="0 0 100 60" width=100 height=60 testId="chart"
+        defs
+          linearGradient id="fade"
+            stop offset=0 stop-color="#ff0000"
+            stop offset=1 stop-color="#0000ff"
+          linearGradient id="again" href="#fade" testId="again"
+          clipPath id="plot"
+            rect width=90 height=60
+          mask id="hole"
+            rect width=100 height=60 fill="#ffffff"
+          filter id="soft"
+            feGaussianBlur stdDeviation=0
+          marker id="dot" markerWidth=4 markerHeight=4 refX=2 refY=2
+            circle cx=2 cy=2 r=2 fill="#000000"
+        rect width=100 height=20 fill="url(#fade)" testId="static"
+        rect y=20 width=100 height=10 fill=(on ? "url(#fade)" : "none") testId="bound"
+        if more
+          rect y=30 width=100 height=10 fill="url(#fade)" testId="late"
+        polyline points="5,45 50,55 95,45" fill="none" stroke="url(#fade)" stroke-width=2 clip-path="url(#plot)" mask="url(#hole)" filter="url(#soft)" marker-end="url(#dot)" testId="lined"
+      for c in copies key=c
+        Swatch(name=c)
+      button "more" press=press testId="more"
+
+component Swatch
+  props
+    name: string
+  view
+    svg viewBox="0 0 100 40" width=100 height=40 testId=name
+      defs
+        linearGradient id="tint"
+          stop offset=0 stop-color="#00aa00"
+      rect width=100 height=40 fill="url(#tint)" testId=\`\${name}-fill\`
+`;
+
+for (const how of ['js', 'rust']) chromeTest(`literal SVG ids after a keyed list that ${how === 'js' ? "Bun's renderer" : 'the render host'} served adopt with no write, and their references paint`, async () => {
+  await renderedPages(IDS, async (_, html, dist) => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
+      const path = new URL(req.url).pathname;
+      return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
+    } });
+    const browser = await suiteBrowser();
+    try {
+      // The authored id of the element each reference names, and what is painted, from one capture: the chart's
+      // three rows at a tenth, half and nine tenths of its width, and each copy's middle.
+      const read = async page => {
+        const [named, boxes] = await page.evaluate(() => {
+          const to = url => document.getElementById(/#([^"')]+)/.exec(url)?.[1])?.dataset.exactId ?? null;
+          const at = id => document.querySelector(`[data-testid="${id}"]`), style = id => getComputedStyle(at(id));
+          const lined = style('lined');
+          return [[to(style('static').fill), to(style('bound').fill), to(at('again').getAttribute('href')),
+            ...[lined.stroke, lined.clipPath, lined.maskImage, lined.filter, lined.markerEnd].map(to),
+            ...['one', 'two', 'three'].map(copy => to(style(`${copy}-fill`).fill))],
+          ['chart', 'one', 'two', 'three'].map(id => { const { x, y, width, height } = at(id).getBoundingClientRect(); return [x, y, width, height]; })];
+        });
+        const png = decodePng(await page.screenshot());
+        const pixels = ([left, top, width, height], points) => points.map(([x, y]) => {
+          const from = (Math.floor(top + height * y) * png.width + Math.floor(left + width * x)) * 4;
+          return [...png.data.slice(from, from + 3)].join(' ');
+        });
+        const rows = [1 / 6, 5 / 12, 7 / 12].flatMap(y => [0.1, 0.5, 0.9].map(x => [x, y]));
+        return { named, painted: [pixels(boxes[0], rows), ...boxes.slice(1).map(box => pixels(box, [[0.5, 0.5]]))] };
+      };
+      const references = ['fade', 'fade', 'fade', 'fade', 'plot', 'hole', 'soft', 'dot', 'tint', 'tint', 'tint'];
+      const still = await browser.newPage({ viewport: { width: 390, height: 600 }, javaScriptEnabled: false });
+      await still.goto(server.url.href);
+      const served = await read(still);
+      await still.close();
+      // The gradient runs red to blue across the two rows that are filled, over the white page the third row shows.
+      const [chart, ...copies] = served.painted, across = ['red', 'between', 'blue'];
+      const tone = pixel => { const [r, , b] = pixel.split(' ').map(Number); return r > 2 * b ? 'red' : b > 2 * r ? 'blue' : 'between'; };
+      expect([how, served.named, chart.slice(0, 6).map(tone), chart.slice(6), copies]).toEqual([how, references, [...across, ...across],
+        Array(3).fill('255 255 255'), Array(3).fill(['0 170 0'])]);
+      const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+      await page.addInitScript(watch);
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect([how, await page.evaluate(() => __writes), await read(page)]).toEqual([how, {}, served]);
+      // A reference the runtime builds later names the served gradient by its class, and fills the third row.
+      await page.getByTestId('more').click();
+      await page.waitForFunction(() => !!document.querySelector('[data-testid="late"]'), null, { timeout: 10000 });
+      const late = await read(page), built = await page.evaluate(() => {
+        const fill = getComputedStyle(document.querySelector('[data-testid="late"]')).fill;
+        return document.getElementById(/#([^"')]+)/.exec(fill)?.[1])?.dataset.exactId;
+      });
+      expect([how, built, late.named, late.painted[0].slice(0, 6), late.painted[0].slice(6).map(tone), late.painted.slice(1)])
+        .toEqual([how, 'fade', references, chart.slice(0, 6), across, copies]);
+    } finally { await browser.close(); server.stop(true); }
+  }, {}, {}, how);
 }, 240000);
 
 // Rows that wait for a later slice of adoption are decided by their served paint summaries (paint.js `paintWait`). A
 // filled button that a bound `disabled` dims stacks by the host's policy, which its summary says: the passes before it
 // adopts leave its served `data-exact-policy` and `isolation` alone. A row that a bound `opacity` stacks says so
-// beside a `z-index` that does not apply to it, and is given no `isolation` to trap its child's.
+// beside a `z-index` that does not apply to it, and is given no `isolation` to trap its child's. A row with a bound
+// `z-index` is served the attribute the paint pass reads once the row adopts.
 const WAITING = `routes nav
   home "/" render=build activate=idle
 
 component Page
   state off = true
   state fade = 0.5
+  state layer = 3
   state items = ${JSON.stringify(Array.from({ length: 80 }, (_, i) => `r${i}`))}
   view
     column
@@ -299,6 +435,9 @@ component Page
         for item in items key=item
           view opacity=fade z-index=1 height=2
             view position="absolute" z-index=-1 width=2 height=2
+      column
+        for item in items key=item
+          view position="relative" z-index=layer height=1
       for item in items key=item
         button item disabled=off buttonStyle="filled"
 `;

@@ -1258,6 +1258,9 @@ impl<D: DataSource> Presenter<D> {
         if !arranged {
             self.set_collection_interaction(None);
         }
+        if self.host.end_drag_layers() {
+            self.dirty = true;
+        }
         result
     }
     /// A touch's or a pen's press at its lift at (`x`, `y`): the control its
@@ -1470,6 +1473,9 @@ impl<D: DataSource> Presenter<D> {
                 .is_some_and(|h| matches!(h.kind, HeldKind::Arrange(_)))
         {
             self.set_collection_interaction(None);
+        }
+        if self.host.end_drag_layers() {
+            self.dirty = true;
         }
         result
     }

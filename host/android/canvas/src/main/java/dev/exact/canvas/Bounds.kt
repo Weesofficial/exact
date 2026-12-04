@@ -112,12 +112,14 @@ internal class Bounds {
                 16 -> i += 1
                 17 -> {
                     val node = row(b.get(i + 1)) ?: return false
+                    if (!node.clipToBounds) return false
                     val x = f(b, i + 2); val y = f(b, i + 3)
                     add(out, x, y, x + node.width, y + node.height, absolute = true)
                     i += 4
                 }
                 55 -> {
                     val node = row(b.get(i + 1)) ?: return false
+                    if (!node.clipToBounds) return false
                     values[0] = f(b, i + 2); values[3] = f(b, i + 3); values[1] = f(b, i + 4); values[4] = f(b, i + 5)
                     values[2] = f(b, i + 6); values[5] = f(b, i + 7); values[6] = 0f; values[7] = 0f; values[8] = 1f
                     through.setValues(values)
@@ -181,6 +183,7 @@ internal class Bounds {
                 24, 30, 31 -> i += 3 + b.get(i + 2)
                 32 -> i += 2
                 33 -> i += 3
+                34 -> i += 10
                 else -> return false
             }
         }

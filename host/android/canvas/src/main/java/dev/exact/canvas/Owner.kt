@@ -30,6 +30,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
      * paint took 5-10 ms and its response missed the frame after the tap; with the hint, 1.8-2 GHz and 2-3 ms). */
     private val boost = intent("boost") != "0"
     private var session: Boolean? = null
+    private var lastDragBoost = 0L
 
     /** A press, release or key arrived: the threads that answer it clocked up now. (A host library without these
      * calls, an older exact2, goes without.) */
@@ -39,6 +40,13 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
             val made = session ?: Native.hintSession(intArrayOf(thread.threadId, android.os.Process.myPid()), 4_000_000L).also { session = it }
             if (made) Native.inputHint()
         } catch (e: UnsatisfiedLinkError) { session = false }
+    }
+
+    /** Keep ADPF clocks and fast-core placement warm while a drag is actively moving. */
+    fun dragInput() {
+        held(true)
+        val now = System.nanoTime()
+        if (now - lastDragBoost >= 100_000_000L) { lastDragBoost = now; input() }
     }
 
     /** mainfast=0: the main thread wakes for a release where the scheduler puts it, to compare. Otherwise it is kept to

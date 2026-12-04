@@ -101,6 +101,11 @@ impl PlanBytes<'_> {
     }
 }
 
+/// Set in [`Host::pan_state`] when a `Event::Pan` handler commits.
+pub(super) const PAN_COMMITTED: u8 = 1;
+/// Set in [`Host::pan_state`] when a `Event::PanRelease` finishes dispatch.
+pub(super) const PAN_RELEASE_DONE: u8 = 2;
+
 /// One runner, one painter.
 pub struct Host<D: DataSource> {
     runner: Runner<D>,
@@ -139,6 +144,19 @@ pub struct Host<D: DataSource> {
     /// Reader-owned [`lower::LOWERED`] animations and their change count.
     pub(crate) lowering: bool,
     lowered: std::collections::HashMap<u64, u8>,
+    /// Set by `dispatch_at_with_receipt` when `Event::Pan` commits or `Event::PanRelease` finishes.
+    pub(super) pan_state: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    /// Count of queued `Event::PanRelease` dispatches awaiting their `InputCommit` callback.
+    pub(super) pending_pan_releases: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// True while committing the receipts returned directly by a committed `dispatch_at(Event::Pan)`.
+    pub(super) pan_dispatch: bool,
+    /// Retained layers held for active `pan` / `transformDragFor` drags.
+    pub(super) drag_layers: std::collections::HashMap<u64, u8>,
+    /// Drag layers retained across a release until a waiting spring/transition starts playing.
+    pub(super) drag_retiring: std::collections::HashMap<u64, u8>,
+    /// Nodes handed off from a drag layer to a played transform spring/transition:
+    /// their enclosing row stays out of the kept-row cache until the spring settles.
+    pub(super) drag_springs: std::collections::HashSet<u64>,
     /// Whether colour transitions are lowered too (`lower.rs`).
     lower_colors: bool,
     lowered_epoch: u64,
@@ -383,6 +401,12 @@ impl<D: DataSource> Host<D> {
             sound: crate::sound::Pending::default(),
             lowering: false,
             lowered: Default::default(),
+            pan_state: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0)),
+            pending_pan_releases: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            pan_dispatch: false,
+            drag_layers: Default::default(),
+            drag_retiring: Default::default(),
+            drag_springs: Default::default(),
             lower_colors: false,
             lowered_epoch: 0,
             carried: None,
@@ -758,7 +782,7 @@ impl<D: DataSource> Host<D> {
             false => None,
         }
         .or_else(|| self.paint.view_dark(node.key));
-        shown.lowered = self.lowered_mask(node.key);
+        shown.lowered = self.layer_mask(node.key);
         (shown.reach, shown.scroll, shown.extension) = self.safe_area.of(node.key);
         // @ref LLP 1061 D7, LLP 1121 D8 — the press and the looks that hold;
         // the painter samples the background and ink independently.
@@ -1347,7 +1371,12 @@ impl<D: DataSource> Host<D> {
         // before the engine hears them, and a transition a timer started is
         // born at that timer's due time — one seek and sixty give the same
         // bits (LLP 1002 D3; LLP 1012 §2).
-        for t in receipts {
+        let pan_flags = self.pan_state.swap(0, std::sync::atomic::Ordering::Relaxed);
+        let pan_commit =
+            pan_flags & PAN_COMMITTED != 0 && (self.pan_dispatch || receipts.len() == 1);
+        let pan_release_done = pan_flags & PAN_RELEASE_DONE != 0;
+        let receipt_count = receipts.len();
+        for (idx, t) in receipts.iter().enumerate() {
             // A pointer sample may advance presentation past an overdue timer.
             // Keep runner due-time order, but never replay the engine backwards,
             // nor run it past the host's clock: a live runner observes an
@@ -1361,10 +1390,12 @@ impl<D: DataSource> Host<D> {
             self.looks_shown
                 .motion
                 .apply(self.runner.kernel(), &mut sync);
+            self.promote_drag_layers(&sync, pan_commit && idx + 1 == receipt_count);
             let applied = sync.apply(&mut self.engine);
             debug_assert!(applied.is_ok(), "kernel rows are always valid engine input");
             self.retire_svg_geometry(&sync.retired);
             self.lower_eligibility(&sync);
+            self.reconcile_drag_layers(&t.receipt);
             self.sync_paint(&t.receipt);
             self.start_flights(&t.receipt);
             if let Err(error) = self.sync_height_owner() {
@@ -1388,6 +1419,9 @@ impl<D: DataSource> Host<D> {
         paint |= layout.as_ref().copied().unwrap_or(true);
         // Consume the final sample even when the seek has made motion quiescent.
         paint |= self.present();
+        if pan_release_done && self.end_drag_layers() {
+            paint = true;
+        }
         (error.or(layout.err()), paint)
     }
 

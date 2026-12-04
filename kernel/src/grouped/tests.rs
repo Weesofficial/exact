@@ -126,6 +126,29 @@ fn authored_row_and_subtitle_boxes_keep_their_views() {
 }
 
 #[test]
+fn a_column_rows_authored_edge_keeps_its_views_as_a_rows_does() {
+    for values in [
+        &[(StyleId::BorderWidthBottom, "1")][..],
+        &[(StyleId::BorderStyleTop, "solid")],
+        &[
+            (StyleId::BorderWidthLeft, "2"),
+            (StyleId::BorderStyleLeft, "solid"),
+        ],
+        &[(StyleId::BackgroundImage, "linear-gradient(red, blue)")],
+    ] {
+        for column in [false, true] {
+            let r = row(column, 2, 1, values, true);
+            assert!(r.custom, "{values:?}, column row={column}");
+            assert_eq!(
+                (r.title, r.subtitle, r.accessory),
+                (None, false, Accessory::None),
+                "{values:?}, column row={column}"
+            );
+        }
+    }
+}
+
+#[test]
 fn sheet_boxes_and_a_rows_minimum_height_keep_standard_cells() {
     for column in [false, true] {
         let r = row(column, 2, 1, &[(StyleId::MinHeight, "80")], true);

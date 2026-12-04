@@ -15,9 +15,10 @@ pub struct NodeMarks {
     /// Its static `data-` attributes.
     pub attrs: Vec<(String, String)>,
     /// What the runtime writes beside a bound style row, by the row and in the runtime's order: a mark
-    /// (`data-exact-top-width`), or the property a bound font size keeps a text style's fill in
-    /// (`--exact-style-line-height`). The flag says that fill is conditional on the control's shell
-    /// (`css::text_style::SHELL_LEADING`), which the runtime decides from the node's literal rows.
+    /// (`data-exact-top-width`), a bound z-index's attribute (`data-exact-zi`), or the property a bound font
+    /// size keeps a text style's fill in (`--exact-style-line-height`). The flag says that fill is conditional
+    /// on the control's shell (`css::text_style::SHELL_LEADING`), which the runtime decides from the node's
+    /// literal rows.
     pub bound: Vec<(u16, String, bool)>,
     /// Whether the runtime writes the element's `id` from a binding.
     pub id: bool,
@@ -48,6 +49,17 @@ pub fn unnamed_digest(plan: &Plan) -> Option<String> {
         plan.app_id.clear();
         plan_digest(&plan)
     })
+}
+
+/// A node's declared `z-index` as the paint pass keeps it (paint.js: `data-exact-zi`, and a paint summary's):
+/// clamped to ±`paint_order::Z_MAX`, whether or not it applies to the box, and `None` for `auto`.
+pub(crate) fn z_index(style: &exact_kernel::StyleProps) -> Option<i32> {
+    use exact_kernel::paint_order::Z_MAX;
+    let declared = style.mask.has(exact_kernel::StyleId::ZIndex);
+    style
+        .z_index
+        .filter(|_| declared)
+        .map(|z| z.clamp(-Z_MAX, Z_MAX))
 }
 
 impl NodeTables {
@@ -147,20 +159,31 @@ impl NodeTables {
     }
 
     /// Whether the element of plan node `site` has an `id` its author bound. The JavaScript runtime gives that
-    /// element the id's value (tree.js `P`), where a literal `id` of an SVG element is the element's own DOM
-    /// id beside `data-exact-id`, the name its author wrote (host/web-js `rows.rs` `exact_id`), and the
-    /// runtime's template names a reference's target among the literal ids alone. So the document writes a
-    /// bound id as it is held, and a reference (`url(#…)`, `href="#…"`) that no literal id answers as its
-    /// author wrote it. Two bound ids that hold one value are two elements of one DOM id, as in the runtime.
+    /// element the id's value (tree.js `P`), where a literal `id` of an SVG element is a DOM id of the
+    /// template's ([`NodeTables::view`]) beside `data-exact-id`, the name its author wrote (host/web-js
+    /// `rows.rs` `exact_id`), and the runtime's template names a reference's target among the literal ids
+    /// alone. So the document writes a bound id as it is held, and a reference (`url(#…)`, `href="#…"`) that no
+    /// literal id answers as its author wrote it. Two bound ids that hold one value are two elements of one DOM
+    /// id, as in the runtime.
     pub fn binds_id(&self, site: exact_plan::NodesId) -> bool {
         self.nodes.get(&site.0).is_some_and(|marks| marks.id)
+    }
+
+    /// The view a document for the JavaScript runtime names the DOM id of plan node `site`'s element for: the one
+    /// the runtime's template holds for that node (host/web-js `style.rs` `static_tree`). The element's literal
+    /// `id` and each reference to it are then what the runtime's `h` attributes and static class say, and
+    /// adopting them writes neither. The elements a `for` makes of one node share that DOM id, as they do in the
+    /// runtime, and a reference in any of them reaches the first in the document.
+    pub fn view(site: exact_plan::NodesId) -> exact_kernel::ViewId {
+        site.0 + 1
     }
 
     /// [`NodeTables::mark`], and then what the runtime writes on the element beside its bound style rows
     /// (host/web-js `rows.rs` `style_row`), as `node` holds them. A mark is there while its row is declared,
     /// a clear included, and `data-exact-hidden` while the display is `none`; rows that share a mark share
     /// one answer, which is there while any of them says so. A bound font size adds to `style` the property
-    /// its text style's fill is kept in, and a filled row that holds nothing is written as that property.
+    /// its text style's fill is kept in, and a filled row that holds nothing is written as that property. A
+    /// bound `z-index` is `data-exact-zi` with its integer ([`z_index`]), which paint.js reads.
     pub fn write(
         &self,
         site: u32,
@@ -197,6 +220,11 @@ impl NodeTables {
                     style.push_str(&format!("{filled}:var({name});"));
                 }
                 style.push_str(&format!("{name}:{value};"));
+            } else if name == "data-exact-zi" {
+                attrs.retain(|(n, _)| n != name);
+                if let Some(z) = z_index(node.style) {
+                    attrs.push((name.clone(), Some(z.to_string())));
+                }
             } else if !bound[..at].iter().any(|(_, earlier, _)| earlier == name) {
                 attrs.retain(|(n, _)| n != name);
                 if bound.iter().any(|(row, n, _)| n == name && says(*row)) {

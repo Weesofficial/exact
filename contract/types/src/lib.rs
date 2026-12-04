@@ -1007,6 +1007,7 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                     Ty::Bool
                 }
                 BinOp::Eq | BinOp::Ne => {
+                    held::compared(&ta, &tb, *span)?;
                     if ta.unify(&tb).is_none() {
                         let note = records::nominal_note(&ta, &tb, shapes);
                         return err(

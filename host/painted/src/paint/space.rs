@@ -886,6 +886,13 @@ pub(crate) fn content_extent_with(
 }
 
 impl PaintedBox {
+    pub(super) fn clip_within(&mut self, clip: Option<Rect4>) {
+        self.clip = super::rows::within(self.clip, clip);
+        if let Some(hit) = self.hit.as_mut() {
+            hit.clip = super::rows::within(hit.clip, clip);
+        }
+    }
+
     pub(super) fn place_row(&mut self, dx: f32, dy: f32) {
         let translate = |(x, y, w, h): Rect4| (x + dx, y + dy, w, h);
         let mapping = |(ts, rect): (Transform, Rect4)| (ts.post_translate(dx, dy), rect);
