@@ -1148,7 +1148,7 @@ export const classifications = [
     ["runner:runner/src/runner/processes.rs", "Runner::note_child_outcome#bytes_out:1 Runner::note_child_sent#bytes_in:1"],
     ["runner:runner/src/runner/query.rs", "Runner::count_churn#2:1"],
     ["runner:runner/src/runner/queue.rs", "SentLog::record#0:1 SentLog::record#requests:1"],
-    ["runner:runner/src/runner/reply.rs", "Runner::fulfill_inner#messages:1 Runner::message#coalesced:1"],
+    ["runner:runner/src/runner/reply.rs", "Runner::land_answer#messages:1 Runner::message#coalesced:1"],
     ["runner:runner/src/runner/router.rs", "RouterContext::commit#activations:1 RouterContext::commit#revision:1"],
     ["runner:runner/src/runner/settlement.rs", "Runner::settle_pass#derives_evaluated:1"],
     ["runner:runner/src/runner/sockets.rs", "Runner::socket_published#sent:1"],

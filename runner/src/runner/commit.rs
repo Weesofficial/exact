@@ -268,13 +268,13 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// After any restore, or a request let go outside a commit: the source
-    /// hears what is really in flight (a re-ask's wait is not, `overrun.rs`).
+    /// hears which sent requests are still in flight.
     pub(super) fn hear_forgotten(&mut self) {
         if std::mem::take(&mut self.forgot) {
             let in_flight: Vec<InFlight<'_>> = self
                 .pending
                 .iter()
-                .filter(|p| p.reask_at.is_none())
+                .filter(|p| !p.unsent())
                 .map(PendingReq::source_flight)
                 .collect();
             self.data.forgotten(&self.store, &in_flight);

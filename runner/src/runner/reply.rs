@@ -494,6 +494,18 @@ impl<D: DataSource> Runner<D> {
                 return self.update();
             }
         };
+        self.land_answer(p, value, (name, ty), message, turn, messages)
+    }
+
+    fn land_answer(
+        &mut self,
+        p: PendingReq,
+        value: Value,
+        (name, ty): (String, exact_plan::TypesId),
+        message: bool,
+        turn: bool,
+        messages: u64,
+    ) -> Result<CommitReceipt, RunnerError> {
         if !message && !turn {
             self.forget_ticket(p.target);
             self.sync_pending_flags();

@@ -201,8 +201,7 @@ impl<D: DataSource> Runner<D> {
     /// source can resume the answer, the request runs on as module work and
     /// the answer's continuation takes its place. Whether that went out.
     fn timer_first(&mut self, ticket: u64) -> bool {
-        // A plain request out with the host: not a refused one, a held one,
-        // an upload or a re-ask's wait, which end as their own.
+        // Only plain requests out with the host use this continuation path.
         let plain = |p: &&super::super::PendingReq| {
             p.continuation.is_none()
                 && p.stream.is_none()
@@ -211,7 +210,7 @@ impl<D: DataSource> Runner<D> {
                 && !p.long_poll
                 && p.refusal.is_none()
                 && !p.refused
-                && p.reask_at.is_none()
+                && !p.unsent()
         };
         let Some(pos) = (self.pending.iter()).position(|p| p.ticket == ticket && plain(&p)) else {
             return false;

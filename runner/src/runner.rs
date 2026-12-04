@@ -352,22 +352,21 @@ impl PendingReq {
         self.upload || self.stream.is_none_or(|s| s.messages == 0)
     }
 
-    /// Waited on by a clock (a jump, `clock settle`, `clock data`): in flight, not held (D8, D9),
-    /// not a re-ask's wait (no I/O: the agent's settle goes to its time, `overrun.rs`).
-    fn waited(&self) -> bool {
-        self.in_flight()
-            && !self.quiet()
-            && !self.replied
-            && !self.fixture_opened
-            && self.reask_at.is_none()
+    fn unsent(&self) -> bool {
+        self.reask_at.is_some()
     }
 
-    /// A request with effects the host has not refused at admission, and no
-    /// re-ask's wait (never sent), so it may reach its server: one let go is
-    /// offered to its source to keep, and the app is held open while it is
-    /// out (LLP 1146 D2).
+    /// Waited on by a clock (a jump, `clock settle`, `clock data`): sent and in
+    /// flight, with a reply the clock still needs (D8, D9).
+    fn waited(&self) -> bool {
+        self.in_flight() && !self.quiet() && !self.replied && !self.fixture_opened && !self.unsent()
+    }
+
+    /// A sent request with effects that may reach its server: one let go is
+    /// offered to its source to keep, and the app stays open while it is out
+    /// (LLP 1146 D2).
     fn admitted_effects(&self) -> bool {
-        self.effects && self.refusal.is_none() && !self.refused && self.reask_at.is_none()
+        self.effects && self.refusal.is_none() && !self.refused && !self.unsent()
     }
 }
 

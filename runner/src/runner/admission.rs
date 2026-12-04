@@ -2,7 +2,7 @@
 //! a separate failure queue. Supersession drops them with the old ticket.
 use super::{CommitReceipt, DataSource, Outcome, Runner, RunnerError, Target};
 use crate::failure::Failure;
-use crate::FailureKind;
+use crate::{FailureKind, Value};
 
 impl<D: DataSource> Runner<D> {
     /// Ask `which` resources again in one commit — what a host fact that
@@ -356,7 +356,7 @@ impl<D: DataSource> Runner<D> {
         target: Target,
         why: Failure,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
-        let (failed_args, ask_again, write, upload, sent) = self
+        let failed = self
             .pending
             .iter()
             .find(|p| p.ticket == ticket)
@@ -371,6 +371,22 @@ impl<D: DataSource> Runner<D> {
         self.forget_ticket(target);
         self.forgot = true;
         self.sync_pending_flags();
+        self.fail_target(ticket, target, why, failed)
+    }
+
+    fn fail_target(
+        &mut self,
+        ticket: u64,
+        target: Target,
+        why: Failure,
+        (failed_args, ask_again, write, upload, sent): (
+            Option<Vec<Value>>,
+            super::resources::AskAgain,
+            Option<u64>,
+            bool,
+            bool,
+        ),
+    ) -> Result<Option<CommitReceipt>, RunnerError> {
         let name = self.target_name(target);
         // Why, on the line the test runner quotes for a mutation (which has
         // no `state.failed`): sb4 farm wave 6, E3.
