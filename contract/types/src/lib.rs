@@ -1469,16 +1469,7 @@ fn check_root(
     let scope = types.component_scope(&expanded.root, &types.components[0]);
     let root = &file.components[0];
     uses::check_uses(&root.view, &scope, types, file, sink);
-    // The plan has no type for an action. A used child's derive that holds
-    // one is substituted where it binds it; the root's is lowered as a value.
-    for (d, t) in expanded
-        .root
-        .derives
-        .iter()
-        .zip(&types.components[0].derives)
-    {
-        sink.keep_unit(held::value(t, &d.expr, "a derive of the root"));
-    }
+    held::root_derives(&expanded.root, &types.components[0], sink);
     let invalid = check_injects(root, &scope, types, file, sink, refused_bindings);
     (independent, invalid)
 }

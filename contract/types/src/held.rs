@@ -2,8 +2,8 @@
 //! action reference the use site supplies (LLP 1006 §2); nothing else holds
 //! one, and the plan has no type for an action as a value.
 
-use crate::{Shapes, Ty, TypeError};
-use contract_syntax::{Expr, Span, TypeExpr};
+use crate::{ComponentTypes, Shapes, Sink, Ty, TypeError};
+use contract_syntax::{Component, Expr, Span, TypeExpr};
 
 impl Shapes {
     /// Resolve a written type that holds a value (a shape's field, a state,
@@ -42,6 +42,16 @@ pub(crate) fn value(t: &Ty, x: &Expr, holder: &str) -> Result<(), TypeError> {
             x.span(),
         )),
         _ => Ok(()),
+    }
+}
+
+/// The expanded root's derives, of types `types`, each refused where it
+/// holds an action. Lowering keeps a derive of the root as a value, which
+/// the plan has no type for; a used child's derive that holds one is
+/// substituted where it binds it and is not checked here.
+pub(crate) fn root_derives(root: &Component, types: &ComponentTypes, sink: &mut Sink) {
+    for (d, t) in root.derives.iter().zip(&types.derives) {
+        sink.keep_unit(value(t, &d.expr, "a derive of the root"));
     }
 }
 
