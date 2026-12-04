@@ -80,7 +80,9 @@ pub fn pointer<'a>(json: &'a Json, pointer: &str) -> Option<&'a Json> {
         at = match at {
             Json::Object(map) => map.get(&token)?,
             // An array index is digits without a leading zero (RFC 6901 §4).
-            Json::Array(items) if token == "0" || !token.starts_with('0') => {
+            Json::Array(items)
+                if token == "0" || token.starts_with(|c: char| matches!(c, '1'..='9')) =>
+            {
                 items.get(token.parse::<usize>().ok()?)?
             }
             _ => return None,
@@ -133,6 +135,8 @@ mod tests {
         assert_eq!(pointer(&json, "/"), Some(&Json::from(3)));
         assert_eq!(pointer(&json, "/a/b~1c/01"), None);
         assert_eq!(pointer(&json, "/a/missing"), None);
+        // `+1` is no array index (§4's `%x31-39 *%x30-39`), as `fetches.js` reads it.
+        assert_eq!(pointer(&json, "/a/b~1c/+1"), None);
     }
 
     #[test]
