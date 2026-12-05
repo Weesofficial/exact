@@ -347,3 +347,8 @@ test('a wait reports the wall clock the observation took, where the state has on
   const { s } = attached(() => ({ clock: 100, observation: { clock: 2500, wall: 2500 }, pending: [] }));
   expect(await attachedClock(s, 'replies')).toMatchObject({ clock: 2500, settled: true });
 });
+
+test('a held target named as an object\'s own key counts its replies from 0, as the attached wait does', async () => {
+  const { s } = session([{ pending: [held(1, 'constructor')] }, { pending: [], heldReplies: { constructor: 1 } }]);
+  expect(await heldClock(s, ['constructor', '1s'])).toMatchObject({ settled: true });
+});

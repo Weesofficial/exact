@@ -36,7 +36,8 @@ export async function heldClock(s, words) {
     if (!got) break;
     seen = got;
     const now = seen.heldReplies ?? {};
-    left = left.filter((t) => !((now[t] ?? 0) > (before[t] ?? 0)));
+    // Own counts only: a target named `constructor` starts at 0, not at what an object inherits.
+    left = left.filter((t) => !((Object.hasOwn(now, t) ? now[t] : 0) > (Object.hasOwn(before, t) ? before[t] : 0)));
   }
   // Tagged as the host tags a clock reply (its epoch and incarnation), though no host made this one.
   if (left.length) return { ...(await s.op({ op: 'tags' }).catch(() => ({}))), clock: s.now, settled: false, reason: 'held', held: seen.held.length, heldTargets: left, diagnostic: `clock held waited ${bound} ms of real time and ${left.join(', ')} had no reply: the server still holds ${left.length > 1 ? 'them' : 'it'}; give a longer bound (clock held ${Math.ceil(bound / 500)}s) or check the server` };
