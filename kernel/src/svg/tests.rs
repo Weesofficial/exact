@@ -418,7 +418,8 @@ fn lengths_take_units_and_percentages() {
     assert_eq!(Length::parse("50%"), Some(Length::Percent(50.0)));
     assert_eq!(Length::Percent(50.0).resolve(30.0), 15.0);
     // Font-relative and viewport units wait for a consumer (LLP 1055.000 D4).
-    for refused in ["2em", "1ex", "3vw", "px", ""] {
+    // A unit or `%` follows its number with no space (CSS Values 4 §6).
+    for refused in ["2em", "1ex", "3vw", "px", "", "3 px", "50 %", "3\tin"] {
         assert_eq!(Length::parse(refused), None, "{refused}");
     }
 }
