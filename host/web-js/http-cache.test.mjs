@@ -101,6 +101,9 @@ test('a max-age that is not delta-seconds, or is given twice, leaves the answer 
   }
   // A quoted delta-seconds is still one: RFC 9111 §5.2 has a recipient accept the quoted form.
   expect((await o.get('http://api.test/quoted')).body).toBe((await o.get('http://api.test/quoted')).body);
+  // A request's `max-age=00` is 0, as the executor's shared cache reads it, so it goes to the origin.
+  const kept = (await o.get('http://api.test/quoted')).body;
+  expect((await o.get('http://api.test/quoted', { headers: { 'cache-control': 'max-age=00' } })).body).not.toBe(kept);
 });
 
 test('an answer kept for an anonymous request is given to one with credentials only if marked shareable', async () => {

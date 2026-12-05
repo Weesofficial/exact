@@ -131,7 +131,7 @@ export function cachingFetch(outbound, { entries = 256, bytes = 64 << 20, entryB
     const asked = directives(request.headers.get('cache-control'));
     if (request.cache === 'no-store' || asked.has('no-store')) return around();
     const url = request.url, e = cache.get(url);
-    const past = request.cache === 'reload' || request.cache === 'no-cache' || asked.has('no-cache') || asked.get('max-age') === '0';
+    const past = request.cache === 'reload' || request.cache === 'no-cache' || asked.has('no-cache') || seconds(asked.get('max-age')) === 0;
     if (e && !past && (e.shareable || !request.headers.has('authorization')) && e.vary.every(([name, value]) => request.headers.get(name) === value)) {
       const a = age(e), grace = e.revalidate ? 0 : e.stale, bound = name => seconds(asked.get(name));
       const stale = e.revalidate ? 0 : Math.max(grace, asked.get('max-stale') === true ? Infinity : bound('max-stale') ?? 0);
