@@ -20,6 +20,7 @@
 import AppKit
 package typealias FocusWindow = NSWindow
 #else
+import QuartzCore
 import UIKit
 package typealias FocusWindow = UIWindow
 #endif
@@ -371,19 +372,24 @@ package enum PageFacts {
         #else
         // A prewarmed launch (iOS starts the process in the background ahead
         // of a tap, often after an update) never posts willEnterForeground:
-        // becoming active is the only word that the app can be seen. Focus
-        // follows the scene's activation; a "will" precedes the
-        // state's update, so each is read again a main-queue turn later.
-        let workspace = [UIApplication.didEnterBackgroundNotification, UIApplication.willEnterForegroundNotification,
+        // becoming active is the only word that the app can be seen. Scene
+        // backgrounding precedes UIApplication.didEnterBackgroundNotification
+        // and the app-switcher snapshot (LLP 1069.000 D2). Focus follows the
+        // scene's activation; a "will" precedes the state's update, so
+        // non-background edges are read again a main-queue turn later.
+        let workspace = [UIScene.didEnterBackgroundNotification, UIScene.willEnterForegroundNotification,
+                         UIApplication.didEnterBackgroundNotification, UIApplication.willEnterForegroundNotification,
                          UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification,
                          UIScene.didActivateNotification, UIScene.willDeactivateNotification,
                          UIContentSizeCategory.didChangeNotification, agentChanged]
         #endif
         return workspace.map { name in
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
                 #if !os(macOS)
-                AppBackground.heard(name)
-                DispatchQueue.main.async { changed() }
+                AppBackground.heard(name, object: note.object)
+                if name != UIApplication.didEnterBackgroundNotification && name != UIScene.didEnterBackgroundNotification {
+                    DispatchQueue.main.async { changed() }
+                }
                 #endif
                 changed()
             }
@@ -397,12 +403,25 @@ package enum PageFacts {
 extension ExactSession {
     /// @ref LLP 1069.000 D2 — told after every boot and on each change; a
     /// change while iOS suspends the process lands with the foreground
-    /// notification, in the same turn.
+    /// notification, in the same turn. On UIKit background entry, drain
+    /// pending work, land zero-wait `change`/`then` reactions, flush scopes,
+    /// and commit UIKit/Core Animation synchronously before the callback
+    /// returns so the app-switcher snapshot sees any hidden-state cover.
     func tellPage() {
         guard booted, state != .destroyed else { return }
         #if canImport(UIKit)
+        let enteringBackground = AppBackground.now
+        let returningFromBackground = !enteringBackground && lastBackground
+        lastBackground = enteringBackground
         // Out of the foreground, a press hands nothing on (PressHandoffIOS).
         if view?.window?.windowScene?.activationState != .foregroundActive { presenter.supersedePress() }
+        let ownsBackgroundFlush = enteringBackground && !flushingBackground
+        if ownsBackgroundFlush { flushingBackground = true }
+        defer { if ownsBackgroundFlush { flushingBackground = false } }
+        if enteringBackground, !applying, !landing {
+            drainFill()
+            guard state != .destroyed else { return }
+        }
         #endif
         // Keep URLSession running through the bounded close wait in setPage.
         freezeCloseHold.moved(PageFacts.frozen)
@@ -410,11 +429,50 @@ extension ExactSession {
         if clock == nil { followOffset() }
         let reads = runtime.readsOnLine()
         readsOnLineKnown = (generation, reads)
+        #if canImport(UIKit)
+        let landSync = enteringBackground || returningFromBackground
+        let holdAdvance = landSync && !advancingDue
+        if holdAdvance { advancingDue = true }
         apply(runtime.setPage(PageFacts.bits(pageWindow, page: view?.window, readsOnLine: reads)))
         if let presentedHeld { apply(runtime.preferPresented(presentedHeld)) }
         apply(runtime.setRootFontSize(PageFacts.rootFontSize))
         tellDisplayScale()
+        if holdAdvance { advancingDue = false }
+        if landSync, state != .destroyed {
+            landDueForBackground()
+            if enteringBackground, state != .destroyed, !applying, !landing {
+                if ownerInFlight || hasPublished() || batchesWaiting { drainFill() }
+                guard state != .destroyed else { return }
+                natives.flushScopes()
+                flushForBackgroundSnapshot(refreshScene: false)
+            }
+        }
+        #else
+        apply(runtime.setPage(PageFacts.bits(pageWindow, page: view?.window, readsOnLine: reads)))
+        if let presentedHeld { apply(runtime.preferPresented(presentedHeld)) }
+        apply(runtime.setRootFontSize(PageFacts.rootFontSize))
+        tellDisplayScale()
+        #endif
     }
+    #if canImport(UIKit)
+    /// Commit pending modal dismissals, text rasters, UIKit layout and Core
+    /// Animation layers synchronously while in the background. When a later
+    /// background commit changes the UI (`refreshScene`), ask UIKit to refresh
+    /// the app-switcher snapshot via public scene-session API.
+    func flushForBackgroundSnapshot(refreshScene: Bool) {
+        guard state != .destroyed, !applying, !landing else { return }
+        let outer = flushingBackground
+        flushingBackground = true
+        defer { flushingBackground = outer }
+        presenter.modals.drainRetiredForBackground()
+        presenter.paintVisibleText()
+        view?.window?.layoutIfNeeded()
+        CATransaction.flush()
+        if refreshScene, let sceneSession = view?.window?.windowScene?.session {
+            UIApplication.shared.requestSceneSessionRefresh(sceneSession)
+        }
+    }
+    #endif
     /// LLP 1115.000 D10.3: the display's scale, told with the page's facts
     /// after every boot and again when the view's display changes
     /// (`ExactViewIOS`, `ExactViewMac`); the same scale again commits
@@ -456,22 +514,37 @@ package enum AppBackground {
         return value
     }
     package static func invalidate() { cached = nil }
-    package static func heard(_ name: Notification.Name) {
+    private static func enterBackground() {
+        guard cached != true else { return }
+        cached = true
+        MediaLink.audioSession?.enteredBackground()
+    }
+    package static func heard(_ name: Notification.Name, object: Any? = nil) {
         switch name {
         case UIApplication.didEnterBackgroundNotification:
-            guard cached != true else { return }
-            cached = true
-            MediaLink.audioSession?.enteredBackground()
-        case UIApplication.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification: cached = false
+            enterBackground()
+        case UIScene.didEnterBackgroundNotification:
+            if let leaving = object as? UIScene {
+                let anyForeground = UIApplication.shared.connectedScenes.contains { scene in
+                    guard scene !== leaving else { return false }
+                    return scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive
+                }
+                if !anyForeground { enterBackground() }
+            } else {
+                enterBackground()
+            }
+        case UIScene.willEnterForegroundNotification, UIApplication.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification:
+            cached = false
         default: break
         }
     }
     private static func observe() {
         observing = true
-        for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
+        for name in [UIScene.didEnterBackgroundNotification, UIScene.willEnterForegroundNotification,
+                     UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
                      UIApplication.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
-                heard(name)
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { note in
+                heard(name, object: note.object)
             }
         }
     }

@@ -28,11 +28,13 @@
 mod hit_order;
 #[cfg(test)]
 mod hit_slop_tests;
+mod inline_frame;
 #[cfg(test)]
 mod inline_tests;
 mod intersection;
 mod links;
 mod modal;
+pub use inline_frame::InlineAnswer;
 #[cfg(test)]
 mod modal_tests;
 #[cfg(test)]
@@ -110,10 +112,11 @@ impl GeometryAnswer {
 pub type Measured = Vec<(StrId, GeometryAnswer)>;
 
 /// A native presenter's shaped inline fragments, read only when an action
-/// asks for a run. The answer is their union in viewport coordinates.
+/// asks for a run.
 pub trait InlineGeometry: std::fmt::Debug {
-    /// The last presented run, or `UNAVAILABLE` when it is not mounted.
-    fn frame(&self, view: ViewId) -> GeometryAnswer;
+    /// Line rectangles in the owning paragraph's border box (`Paragraph`),
+    /// a viewport answer (`Viewport`), or `Unavailable`.
+    fn answer(&self, kernel: &Kernel, owner: NodeKey, view: ViewId) -> InlineAnswer;
 
     /// A textarea’s CSSOM offsets, scroll size and client size, in CSS pixels.
     fn scroll_metrics(
@@ -440,35 +443,11 @@ fn kernel_frame(kernel: &Kernel, scrolled: &Scrolled, view: ViewId) -> GeometryA
         return client_rect(kernel, scrolled, view, frame, false);
     }
     let arena = kernel.arena();
-    if let Some(key) = arena
+    if arena
         .key_of(view)
-        .filter(|key| arena.is_inline_run(key.index))
+        .is_some_and(|key| arena.is_inline_run(key.index))
     {
-        let mut owner = key.index;
-        while arena.is_inline_run(owner) {
-            let Some(parent) = arena.parent(owner) else {
-                return GeometryAnswer::UNAVAILABLE;
-            };
-            owner = parent;
-        }
-        let Some((_, provisional)) = kernel.laid_out_frame(arena.key(owner)) else {
-            return GeometryAnswer::UNAVAILABLE;
-        };
-        let mut answer = scrolled
-            .inline
-            .as_ref()
-            .map_or(GeometryAnswer::UNAVAILABLE, |read| read.frame(view));
-        if answer.unavailable
-            || ![answer.x, answer.y, answer.width, answer.height]
-                .iter()
-                .all(|v| v.is_finite())
-            || answer.width < 0.0
-            || answer.height < 0.0
-        {
-            return GeometryAnswer::UNAVAILABLE;
-        }
-        answer.provisional |= provisional;
-        return answer;
+        return inline_frame::inline_frame(kernel, scrolled, view);
     }
     kernel
         .arena()
@@ -505,6 +484,45 @@ fn kernel_measure(kernel: &mut Kernel, scrolled: &Scrolled, view: ViewId) -> Geo
 /// at a translated card's laid-out place). The rows as committed: a
 /// transition in flight counts at its end, which a presenter, not the
 /// kernel, knows; a 3D rotation or a z translation counts by its 2D parts.
+fn client_map(kernel: &Kernel, scrolled: &Scrolled, mut slot: u32, mut at: Frame) -> Affine {
+    let arena = kernel.arena();
+    // In f64, from the kernel's f32 boxes: the offsets telescope exactly,
+    // so an untransformed box answers its frame less the scrolling, bit for
+    // bit.
+    let mut m = IDENTITY;
+    for _ in 0..=arena.depth(slot) {
+        m = mul(
+            intersection::placed_transform(kernel, scrolled, slot, at),
+            m,
+        );
+        match shown_in(kernel, scrolled, slot, at) {
+            Shown::Viewport(to) => return mul(to, m),
+            Shown::Parent(parent, to) => {
+                debug_assert!(arena.depth(parent) < arena.depth(slot));
+                m = mul(to, m);
+                slot = parent;
+                at = arena.frame(parent);
+            }
+        }
+    }
+    unreachable!("rendered ancestors end at the viewport")
+}
+
+fn mapped_rect(m: Affine, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
+    let corners = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)]
+        .map(|(px, py)| (m[0] * px + m[2] * py + m[4], m[1] * px + m[3] * py + m[5]));
+    let (x0, y0, x1, y1) = corners.iter().fold(
+        (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ),
+        |(a, b, c, d), (px, py)| (a.min(*px), b.min(*py), c.max(*px), d.max(*py)),
+    );
+    [x0, y0, x1, y1]
+}
+
 fn client_rect(
     kernel: &Kernel,
     scrolled: &Scrolled,
@@ -516,40 +534,10 @@ fn client_rect(
     let Some(key) = arena.key_of(view) else {
         return GeometryAnswer::UNAVAILABLE;
     };
-    // In f64, from the kernel's f32 boxes: the offsets telescope exactly,
-    // so an untransformed box answers its frame less the scrolling, bit for
-    // bit.
-    let mut m = IDENTITY;
-    let mut slot = key.index;
-    let mut at = frame;
-    loop {
-        m = mul(
-            intersection::placed_transform(kernel, scrolled, slot, at),
-            m,
-        );
-        match shown_in(kernel, scrolled, slot, at) {
-            Shown::Viewport(to) => {
-                m = mul(to, m);
-                break;
-            }
-            Shown::Parent(parent, to) => {
-                m = mul(to, m);
-                slot = parent;
-                at = arena.frame(parent);
-            }
-        }
-    }
-    let (w, h) = (f64::from(frame.width), f64::from(frame.height));
-    let corners = [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)]
-        .map(|(x, y)| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]));
-    let (x0, y0, x1, y1) = corners.iter().fold(
-        (
-            f64::INFINITY,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            f64::NEG_INFINITY,
-        ),
-        |(a, b, c, d), (x, y)| (a.min(*x), b.min(*y), c.max(*x), d.max(*y)),
+    let m = client_map(kernel, scrolled, key.index, frame);
+    let [x0, y0, x1, y1] = mapped_rect(
+        m,
+        [0.0, 0.0, f64::from(frame.width), f64::from(frame.height)],
     );
     if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite()) {
         return GeometryAnswer::UNAVAILABLE;

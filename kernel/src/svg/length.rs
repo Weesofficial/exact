@@ -124,9 +124,10 @@ impl Length {
     }
 }
 
-fn number(text: &str) -> Option<f32> {
-    let t = text.trim();
-    if t.is_empty() {
+/// The number before a unit or `%`, which follows it with no space between
+/// (CSS Values 4 §6, dimensions and percentages).
+fn number(t: &str) -> Option<f32> {
+    if t.is_empty() || t.ends_with(|c: char| c.is_whitespace()) {
         return None;
     }
     let v = exact_num::parse_f64(t).ok()? as f32;

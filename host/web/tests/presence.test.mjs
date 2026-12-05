@@ -219,6 +219,19 @@ check('a fact other than the size leaves a move under way running, and the app\'
   expect(await evaluate('Math.round(surface().getBoundingClientRect().height)')).toBe(130);
 });
 
+check('the moves one batch starts begin together, though the browser readies one of them a frame before the rest', async () => {
+  await fixture(`<div id="card" style="${card}"></div><div id="next" style="${card}"></div>`);
+  const grown = JSON.stringify(card.replace('40px', '140px')), shifted = JSON.stringify(`${card};margin-left:50px`);
+  expect(await evaluate(`(async () => {
+    batch({ops:[{op:'style',id:'card',css:${grown}},{op:'style',id:'next',css:${shifted}}]});
+    const running = document.getAnimations().filter(a => a.playState === 'running');
+    const aFrameEarlier = document.timeline.currentTime - 16;
+    running[0].startTime = aFrameEarlier;
+    await Promise.all(running.map(a => a.ready));
+    return [running.length > 2, running.every(a => a.startTime === aFrameEarlier)];
+  })()`)).toEqual([true, true]);
+});
+
 check('a move adds its translate onto a zero translate added under it, and a turned and scaled box moves in its parent\'s space', async () => {
   // WebKit paints a translate added to `none` farther from the box than it places it, and one added to `0px 0px` where
   // it places it

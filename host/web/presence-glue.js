@@ -560,6 +560,7 @@ function createPresence(root) {
     extend([f.base, ...sf?.parts ?? []], timing);
     const ended = () => end(el, m);
     m.animation.finished.then(ended, ended);
+    return m;
   }
 
   // Rewrite the moves under way of `el` through the change of the map from the box it is measured in to its translate
@@ -607,6 +608,16 @@ function createPresence(root) {
   function hold(a) {
     a.pause();
     return a;
+  }
+
+  function startTogether(animations) {
+    let started = false;
+    const startAllAt = first => {
+      if (started || first.playState !== 'running') return;
+      started = true;
+      for (const a of animations) if (a.playState === 'running' && a.startTime !== first.startTime) a.startTime = first.startTime;
+    };
+    for (const a of animations) a.ready.then(() => startAllAt(a), () => {});
   }
 
   return {
@@ -854,7 +865,7 @@ function createPresence(root) {
       // The moves under way rewritten once every box is measured, so that none is read through a rewritten one, and
       // before the new moves, an easing's restart reading what they had left
       for (const [el, was, now] of remaps) remap(el, was, now);
-      for (const [el, d] of moves) move(el, d, measure());
+      startTogether(moves.map(([el, d]) => move(el, d, measure())).filter(Boolean).flatMap(parts));
       for (const [el, sf] of reclip) { const f = flips.get(el); if (f?.surface === sf) resurface(el, f, measure()); }
       first = new Map();
       sync(true);

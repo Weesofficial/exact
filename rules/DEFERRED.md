@@ -907,6 +907,14 @@ fraction of the canvas's device pixels and stretched to the canvas, as a
 world's is (`Surface::render_scale`). Consumer: none in the repository, where
 no app or example draws a `surface=shader` canvas yet. Take: none offered.
 
+**Waived by Charlie, 2026-12-04 (LLP 1181 D7):** a shader canvas may write
+`playbackRate`, a number of at least 0, the seconds `time` gains in each
+second the shader runs. A changed rate continues from the `time` already
+reached, so the picture does not jump. Consumer: a fog behind an app's
+controls that drifts faster while music plays, in an app outside the
+repository; no app or example in the repository writes `playbackRate` on a
+shader. Take: none offered.
+
 **Expanded for AR5 (panel, 2026-11-25), 4–0 (Charlie, 2026-11-24,
 "ask panel about questions then follow recs of panel"; expo/exact#1764;
 LLP 1009 D2a, LLP 1121 D12):** a colour token named in a GPU surface

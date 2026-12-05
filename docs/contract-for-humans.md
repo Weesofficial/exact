@@ -1025,8 +1025,10 @@ percentages, the safe-area insets and viewport lengths: `padding-bottom="clamp(1
 env(safe-area-inset-bottom), 60px)"`, `bottom="calc(max(15px,
 env(safe-area-inset-bottom)) + 44px)"`, `width="min(50%, 600px)"`. `env()` is the
 screen's safe area; `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`,
-`-left`) is the one where the box is: inside a route, its bars included, so
-`margin-top="calc(-1 * var(--exact-safe-area-inset-top))"` takes a background up
+`-left`) is the one where the box is: inside a route, its bars included. A margin
+that reads its own box's inset moves the edge it reads (`lower-value-moves-reader`),
+so capture the route's inset on the route, `--bar-top="var(--exact-safe-area-inset-top)"`,
+and `margin-top="calc(-1 * var(--bar-top))"` on a box in it takes a background up
 under the navigation bar (LLP 1123 D9). A route is cleared of its bars by itself, the
 clearance added to its padding unless that padding reads the inset; `-exact-safe-area`
 on the route turns it off per edge (D3, D4). Supported values
@@ -1399,6 +1401,18 @@ section takes no `class`. Another colour is refused because the system draws the
 computed value is refused even when it comes to `"transparent"`, because whether a section
 has a card is fixed when the app is built. A section that gains and loses its card is two
 sections under `if`.
+
+On a plain horizontal `row` with no class, control, accessory, or other layout properties,
+literal `justify-content` (such as `"center"`) lays out its text and images in a full-width
+inner row, which appears in `tree` as an anonymous view. Write `color` on the row to set
+its inherited ink. A symbol in that box uses its authored font and inherits that ink unless
+it writes `color` or `-exact-symbol-rendering` (with `-exact-symbol-palette`
+for `palette`). A value text keeps the secondary label
+colour unless it writes its own. On iOS a title and value speak as one cell while the title
+has text. With an empty title, a named image stays available to VoiceOver unless it sets
+`aria-hidden=true`. A standard cell tints its leading symbol unless the image writes `color`.
+For controls, accessories, or conditional alignment, write an inner `row width="100%"` with
+its own `justify-content`.
 
 ```text
 list appearance="auto" listStyle="inset-grouped" flex=1

@@ -295,3 +295,109 @@ test('the worker answers the event path itself', async () => {
   const response = await worker.fetch(new Request('https://docs.example.com/_event', { method: 'POST', body: JSON.stringify(view) }), env);
   expect([response.status, response.headers.get('Cache-Control')]).toEqual([204, 'no-store']);
 });
+
+const HIT = {
+  url: 'https://exact.expo.dev/recipes/tabs',
+  hierarchy: { lvl0: 'Recipes', lvl1: 'Recipe: tabs', lvl2: 'Badges', lvl3: null },
+  description: 'Tabs with badges.',
+  content: 'Write badge on a tab.',
+};
+const ITEM = { '@type': 'TechArticle', name: 'Recipes > Recipe: tabs > Badges', url: HIT.url, description: HIT.description, text: HIT.content };
+
+function edgeCache() {
+  const stored = new Map<string, Response>();
+  return {
+    async match(key: Request) { return stored.get(key.url)?.clone(); },
+    async put(key: Request, response: Response) { stored.set(key.url, response); },
+  };
+}
+
+type Asked = { method?: string; origin?: string; path?: string; body?: unknown; headers?: Record<string, string> };
+
+async function asked(init: Asked, search: () => Response = () => Response.json({ hits: [HIT] }), cache = edgeCache()) {
+  const queries: any[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, request: RequestInit) => { queries.push(JSON.parse(String(request.body))); return search(); }) as typeof fetch;
+  Object.assign(globalThis, { caches: { default: cache } });
+  try {
+    const body = typeof init.body === 'string' ? init.body : init.body === undefined ? undefined : JSON.stringify(init.body);
+    const url = `${init.origin ?? 'https://docs.example.com'}${init.path ?? '/ask'}`;
+    const response = await worker.fetch(new Request(url, { method: init.method ?? 'POST', headers: init.headers, body }), env);
+    const header = (name: string) => response.headers.get(name);
+    return { status: response.status, type: header('Content-Type'), caching: header('Cache-Control'), robots: header('X-Robots-Tag'), text: await response.text(), queries };
+  } finally {
+    globalThis.fetch = real;
+    Reflect.deleteProperty(globalThis, 'caches');
+  }
+}
+
+const events = (text: string) => text.trim().split('\n\n').map(block => {
+  const [event, data] = block.split('\n');
+  return [event.slice('event: '.length), JSON.parse(data.slice('data: '.length))];
+});
+
+test('POST /ask answers an NLWeb query with the documentation search results, kept out of search indexes and analytics', async () => {
+  const { status, type, robots, text, queries } = await asked({ origin: siteConfig.origin, body: { query: { text: ' tab badges ' }, meta: { version: '0.55' } } });
+  expect([status, type, robots]).toEqual([200, JSON_TYPE, 'noindex']);
+  expect(JSON.parse(text)).toEqual({ _meta: { response_type: 'answer', response_format: 'conversational_search', version: '0.55' }, results: [ITEM] });
+  expect(queries).toMatchObject([{ query: 'tab badges', hitsPerPage: 10, removeWordsIfNoResults: 'none', analytics: false }]);
+});
+
+test('/ask streams NLWeb events when prefer.streaming is true or a GET accepts text/event-stream', async () => {
+  const expected = [
+    ['start', { _meta: { response_type: 'answer', response_format: 'conversational_search', version: '0.55', streaming: true } }],
+    ['result', { index: 0, item: ITEM }],
+    ['complete', { _meta: { response_type: 'answer', response_format: 'conversational_search', version: '0.55' } }],
+  ];
+  for (const request of [{ body: { query: { text: 'tabs' }, prefer: { streaming: true } } }, { method: 'GET', path: '/ask?query=tabs', headers: { Accept: 'text/event-stream' } }]) {
+    const { status, type, text } = await asked(request);
+    expect([status, type]).toEqual([200, 'text/event-stream; charset=utf-8']);
+    expect(events(text)).toEqual(expected);
+  }
+  expect(JSON.parse((await asked({ method: 'GET', path: '/ask?query=tabs' })).text).results).toEqual([ITEM]);
+});
+
+test('/ask keeps a GET answer for five minutes under its normalized query, and no failed search', async () => {
+  const cache = edgeCache();
+  const first = await asked({ method: 'GET', path: '/ask?query=Tab%20%20Badges' }, undefined, cache);
+  const again = await asked({ method: 'GET', path: '/ask?query=tab+badges' }, undefined, cache);
+  expect([first.caching, first.queries.length, again.queries.length, again.text]).toEqual(['public, max-age=300', 1, 0, first.text]);
+  const outage = await asked({ method: 'GET', path: '/ask?query=sheets' }, () => new Response(null, { status: 503 }), cache);
+  const after = await asked({ method: 'GET', path: '/ask?query=sheets' }, undefined, cache);
+  expect([outage.status, outage.caching, after.status, after.queries.length]).toEqual([500, 'no-store', 200, 1]);
+});
+
+test('/ask answers an NLWeb failure for a malformed query, no results, and a search outage', async () => {
+  const failure = async (init: Asked, search?: () => Response) => {
+    const { status, text } = await asked(init, search);
+    return [status, JSON.parse(text)._meta.response_type, JSON.parse(text).error.code];
+  };
+  expect(await failure({ body: '{' })).toEqual([400, 'failure', 'INVALID_QUERY']);
+  expect(await failure({ body: { query: { text: '  ' } } })).toEqual([400, 'failure', 'INVALID_QUERY']);
+  expect(await failure({ body: { prefer: { streaming: false } } })).toEqual([400, 'failure', 'INVALID_QUERY']);
+  expect(await failure({ body: { query: { text: 'x'.repeat(513) } } })).toEqual([400, 'failure', 'INVALID_QUERY']);
+  expect(await failure({ body: { query: { text: 'mars' } } }, () => Response.json({ hits: [] }))).toEqual([200, 'failure', 'NO_RESULTS']);
+  expect(await failure({ body: { query: { text: 'tabs' } } }, () => new Response(null, { status: 503 }))).toEqual([500, 'failure', 'INTERNAL_ERROR']);
+  const none = await asked({ body: { query: { text: 'mars' } } }, () => Response.json({ hits: [] }));
+  expect(JSON.parse(none.text).error.message).not.toContain('mars');
+  const streamed = await asked({ body: { query: { text: 'mars' }, prefer: { streaming: true } } }, () => Response.json({ hits: [] }));
+  expect(events(streamed.text).map(([event]) => event)).toEqual(['start', 'error', 'complete']);
+});
+
+test('/ask refuses a body over 16384 bytes and reads no more of it than that', async () => {
+  const posted = async (headers: Record<string, string>) => {
+    let pulls = 0;
+    const body = new ReadableStream({ pull(controller) { if (++pulls > 10) controller.close(); else controller.enqueue(new Uint8Array(4096)); } }, { highWaterMark: 0 });
+    const response = await worker.fetch(new Request('https://docs.example.com/ask', { method: 'POST', headers, body, duplex: 'half' } as RequestInit), env);
+    return [response.status, (await response.json()).error.code, pulls];
+  };
+  expect(await posted({ 'Content-Length': '16385' })).toEqual([413, 'INVALID_QUERY', 0]);
+  expect(await posted({})).toEqual([413, 'INVALID_QUERY', 5]);
+});
+
+test('/ask allows cross-origin calls and names its methods for any other', async () => {
+  const preflight = await worker.fetch(new Request('https://docs.example.com/ask', { method: 'OPTIONS' }), env);
+  expect([preflight.status, preflight.headers.get('Access-Control-Allow-Origin')]).toEqual([204, '*']);
+  const put = await worker.fetch(new Request('https://docs.example.com/ask', { method: 'PUT', body: '{}' }), env);
+  expect([put.status, put.headers.get('Allow')]).toEqual([405, 'GET, POST, OPTIONS']);
+});

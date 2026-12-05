@@ -2761,6 +2761,11 @@ or Mac build starts: `prepare`, `cargo`, `swift`, `arms`, `modules`, `package`.
 Without a Metal toolchain an Apple build draws canvases with Core Graphics, and an iOS
 build its SVG filter pictures with Core Image. `EXACT_APPLE_METAL_REQUIRED=1` makes a
 missing toolchain fail the build instead.
+On macOS inside an outer Seatbelt sandbox (such as `sandbox-exec`, Bazel's
+`darwin-sandbox`, or a confined CI runner), set `EXACT_EXTERNAL_SANDBOX=1` to pass
+`--disable-sandbox` to SwiftPM subcommands (`build`, `test`, `run`, `package`) so
+macOS does not refuse SwiftPM's nested sandbox. Leave it unset outside an outer
+sandbox so SwiftPM keeps its manifest sandbox.
 Export compliance is the developer's answer, so a production iOS or tvOS build
 (`--release`, `--archive`, `--distribution`) writes `ITSAppUsesNonExemptEncryption`
 into Info.plist only when `EXACT_NON_EXEMPT_ENCRYPTION` is `true` or `false` in its

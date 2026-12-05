@@ -197,7 +197,16 @@ function portableSigning(args, env) {
 
 /** Return an executable and argv, never a shell command. Mac Swift uses the Xcode selection the build validates. */
 export function appleCommand(command, args, { macDevelopmentSign, ...options } = {}, platform = process.platform) {
-  if (platform === 'darwin' && (command === 'swift' || command === 'swiftc')) return ['xcrun', [command, ...args], options];
+  if (platform === 'darwin' && (command === 'swift' || command === 'swiftc')) {
+    const env = options.env ?? process.env;
+    // macOS refuses nested Seatbelt profiles (`sandbox_apply: Operation not permitted`), so an Apple build inside an
+    // outer sandbox opts into SwiftPM's `--disable-sandbox` via `EXACT_EXTERNAL_SANDBOX=1` (off by default so
+    // manifests stay sandboxed when unsandboxed).
+    const swiftArgs = command === 'swift' && env.EXACT_EXTERNAL_SANDBOX === '1'
+      && ['build', 'test', 'run', 'package'].includes(args[0]) && !args.includes('--disable-sandbox')
+      ? [args[0], '--disable-sandbox', ...args.slice(1)] : args;
+    return ['xcrun', [command, ...swiftArgs], options];
+  }
   if (platform === 'darwin' && command === 'codesign' && args.includes('--sign') && args.includes('--timestamp=none') && valueAfter(args, '--sign') !== '-') {
     options = { timeout: 30_000, ...options, killSignal: 'SIGKILL' };
   }

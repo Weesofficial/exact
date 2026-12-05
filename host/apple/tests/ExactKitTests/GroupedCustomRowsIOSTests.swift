@@ -133,6 +133,44 @@ final class GroupedCustomRowsIOSTests: GroupedListFixture {
         ])
     }
 
+    func testCarriedLabelsSpeakAsOneCell() throws {
+        var title: String? = "First and last"
+        var value = "$20"
+        let p = presenter {
+            GroupedListModel(style: "inset-grouped", sections: [
+                .init(view: 2, header: nil, footer: nil, rows: [
+                    Row(view: 21, custom: true, title: title, secondary: value),
+                    Row(view: 10, custom: title == nil, title: title, secondary: value),
+                ]),
+            ])
+        }
+        p.apply(wireBatch([
+            ["op": "props", "id": 21, "set": ["groupedPlainLabel": "true"]],
+            ["op": "create", "id": 30, "kind": "view"],
+            ["op": "create", "id": 31, "kind": "text", "props": ["text": "First   and    last"]],
+            ["op": "create", "id": 32, "kind": "text", "props": ["text": "$20"]],
+            ["op": "create", "id": 33, "kind": "image", "props": ["accessibilityLabel": "Favourite"]],
+            ["op": "children", "id": 30, "ids": [33, 31, 32]],
+            ["op": "children", "id": 21, "ids": [30]],
+        ]))
+        let carried = try cell(p, 21), standard = try cell(p, 10)
+        XCTAssertTrue(p.views[21]?.superview === carried.contentView)
+        XCTAssertTrue(standard.contentConfiguration is UIListContentConfiguration)
+        XCTAssertTrue(carried.isAccessibilityElement)
+        XCTAssertEqual(standard.accessibilityLabel, "First and last, $20")
+        XCTAssertEqual(carried.accessibilityLabel, standard.accessibilityLabel)
+        value = "$21"
+        p.apply(wireBatch([["op": "props", "id": 32, "set": ["text": "$21"]]]))
+        XCTAssertEqual(carried.accessibilityLabel, "First and last, $21")
+        title = nil
+        p.apply(wireBatch([["op": "props", "id": 31, "set": ["text": ""]]]))
+        XCTAssertFalse(carried.isAccessibilityElement)
+        XCTAssertNil(carried.accessibilityLabel)
+        XCTAssertTrue(try XCTUnwrap(p.views[33]).isAccessibilityElement)
+        p.apply(wireBatch([["op": "props", "id": 33, "set": ["accessibilityElementsHidden": "true"]]]))
+        XCTAssertTrue(try XCTUnwrap(p.views[33]).accessibilityElementsHidden)
+    }
+
     func testACustomRowsSymbolIsAListCellsImageAndItsLineStartsUnderItsContent() throws {
         let p = presenter { self.customFirst() }
         // The fixture's 17-point symbol and offsets are the default text size's

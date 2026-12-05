@@ -408,17 +408,23 @@ test('the shader surface tests run in its generated workspace without SDK depend
   const dir = mkdtempSync(resolve(import.meta.dir, '../target/gpu-shader-'));
   const root = resolve(import.meta.dir, '../packages/shader');
   try {
-    const module = { ...JSON.parse(readFileSync(resolve(root, 'exact.json'), 'utf8')).gpu,
-      package: '@exact/shader', name: 'exact-shader', root, surfaces: ['shader'],
-      declarations: { shader: { arity: 5, factory: 'exact_shader::surface' } } };
+    const gpu = JSON.parse(readFileSync(resolve(root, 'exact.json'), 'utf8')).gpu;
+    const module = { ...gpu, package: '@exact/shader', name: 'exact-shader', root, surfaces: ['shader'], declarations: gpu.surfaces };
     const app = { dir, crate: kind => `fixture-${kind}` };
-    const workspace = ensurePackageGpu(app, module);
+    const workspace = ensurePackageGpu(app, module), lib = resolve(workspace, 'src/lib.rs');
+    writeFileSync(lib, readFileSync(lib, 'utf8') + `#[test]
+fn the_generated_registry_takes_a_named_bind() {
+    let mut module = exact_gpu::Module::new(&REGISTRY);
+    let id = module.create_headless("shader").unwrap();
+    assert!(module.bind_json(id, r#"{"src":"assets/a.wgsl"}"#, Some(0.)), "{}", module.take_error());
+}
+`);
     const metadata = spawnSync('cargo', ['metadata', '--locked', '--offline', '--format-version', '1'], { cwd: workspace, encoding: 'utf8' });
     assert.equal(metadata.status, 0, metadata.stderr);
     const packages = JSON.parse(metadata.stdout).packages;
     assert.equal(realpathSync(packages.find(p => p.name === 'exact-shader-uniforms').manifest_path), resolve(root, 'uniforms/Cargo.toml'));
     assert.equal(packages.some(p => SDK_CRATES.has(p.name)), false);
-    const tested = spawnSync('cargo', ['test', '--locked', '--offline', '--tests', '--no-fail-fast', '-p', 'exact-shader'], {
+    const tested = spawnSync('cargo', ['test', '--locked', '--offline', '--tests', '--no-fail-fast', '-p', 'exact-shader', '-p', app.crate('gpu-exact-shader')], {
       cwd: workspace, encoding: 'utf8', env: { ...process.env, CARGO_TARGET_DIR: resolve(import.meta.dir, '../target') },
     });
     assert.equal(tested.status, 0, tested.stdout + tested.stderr);

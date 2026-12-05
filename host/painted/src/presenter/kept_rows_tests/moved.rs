@@ -555,3 +555,135 @@ fn renewed_row(whole_sections: bool) {
         "its old recording is freed once"
     );
 }
+
+#[test]
+fn inline_frame_retained_rows_keep_initial_and_scrolled_viewport_origins() {
+    let read_runs =
+        |p: &mut Presenter<()>, btn: ViewId| -> [exact_runner::geometry::GeometryAnswer; 2] {
+            assert!(p
+                .host
+                .dispatch_at(btn, Event::Press, p.host.now())
+                .is_none());
+            let exact_runner::Value::List(v) = p.host.runner().slot("out").unwrap() else {
+                panic!()
+            };
+            let num = |i| match v[i] {
+                exact_runner::Value::Number(n) => n,
+                _ => panic!(),
+            };
+            [0, 5].map(|o| exact_runner::geometry::GeometryAnswer {
+                x: num(o),
+                y: num(o + 1),
+                width: num(o + 2),
+                height: num(o + 3),
+                provisional: false,
+                unavailable: num(o + 4) != 0.,
+            })
+        };
+    for transform in ["", "scale=1.25 transform-origin=\"0 0\""] {
+        let source = format!(
+            r#"component App
+  state out = [0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+  action read
+    let a = frame("first")
+    let b = frame("second")
+    out = [a.x, a.y, a.width, a.height, a.unavailable ? 1 : 0, b.x, b.y, b.width, b.height, b.unavailable ? 1 : 0]
+  view
+    column padding-left=30 padding-top=100 {transform}
+      button testId="read" press=read position="absolute" top=0 left=0 height=1
+        text "r"
+      scroll testId="port" width=200 height=200
+        column
+          text height=80
+            text "first" id="first" href="/first" testId="first"
+          text height=80
+            text "second" id="second" href="/second" testId="second"
+          box height=400
+"#
+        );
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(&source),
+            (),
+            (400., 500.),
+            1.25,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.frame();
+        let id = |p: &Presenter<()>, name: &str| {
+            let k = p.host.kernel();
+            k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
+        };
+        let (port, btn, runs) = (
+            id(&p, "port"),
+            id(&p, "read"),
+            [id(&p, "first"), id(&p, "second")],
+        );
+        let ordinary = read_runs(&mut p, btn);
+        assert!(ordinary
+            .iter()
+            .all(|r| !r.unavailable && r.x >= 30. && r.y >= 100.));
+        let heard = Rc::new(RefCell::new(Heard::default()));
+        p.reader_replaced(Box::new(Keeps {
+            heard: heard.clone(),
+            row: 0,
+        }));
+        p.frame();
+        assert_eq!(heard.borrow().begun.len(), 3, "each child is recorded");
+        let recorded = read_runs(&mut p, btn);
+        heard.borrow_mut().begun.clear();
+        p.scroll_to(port, (0., 20.)).unwrap();
+        p.frame();
+        assert!(
+            heard.borrow().begun.is_empty(),
+            "scroll replays the recordings"
+        );
+        let replayed = read_runs(&mut p, btn);
+        let shift = if transform.is_empty() { 20. } else { 25. };
+        // At a fractional device origin the first link lies above the
+        // scroll port. Its inline metadata moves, but must stay clipped.
+        heard.borrow_mut().geometry_without_drawing = true;
+        p.scroll_to(port, (0., 20.25)).unwrap();
+        let moved_before = p.brush.geometry_rows_replayed();
+        p.boxes();
+        assert_eq!(
+            p.brush.geometry_rows_replayed() - moved_before,
+            3,
+            "the links' rows and the box are moved, not walked"
+        );
+        let [first, second] = read_runs(&mut p, btn);
+        let shift_fractional = 20.25 * if transform.is_empty() { 1. } else { 1.25 };
+        assert!((first.y - (ordinary[0].y - shift_fractional)).abs() < 0.001);
+        assert_ne!(
+            p.hit((first.x + 1.) as f32, (first.y + first.height / 2.) as f32),
+            Some(runs[0])
+        );
+        assert_eq!(
+            p.hit(
+                (second.x + 1.) as f32,
+                (second.y + second.height / 2.) as f32
+            ),
+            Some(runs[1])
+        );
+        for ((expected, got), moved) in ordinary.into_iter().zip(recorded).zip(replayed) {
+            assert!(!got.unavailable && !moved.unavailable);
+            assert_eq!(
+                (got.x, got.y, got.width, got.height),
+                (expected.x, expected.y, expected.width, expected.height),
+                "recorded {transform}"
+            );
+            assert_eq!(
+                (moved.x, moved.y, moved.width, moved.height),
+                (
+                    expected.x,
+                    expected.y - shift,
+                    expected.width,
+                    expected.height
+                ),
+                "replayed {transform}"
+            );
+        }
+    }
+}

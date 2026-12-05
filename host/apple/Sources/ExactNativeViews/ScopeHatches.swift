@@ -180,22 +180,43 @@ extension NativeViews {
 
     /// A fact, the window's size or its safe area may have moved: what is
     /// now different from what was told is told, on the next turn, so never
-    /// inside a batch and once however many moved.
+    /// inside a batch and once however many moved. While backgrounded on UIKit
+    /// and outside a batch, deliver immediately before the snapshot callback
+    /// returns.
     func scopesChanged() {
-        guard hatchesConnected, !scopes.pending, scopes.appCall != nil || scopes.windowCall != nil else { return }
+        guard hatchesConnected, scopes.appCall != nil || scopes.windowCall != nil else { return }
+        #if canImport(UIKit)
+        if AppBackground.now, session?.isApplyingPresentation != true {
+            scopes.pending = false
+            deliverScopesChanged()
+            return
+        }
+        #endif
+        guard !scopes.pending else { return }
         scopes.pending = true
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.scopes.pending else { return }
             self.scopes.pending = false
-            guard self.hatchesConnected else { return }
-            if let told = self.scopes.appTold, told != String(decoding: self.encoded(["facts": self.appFacts, "data": self.rootData, "processOwner": self.scopes.processOwner]), as: UTF8.self) { self.appHatch(1) }
-            guard let view = self.session?.view else { return }
-            switch (self.scopes.windowTold, view.window) {
-            case (nil, .some): self.windowHatch(0)
-            case (.some(let told), .some(let window)) where told.window == ObjectIdentifier(window):
-                if told.said != String(decoding: self.windowJSON(view, window), as: UTF8.self) { self.windowHatch(1) }
-            default: break
-            }
+            self.deliverScopesChanged()
+        }
+    }
+
+    /// Deliver any pending scope change synchronously once outside a batch.
+    func flushScopes() {
+        guard hatchesConnected, scopes.pending, session?.isApplyingPresentation != true else { return }
+        scopes.pending = false
+        deliverScopesChanged()
+    }
+
+    private func deliverScopesChanged() {
+        guard hatchesConnected else { return }
+        if let told = scopes.appTold, told != String(decoding: encoded(["facts": appFacts, "data": rootData, "processOwner": scopes.processOwner]), as: UTF8.self) { appHatch(1) }
+        guard let view = session?.view else { return }
+        switch (scopes.windowTold, view.window) {
+        case (nil, .some): windowHatch(0)
+        case (.some(let told), .some(let window)) where told.window == ObjectIdentifier(window):
+            if told.said != String(decoding: windowJSON(view, window), as: UTF8.self) { windowHatch(1) }
+        default: break
         }
     }
 

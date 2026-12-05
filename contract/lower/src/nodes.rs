@@ -233,7 +233,7 @@ impl Lowerer<'_> {
             crate::anchor_inset::filter_folded(attrs, &mut authored, &self.non_literal_insets);
         let attrs = authored.as_ref();
         let button_context = grouped::button_context(attrs);
-        let separated = grouped::row_separator(attrs);
+        let row_flags = grouped::row_flags(attrs);
         let acting = grouped::actions::said(attrs);
         let shadow_part = grouped::shadow::part(attrs);
         let (mut sheet, unmarked) = grouped::split(attrs);
@@ -292,9 +292,8 @@ impl Lowerer<'_> {
                 || expanded.as_deref().is_some_and(grouped::margins_said);
             grouped::native_rows(&mut sheet, margins);
         }
-        // @ref LLP 1084 D7 — the platform's separator under a grouped row; a
-        // native button row is the platform's control, under none.
-        let separated = separated && !native_button;
+        // @ref LLP 1084 D7 — a native button row is the platform's own control.
+        let row_flags = row_flags.filter(|_| !native_button);
         let class_len = expanded.as_ref().map_or(0, Vec::len) + sheet.len();
         let expanded = match &mut expanded {
             Some(rows) => {
@@ -492,10 +491,12 @@ impl Lowerer<'_> {
         let (expanded, children) = match grouped {
             Some(style) => {
                 listed = [grouped::list_rows(style, *span), expanded.to_vec()].concat();
+                let constants = self.constants(scope);
                 sections = Some(grouped::sections(
                     style,
                     children,
                     &|a| self.class_rows(a),
+                    &constants,
                     &self.declaration_arms,
                 )?);
                 (
@@ -702,13 +703,9 @@ impl Lowerer<'_> {
             let mode = self.fixed(false, mode);
             bindings.push(prop_row(exact_kernel::PropId::RowDisclosure, mode, IMPLIED));
         }
-        if separated {
+        for prop in row_flags {
             let on = self.b.constant(&Value::Bool(true));
-            bindings.push(prop_row(
-                exact_kernel::PropId::GroupedRowSeparator,
-                on,
-                IMPLIED,
-            ));
+            bindings.push(prop_row(prop, on, IMPLIED));
         }
         // @ref LLP 1115.000 D6 — the author's own disabled look: no default dim.
         let styled = states

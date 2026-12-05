@@ -40,17 +40,17 @@ fn main(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
 `u.resolution` is Shadertoy's `iResolution.xy` in device pixels. WGSL's pixel origin is the
 top left, so subtracting `pixel.y` from the height gives Shadertoy's bottom-left `fragCoord`.
 `u.time` is `iTime` in seconds. Return the colour you would assign to `fragColor`.
-To add a parameter, declare a member such as `speed: f32` in `Uniforms`, then supply
-`speed=0.5` beside `src`. A shader that reads time animates. `maxFps=30` caps its frame
-rate, and Reduce Motion holds it still. For texture channels or multiple passes, use the
-[Rust GPU surface](gpu-module.md).
+To add a parameter, declare a member such as `brightness: f32` in `Uniforms`, then supply
+`brightness=0.5` beside `src`. A shader that reads time animates. `maxFps=30` caps its frame
+rate, and Reduce Motion holds it still. `playbackRate=2` doubles its speed. A changed rate
+keeps the picture in place, where a member multiplied by `u.time` makes it jump. For
+texture channels or multiple passes, use the [Rust GPU surface](gpu-module.md).
 
-A shader runs its fragment once for each device pixel. Where a full-screen picture is soft,
-such as fog, write `renderScale=0.5` beside `src`: the shader draws a quarter of the pixels
-and the host stretches the picture to the canvas, whose layout does not change. The value is
-above 0 and at most 1, the default. `u.resolution` and `devicePixelRatio` are then the smaller
-picture's, so `pixel.xy / u.resolution` still works. Linux and Windows still draw every pixel,
-as Apple does for a canvas inside a canvas whose surface draws its children.
+Where a full-screen picture is soft, such as fog, write `renderScale=0.5` beside `src`: the
+shader draws a quarter of the pixels and the host stretches the picture to the canvas, whose
+layout does not change. The value is above 0 and at most 1, the default. `u.resolution` and
+`devicePixelRatio` are then the smaller picture's, so `pixel.xy / u.resolution` still works.
+Linux and Windows still draw every pixel.
 
 A shader's canvas is opaque: the alpha it returns is ignored. For a soft or irregular edge
 over the page, write `alphaMode="premultiplied"` beside `src` (WebGPU's

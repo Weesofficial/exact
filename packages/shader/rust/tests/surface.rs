@@ -21,6 +21,7 @@ fn inputs(play: Option<&str>, values: &[(&str, Value)]) -> Vec<Value> {
         play.map(Value::str).unwrap_or(Value::Unit),
         Value::Unit,
         Value::Unit,
+        Value::Unit,
         Value::List(
             values
                 .iter()
@@ -130,7 +131,7 @@ fn premultiplied_alpha_reaches_the_page_and_a_switch_blends_until_its_picture_dr
 #[test]
 fn clearing_a_loaded_source_discards_retained_pixels_until_a_new_frame() {
     static REGISTRY: exact_gpu::Registry = exact_gpu::Registry {
-        surfaces: &[("shader", 5, exact_shader::surface)],
+        surfaces: &[("shader", 6, exact_shader::surface)],
         shaders: &[],
     };
     let Some(gpu) = fixture::device_or_skip(fixture::device()) else {
@@ -304,7 +305,7 @@ fn resolution_and_scale_follow_the_frame_and_author_values_win() {
 fn render_scale_draws_a_smaller_picture_and_the_shader_reads_its_size() {
     use exact_gpu::native;
     static REGISTRY: exact_gpu::Registry = exact_gpu::Registry {
-        surfaces: &[("shader", 5, exact_shader::surface)],
+        surfaces: &[("shader", 6, exact_shader::surface)],
         shaders: &[],
     };
     if fixture::device_or_skip(fixture::device()).is_none() {
@@ -365,6 +366,139 @@ fn time_runs_on_the_host_clock_and_pause_excludes_held_time() {
         draw(&gpu, surface.as_mut(), &frame(13000.)).0.at(8, 6),
         [255, 0, 0, 255],
     );
+}
+
+#[test]
+fn playback_rate_scales_time_from_the_time_already_drawn() {
+    let Some(gpu) = fixture::device_or_skip(fixture::device()) else {
+        return;
+    };
+    let rate = |rate: f64| {
+        let mut inputs = inputs(None, &[]);
+        inputs[5] = Value::Number(rate);
+        inputs
+    };
+    let mut surface = load(TIME, None, &[]);
+    let red = |surface: &mut dyn Surface, now: f64| {
+        let (pixels, wants) = draw(&gpu, surface, &frame(now));
+        (pixels.at(8, 6)[0], wants)
+    };
+    let near = |actual: u8, expected: u8| assert!(actual.abs_diff(expected) <= 1, "{actual}");
+    red(surface.as_mut(), 0.);
+    near(red(surface.as_mut(), 1000.).0, 64);
+    surface.bind(&rate(2.), Some(1000.)).unwrap();
+    near(red(surface.as_mut(), 1000.).0, 64);
+    near(red(surface.as_mut(), 1500.).0, 128);
+    surface.bind(&rate(0.5), Some(1000.)).unwrap();
+    near(red(surface.as_mut(), 1500.).0, 128);
+    near(red(surface.as_mut(), 2500.).0, 159);
+    assert!(surface.bind(&rate(-1.), Some(2500.)).is_err());
+    surface.bind(&rate(0.), Some(2750.)).unwrap();
+    for now in [2750., 9000.] {
+        let (red, wants) = red(surface.as_mut(), now);
+        near(red, 167);
+        assert!(!wants);
+    }
+    surface.bind(&rate(0.25), Some(9000.)).unwrap();
+    let (resumed, wants) = red(surface.as_mut(), 11000.);
+    near(resumed, 199);
+    assert!(wants);
+    surface.bind(&rate(1.), Some(12000.)).unwrap();
+    near(red(surface.as_mut(), 11500.).0, 215);
+    surface.bind(&rate(1e40), Some(12000.)).unwrap();
+    let (full, wants) = red(surface.as_mut(), 12100.);
+    near(full, 255);
+    assert!(!wants);
+}
+
+#[test]
+fn a_replacement_takes_its_rate_at_the_frame_that_adopts_it() {
+    let Some(gpu) = fixture::device_or_skip(fixture::device()) else {
+        return;
+    };
+    for old_draws in [&[1000.][..], &[1000., 1450.]] {
+        let mut surface = load(TIME, None, &[]);
+        draw(&gpu, surface.as_mut(), &frame(0.));
+        let mut next = inputs(None, &[]);
+        next[0] = Value::str("assets/next.wgsl");
+        next[5] = Value::Number(3.);
+        surface.bind(&next, Some(500.)).unwrap();
+        for now in old_draws {
+            fixture::render(&gpu, surface.as_mut(), &frame(*now)).unwrap();
+        }
+        surface.asset("next.wgsl", Ok(TIME.as_bytes()));
+        for (now, red) in [(1500., 96), (2000., 191)] {
+            let pixels = draw(&gpu, surface.as_mut(), &frame(now)).0;
+            near(pixels.at(8, 6), [red, 0, 0, 255]);
+        }
+    }
+    let mut surface = load(TIME, None, &[]);
+    draw(&gpu, surface.as_mut(), &frame(0.));
+    let mut still = inputs(None, &[]);
+    still[0] = Value::str("assets/still.wgsl");
+    surface.bind(&still, Some(1000.)).unwrap();
+    fixture::render(&gpu, surface.as_mut(), &frame(1500.)).unwrap();
+    surface.asset(
+        "still.wgsl",
+        Ok(b"@fragment fn solid() -> @location(0) vec4f { return vec4f(0.); }"),
+    );
+    assert!(!draw(&gpu, surface.as_mut(), &frame(2000.)).1);
+    surface.bind(&inputs(None, &[]), Some(2000.)).unwrap();
+    surface.asset("test.wgsl", Ok(TIME.as_bytes()));
+    for (now, red) in [(5000., 128), (6000., 191)] {
+        let pixels = draw(&gpu, surface.as_mut(), &frame(now)).0;
+        near(pixels.at(8, 6), [red, 0, 0, 255]);
+    }
+}
+
+#[test]
+fn a_reload_keeps_the_shown_pictures_rate_until_a_frame_adopts_it() {
+    let Some(gpu) = fixture::device_or_skip(fixture::device()) else {
+        return;
+    };
+    let rate = |rate: f64| {
+        let mut inputs = inputs(None, &[]);
+        inputs[5] = Value::Number(rate);
+        inputs
+    };
+    let broken = "@fragment fn broken() -> @location(0) vec4f { return wrong; }";
+    for (drawn, bound, reload, reds, runs) in [
+        (rate(0.), rate(2.), broken, [0, 0], false),
+        (rate(2.), rate(0.), broken, [128, 191], true),
+        (inputs(Some("paused"), &[]), inputs(None, &[]), broken, [0, 0], false),
+        (rate(1.), rate(3.), TIME, [128, 223], true),
+    ] {
+        let mut surface = exact_shader::surface();
+        surface.bind(&drawn, None).unwrap();
+        surface.asset("test.wgsl", Ok(TIME.as_bytes()));
+        draw(&gpu, surface.as_mut(), &frame(0.));
+        surface.bind(&bound, Some(1000.)).unwrap();
+        surface.asset("test.wgsl", Ok(reload.as_bytes()));
+        for (now, red) in [2000., 2500.].into_iter().zip(reds) {
+            let (pixels, wants) = fixture::render(&gpu, surface.as_mut(), &frame(now)).unwrap();
+            near(pixels.at(8, 6), [red, 0, 0, 255]);
+            assert_eq!(wants, runs);
+        }
+    }
+}
+
+#[test]
+fn a_refused_bind_gives_the_clock_its_stamp() {
+    let Some(gpu) = fixture::device_or_skip(fixture::device()) else {
+        return;
+    };
+    let mut surface = load(TIME, Some("running"), &[]);
+    surface.reduced_motion(true);
+    draw(&gpu, surface.as_mut(), &frame(0.));
+    surface.bind(&inputs(None, &[]), Some(1000.)).unwrap();
+    let mut refused = inputs(None, &[]);
+    refused[5] = Value::Number(-1.);
+    assert!(surface.bind(&refused, Some(3000.)).is_err());
+    surface.reduced_motion(false);
+    for (now, red) in [(2000., 64), (3500., 64), (4500., 128)] {
+        let pixels = draw(&gpu, surface.as_mut(), &frame(now)).0;
+        near(pixels.at(8, 6), [red, 0, 0, 255]);
+    }
 }
 
 #[test]
@@ -621,7 +755,7 @@ fn a_retained_animation_is_presentable_while_its_replacement_is_not_ready() {
 #[test]
 fn device_lost_re_requests_pending_shader_asset_through_module() {
     static REGISTRY: exact_gpu::Registry = exact_gpu::Registry {
-        surfaces: &[("shader", 5, exact_shader::surface)],
+        surfaces: &[("shader", 6, exact_shader::surface)],
         shaders: &[],
     };
     let mut module = exact_gpu::Module::new(&REGISTRY);

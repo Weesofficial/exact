@@ -434,8 +434,8 @@ final class StageFrames: NSObject {
 extension ExactSession {
     /// Whether a batch the runtime made still waits to apply: a stage being prepared or one behind it.
     package var batchesWaiting: Bool { stage != nil || !pending.isEmpty }
-    /// Under the agent's clock and `EXACT_FILL_SYNC` a staged batch leaves nothing to a later turn (T9, T12).
-    private var stagesAtOnce: Bool { clock != nil || !ExactEnv.postsLiveWork }
+    /// Under the agent's clock, `EXACT_FILL_SYNC`, or a hidden page a staged batch leaves nothing to a later frame (T9, T12).
+    private var stagesAtOnce: Bool { clock != nil || !ExactEnv.postsLiveWork || PageFacts.hidden }
 
     /// Begins preparing a large batch (LLP 1072 T13): true when `batch` is
     /// staged, or was prepared and published here. Under the agent's clock

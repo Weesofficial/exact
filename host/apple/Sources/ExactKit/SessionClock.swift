@@ -83,6 +83,28 @@ extension ExactSession {
         if state != .destroyed, !ownerInFlight { shareHost.claimPending(self) }
     }
 
+    /// Land zero-wait reactive commits (`change`, `then`, `next`) synchronously
+    /// during UIKit background entry without moving the clock or firing elapsed
+    /// timers, so hidden-state covers render before the app-switcher snapshot.
+    #if canImport(UIKit)
+    func landDueForBackground() {
+        guard booted, state != .destroyed, !drainingForQuit, !advancingDue, !applying, !landing, !holdingReports else { return }
+        advancingDue = true
+        defer { advancingDue = false }
+        if clock == nil { followOffset() }
+        for _ in 0..<16 {
+            guard state != .destroyed, let due = timerDue, due <= now() else { break }
+            let beforeSeq = newestApplied?.seq?.1
+            let batch = runtime.landThen()
+            guard !batch.held, !batch.busy else { break }
+            let hadWork = !changesNothing(batch) || batch.seq != nil || !batch.journal.isEmpty
+            applyUnlessEmpty(batch)
+            if !hadWork && newestApplied?.seq?.1 == beforeSeq { break }
+            if batch.error != nil { break }
+        }
+    }
+    #endif
+
     /// A timer advance on the owner, not waited for (LLP 1072.000 §4 B):
     /// its batch lands in the owner's order, a main-queue turn after the
     /// owner made it, and until then a frame shows the last batch applied.

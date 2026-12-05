@@ -77,7 +77,7 @@ fn leading(node: &Node) -> bool {
 /// stays grey in a row of any colour. Sheet rows, so the author's win.
 pub(super) fn disclosure(node: &Node) -> Node {
     let chevron = |n: &Node| symbol(n).is_some_and(|s| accessory(s) == Some("disclosure"));
-    let result = over(node, &mut |el| {
+    let result = over(node, &(), &mut |el, ()| {
         let Node::Element {
             tag,
             attrs,

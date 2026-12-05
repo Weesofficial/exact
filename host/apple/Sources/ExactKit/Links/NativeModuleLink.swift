@@ -87,6 +87,7 @@ package protocol NativeModuleHosting: AnyObject {
 
     // Scopes and hatches.
     func scopesChanged()
+    func flushScopes()
     func windowLeaving(_ window: FocusWindow?)
     /// Whether the module has tab hatches (`tabs` and `tabContainer`).
     var hasTabHatches: Bool { get }
@@ -175,6 +176,7 @@ final class NoNativeModule: NativeModuleHosting {
     func hatchesPresented(_ now: Double) -> Bool { false }
     var liveTickets: Int { 0 }
     func scopesChanged() {}
+    func flushScopes() {}
     func windowLeaving(_ window: FocusWindow?) {}
     var hasTabHatches: Bool { false }
     func tabsHatch(_ controller: AnyObject?, event: UInt32, index: Int) {}

@@ -364,11 +364,7 @@ pub(crate) fn with_text_styles(
     out.extend(rows::row_lookup(&checking));
     // @ref LLP 1116.020 D1 — a `delete=` no list row holds.
     let mut drag_rows = BTreeMap::new();
-    out.extend(crate::swipe_rows::unplaced(
-        &root.view,
-        &checked.file.styles,
-        &mut drag_rows,
-    ));
+    out.extend(crate::swipe_rows::unplaced(checked, &mut drag_rows));
     // @ref LLP 1116.011 D2.1 — a RoundButton label of more than a word.
     out.extend(parts::round_button_label(&checking));
     // @ref LLP 1116.020 D5 — an empty state drawn as a list's row.

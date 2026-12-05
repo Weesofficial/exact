@@ -742,6 +742,7 @@ package protocol ModalHosting: AnyObject {
     func surfaces(includingRetiring: Bool) -> [SessionSurface]
     func reset()
     func unmounted()
+    func drainRetiredForBackground()
     #if os(iOS)
     func statusBarChanged()
     /// Fitted-sheet publication decision for route `routeID` under the owner layout (LLP 1123 D7).
@@ -1036,6 +1037,7 @@ package final class NoModals: ModalHosting {
     package func surfaces(includingRetiring: Bool) -> [SessionSurface] { [] }
     package func reset() {}
     package func unmounted() {}
+    package func drainRetiredForBackground() {}
     #if os(iOS)
     package func statusBarChanged() {}
     package func fittedPublication(for routeID: UInt32, view: UIView, block: CGRect) -> FittedPublication? { nil }

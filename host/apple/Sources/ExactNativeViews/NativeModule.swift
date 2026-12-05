@@ -422,6 +422,9 @@ final class NativeViews: NativeModuleHosting {
         // during the hold) is asked at once, under the same deadline.
         didSet { if instance != nil, quitAsked { askQuit() } }
     }
+    #if DEBUG
+    func setInstanceForTests(_ raw: UnsafeMutableRawPointer?) { instance = raw }
+    #endif
     private var instanceFailure: NativeFailure?
     /// Whether the module's hatches are connected, and who replays them for
     /// the objects built before (LLP 1075.003 §3.2; NativeHatches.swift).

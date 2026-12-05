@@ -1,0 +1,35 @@
+// Fixture for BackgroundSnapshotIOSTests: a privacy cover driven by a keyed
+// `change` task beside an active frame task.
+shape Page
+  visibilityState: string
+
+component App
+  resource page = exactPage() as shape Page
+  state covered = false
+  state hideCount = 0
+  state ticks = 0
+
+  task heartbeat mount
+    every(frame, tick)
+
+  task visChange key=page.visibilityState
+    change(trackVisibility)
+
+  action tick
+    ticks = ticks + 1
+
+  action trackVisibility
+    if page.visibilityState == "hidden"
+      covered = true
+      hideCount = hideCount + 1
+    else
+      covered = false
+
+  view
+    column testId="root"
+      if covered
+        column testId="cover"
+          text `cover hides=${hideCount}` testId="cover-text"
+      else
+        column testId="sensitive"
+          text `sensitive hides=${hideCount}` testId="sensitive-text"

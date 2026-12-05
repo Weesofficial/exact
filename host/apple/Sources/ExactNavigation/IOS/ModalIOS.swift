@@ -974,7 +974,7 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
         layers.removeLast()
         endPress(layer)
         releaseBackground(layer)
-        layer.animated = animated
+        layer.animated = animated && !AppBackground.now
         retiring.append(layer)
         if refit { presenter.session?.view?.fit() }
         closing = false
@@ -982,6 +982,16 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
         DispatchQueue.main.async { [weak self, weak presenter = presenterRef] in
             guard let self, presenter != nil else { return }
             drainRetired()
+        }
+    }
+
+    /// Dismiss retiring modal layers without animation before UIKit captures the
+    /// backgrounded scene's snapshot.
+    package func drainRetiredForBackground() {
+        for layer in retiring { layer.animated = false }
+        while dismissing == nil, let layer = retiring.first, !layer.presenting {
+            drainRetired()
+            if retiring.first === layer { break }
         }
     }
 

@@ -8,6 +8,7 @@ pub(crate) struct Binding {
     pub play: Option<bool>,
     pub alpha_mode: AlphaMode,
     pub render_scale: f32,
+    pub playback_rate: f64,
     pub values: Vec<(String, Value)>,
 }
 
@@ -19,6 +20,7 @@ impl Default for Binding {
             play: None,
             alpha_mode: AlphaMode::default(),
             render_scale: 1.0,
+            playback_rate: 1.0,
             values: Vec::new(),
         }
     }
@@ -47,8 +49,9 @@ impl Binding {
         let play = uniforms::animation_play_state(read(2)).map_err(SurfaceError)?;
         let alpha_mode = uniforms::alpha_mode(read(3)).map_err(SurfaceError)?;
         let render_scale = uniforms::render_scale(read(4)).map_err(SurfaceError)?;
+        let playback_rate = uniforms::playback_rate(read(5)).map_err(SurfaceError)?;
         let mut values = Vec::new();
-        if let Some(rest) = inputs.get(5) {
+        if let Some(rest) = inputs.get(6) {
             let Value::List(pairs) = rest else {
                 return Err(SurfaceError("expected named uniform arguments".into()));
             };
@@ -75,6 +78,7 @@ impl Binding {
             play,
             alpha_mode,
             render_scale,
+            playback_rate,
             values,
         })
     }

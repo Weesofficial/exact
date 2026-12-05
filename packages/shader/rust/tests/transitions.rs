@@ -1,7 +1,7 @@
 use exact_gpu::{fixture, Frame, Module, Registry};
 
 static REGISTRY: Registry = Registry {
-    surfaces: &[("shader", 5, exact_shader::surface)],
+    surfaces: &[("shader", 6, exact_shader::surface)],
     shaders: &[],
 };
 
@@ -237,4 +237,58 @@ fn render_scale_reaches_the_module_and_a_refused_value_keeps_the_last() {
     }
     assert!(module.bind_json(id, r#"{"src":"assets/a.wgsl"}"#, Some(0.)));
     assert_eq!(module.render_scale(id), 1.0);
+}
+
+#[test]
+fn a_named_playback_rate_binds_and_a_refused_one_names_its_rule() {
+    let mut module = Module::new(&REGISTRY);
+    let id = module.create_headless("shader").unwrap();
+    for accepted in ["2", "0", "null"] {
+        let bind = format!(r#"{{"src":"assets/a.wgsl","playbackRate":{accepted}}}"#);
+        assert!(module.bind_json(id, &bind, Some(0.)), "{accepted}");
+    }
+    for refused in ["-1", "\"fast\"", "true"] {
+        let bind = format!(r#"{{"src":"assets/a.wgsl","playbackRate":{refused}}}"#);
+        assert!(!module.bind_json(id, &bind, Some(0.)), "{refused}");
+        assert_eq!(
+            module.take_error(),
+            "playbackRate: expected a number of at least 0"
+        );
+    }
+}
+
+#[test]
+fn a_bind_that_names_no_rate_runs_time() {
+    let Some(gpu) = fixture::device_or_skip(fixture::device()) else {
+        return;
+    };
+    let mut module = Module::new(&REGISTRY);
+    module.set_gpu(gpu);
+    let id = module.create_headless("shader").unwrap();
+    assert!(
+        module.bind_json(id, r#"{"src":"assets/a.wgsl"}"#, Some(0.)),
+        "{}",
+        module.take_error()
+    );
+    module.take_assets(id);
+    let text = "struct U { time: f32 }
+        @group(0) @binding(0) var<uniform> u: U;
+        @fragment fn clock() -> @location(0) vec4f { return vec4f(u.time / 4., 0., 0., 0.); }";
+    assert!(module.asset(id, "a.wgsl", Ok(text.as_bytes())));
+    for (now_ms, red) in [(0., 0), (2000., 128_u8)] {
+        let frame = Frame {
+            width: 4.,
+            height: 4.,
+            scale: 1.,
+            now_ms,
+            seekable: true,
+            period_ms: 0.,
+            children_generation: 0,
+            shader_generation: 0,
+            headroom: 1.,
+        };
+        let mut pixels = [0; 4 * 4 * 4];
+        assert!(module.readback_into(id, &frame, &mut pixels).is_some());
+        assert!(pixels[0].abs_diff(red) <= 1, "{now_ms}: {}", pixels[0]);
+    }
 }

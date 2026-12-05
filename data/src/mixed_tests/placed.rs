@@ -146,3 +146,211 @@ fn mixed_ambient_taint_aggregates_both_children_and_counts_dropped_inline_ordere
     mixed.dropped_reply(&mut store, &outcome);
     assert_eq!((store.entropy_draws(), store.clock_reads()), (1, 1));
 }
+
+#[test]
+fn a_private_app_keeps_no_worker_or_mixed_answer_that_called_native_code() {
+    use exact_plan::{builder::PlanBuilder, TypeKind};
+    use exact_runner::Runner;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct NativeProbe {
+        ready: Arc<AtomicBool>,
+        calls_native: bool,
+    }
+    impl DataSource for NativeProbe {
+        fn app_id(&self) -> &str {
+            "com.exact.test"
+        }
+        fn grants(&self) -> &str {
+            "secret.keep shared\ndevice.health-read purpose.health\n"
+        }
+        fn ready(&self) -> bool {
+            self.ready.load(Ordering::Acquire)
+        }
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            unreachable!("the fixture implements answer")
+        }
+        fn answer(&mut self, store: &mut Store, _: &str, _: &[Value]) -> Result<Answer, DataError> {
+            let _ = store.get("shared");
+            if self.calls_native {
+                store.observe_native_call();
+            }
+            Ok(Answer::Now(Value::str(if self.calls_native {
+                "private-native"
+            } else {
+                "safe-store"
+            })))
+        }
+    }
+
+    struct Idle;
+    impl DataSource for Idle {
+        fn app_id(&self) -> &str {
+            "com.exact.test"
+        }
+        fn grants(&self) -> &str {
+            "secret.keep shared\n"
+        }
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            Ok(Value::Unit)
+        }
+    }
+
+    enum PlacedOrMixed {
+        Worker(Placed<NativeProbe>),
+        Mixed(Mixed<NativeProbe, Placed<Idle>>),
+    }
+    impl DataSource for PlacedOrMixed {
+        fn app_id(&self) -> &str {
+            match self {
+                Self::Worker(d) => d.app_id(),
+                Self::Mixed(d) => d.app_id(),
+            }
+        }
+        fn grants(&self) -> &str {
+            match self {
+                Self::Worker(d) => d.grants(),
+                Self::Mixed(d) => d.grants(),
+            }
+        }
+        fn activate(&mut self) -> Result<(), DataError> {
+            match self {
+                Self::Worker(d) => d.activate(),
+                Self::Mixed(d) => d.activate(),
+            }
+        }
+        fn ready(&self) -> bool {
+            match self {
+                Self::Worker(d) => d.ready(),
+                Self::Mixed(d) => d.ready(),
+            }
+        }
+        fn placement(&self) -> Placement {
+            match self {
+                Self::Worker(d) => d.placement(),
+                Self::Mixed(d) => d.placement(),
+            }
+        }
+        fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {
+            match self {
+                Self::Worker(d) => d.query(source, args),
+                Self::Mixed(d) => d.query(source, args),
+            }
+        }
+        fn answer_for(
+            &mut self,
+            target: exact_runner::Target,
+            store: &mut Store,
+            source: &str,
+            args: &[Value],
+        ) -> Result<Answer, DataError> {
+            match self {
+                Self::Worker(d) => d.answer_for(target, store, source, args),
+                Self::Mixed(d) => d.answer_for(target, store, source, args),
+            }
+        }
+        fn parse_fetch_for(
+            &mut self,
+            target: exact_runner::Target,
+            fetch: Option<u64>,
+            store: &mut Store,
+            source: &str,
+            args: &[Value],
+            outcome: Outcome,
+        ) -> Result<Option<Answer>, DataError> {
+            match self {
+                Self::Worker(d) => d.parse_fetch_for(target, fetch, store, source, args, outcome),
+                Self::Mixed(d) => d.parse_fetch_for(target, fetch, store, source, args, outcome),
+            }
+        }
+        fn dispatch(&mut self, token: u64, store: &Store) -> Dispatch {
+            match self {
+                Self::Worker(d) => d.dispatch(token, store),
+                Self::Mixed(d) => d.dispatch(token, store),
+            }
+        }
+        fn release(&mut self, store: &Store) -> Vec<(u64, Dispatch)> {
+            match self {
+                Self::Worker(d) => d.release(store),
+                Self::Mixed(d) => d.release(store),
+            }
+        }
+    }
+
+    let make_plan = || {
+        let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+        let text = b.primitive(TypeKind::String);
+        let r = b.resource("answer", "probe", &[], text, Some(&Value::str("loading")));
+        b.set_resource_initial_args(r, &[]);
+        b.node(
+            exact_kernel::NodeType::View as u8,
+            None,
+            None,
+            0,
+            &[],
+            &[],
+            None,
+        );
+        let mut plan = b.finish().unwrap();
+        plan.resources[0].reader = true;
+        plan.resources[0].keep = true;
+        plan
+    };
+
+    for is_mixed in [false, true] {
+        for calls_native in [true, false] {
+            let ready = Arc::new(AtomicBool::new(false));
+            let probe = NativeProbe {
+                ready: ready.clone(),
+                calls_native,
+            };
+            let data = if is_mixed {
+                let rust = Placed::new(Idle, Placement::Worker);
+                PlacedOrMixed::Mixed(Mixed::new(probe, rust, &["probe"], &["idle"]).unwrap())
+            } else {
+                PlacedOrMixed::Worker(Placed::new(probe, Placement::Worker))
+            };
+            let mut r = Runner::boot_stored(
+                make_plan(),
+                data,
+                exact_kernel::Kernel::with_monospace(),
+                Vec::new(),
+                Default::default(),
+                "/",
+            )
+            .unwrap();
+            r.data().activate().unwrap();
+            ready.store(true, Ordering::Release);
+            r.data_ready().unwrap();
+            let requests = r.take_requests();
+            assert_eq!(requests.len(), 1, "is_mixed={is_mixed}");
+            let outcome = run(r.dispatch_work(turn_token(&requests[0])));
+            r.fulfill(requests[0].ticket, outcome).unwrap();
+
+            let kept = r
+                .store()
+                .snapshot()
+                .into_iter()
+                .any(|(name, _)| name == format!("{}answer", Store::KEPT));
+            let not_kept_logs = r
+                .journal()
+                .filter(|line| line.contains("not kept: resource `answer`"))
+                .count();
+            if calls_native {
+                assert_eq!(resource(&r, "answer"), "private-native");
+                assert!(
+                    !kept,
+                    "native call must not persist kept answer (is_mixed={is_mixed})"
+                );
+                assert_eq!(not_kept_logs, 1, "is_mixed={is_mixed}");
+            } else {
+                assert_eq!(resource(&r, "answer"), "safe-store");
+                assert!(
+                    kept,
+                    "marked non-native answer should persist (is_mixed={is_mixed})"
+                );
+                assert_eq!(not_kept_logs, 0, "is_mixed={is_mixed}");
+            }
+        }
+    }
+}

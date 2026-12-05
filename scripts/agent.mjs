@@ -59,6 +59,7 @@ import {
 } from './agent-keys.mjs';
 import {
   Cdp,
+  DRIVEN_HOSTS,
   browserDiagnosticNoise,
   exclusiveNativeStore,
   resolveDevice,
@@ -134,8 +135,7 @@ export { faultRequest } from './agent-test.mjs';
 export { VIEWPORT, assertWebDistApp, webFrame } from './agent-web.mjs';
 export { open, clockSpan } from './agent-session.mjs';
 export { runTests, textOf } from './agent-test.mjs';
-export { Cdp, browserDiagnosticNoise };
-/** The hosts `open` carries a drive on. */
+export { Cdp, browserDiagnosticNoise, DRIVEN_HOSTS };
 /** How long a test runs before `test` says where it is, and how often after. */
 export const HEARTBEAT_MS = 30000;
 
@@ -147,7 +147,6 @@ export const heartbeat = ({ name, line, last, op, since }, now) => {
   return `still running test "${name}": ${took}, at line ${line} of ${last} (${op})${drag}`;
 };
 
-export const DRIVEN_HOSTS = ['web', 'macos', 'mac', 'ios', 'linux', 'android', 'windows', 'host', 'host-ios'];
 const RAW_CONSOLE_LOG = console.log;
 async function writeLine(text) {
   if (console.log !== RAW_CONSOLE_LOG) { console.log(text); return; }

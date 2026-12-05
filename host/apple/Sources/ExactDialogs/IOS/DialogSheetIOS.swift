@@ -844,7 +844,8 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
     }
     private func dismiss(_ entry: Entry, animated: Bool, cancelled: Bool) {
         // The top layer leaves as HTML's does, at once: the author's exit is its motion.
-        let animated = animated && !entry.controller.topLayer
+        // Dismissing while backgrounded also skips animation so the snapshot does not catch the sheet.
+        let animated = animated && !entry.controller.topLayer && !AppBackground.now
         if entry.dialog.pressContact?.responderContact?.routesBubbledPress == true { entry.dialog.cancelPressContact() }
         // A finger is taking it down already: UIKit's delegate ends it, and
         // should the finger let it back up, this closes it then.

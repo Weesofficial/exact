@@ -47,23 +47,56 @@ struct Uniform {
 }
 
 impl Shader {
-    fn running(&self) -> bool {
-        self.state.picture.as_ref().is_some_and(|p| {
+    fn rate(&self) -> f64 {
+        self.state.picture.as_ref().map_or(0.0, |p| {
             let binding = if self.state.current(p) {
                 &self.arguments
             } else {
                 &p.binding
             };
-            p.source.layout.members.iter().any(|m| m.name == "time")
+            let runs = p.source.layout.members.iter().any(|m| m.name == "time")
                 && !binding.values.iter().any(|(name, _)| name == "time")
-                && binding.play.unwrap_or(!self.reduced_motion)
+                && binding.play.unwrap_or(!self.reduced_motion);
+            if runs {
+                binding.playback_rate
+            } else {
+                0.0
+            }
         })
+    }
+
+    fn running(&self) -> bool {
+        self.rate() != 0.0 && !self.timeline.stopped()
     }
 
     fn fail(&mut self, message: impl std::fmt::Display) {
         let message = message.to_string();
         self.report = Some(SurfaceError(format!("{}: {message}", self.arguments.src)));
         self.state.fail(message);
+        self.timeline.play(self.rate(), None);
+    }
+
+    fn rebind(&mut self, inputs: &[Value]) -> Result<(), SurfaceError> {
+        let next = binding::Binding::read(inputs)?;
+        self.state.check_binding(&next)?;
+        if next.src != self.arguments.src {
+            if !self.arguments.src.is_empty() {
+                self.changes
+                    .retired
+                    .push(self.arguments.src[7..].to_string());
+            }
+            if !next.src.is_empty() {
+                self.changes.requests.push(next.src[7..].to_string());
+            }
+            self.state.set_source(&next.src);
+            self.report = None;
+        }
+        if next != self.arguments {
+            self.state.generation += 1;
+        }
+        self.arguments = next;
+        self.state.bind(&self.arguments);
+        Ok(())
     }
 
     fn prepare(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) {
@@ -140,6 +173,7 @@ impl Surface for Shader {
                 Value::Unit,
                 Value::str("opaque"),
                 Value::Number(1.0),
+                Value::Number(1.0),
             ])
             .collect()
     }
@@ -149,27 +183,9 @@ impl Surface for Shader {
     }
 
     fn bind(&mut self, inputs: &[Value], at_ms: Option<f64>) -> Result<(), SurfaceError> {
-        let next = binding::Binding::read(inputs)?;
-        self.state.check_binding(&next)?;
-        if next.src != self.arguments.src {
-            if !self.arguments.src.is_empty() {
-                self.changes
-                    .retired
-                    .push(self.arguments.src[7..].to_string());
-            }
-            if !next.src.is_empty() {
-                self.changes.requests.push(next.src[7..].to_string());
-            }
-            self.state.set_source(&next.src);
-            self.report = None;
-        }
-        if next != self.arguments {
-            self.state.generation += 1;
-        }
-        self.arguments = next;
-        self.state.bind(&self.arguments);
-        self.timeline.play(self.running(), at_ms);
-        Ok(())
+        let bound = self.rebind(inputs);
+        self.timeline.play(self.rate(), at_ms);
+        bound
     }
 
     fn max_fps(&self) -> u32 {
@@ -182,7 +198,7 @@ impl Surface for Shader {
 
     fn reduced_motion(&mut self, reduce: bool) {
         self.reduced_motion = reduce;
-        self.timeline.play(self.running(), None);
+        self.timeline.play(self.rate(), None);
     }
 
     fn assets(&mut self) -> AssetChanges {
@@ -216,6 +232,7 @@ impl Surface for Shader {
                 if let Some(error) = self.state.error() {
                     self.report = Some(SurfaceError(format!("{}: {error}", self.arguments.src)));
                 }
+                self.timeline.play(self.rate(), None);
             }
             Err(error) => self.fail(error),
         }
@@ -255,7 +272,7 @@ impl Surface for Shader {
                 .is_some_and(|p| !p.borrow().pending() && p.borrow().error().is_none())
         }) {
             self.state.picture = self.state.preparing.take();
-            self.timeline.play(self.running(), None);
+            self.timeline.play(self.rate(), Some(frame.now_ms));
         }
         self.state.bind_frame(&self.arguments);
         let drawable = self.state.picture.as_ref().is_some_and(|picture| {
@@ -418,7 +435,7 @@ mod tests {
         };
         for (surface, red) in canvases.iter_mut().zip([0.25_f64, 0.75]) {
             let args = exact_gpu::json::parse_values(&format!(
-                "[\"assets/test.wgsl\",0,null,null,null,[[\"red\",{red}]]]"
+                "[\"assets/test.wgsl\",0,null,null,null,null,[[\"red\",{red}]]]"
             ))
             .unwrap();
             surface.bind(&args, None).unwrap();

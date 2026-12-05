@@ -177,6 +177,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   // A test that writes its own manifest names the app the tests link (`SheetFixture`'s `data`).
   env[`${prefix}_TEST_APP_ID`] = appId;
   contract([resolve(root, 'host/apple/tests/fixtures/page-freeze.contract'), '-o', env[`${prefix}_PAGE_FREEZE_PLAN`] = resolve(dir, 'page-freeze.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/background-cover.contract'), '-o', env[`${prefix}_BACKGROUND_COVER_PLAN`] = resolve(dir, 'background-cover.plan')]);
   const clicks = resolve(dir, 'page-freeze-sound');
   mkdirSync(resolve(clicks, 'assets'), { recursive: true });
   const wave = Buffer.alloc(44 + 8820);

@@ -60,6 +60,23 @@ JSON 404 when the request prefers JSON, and so does a missing `.json` path when 
 missing `.json` path such as `/openapi.json` still reaches it. `bun
 run test:worker` tests the worker, and `bun run test:pages` the tree under `wrangler pages dev`.
 
+The worker also answers `/ask` with [NLWeb v0.55](https://github.com/nlweb-ai/website/blob/main/NLWEBSPEC.md)
+(`worker/ask.ts`). `POST /ask` with `{"query": {"text": "<question>"}}`, or `GET /ask?query=<question>`,
+sends the question, in lower case with single spaces, to the search index (see Search) and returns its
+first 10 records as `TechArticle` results. Every word of the question but English stop words must match
+(`removeWordsIfNoResults: "none"`), so a question the docs do not cover gets no results rather than
+unrelated pages. These searches use the worker's own key (`workerKey`: search only, 3000 queries an hour
+from one address). Algolia sees the worker's Cloudflare addresses, not the callers', so the limit caps what
+`/ask` can spend apart from the search dialog's key. The searches stay out of the index's analytics
+(`analytics: false`). With
+`"prefer": {"streaming": true}`, or `Accept: text/event-stream` when `prefer.streaming` is absent, the
+same results come as server-sent `start`, `result` and `complete` events. A malformed or empty query gets
+an `INVALID_QUERY` failure with a 400, and a body over 16384 bytes the same failure with a 413, refused on
+its `Content-Length` or as soon as that much has been read. No match gets a `NO_RESULTS` failure, and a
+search error an `INTERNAL_ERROR` failure. A failure never repeats the question. The answer to a GET stays
+in Cloudflare's cache (the Cache API) for five minutes under its normalized question; a failed search is
+not kept. Every response carries `X-Robots-Tag: noindex`, and any origin can call it.
+
 `constants/redirects.ts` holds the redirects. A moved page goes in `redirects`. A page split from a
 guide takes its path from its heading, so renaming the heading moves the page. The routes block in
 `app.contract` records the paths: `tools/gen.ts` stops the build when a route there has no page and

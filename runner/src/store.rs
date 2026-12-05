@@ -865,8 +865,23 @@ impl Store {
     /// The answer being made called native code (`native.call`): a device
     /// read, whose reply may hold a private store's data.
     pub fn observe_native_call(&self) {
-        self.observe_external_read();
-        self.native_calls.set(self.native_calls.get() + 1);
+        self.observe_native_calls(1);
+    }
+
+    /// Record `count` synchronous native calls at once (for example from a
+    /// worker or ordered turn envelope).
+    pub fn observe_native_calls(&self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        self.reads.set(self.reads.get().saturating_add(count));
+        self.native_calls
+            .set(self.native_calls.get().saturating_add(count));
+    }
+
+    /// How many synchronous native calls so far.
+    pub fn native_calls(&self) -> usize {
+        self.native_calls.get()
     }
 
     /// Snapshot of `(reads, entropy_draws, clock_reads, native_calls)` before an ask.

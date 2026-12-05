@@ -49,7 +49,17 @@ pub fn encode_optional(
             ])
         })
         .collect();
-    let mut body = json!({"turn": 1, "reads": local.reads(), "draws": local.entropy_draws(), "clocks": local.clock_reads(), "topics": local.take_topics(), "announced": local.take_announced(), "writes": writes, "logs": logs});
+    let mut body = json!({
+        "turn": 1,
+        "reads": local.reads(),
+        "draws": local.entropy_draws(),
+        "clocks": local.clock_reads(),
+        "native_calls": local.native_calls(),
+        "topics": local.take_topics(),
+        "announced": local.take_announced(),
+        "writes": writes,
+        "logs": logs
+    });
     match result {
         Ok(Some(Answer::Now(value))) => body["value"] = Json::String(base64(&value.to_bytes())),
         // A long poll no host may run (LLP 1016.000 D8) is refused before it crosses: the envelope carries
@@ -149,7 +159,13 @@ pub fn apply_optional(
     store.observe_entropy_draws(usize::try_from(draws).unwrap_or(usize::MAX));
     let clocks = json["clocks"].as_u64().unwrap_or(0);
     store.observe_clock_reads(usize::try_from(clocks).unwrap_or(usize::MAX));
-    for _ in topics.len() as u64 + draws..json["reads"].as_u64().unwrap_or(0) {
+    // Synchronous native calls cross as native calls (LLP 1069.008.000 D7), each a read too.
+    let native_calls = json["native_calls"].as_u64().unwrap_or(0);
+    store.observe_native_calls(usize::try_from(native_calls).unwrap_or(usize::MAX));
+    let counted = (topics.len() as u64)
+        .saturating_add(draws)
+        .saturating_add(native_calls);
+    for _ in counted..json["reads"].as_u64().unwrap_or(0) {
         store.observe_external_read();
     }
     for write in json["writes"].as_array().into_iter().flatten() {
@@ -556,6 +572,37 @@ mod tests {
         apply(outcome, &mut fresh, &mut logs).unwrap();
         assert_eq!((fresh.reads(), fresh.entropy_draws()), (2, 1));
         assert_eq!(logs, vec!["hi".to_string()]);
+
+        // Synchronous native calls cross as native calls without double-counting reads.
+        let mut native = Store::default();
+        native.observe_external_read();
+        native.observe_entropy();
+        native.observe_clock();
+        native.observe_topic("health");
+        native.observe_native_call();
+        native.observe_native_call();
+        let outcome = encode(Ok(Answer::Now(value.clone())), &mut native, vec![]);
+        let mut applied = Store::default();
+        apply(outcome, &mut applied, &mut logs).unwrap();
+        assert_eq!(applied.observations(), (5, 1, 1, 2));
+        assert_eq!(applied.native_calls(), 2);
+
+        // An envelope whose `native_calls` exceeds `reads` saturates without panicking.
+        let malformed = Outcome::Response(Response {
+            status: 200,
+            headers: vec![(HEADER.0.into(), HEADER.1.into())],
+            body: json!({
+                "turn": 1,
+                "reads": 1,
+                "native_calls": 3,
+                "value": base64(&value.to_bytes()),
+            })
+            .to_string()
+            .into_bytes(),
+        });
+        let mut saturated = Store::default();
+        apply(malformed, &mut saturated, &mut logs).unwrap();
+        assert_eq!(saturated.observations(), (3, 0, 0, 3));
 
         let mut request = Request::post_json("https://x.test", "{}").independent_http(4096);
         request.grants = Some("net.fetch https://x.test".into());

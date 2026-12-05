@@ -2,14 +2,13 @@
 //! Scroll extents use the current layout so a resize action sees its new dimensions.
 use super::*;
 use crate::paint::{field::PaintedField, inline_frame::PaintedInline};
-use exact_runner::geometry::{GeometryAnswer, InlineGeometry};
+use exact_runner::geometry::{GeometryAnswer, InlineAnswer, InlineGeometry};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
 /// The current runner reads only its acknowledged picture. `session` counts
 /// runners, which can reuse view ids; `shown` identifies the picture's runner.
-/// A perspective projection rules out an affine range rectangle.
 #[derive(Debug, Default)]
 pub(crate) struct Painted {
     text: RefCell<std::rc::Weak<RefCell<TextEngine>>>,
@@ -82,21 +81,29 @@ impl InlineGeometry for Painted {
         Some([x.clamp(0., mx), y.clamp(0., my), w + mx, h + my, w, h])
     }
 
-    fn frame(&self, view: ViewId) -> GeometryAnswer {
-        if cfg!(target_os = "android") {
-            return GeometryAnswer::UNAVAILABLE;
-        }
+    fn answer(
+        &self,
+        kernel: &exact_kernel::Kernel,
+        owner: exact_kernel::NodeKey,
+        view: ViewId,
+    ) -> InlineAnswer {
         let inline = self.inline.borrow();
-        let Some((x, y, width, height)) = inline.get(&view).and_then(|p| p.frame(view)) else {
-            return GeometryAnswer::UNAVAILABLE;
+        let Some(paragraph) = inline.get(&view) else {
+            return InlineAnswer::Unavailable;
         };
-        GeometryAnswer {
-            x: f64::from(x),
-            y: f64::from(y),
-            width: f64::from(width),
-            height: f64::from(height),
-            provisional: false,
-            unavailable: false,
+        if paragraph.owner() != owner || kernel.arena().key_of(view) != paragraph.run_key(view) {
+            return InlineAnswer::Unavailable;
+        }
+        let Some(node) = kernel.node_by_key(owner) else {
+            return InlineAnswer::Unavailable;
+        };
+        let rects = paragraph.border_box_fragments(view);
+        if rects.is_empty() {
+            return InlineAnswer::Unavailable;
+        }
+        InlineAnswer::Paragraph {
+            rects,
+            provisional: !paragraph.matches_layout(kernel, &node, view),
         }
     }
 
@@ -156,7 +163,7 @@ impl<D: DataSource> Presenter<D> {
         for b in &self.boxes {
             #[cfg(test)]
             PUBLICATION_BOX_VISITS.set(PUBLICATION_BOX_VISITS.get() + 1);
-            if let Some(paragraph) = self.brush.inline_text.get(&b.id).filter(|_| !b.projected()) {
+            if let Some(paragraph) = self.brush.inline_text.get(&b.id) {
                 inline.extend(paragraph.views().map(|view| (view, paragraph.clone())));
             }
             if let Some(field) = self.brush.field_text.get(&b.id) {
@@ -175,3 +182,7 @@ mod range_frame_tests;
 #[cfg(test)]
 #[path = "inline_frame_tests.rs"]
 mod inline_frame_tests;
+
+#[cfg(test)]
+#[path = "inline_frame_diff_tests.rs"]
+mod inline_frame_diff_tests;

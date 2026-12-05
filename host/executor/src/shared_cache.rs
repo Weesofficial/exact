@@ -11,27 +11,28 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 type Directives = BTreeMap<String, String>;
 fn directives(headers: &Headers) -> Directives {
-    headers
-        .get("cache-control")
-        .unwrap_or("")
-        .split(',')
-        .filter_map(|part| {
-            let (name, value) = part.trim().split_once('=').unwrap_or((part.trim(), ""));
-            (!name.is_empty()).then(|| {
-                (
-                    name.trim().to_ascii_lowercase(),
-                    value.trim().trim_matches('"').to_ascii_lowercase(),
-                )
-            })
-        })
-        .collect()
+    let mut out = Directives::new();
+    for part in headers.get("cache-control").unwrap_or("").split(',') {
+        let (name, value) = part.trim().split_once('=').unwrap_or((part.trim(), ""));
+        if !name.is_empty() {
+            // A directive given twice keeps its first value (RFC 9111 §4.2.1).
+            out.entry(name.trim().to_ascii_lowercase())
+                .or_insert_with(|| value.trim().trim_matches('"').to_ascii_lowercase());
+        }
+    }
+    out
 }
-fn seconds(value: Option<&String>) -> Option<f64> {
-    value
-        .filter(|v| !v.is_empty())?
-        .parse::<f64>()
-        .ok()
-        .filter(|n| n.is_finite() && *n >= 0.0)
+/// Delta-seconds (RFC 9111 §1.2.2), or `None` for any other value.
+fn seconds(value: Option<impl AsRef<str>>) -> Option<f64> {
+    let value = value?;
+    let digits = value.as_ref();
+    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| digits.parse().unwrap_or(f64::INFINITY))
+}
+/// A response's lifetime directive: `None` when absent, 0 when not
+/// delta-seconds, as `cache.rs`'s `Directives` reads it.
+fn lifetime_of(cc: &Directives, name: &str) -> Option<f64> {
+    cc.get(name).map(|v| seconds(Some(v)).unwrap_or(0.0))
 }
 fn date(headers: &Headers, name: &str) -> Option<f64> {
     super::cache::http_date(headers.get(name)?).map(|s| s as f64)
@@ -307,20 +308,15 @@ fn candidate(
         return None;
     }
     let date = date(&response.headers, "date").unwrap_or(now);
-    let lifetime = seconds(cc.get("s-maxage"))
-        .or_else(|| seconds(cc.get("max-age")))
+    let lifetime = lifetime_of(&cc, "s-maxage")
+        .or_else(|| lifetime_of(&cc, "max-age"))
         .or_else(|| {
             self::date(&response.headers, "expires").map(|expires| (expires - date).max(0.0))
         })?;
     if lifetime <= 0.0 {
         return None;
     }
-    let age = response
-        .headers
-        .get("age")
-        .and_then(|v| v.parse::<f64>().ok())
-        .filter(|v| v.is_finite() && *v >= 0.0)
-        .unwrap_or(0.0);
+    let age = seconds(response.headers.get("age")).unwrap_or(0.0);
     Some(Candidate {
         status: response.status,
         status_text: response.status_text.clone(),

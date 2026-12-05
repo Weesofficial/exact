@@ -295,3 +295,42 @@ fn a_package_without_an_app_module_answers_its_sync_form() {
     let answer = module.answer(&mut store, "work", &a).unwrap();
     assert_eq!(finish(&mut module, &mut store, &a, answer), "package");
 }
+
+#[test]
+fn a_worker_native_call_marks_the_main_store() {
+    struct Native;
+    impl exact_js::NativeModule for Native {
+        fn configure_storage(&mut self, _: exact_js::NativeStorage) -> Result<(), String> {
+            Ok(())
+        }
+        fn call(&mut self, request: &serde_json::Value) -> Result<serde_json::Value, String> {
+            Ok(serde_json::json!({"text": format!("worker:{}", request["value"])}))
+        }
+    }
+    let root = Root::new();
+    let mut placed = root
+        .module()
+        .with_native(|_| Box::new(Native))
+        .placed(exact_runner::Placement::Worker);
+    placed.activate().unwrap();
+    let mut store = Store::new(GRANTS, Vec::<(String, Vec<u8>)>::new());
+    let a = args("native-direct", "hi");
+    let Answer::Later(request) = placed.answer(&mut store, "work", &a).unwrap() else {
+        panic!("worker turn expected");
+    };
+    let token = request.continuation.expect("worker continuation");
+    let outcome = match placed.dispatch(token, &store) {
+        exact_runner::Dispatch::Run(exact_runner::Work::Now(run)) => run(),
+        exact_runner::Dispatch::Run(exact_runner::Work::Later(start)) => {
+            let (tx, rx) = std::sync::mpsc::channel();
+            start(exact_runner::Reply::new(move |o| tx.send(o).unwrap()));
+            rx.recv().unwrap()
+        }
+        _ => panic!("expected worker dispatch"),
+    };
+    let Answer::Now(value) = placed.parse(&mut store, "work", &a, outcome).unwrap() else {
+        panic!("expected worker answer");
+    };
+    assert_eq!(super::storage::text(value), "worker:\"hi\"");
+    assert_eq!(store.observations(), (1, 0, 0, 1));
+}

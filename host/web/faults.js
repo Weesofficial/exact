@@ -11,7 +11,8 @@ export { faultOperationError };
 
 const AGENT_ADMITTED = true; // false in a release, as the release gate writes it (agent-gate.mjs, LLP 1069.007 D2)
 
-function parseWebFixtureHeaders(raw, verb) {
+function parseFixtureHeaders(raw, verb, options) {
+  const allowSetCookie = options?.allowSetCookie === true;
   const bad = msg => { throw new Error(`${verb}: ${msg}`); };
   let pairs;
   if (Array.isArray(raw)) {
@@ -32,7 +33,7 @@ function parseWebFixtureHeaders(raw, verb) {
   const checked = [];
   for (const [name, value] of pairs) {
     const lower = name.toLowerCase();
-    if (['set-cookie', 'set-cookie2'].includes(lower))
+    if (!allowSetCookie && ['set-cookie', 'set-cookie2'].includes(lower))
       bad('set-cookie and set-cookie2 headers cannot be exposed on the web host; scope cookie tests to native hosts');
     if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name) || typeof value !== 'string' || /[^\t\x20-\x7e\x80-\xff]/.test(value))
       bad('invalid header name or value');
@@ -43,11 +44,11 @@ function parseWebFixtureHeaders(raw, verb) {
   return { checked, hasDup };
 }
 
-export function fixtureResponse(response) {
+export function fixtureResponse(response, options) {
   if (!response || !Number.isInteger(response.status) || response.status < 200 || response.status > 599 || [301, 302, 303, 307, 308].includes(response.status)) throw new Error('answer fetch: status must be 200 through 599, excluding redirects');
   if (typeof response.body !== 'string' || new TextEncoder().encode(response.body).length > 64 * 1024) throw new Error('answer fetch: body must be text of at most 64 KiB');
   if ([204, 205, 304].includes(response.status) && response.body) throw new Error('answer fetch: this status takes no body');
-  const { checked, hasDup } = parseWebFixtureHeaders(response.headers, 'answer fetch');
+  const { checked, hasDup } = parseFixtureHeaders(response.headers, 'answer fetch', options);
   const headers = hasDup ? checked.map(([k, v]) => [k, v]) : Object.fromEntries(checked);
   const after = response.afterMs;
   if (after !== undefined && (!Number.isInteger(after) || after < 0 || after > 0xffffffff)) throw new Error('answer fetch: invalid delay in milliseconds');
@@ -169,7 +170,7 @@ export function decodeBase64(input) {
   return new Uint8Array(out);
 }
 
-export function fixtureStream(stream) {
+export function fixtureStream(stream, options) {
   const bad = msg => { throw new Error(`answer stream: ${msg}`); };
   if (!stream || typeof stream !== 'object' || Array.isArray(stream)) bad('fixture must be an object');
   const status = stream.status;
@@ -177,7 +178,7 @@ export function fixtureStream(stream) {
   const streaming = status >= 200 && status <= 299 && status !== 204 && status !== 205;
   const buffered = [204, 205, 304].includes(status) || (status >= 400 && status <= 599);
   if (!streaming && !buffered) bad('redirect and 3xx statuses other than 304 are refused');
-  const { checked, hasDup } = parseWebFixtureHeaders(stream.headers, 'answer stream');
+  const { checked, hasDup } = parseFixtureHeaders(stream.headers, 'answer stream', options);
   const normPairs = [];
   let explicitCt = null;
   for (const [name, value] of checked) {
@@ -303,7 +304,7 @@ function tableFits(entries) {
 }
 
 /** Launch lines are a prefix and optional count; reload also carries left, hits, armed, response/stream/hold and cumulative failureHits. */
-export function parseFaults(spec) {
+export function parseFaults(spec, options) {
   const count = field => {
     if (field === undefined || field === '-') return null;
     if (!/^\d+$/.test(field)) throw new Error(`fail fetch: \`${field}\` is not a count`);
@@ -338,9 +339,9 @@ export function parseFaults(spec) {
         sourceMessage = obj.message;
       }
     } else if (family === 'stream') {
-      stream = fixtureStream(obj.stream);
+      stream = fixtureStream(obj.stream, options);
       if (normMethod === 'HEAD' && stream.steps !== undefined) throw new Error('answer stream: explicit `method HEAD` cannot declare a streaming 2xx schedule');
-    } else if (family === 'fetch' && payload) response = fixtureResponse(obj);
+    } else if (family === 'fetch' && payload) response = fixtureResponse(obj, options);
     const at = entries.findIndex(f => (f.family ?? 'fetch') === family && f.prefix === prefix && f.method === normMethod);
     if (at >= 0) entries.splice(at, 1);
     const hitCount = count(hits) ?? 0;

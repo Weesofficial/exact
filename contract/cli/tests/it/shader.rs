@@ -294,6 +294,7 @@ fn shader_declarations_follow_the_fragment_and_uniform_rules() {
         ("animationPlayState: f32", "animationPlayState"),
         ("alphaMode: f32", "alphaMode"),
         ("renderScale: f32", "renderScale"),
+        ("playbackRate: f32", "playbackRate"),
         ("time: u32", "time"),
         ("resolution: vec3f", "resolution"),
         ("devicePixelRatio: vec2f", "devicePixelRatio"),
@@ -320,7 +321,7 @@ fn shader_declarations_follow_the_fragment_and_uniform_rules() {
 #[test]
 fn uniform_names_and_literal_values_are_checked() {
     let app = App::new();
-    app.compile("fragment(src=\"assets/plain.wgsl\", speed=2, tint=\"color(display-p3 1 0 0)\", maxFps=30, animationPlayState=\"paused\", alphaMode=\"premultiplied\", renderScale=0.5)").unwrap();
+    app.compile("fragment(src=\"assets/plain.wgsl\", speed=2, tint=\"color(display-p3 1 0 0)\", maxFps=30, animationPlayState=\"paused\", alphaMode=\"premultiplied\", renderScale=0.5, playbackRate=0.5)").unwrap();
     app.compile("fragment(src=\"assets/plain.wgsl\", tint=[0.1, 0.2, 0.3, 1])")
         .unwrap();
     for argument in [
@@ -369,7 +370,7 @@ fn uniform_names_and_literal_values_are_checked() {
 #[test]
 fn literal_surface_arguments_are_checked_whatever_the_source() {
     let app = App::new();
-    app.compile("fragment(\"assets/plain.wgsl\", 30, \"running\", \"premultiplied\", 0.5)")
+    app.compile("fragment(\"assets/plain.wgsl\", 30, \"running\", \"premultiplied\", 0.5, 2)")
         .unwrap();
     app.compile("fragment(src=\"assets/plain.wgsl\", alphaMode=\"opaque\")")
         .unwrap();
@@ -385,6 +386,8 @@ fn literal_surface_arguments_are_checked_whatever_the_source() {
         "fragment(src=\"assets/plain.wgsl\", renderScale=0)",
         "fragment(src=\"assets/plain.wgsl\", renderScale=1.5)",
         "fragment(\"assets/plain.wgsl\", 0, none, none, \"half\")",
+        "fragment(src=\"assets/plain.wgsl\", playbackRate=-1)",
+        "fragment(\"assets/plain.wgsl\", 0, none, none, none, \"fast\")",
     ] {
         let error = app.compile(call).unwrap_err();
         assert_eq!(error.id, "analyze-surface-shader", "{call}: {error}");

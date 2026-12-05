@@ -159,6 +159,31 @@ fn freshness_uses_explicit_lifetimes_age_and_shared_precedence() {
 }
 
 #[test]
+fn a_max_age_that_is_not_delta_seconds_or_is_given_twice_leaves_the_answer_stale() {
+    // RFC 9111 §1.2.2 and §4.2.1, as host/web-js/http-cache.mjs and `cache.rs` read them.
+    for headers in [
+        vec![("cache-control", "max-age")],
+        vec![("cache-control", "max-age=0x3c")],
+        vec![("cache-control", "max-age=1.5")],
+        vec![("cache-control", "max-age=1e2")],
+        vec![("cache-control", "max-age=0, max-age=60")],
+        vec![
+            ("cache-control", "max-age=soon"),
+            ("expires", "Fri, 30 Oct 2026 13:00:00 GMT"),
+        ],
+    ] {
+        let f = fixture(&headers);
+        assert_ne!(f.get("/a").body, f.get("/a").body, "{headers:?}");
+    }
+    // A quoted delta-seconds is still one (§5.2).
+    let f = fixture(&[("cache-control", "max-age=\"60\"")]);
+    assert_eq!(f.get("/a").body, f.get("/a").body);
+    // An `Age` that is not delta-seconds counts as none.
+    let f = fixture(&[("cache-control", "max-age=60"), ("age", "1e9")]);
+    assert_eq!(f.get("/a").body, f.get("/a").body);
+}
+
+#[test]
 fn forbidden_shared_answers_and_missing_lifetimes_always_reach_the_origin() {
     for headers in [
         vec![("cache-control", "no-store, max-age=60")],

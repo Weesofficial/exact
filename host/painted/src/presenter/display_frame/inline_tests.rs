@@ -160,24 +160,44 @@ fn projected_inline(attrs: &str) {
 
 #[test]
 fn inline_frame_failed_submission_keeps_the_acknowledged_paragraph() {
-    use exact_runner::geometry::InlineGeometry;
     let source = r#"component App
   state large = false
+  state box = [0, 0, 0, 0, 0, 1]
   action change
     large = true
+  action read
+    let f = frame("run")
+    box = [f.x, f.y, f.width, f.height, f.provisional ? 1 : 0, f.unavailable ? 1 : 0]
   view
     column
       button testId="change" press=change
         text "change"
+      button testId="read" press=read
+        text "read"
       text width=300
-        text "Hi" testId="run" font-size=(large ? 32 : 16)
+        text "Hi" id="run" testId="run" font-size=(large ? 32 : 16)
 "#;
+    let read_run = |p: &mut Presenter<Empty>| -> [f64; 6] {
+        let btn = id(p, "read");
+        assert!(p
+            .host
+            .dispatch_at(btn, Event::Press, p.host.now())
+            .is_none());
+        let exact_runner::Value::List(v) = p.host.runner().slot("box").unwrap() else {
+            panic!()
+        };
+        std::array::from_fn(|i| match v[i] {
+            exact_runner::Value::Number(n) => n,
+            _ => panic!(),
+        })
+    };
     let (mut p, _, fail) = boot_app(source);
     let first = submit(&mut p).unwrap();
     assert!(complete(&mut p, &first));
     let run = id(&p, "run");
-    let before = p.ranges.frame(run);
-    assert!(!before.unavailable);
+    let before = read_run(&mut p);
+    assert_eq!(before[4], 0.0, "not provisional: {before:?}");
+    assert_eq!(before[5], 0.0, "available: {before:?}");
     let rect = p.rect_of(run).unwrap();
     let change = id(&p, "change");
     assert!(p.host.dispatch_at(change, Event::Press, 1.).is_none());
@@ -185,16 +205,23 @@ fn inline_frame_failed_submission_keeps_the_acknowledged_paragraph() {
     fail.set(true);
     let failed = submit(&mut p).unwrap();
     assert!(!p.last_frame_succeeded);
-    assert_eq!(p.ranges.frame(run), before);
+    let during = read_run(&mut p);
+    assert_eq!(during[..4], before[..4]);
+    assert_eq!(during[4], 1.0, "layout moved ahead of acknowledged picture");
+    assert_eq!(during[5], 0.0);
     assert!(complete(&mut p, &failed));
-    assert_eq!(p.ranges.frame(run), before);
+    let after_fail = read_run(&mut p);
+    assert_eq!(after_fail[..4], before[..4]);
+    assert_eq!(after_fail[4], 1.0);
+    assert_eq!(after_fail[5], 0.0);
     assert_eq!(p.rect_of(run), Some(rect));
     fail.set(false);
     let next = submit(&mut p).unwrap();
     assert!(complete(&mut p, &next));
-    let after = p.ranges.frame(run);
-    assert!(!after.unavailable);
-    assert!((after.height - before.height * 2.).abs() < 0.001);
+    let after = read_run(&mut p);
+    assert_eq!(after[4], 0.0);
+    assert_eq!(after[5], 0.0);
+    assert!((after[3] - before[3] * 2.).abs() < 0.001);
     assert!((p.rect_of(run).unwrap().3 - rect.3 * 2.).abs() < 0.001);
 }
 

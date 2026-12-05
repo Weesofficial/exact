@@ -7,7 +7,7 @@
     "crate": "rust",
     "exactGpu": "0.3",
     "surfaces": {
-      "fragment": { "arity": 5, "factory": "fixture::surface", "wgsl": "src" },
+      "fragment": { "arity": 6, "factory": "fixture::surface", "wgsl": "src" },
       "unchecked": { "arity": 1, "factory": "fixture::surface" }
     }
   }

@@ -409,6 +409,9 @@ public final class ExactSession {
     let finishHold = FinishHold.platform()
     var freezeCloseHold = FinishHold.platform("closing a frozen page's sockets")
     public internal(set) var drainingForQuit = false
+    #if canImport(UIKit)
+    var flushingBackground = false, lastBackground = false
+    #endif
     /// The view presenting this session, while one is mounted (D1).
     weak package var view: ExactView? { didSet { if view !== oldValue { natives.sessionViewChanged() } } }
     /// A plan file's bytes (`EXACT_PLAN`) that the first boot takes in place of the baked plan.
@@ -1352,6 +1355,9 @@ public final class ExactSession {
                 if app.handleCommand(name) { continue }
                 deliverCommand { [weak self] in guard let self else { return }; delegate?.exactSession(self, command: name, args: args) }
             }
+            #if canImport(UIKit)
+            if AppBackground.now, !drainingForQuit, !flushingBackground, !batch.ops.isEmpty { flushForBackgroundSnapshot(refreshScene: true) }
+            #endif
         }
     }
 
