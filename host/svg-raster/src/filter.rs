@@ -611,7 +611,13 @@ fn boxed(src: &[f32], dst: &mut [f32], len: usize, left: usize, right: usize) {
 }
 
 fn offset(img: &Img, dx: f32, dy: f32) -> Img {
-    let (dx, dy) = (dx.round() as isize, dy.round() as isize);
+    // Past the image's size every pixel leaves it, so the vector stops
+    // there and the subtractions below stay within `isize`.
+    let (w, h) = (img.w as f32, img.h as f32);
+    let (dx, dy) = (
+        dx.round().clamp(-w, w) as isize,
+        dy.round().clamp(-h, h) as isize,
+    );
     let mut out = Img::clear(img.w, img.h, img.linear);
     for y in 0..img.h as isize {
         let sy = y - dy;
@@ -997,6 +1003,33 @@ mod tests {
         );
         assert!(render(Op::Morphology(true, -1.0, -1.0)) == square());
         assert!(render(Op::Morphology(true, -1.0, 3.0)) == render(Op::Morphology(true, 0.0, 3.0)));
+    }
+
+    /// Filter Effects 1 §15.19: an offset moves the input by its vector,
+    /// so one longer than the image moves every pixel out of it, however
+    /// long (here past `isize`), on its own or in a drop shadow.
+    #[test]
+    fn an_offset_past_the_image_leaves_it_transparent() {
+        let blue = [0.0, 0.0, 1.0, 1.0];
+        for (dx, dy) in [
+            (-1.0e30, 0.0),
+            (0.0, -1.0e30),
+            (1.0e30, 1.0e30),
+            (20.0, 0.0),
+        ] {
+            let mut px = square();
+            run(&one(Op::Offset(dx, dy), false), &mut px, 20, 20, SPACE);
+            assert!(px.iter().all(|&b| b == 0), "({dx}, {dy})");
+            let mut px = square();
+            run(
+                &one(Op::DropShadow(0.0, 0.0, dx, dy, blue), false),
+                &mut px,
+                20,
+                20,
+                SPACE,
+            );
+            assert!(px == square(), "drop shadow ({dx}, {dy})");
+        }
     }
 
     #[test]
