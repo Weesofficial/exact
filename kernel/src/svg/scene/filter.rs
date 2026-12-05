@@ -882,6 +882,19 @@ impl Resolver<'_, '_> {
                 }
                 "feDiffuseLighting" | "feSpecularLighting" => {
                     let specular = kind == "feSpecularLighting";
+                    // A light's position in primitive units: under
+                    // objectBoundingBox, x and y are fractions of the box and
+                    // z of its normalized diagonal, as Chrome resolves them
+                    // (Blink's `Filter::Resolve3dPoint`); `Light` is in user
+                    // units.
+                    let at = |x: f32, y: f32, z: f32| match (pobb, bx) {
+                        (true, Some(b)) => [
+                            b.0 + x * b.2,
+                            b.1 + y * b.3,
+                            z * ((b.2 * b.2 + b.3 * b.3) / 2.0).sqrt(),
+                        ],
+                        _ => [x, y, z],
+                    };
                     let light = p
                         .children()
                         .into_iter()
@@ -893,25 +906,33 @@ impl Resolver<'_, '_> {
                                     q(PropId::Azimuth, 0.0),
                                     q(PropId::Elevation, 0.0),
                                 ),
-                                "fePointLight" => Light::Point(
-                                    q(PropId::LightX, 0.0),
-                                    q(PropId::LightY, 0.0),
-                                    q(PropId::LightZ, 0.0),
-                                ),
-                                "feSpotLight" => Light::Spot(
-                                    [
+                                "fePointLight" => {
+                                    let [x, y, z] = at(
                                         q(PropId::LightX, 0.0),
                                         q(PropId::LightY, 0.0),
                                         q(PropId::LightZ, 0.0),
+                                    );
+                                    Light::Point(x, y, z)
+                                }
+                                "feSpotLight" => {
+                                    let [x, y, z] = at(
+                                        q(PropId::LightX, 0.0),
+                                        q(PropId::LightY, 0.0),
+                                        q(PropId::LightZ, 0.0),
+                                    );
+                                    let [px, py, pz] = at(
                                         q(PropId::PointsAtX, 0.0),
                                         q(PropId::PointsAtY, 0.0),
                                         q(PropId::PointsAtZ, 0.0),
-                                    ],
-                                    q(PropId::SpecularExponent, 1.0),
-                                    numbers(c.props.str(PropId::LimitingConeAngle))
-                                        .first()
-                                        .copied(),
-                                ),
+                                    );
+                                    Light::Spot(
+                                        [x, y, z, px, py, pz],
+                                        q(PropId::SpecularExponent, 1.0),
+                                        numbers(c.props.str(PropId::LimitingConeAngle))
+                                            .first()
+                                            .copied(),
+                                    )
+                                }
                                 _ => return None,
                             })
                         });
