@@ -947,8 +947,30 @@ impl Resolver<'_, '_> {
                 // result is transparent black.
                 _ => Op::Flood([0.0; 4]),
             };
+            // The default subregion (Filter Effects 1 §9.5): the union of the
+            // subregions of the results it reads, or the region when it reads
+            // a standard input (an earlier entry's result stands for
+            // `SourceGraphic`), reads nothing, or is `feTile`.
+            let reads: Vec<Input> = match (kind, &op) {
+                (_, Op::Merge(nodes)) => nodes.clone(),
+                ("feComposite" | "feBlend" | "feDisplacementMap", _) => vec![i1, i2],
+                ("feFlood" | "feTurbulence" | "feTile", _) => Vec::new(),
+                (_, Op::Flood(_)) if kind != "feConvolveMatrix" => Vec::new(),
+                _ => vec![i1],
+            };
+            let default = reads
+                .iter()
+                .map(|i| match *i {
+                    Input::Result(r) if usize::from(r) >= base => {
+                        chain.primitives[usize::from(r)].subregion
+                    }
+                    _ => region,
+                })
+                .reduce(union)
+                .unwrap_or(region);
             // The subregion: its own x, y, width, height (a fraction of the
-            // box under objectBoundingBox), else the region's; clipped to it.
+            // box under objectBoundingBox), else the default's; clipped to
+            // the region.
             let sub = {
                 let b = bx.unwrap_or((0.0, 0.0, 1.0, 1.0));
                 let len = |s: StyleId, d: Dimension, basis: f32, bo: f32, bs: f32| {
@@ -963,12 +985,13 @@ impl Resolver<'_, '_> {
                         }
                     })
                 };
-                let x = len(StyleId::X, p.style.x.clone(), vp.width, b.0, b.2).unwrap_or(region.0);
-                let y = len(StyleId::Y, p.style.y.clone(), vp.height, b.1, b.3).unwrap_or(region.1);
+                let x = len(StyleId::X, p.style.x.clone(), vp.width, b.0, b.2).unwrap_or(default.0);
+                let y =
+                    len(StyleId::Y, p.style.y.clone(), vp.height, b.1, b.3).unwrap_or(default.1);
                 let w = len(StyleId::Width, p.style.width.clone(), vp.width, 0.0, b.2)
-                    .unwrap_or(region.0 + region.2 - x);
+                    .unwrap_or(default.2);
                 let h = len(StyleId::Height, p.style.height.clone(), vp.height, 0.0, b.3)
-                    .unwrap_or(region.1 + region.3 - y);
+                    .unwrap_or(default.3);
                 let x0 = x.max(region.0);
                 let y0 = y.max(region.1);
                 let x1 = (x + w).min(region.0 + region.2);
