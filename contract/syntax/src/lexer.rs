@@ -593,6 +593,9 @@ impl Lexer {
                         id: "syntax-unexpected-char",
                         message: if c == '@' && ticket {
                             "unexpected `@`: quote a held ticket target in a test step, as `tap \"@browser\" dismissed` or `type \"@date\" \"2026-10-10\"`".into()
+                        } else if c.is_whitespace() {
+                            // Shown as itself, a no-break space looks like the space it is not.
+                            format!("unexpected U+{:04X}, white space that is not a space: indent and separate with spaces", c as u32)
                         } else {
                             format!("unexpected `{c}`")
                         },
