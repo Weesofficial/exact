@@ -188,9 +188,10 @@ pub(crate) fn turbulence(w: usize, h: usize, linear: bool, rect: Rect, s: Space,
                     sum += if p.fractal { n } else { n.abs() } / ratio;
                     vec = [vec[0] * 2.0, vec[1] * 2.0];
                     ratio *= 2.0;
-                    // The spec's `int`s double each octave and pass `i64` by
-                    // the 64th (`MAX_OCTAVES`); they wrap, as a release build
-                    // does, where an octave adds less than 2^-50.
+                    // The spec's `int`s double each octave and outgrow `i64`
+                    // within `MAX_OCTAVES`, sooner over a vast tile. They wrap,
+                    // as in a release build: over a tile narrower than 2^50
+                    // lattice cells, only octaves adding under 2^-12 see it.
                     if let Some(s) = st.as_mut() {
                         s.width = s.width.wrapping_mul(2);
                         s.wrap_x = s.wrap_x.wrapping_mul(2).wrapping_sub(PERLIN_N as i64);
