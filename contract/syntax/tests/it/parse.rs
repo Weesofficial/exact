@@ -277,6 +277,17 @@ fn a_template_literal_ends_on_its_own_line() {
 }
 
 #[test]
+fn a_template_expression_takes_no_line_comment() {
+    // `//` starts a comment only outside a string or template, so in a
+    // `${…}` it is refused, not read as a comment that drops `2`.
+    let error = parse("component A\n  state n = 4\n  view\n    text `${n // 2}`\n").unwrap_err();
+    assert_eq!(error.id, "syntax-template-expr", "{error}");
+    assert_eq!((error.span.line, error.span.col), (4, 15), "{error}");
+    // In a string in the expression, `//` is text.
+    parse("component A\n  state n = 4\n  view\n    text `${n / 2}${\"//\"}`\n").unwrap();
+}
+
+#[test]
 fn if_when_and_their_explicit_else_need_non_empty_blocks() {
     let cases = [
         (
