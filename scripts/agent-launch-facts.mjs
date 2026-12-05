@@ -6,8 +6,15 @@ export const AGENT_EPOCH = '2026-01-01T00:00:00Z';
 /** The executor names `exactPage().platform` reports (`runner/src/page.rs` `Platform::name`). */
 export const AGENT_PLATFORMS = ['android', 'ios', 'linux', 'macos', 'terminal', 'tvos', 'web', 'windows', 'watchos', 'headless'];
 
+/** The hosts `open` carries a drive on. */
+export const DRIVEN_HOSTS = ['web', 'macos', 'mac', 'ios', 'linux', 'android', 'windows', 'host', 'host-ios'];
+
+/** Driven native hosts whose HTTP stack exposes `set-cookie` and `set-cookie2` to data code (LLP 1195.000 D5, LLP 1158.000 D3). */
+export const DRIVEN_NATIVE_HOSTS = new Set(DRIVEN_HOSTS.filter(h => h !== 'web'));
+
 /** The fault table's launch lines (LLP 1103 D3; the runner's `Faults::parse`): `<prefix>` or `<prefix>\t<times>`, or a reload's whole entry. Refused here, before any process starts, as the host would. */
-export function faultSpec(spec) {
+export function faultSpec(spec, host = 'web') {
+  const options = { allowSetCookie: DRIVEN_NATIVE_HOSTS.has(host) };
   const lines = String(spec ?? '').split('\n').filter(l => l.trim());
   for (const line of lines) {
     let [prefix, ...fields] = line.split('\t');
@@ -25,14 +32,14 @@ export function faultSpec(spec) {
       } else if (kind === 'source') {
         if (o.message !== undefined && o.message !== null && typeof o.message !== 'string') throw new Error('fail source: message must be a string');
       } else {
-        if (kind === 'stream') { const s = fixtureStream(o.stream); if (fields[6]?.toUpperCase() === 'HEAD' && s.steps !== undefined) throw new Error('answer stream: explicit `method HEAD` cannot declare a streaming 2xx schedule'); }
-        else fixtureResponse(o);
+        if (kind === 'stream') { const s = fixtureStream(o.stream, options); if (fields[6]?.toUpperCase() === 'HEAD' && s.steps !== undefined) throw new Error('answer stream: explicit `method HEAD` cannot declare a streaming 2xx schedule'); }
+        else fixtureResponse(o, options);
       }
     }
     if (fields.length > 7 || (fields[5] !== undefined && !/^\d+$/.test(fields[5])) || counts.some((c, i) => !(c === '-' || /^\d+$/.test(c)) && !(i === 3 && /^[01]$/.test(c)))) throw new Error(`fail fetch: an unreadable fault line: ${JSON.stringify(line)}`);
     if (counts[0] === '0') throw new Error('fail fetch: `times` is a positive integer');
   }
-  const out = lines.join('\n'); if (lines.some(l => l.split('\t')[5]) && new TextEncoder().encode(out).length > 65536) throw new Error('answer fetch: launch fixtures exceed 64 KiB'); parseFaults(out); return out;
+  const out = lines.join('\n'); if (lines.some(l => l.split('\t')[5]) && new TextEncoder().encode(out).length > 65536) throw new Error('answer fetch: launch fixtures exceed 64 KiB'); parseFaults(out, options); return out;
 }
 
 /** `address` as every browser carrier opens it: under the agent, with the launch facts, the drive's auth fixture,
@@ -64,7 +71,7 @@ export function withEpoch(href, epoch) {
   return url.href;
 }
 
-export function launchFacts({seed, locale, formatLocale, timeZone, epoch, platform, failFetch, substitutes, restoreSubstitutes, env = {}}) {
+export function launchFacts({seed, locale, formatLocale, timeZone, epoch, platform, failFetch, substitutes, restoreSubstitutes, env = {}}, host = 'web') {
   seed = Number(seed ?? env.EXACT_AGENT_SEED ?? 1);
   // An ISO date, Unix milliseconds or `now` (the machine's clock, read here, once); hosts are told milliseconds.
   epoch = String(epoch ?? env.EXACT_AGENT_EPOCH ?? AGENT_EPOCH);
@@ -83,7 +90,7 @@ export function launchFacts({seed, locale, formatLocale, timeZone, epoch, platfo
   if (formatLocale !== undefined) formatLocale = Intl.getCanonicalLocales(formatLocale)[0];
   platform = platform ?? env.EXACT_AGENT_PLATFORM;
   if (platform !== undefined && !AGENT_PLATFORMS.includes(platform)) throw new Error(`platform: unknown platform ${JSON.stringify(platform)}; choose from ${AGENT_PLATFORMS.join(', ')}`);
-  failFetch = faultSpec(failFetch ?? env.EXACT_AGENT_FAIL_FETCH);
+  failFetch = faultSpec(failFetch ?? env.EXACT_AGENT_FAIL_FETCH, host);
   return {seed, locale, timeZone, epoch, ...(platform ? {platform} : {}), ...(substitutes ? {substitutes: {...substitutes}} : {}), ...(restoreSubstitutes ? {restoreSubstitutes: true} : {}), ...(formatLocale ? {formatLocale} : {}), ...(failFetch ? {failFetch} : {})};
 }
 

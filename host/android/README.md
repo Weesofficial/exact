@@ -1352,7 +1352,7 @@ An app runs on Android 10 or 11 when its manifest says so: `host.android.minimum
 | | Android 12 and later | Android 10 and 11 |
 |---|---|---|
 | A glyph run | `Canvas.drawGlyphs` (API 31) | each glyph's outline, which the Rust reads with swash from the file the reader's `Font` maps (`LegacyGlyphs.glyph`, a JNI call once per face and glyph), kept as a `Path` in ems; a run's outlines are filled as one path with the run's paint. A colour glyph is its image: a bitmap strike's (Noto Color Emoji's) at its own size, a COLR version 0 glyph's at 128 pixels an em; the 128 most recently drawn are kept. A COLRv1 glyph is its plain outline |
-| JPEG, GIF and WebP | `AImageDecoder` (API 30), looked up at run time | `ImageDecoder` (API 28), the same decoder's Java face, asked for the same size and crop (`Legacy.decode`, from the Rust's decode threads) |
+| JPEG, GIF, WebP, HEIF and AVIF | `AImageDecoder` (API 30; AVIF from API 31), looked up at run time | Android 11 (API 30) uses `AImageDecoder` (HEIF included; AVIF requires API 31); Android 10 (API 29) uses `ImageDecoder` (API 28; HEIF included), asked for headers and for the same size and crop through `Legacy.decode` from the Rust's decode threads |
 | Edge to edge, the bars' icons | `setDecorFitsSystemWindows`, `WindowInsetsController` (API 30) | `systemUiVisibility` flags and the cutout's short edges |
 | Insets, the window's size | `WindowInsets.Type`, `currentWindowMetrics` (API 30) | the root's system window, stable, cutout and gesture insets; `Display.getRealSize` |
 | The keyboard, accessibility's nodes and events, a node's value | API 30's | `InputMethodManager`; `obtain()`; the value in its description |

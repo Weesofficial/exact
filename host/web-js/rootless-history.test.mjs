@@ -172,6 +172,13 @@ for (const engine of ['chromium', 'webkit']) test(`a traversal to either of two 
     await lands('list q=a', '/list?q=a#part', 2);
     await p.evaluate(() => history.forward());
     await lands('about q=', '/about', 3);
+    // Two entries at once, each way, and then one entry back, to the fragment's
+    await p.evaluate(() => history.go(-2));
+    await lands('list q=a', '/list?q=a', 1);
+    await p.evaluate(() => history.go(2));
+    await lands('about q=', '/about', 3);
+    await p.evaluate(() => history.back());
+    await lands('list q=a', '/list?q=a#part', 2);
     expect([errors, await refusals()]).toEqual([[], []]);
   } finally { await close(); }
 }, 60_000);
@@ -193,6 +200,27 @@ for (const engine of ['chromium', 'webkit']) test(`a traversal to an entry whose
     await lands('list q=b', '/list?q=b', 1);
     await p.evaluate(() => history.forward());
     await lands('about q=', '/about', 2);
+    expect([errors, await refusals()]).toEqual([[], []]);
+  } finally { await close(); }
+}, 60_000);
+
+for (const engine of ['chromium', 'webkit']) test(`a traversal to an entry whose visit moved lands on it though the page shown is at its address (${engine})`, async () => {
+  const { p, errors, until, lands, refusals, close } = await page('/list?q=a', engine);
+  try {
+    await until('list q=a', '/list?q=a');
+    await p.click('[data-testid=to-a-part]');
+    await lands('list q=a', '/list?q=a#part', 1);
+    await p.click('[data-testid=requery]');
+    await lands('list q=b', '/list?q=b', 1);
+    // A second visit at the first entry's address, over the visit that entry names
+    await p.click('[data-testid=to-a]');
+    await lands('list q=a', '/list?q=a', 2);
+    await p.evaluate(() => history.go(-2));
+    await lands('list q=a', '/list?q=a', 0);
+    await p.evaluate(() => history.forward());
+    await lands('list q=b', '/list?q=b', 1);
+    await p.evaluate(() => history.forward());
+    await lands('list q=a', '/list?q=a', 2);
     expect([errors, await refusals()]).toEqual([[], []]);
   } finally { await close(); }
 }, 60_000);
@@ -261,6 +289,46 @@ component App
       await p.click('[data-testid=drawer-list]');
       await p.waitForFunction(() => location.pathname === '/list' && document.querySelector('[data-testid=title]')?.textContent === 'list', null, { timeout: 10_000 });
       await p.waitForFunction(() => !document.querySelector('[data-testid=drawer]').matches(':popover-open'), null, { timeout: 5_000 });
+    } finally { await context.close(); rendered.closeAllConnections(); await new Promise(ok => rendered.close(ok)); }
+  });
+}, 120_000);
+
+// The router's entry holds its canonical form of the path the browser was served, which escapes more than the browser
+// does (`|`), so the drawer's page is compared in that form.
+for (const engine of ['chromium', 'webkit']) test(`a drawer open before the runtime loads stays open at a path the router escapes (${engine})`, async () => {
+  await renderedPages(`routes nav
+  home "/" render=build activate=interaction
+  bar "/a|b" render=build activate=interaction
+  cafe "/café" render=build activate=interaction
+
+component App
+  state pressed = 0
+  action press
+    pressed = pressed + 1
+  view
+    column
+      text \`\${top(nav).name} \${pressed}\` testId="title"
+      button popovertarget="drawer" testId="open-drawer"
+        text "Drawer"
+      column id="drawer" popover="auto" testId="drawer"
+        button "Press" press=press testId="drawer-press"
+`, async (_, __, dist) => {
+    const pages = sitePages(dist), rendered = createServer((req, res) => serveBuildTree(dist, req, res, { pages }));
+    await new Promise(ok => rendered.listen(0, '127.0.0.1', ok));
+    const context = await (await suiteBrowser(engine)).newContext();
+    try {
+      for (const [path, name] of [['/a|b', 'bar'], ['/café', 'cafe']]) {
+        const p = await context.newPage();
+        await p.goto(`http://127.0.0.1:${rendered.address().port}${path}`);
+        await p.click('[data-testid=open-drawer]');
+        expect(await p.evaluate(() => [document.querySelector('[data-testid=drawer]').matches(':popover-open'), !!globalThis.exact?.ready])).toEqual([true, false]);
+        await p.click('[data-testid=drawer-press]');
+        await p.waitForFunction(title => document.querySelector('[data-testid=title]')?.textContent === title, `${name} 1`, { timeout: 10_000 });
+        // The popovers are looked at once a frame.
+        await p.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+        expect([path, await p.evaluate(() => [location.pathname, document.querySelector('[data-testid=drawer]').matches(':popover-open')])]).toEqual([path, [encodeURI(path), true]]);
+        await p.close();
+      }
     } finally { await context.close(); rendered.closeAllConnections(); await new Promise(ok => rendered.close(ok)); }
   });
 }, 120_000);

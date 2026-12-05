@@ -17,6 +17,52 @@ use std::io::{Read, Seek, SeekFrom};
 #[cfg(any(target_os = "android", windows, target_os = "macos"))]
 use tiny_skia::Pixmap;
 
+/// Borrowed backing for a zero-copy platform header probe.
+#[cfg(any(target_os = "android", test))]
+pub(super) enum InspectBacking<'a> {
+    #[cfg(unix)]
+    Fd(std::os::fd::RawFd),
+    Bytes(&'a [u8]),
+}
+
+/// Seekable image input that can expose a file descriptor or already-loaded
+/// byte slice for header inspection without copying the file.
+pub(super) trait InspectInput: Read + Seek {
+    #[cfg(any(target_os = "android", test))]
+    fn backing(&self) -> Option<InspectBacking<'_>> {
+        None
+    }
+}
+
+impl InspectInput for std::fs::File {
+    #[cfg(any(target_os = "android", test))]
+    fn backing(&self) -> Option<InspectBacking<'_>> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            Some(InspectBacking::Fd(self.as_raw_fd()))
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+}
+
+impl<T: AsRef<[u8]>> InspectInput for std::io::Cursor<T> {
+    #[cfg(any(target_os = "android", test))]
+    fn backing(&self) -> Option<InspectBacking<'_>> {
+        Some(InspectBacking::Bytes(self.get_ref().as_ref()))
+    }
+}
+
+impl<T: InspectInput + ?Sized> InspectInput for &mut T {
+    #[cfg(any(target_os = "android", test))]
+    fn backing(&self) -> Option<InspectBacking<'_>> {
+        (**self).backing()
+    }
+}
+
 /// Whether these leading bytes are a JPEG's SOI.
 pub(super) fn is_jpeg(head: &[u8]) -> bool {
     head.len() >= 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF
@@ -26,7 +72,7 @@ pub(super) fn is_jpeg(head: &[u8]) -> bool {
 /// orientation chunk within `MAX_HEADER_BYTES`), or `None` for neither.
 pub(super) fn inspect_animated(
     head: &[u8],
-    input: &mut (impl Read + Seek),
+    input: &mut impl InspectInput,
     encoded_bytes: u64,
 ) -> Result<Option<Header>, Refusal> {
     let le16 = |i: usize| u32::from(u16::from_le_bytes([head[i], head[i + 1]]));
@@ -74,6 +120,10 @@ pub(super) fn inspect_animated(
                 _ => return Err(Refusal::DecodeFailed),
             }
         } else {
+            #[cfg(target_os = "android")]
+            if let Some(header) = inspect_isobmff(head, input, encoded_bytes)? {
+                return Ok(Some(header));
+            }
             return Ok(None);
         };
     if width == 0 || height == 0 {
@@ -372,18 +422,30 @@ mod platform {
     #[derive(Clone, Copy)]
     pub struct ARect(pub i32, pub i32, pub i32, pub i32);
 
+    /// `ADATASPACE_SRGB` (`<android/data_space.h>`): sRGB primaries, sRGB transfer, full range.
+    pub const ADATASPACE_SRGB: i32 = 142_671_872;
+
     type Create = unsafe extern "C" fn(*const c_void, usize, *mut *mut c_void) -> i32;
+    type CreateFd = unsafe extern "C" fn(std::ffi::c_int, *mut *mut c_void) -> i32;
+    type GetHeader = unsafe extern "C" fn(*const c_void) -> *const c_void;
+    type GetDim = unsafe extern "C" fn(*const c_void) -> i32;
+    type IsAnimated = unsafe extern "C" fn(*mut c_void) -> bool;
     type SetInt = unsafe extern "C" fn(*mut c_void, i32) -> i32;
     type SetSize = unsafe extern "C" fn(*mut c_void, i32, i32) -> i32;
     type SetCrop = unsafe extern "C" fn(*mut c_void, ARect) -> i32;
     type Decode = unsafe extern "C" fn(*mut c_void, *mut c_void, usize, usize) -> i32;
     type Delete = unsafe extern "C" fn(*mut c_void);
 
-    /// `AImageDecoder`'s functions: `createFromBuffer`, `setAndroidBitmapFormat`,
-    /// `setTargetSize`, `setCrop`, `decodeImage`, `delete`.
+    /// `AImageDecoder`'s functions, looked up once from `libjnigraphics.so`.
     pub struct Decoder {
         pub create: Create,
+        pub create_fd: CreateFd,
+        pub header: GetHeader,
+        pub width: GetDim,
+        pub height: GetDim,
+        pub is_animated: Option<IsAnimated>,
         pub format: SetInt,
+        pub dataspace: SetInt,
         pub target: SetSize,
         pub crop: SetCrop,
         pub decode: Decode,
@@ -410,8 +472,25 @@ mod platform {
                     create: std::mem::transmute::<*mut c_void, Create>(symbol(
                         c"AImageDecoder_createFromBuffer",
                     )?),
+                    create_fd: std::mem::transmute::<*mut c_void, CreateFd>(symbol(
+                        c"AImageDecoder_createFromFd",
+                    )?),
+                    header: std::mem::transmute::<*mut c_void, GetHeader>(symbol(
+                        c"AImageDecoder_getHeaderInfo",
+                    )?),
+                    width: std::mem::transmute::<*mut c_void, GetDim>(symbol(
+                        c"AImageDecoderHeaderInfo_getWidth",
+                    )?),
+                    height: std::mem::transmute::<*mut c_void, GetDim>(symbol(
+                        c"AImageDecoderHeaderInfo_getHeight",
+                    )?),
+                    is_animated: symbol(c"AImageDecoder_isAnimated")
+                        .map(|at| std::mem::transmute::<*mut c_void, IsAnimated>(at)),
                     format: std::mem::transmute::<*mut c_void, SetInt>(symbol(
                         c"AImageDecoder_setAndroidBitmapFormat",
+                    )?),
+                    dataspace: std::mem::transmute::<*mut c_void, SetInt>(symbol(
+                        c"AImageDecoder_setDataSpace",
                     )?),
                     target: std::mem::transmute::<*mut c_void, SetSize>(symbol(
                         c"AImageDecoder_setTargetSize",
@@ -429,6 +508,91 @@ mod platform {
             })
             .as_ref()
     }
+}
+
+/// Inspect a leading ISO-BMFF `ftyp` box and read oriented dimensions from
+/// `probe` without copying the file onto the heap.
+#[cfg(any(target_os = "android", test))]
+fn inspect_isobmff_with<R: InspectInput>(
+    head: &[u8],
+    input: &mut R,
+    encoded_bytes: u64,
+    api: i32,
+    probe: impl FnOnce(InspectBacking<'_>) -> Option<(u32, u32, bool)>,
+) -> Result<Option<Header>, Refusal> {
+    let Some((min_api, sequence, ftyp_end)) = isobmff::sniff(head, input, encoded_bytes) else {
+        return Ok(None);
+    };
+    if api < min_api {
+        return Err(Refusal::DecodeFailed);
+    }
+    input
+        .seek(SeekFrom::Start(0))
+        .map_err(|_| Refusal::DecodeFailed)?;
+    let backing = match input.backing().ok_or(Refusal::DecodeFailed)? {
+        InspectBacking::Bytes(b) => {
+            let len = usize::try_from(encoded_bytes).map_err(|_| Refusal::DecodeFailed)?;
+            InspectBacking::Bytes(b.get(..len).ok_or(Refusal::DecodeFailed)?)
+        }
+        #[cfg(unix)]
+        InspectBacking::Fd(fd) => InspectBacking::Fd(fd),
+    };
+    let (width, height, animated) = probe(backing).ok_or(Refusal::DecodeFailed)?;
+    if width == 0 || height == 0 {
+        return Err(Refusal::InvalidDimensions);
+    }
+    if u64::from(width) * u64::from(height) > MAX_SOURCE_PIXELS {
+        return Err(Refusal::SourcePixels);
+    }
+    let mut header = Header::platform(Metadata {
+        natural: PixelSize { width, height },
+        encoded_bytes,
+        header_bytes: ftyp_end.min(encoded_bytes),
+    });
+    header.animated = sequence || animated;
+    Ok(Some(header))
+}
+
+#[cfg(target_os = "android")]
+#[allow(unsafe_code)]
+fn inspect_isobmff<R: InspectInput>(
+    head: &[u8],
+    input: &mut R,
+    encoded_bytes: u64,
+) -> Result<Option<Header>, Refusal> {
+    extern "C" {
+        fn android_get_device_api_level() -> std::ffi::c_int;
+    }
+    // SAFETY: Bionic API 29+ (`<android/api-level.h>:214`), takes no pointers.
+    let api = unsafe { android_get_device_api_level() };
+    inspect_isobmff_with(head, input, encoded_bytes, api, |backing| unsafe {
+        let Some(d) = platform::decoder() else {
+            return match backing {
+                InspectBacking::Fd(fd) => crate::canvas::legacy::header_fd(fd),
+                InspectBacking::Bytes(bytes) => crate::canvas::legacy::header_bytes(bytes),
+            };
+        };
+        let mut decoder = std::ptr::null_mut();
+        let rc = match backing {
+            InspectBacking::Fd(fd) => (d.create_fd)(fd, &mut decoder),
+            InspectBacking::Bytes(bytes) => {
+                (d.create)(bytes.as_ptr().cast(), bytes.len(), &mut decoder)
+            }
+        };
+        if rc != 0 {
+            return None;
+        }
+        let info = (d.header)(decoder);
+        let out = if info.is_null() {
+            None
+        } else {
+            let (w, h) = ((d.width)(info), (d.height)(info));
+            let anim = d.is_animated.is_some_and(|f| f(decoder));
+            (w > 0 && h > 0).then_some((w as u32, h as u32, anim))
+        };
+        (d.delete)(decoder);
+        out
+    })
 }
 
 /// Whether `AImageDecoder` is the platform's (Android 11, API 30, and later).
@@ -481,12 +645,15 @@ unsafe fn decode_into(
 ) -> bool {
     use platform::ARect;
     let (full, part, out) = (plan.full(), plan.crop, plan.pixels);
+    let srgb = !is_jpeg(bytes)
+        && isobmff::sniff(bytes, &mut std::io::Cursor::new(bytes), bytes.len() as u64).is_some();
     let Some(d) = platform::decoder() else {
         let crop = [part.x, part.y, out.width, out.height];
         return crate::canvas::legacy::decode(
             bytes,
             (full.width, full.height),
             crop,
+            srgb,
             pixels,
             stride,
             len,
@@ -512,6 +679,7 @@ unsafe fn decode_into(
         (part.y + out.height) as i32,
     );
     let ok = (d.format)(decoder, 1) == 0
+        && (!srgb || (d.dataspace)(decoder, platform::ADATASPACE_SRGB) == 0)
         && (d.target)(decoder, full.width as i32, full.height as i32) == 0
         && (part.whole() || (d.crop)(decoder, cut) == 0)
         && (d.decode)(decoder, pixels, stride, len) == 0;
@@ -616,3 +784,10 @@ pub(super) mod pure;
 /// Pure-Rust decoder on Linux and other non-Apple/Windows/Android targets.
 #[cfg(not(any(target_os = "android", windows, target_os = "macos")))]
 pub(super) use pure::decode;
+
+#[cfg(any(target_os = "android", test))]
+#[path = "isobmff.rs"]
+mod isobmff;
+#[cfg(test)]
+#[path = "isobmff_tests.rs"]
+mod isobmff_tests;

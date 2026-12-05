@@ -1074,7 +1074,8 @@ impl<'a> Replay<'a> {
                                 }
                             }
                             if let Some(inline) = inline {
-                                let placed = inline.place((g.content.0, g.content.1), &[], parent);
+                                let box_origin = (g.outer.rect.0, g.outer.rect.1);
+                                let placed = inline.place(box_origin, g.inset, &[], parent);
                                 painter.highlight_reader(&placed);
                                 walk.inline.insert(n.id, placed);
                             }

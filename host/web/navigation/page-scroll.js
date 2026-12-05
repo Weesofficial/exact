@@ -28,8 +28,11 @@ let marker = null, changed = false;
 /** The offer whose boxes are held, what places them and keeps their room, the room it keeps, and the observer that
  * places them again as they resize. */
 let holding = null, place = null, room = 0, resized = null;
-/** Marks the route held as its scroller's content now ends, from the document's top. */
-const fit = () => holding?.route.toggleAttribute(FITS, holding.scroller.getBoundingClientRect().bottom + scrollY < document.documentElement.clientHeight + 1);
+/** Marks the route held as its scroller's content now ends: within the height the shell gives a route so marked, or
+ * past it. That height is the route's `min-height` there, the small viewport's (CSS Values 4), which is less than the
+ * window's while a browser's toolbars are retracted, as iPhone Safari's are once the reader scrolls: compared with the
+ * window's, content between the two would keep the mark and overflow the route. */
+const fit = () => holding?.route.toggleAttribute(FITS, holding.scroller.getBoundingClientRect().bottom - holding.route.getBoundingClientRect().top < parseFloat(getComputedStyle(holding.route).minHeight) + 1);
 /** Each inner scroller's place as it last scrolled, kept once a navigation root is offered for. A resize that ends a
  * split lays the detail column out at the new width before the projection makes its scroller the page's, and the
  * browser moves the column's offset there (WebKit to its end), so the page takes the place the reader left instead. */
@@ -97,6 +100,7 @@ export function offerPage(nav, route, start = 0, clear = false, written = NaN) {
   if (!watching) {
     watching = true;
     addEventListener("scroll", (event) => event.target.nodeType === 1 && !event.target.hasAttribute(PAGE) && places.set(event.target, [event.target.scrollLeft, event.target.scrollTop]), { capture: true, passive: true });
+    addEventListener("resize", fit, { passive: true });
   }
   // The keys cover the root's bar where it stands in the window, under the route (tab-bar.js), so no route shows alone;
   // one that does fill the window is offered by the first projection after the keys go
@@ -252,11 +256,12 @@ function hold(offer) {
     return;
   }
   const { route, scroller, held } = offer;
-  // As the bounded layout had it, with no layout read here; then as the scroller's content and the window resize
+  // As the bounded layout had it, with no layout read here; then as the scroller's content resizes, and the window
+  // (`offerPage`). The route is not observed: the mark resizes it, and an observed box that resizes in a delivery for
+  // a box inside it is reported to the window as an error (Resize Observer 1, "deliver resize loop error").
   route.toggleAttribute(FITS, held.fits);
   resized ??= typeof ResizeObserver === "function" ? new ResizeObserver(() => { place?.(); fit(); }) : null;
   resized?.observe(scroller);
-  resized?.observe(route);
   if (!held.boxes.length) {
     return;
   }

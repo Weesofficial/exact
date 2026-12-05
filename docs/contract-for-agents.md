@@ -3682,11 +3682,16 @@ beneath (`nav = go(nav, url)` pops to it), or, with no handler, the runner pops 
 router itself, as `nav = back(nav)` would (LLP 1115 D5). On the web the browser's
 Forward and a `link` to a declared route do the same with no handler: the runner goes
 there itself, as `nav = go(nav, url)` would (LLP 1115.000 D4.3); a native host's link
-still needs the handler. A web page with no navigation root is a document: its link is a
-new visit, as `nav = push(nav, url)` would make, and a new history entry, however often its
-address was visited. Back and Forward there return to an entry's own visit while the stack
-holds that visit beneath its top at the entry's address, and otherwise make a new visit at
-that address. A move to another path there closes an open `popover="auto"`, a menu
+still needs the handler. A web page with no navigation root is a document. On the JS
+target its link is a new visit, as `nav = push(nav, url)` would make, and a new history
+entry, however often its address was visited, and Back and Forward show the entry the
+browser went to. They return to the entry's own visit, giving it the entry's fragment,
+while the stack holds that visit beneath its top at the entry's address. Otherwise the
+visit on top stays, with the entry's fragment, where it is at that address and the
+entry's visit is not beneath it, and any other entry is a new visit at its address. One
+Back to a visit that a `replace` moved in the action that pushed over it shows the visit
+where `replace` put it. On the wasm target a link and a traversal there are still the
+runner's `go`. On both, a move to another path in such a page closes an open `popover="auto"`, a menu
 included, as a browser's load of that page shows none. The move itself closes no
 `popover="manual"` and no `dialog`, and a move to another query or fragment closes none; a
 popover whose opener leaves the screen closes there as anywhere. A native host's Forward goes to the nearest location that Back
@@ -3921,7 +3926,12 @@ the painted hosts (Android, Linux, Windows) keep one too, up to 64 MiB in an `im
 directory beside the app's `app:/cache`, so a remote image survives a launch, and Android 14
 and later downloads `https` images over one HTTP/2 connection for each origin (older Android
 uses HTTP/1.1);
-the web is the browser's `<img>` (its cookies and `Referer` rules, no size cap). Apple
+the web is the browser's `<img>` (its cookies and `Referer` rules, no size cap). Every
+graphical host draws PNG, JPEG, GIF and WebP. Apple also draws HEIF and AVIF through
+ImageIO; Android draws HEIF (Android 10, API 29, and later) and AVIF (Android 12, API 31,
+and later) through Android's platform decoder (`AImageDecoder` on API 30+, `ImageDecoder`
+on API 29), which supplies natural dimensions, orientation, scaling and primary-item
+selection; Windows also draws BMP and ICO; Linux and Windows do not decode HEIF or AVIF. Apple
 and Linux also draw SVG images, with scripts, external references and animation dropped.
 The compiler checks literal `assets/…svg` and `deck/…svg` image sources with that parser:
 a dropped construct warns at the source; a refused file fails a build that ships a native
@@ -4946,9 +4956,13 @@ An Apple implementation names Swift Package Manager products in its
 An implementation can ship a Swift package with `{"path":"LocalKit","products":["MapKitBridge"]}`.
 Write directory names separated by `/`, relative to `exact.json`, without spaces, `.` or `..` components.
 Links must stay inside the npm package. Its files count as native inputs because the Swift manifest can read them.
-SwiftPM evaluates `Package.swift` during locking and building. Exact uses the same SwiftPM manifest
-sandbox as a normal build. On macOS it permits file reads and restricts writes and network access.
-It covers manifest evaluation only. SwiftPM supplies no equivalent manifest sandbox on Linux.
+SwiftPM evaluates `Package.swift` during locking and building. By default, Exact uses the same SwiftPM
+manifest sandbox as a normal build: on macOS it permits file reads and restricts writes and network
+access, and covers manifest evaluation only. When `EXACT_EXTERNAL_SANDBOX=1` is set on macOS, Exact
+passes `--disable-sandbox` to SwiftPM so macOS does not refuse a nested sandbox, and manifest write and
+network restrictions depend on the outer sandbox profile
+([Exact developer reference](reference.md#build-an-ios-app-on-a-ci-machine)). SwiftPM supplies no
+equivalent manifest sandbox on Linux.
 The package must declare the products. A target those products use on an Apple destination must have no
 `unsafeFlags` setting for that destination. For every remote dependency,
 require an exact version in `Package.swift` and list the same URL and version in this `swiftPackages` array.
@@ -7103,6 +7117,11 @@ size, the screen's included, with `frame`, and size a sheet as a share of the
 screen with `navigationDetent="45%"`. Before the first layout both answer
 `unavailable` with zeros, as on the web until the page's geometry code loads after
 first paint; natively a mount task's `after(1, …)` runs after that layout.
+An inline `text` run's `frame` answers its line fragments' viewport bounding box
+on the web, Apple, Android, Linux and Windows (on Android, Linux and Windows,
+its accepted border-box line rectangles mapped through its paragraph's `frame`
+mapping, with `provisional` true while an unrepainted paragraph layout change is
+pending; the terminal answers `unavailable`).
 `measure` is also `unavailable` for a box with no single size (an inline run, or
 one under `display: none`); on the web while a `keyframes` animation of a font's
 weight, stretch or variation settings plays in the box or above it, with no

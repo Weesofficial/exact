@@ -150,7 +150,8 @@ impl PaintedInline {
         self.transform.invert()?.map_point(&mut point);
         let bottoms = self.captured.paragraph.line_bottoms();
         let mut nearest = None;
-        for (lines, (left, top)) in self.placements.iter() {
+        for (lines, rel) in self.placements.iter() {
+            let (left, top) = (self.box_origin.0 + rel.0, self.box_origin.1 + rel.1);
             let last = lines.end.min(bottoms.len()).checked_sub(1)?;
             let y0 = lines.start.checked_sub(1).map_or(0., |i| bottoms[i]);
             let y1 = bottoms[last];
@@ -172,10 +173,11 @@ impl PaintedInline {
     }
 
     fn selection_rect(&self, line: usize, (x, y, w, h): Rect4) -> Option<Rect4> {
-        let (_, (left, top)) = self
+        let (_, rel) = self
             .placements
             .iter()
             .find(|(lines, _)| lines.contains(&line))?;
+        let (left, top) = (self.box_origin.0 + rel.0, self.box_origin.1 + rel.1);
         Some((x + left, y + top, w, h))
     }
 

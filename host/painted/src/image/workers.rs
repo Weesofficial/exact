@@ -933,9 +933,36 @@ impl Drop for Backend {
     }
 }
 
-trait Input: Read + Seek + Send {}
-impl<T: Read + Seek + Send> Input for T {}
-fn open(source: &SourceOwner) -> Result<(Box<dyn Input>, u64), Refusal> {
+enum Input {
+    File(std::fs::File),
+    Bytes(Cursor<Arc<[u8]>>),
+}
+impl Read for Input {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::File(file) => file.read(buf),
+            Self::Bytes(cursor) => cursor.read(buf),
+        }
+    }
+}
+impl Seek for Input {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        match self {
+            Self::File(file) => file.seek(pos),
+            Self::Bytes(cursor) => cursor.seek(pos),
+        }
+    }
+}
+impl super::jpeg_decode::InspectInput for Input {
+    #[cfg(any(target_os = "android", test))]
+    fn backing(&self) -> Option<super::jpeg_decode::InspectBacking<'_>> {
+        match self {
+            Self::File(file) => file.backing(),
+            Self::Bytes(cursor) => cursor.backing(),
+        }
+    }
+}
+fn open(source: &SourceOwner) -> Result<(Input, u64), Refusal> {
     if let Some(load) = &source.remote {
         let Some(Ok(body)) = load.outcome() else {
             return Err(Refusal::DecodeFailed);
@@ -944,7 +971,7 @@ fn open(source: &SourceOwner) -> Result<(Box<dyn Input>, u64), Refusal> {
         if file.metadata().map_err(|_| Refusal::DecodeFailed)?.len() != body.len {
             return Err(Refusal::DecodeFailed);
         }
-        return Ok((Box::new(file), body.len));
+        return Ok((Input::File(file), body.len));
     }
     let assets = source.assets.upgrade().ok_or(Refusal::Stale)?;
     match assets
@@ -956,7 +983,7 @@ fn open(source: &SourceOwner) -> Result<(Box<dyn Input>, u64), Refusal> {
             if len > exact_raster::MAX_ENCODED_BYTES {
                 return Err(Refusal::EncodedLimit);
             }
-            Ok((Box::new(Cursor::new(bytes)), len))
+            Ok((Input::Bytes(Cursor::new(bytes)), len))
         }
         ImageInput::Path(path) => {
             bounded(crate::file::open_regular(&path).map_err(|_| Refusal::DecodeFailed)?)
@@ -968,7 +995,7 @@ fn open(source: &SourceOwner) -> Result<(Box<dyn Input>, u64), Refusal> {
 }
 
 /// A source's regular file, refused past the encoded bound.
-fn bounded(file: std::fs::File) -> Result<(Box<dyn Input>, u64), Refusal> {
+fn bounded(file: std::fs::File) -> Result<(Input, u64), Refusal> {
     let metadata = file.metadata().map_err(|_| Refusal::DecodeFailed)?;
     if !metadata.is_file() {
         return Err(Refusal::DecodeFailed);
@@ -976,7 +1003,7 @@ fn bounded(file: std::fs::File) -> Result<(Box<dyn Input>, u64), Refusal> {
     if metadata.len() > exact_raster::MAX_ENCODED_BYTES {
         return Err(Refusal::EncodedLimit);
     }
-    Ok((Box::new(file), metadata.len()))
+    Ok((Input::File(file), metadata.len()))
 }
 
 pub(super) struct Workers {

@@ -34,9 +34,6 @@ function read() {
   const at = canonical(cp.location).split('?')[0];
   if (documentPath(canonical(location.pathname)) !== documentPath(at)) {
     say(`document: rendered at ${cp.location}, not ${location.pathname}; rendering fresh`);
-    // That page's scroll mark is not this location's either: under it the shell lays the root out for the page's
-    // scroller, and a mark this location writes after its boxes are built changes the root's `display` under them.
-    document.documentElement.removeAttribute('data-scrolldocument');
     return { kept: null, afresh: true };
   }
   // Boot at the rendered path. The first router commit tries to put it in the address bar.

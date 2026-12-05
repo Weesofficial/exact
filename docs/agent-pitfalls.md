@@ -925,6 +925,10 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   padding because they may evaluate to `none`; write explicit padding to control it.
   The platform's interline gap stays. A column with `height=300` and no authored
   padding or border has a 300 pt border box. Classes count too. (Shelf recipe; grouped tile, #327.)
+- **A grouped row with an accessory ignores its own horizontal alignment on iOS.**
+  Put the content to align in an inner `row width="100%"` with its own
+  `justify-content`. A plain row of text and images with a literal alignment
+  gets that inner row automatically. (#3245.)
 - **On iOS, a custom grouped row's leading symbol and line differ from a standard row's
   right to left or at an accessibility size.** Cause: a row the platform's cell can't
   express (a badge before its chevron) is its own views carried into the cell; iOS draws

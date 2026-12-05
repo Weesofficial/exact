@@ -1,5 +1,5 @@
 import { AGENT_EPOCH, AGENT_PLATFORMS, agentPage, faultSpec, launchEnvironment, launchFacts, withEpoch, withFaults } from './agent-launch-facts.mjs';
-export { AGENT_EPOCH, AGENT_PLATFORMS, agentPage, faultSpec, launchEnvironment, launchFacts, unsupportedPlatformView, withEpoch, withFaults } from './agent-launch-facts.mjs';
+export { AGENT_EPOCH, AGENT_PLATFORMS, DRIVEN_HOSTS, DRIVEN_NATIVE_HOSTS, agentPage, faultSpec, launchEnvironment, launchFacts, unsupportedPlatformView, withEpoch, withFaults } from './agent-launch-facts.mjs';
 export { faultSpecOf } from '../host/web/faults.js';
 import {gameNonInput, proofInputFiles, executionInputFiles, proofInputBytes} from '../game/inputs.mjs';
 export {gameNonInput} from '../game/inputs.mjs';

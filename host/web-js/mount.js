@@ -503,6 +503,8 @@ const Lazy = [],
   LazyRows = new Map();
 let LazyAt = 0,
   LazyTask = null;
+/** Whether a rendered row still waits to be adopted. */
+export const rowsWait = () => LazyRows.size > 0;
 // `x`: a waiting row's parent, row, builder, owner and its list's waiting rows.
 function lazy(x) {
   Paint?.wait(x[1].start);

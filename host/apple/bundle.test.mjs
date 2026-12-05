@@ -17,7 +17,7 @@ test.skipIf(process.platform !== 'darwin')('SwiftPM Swift and Objective-C resour
   const dir = mkdtempSync(join(import.meta.dir, '../../target/swift-resources-'));
   const write = (file, contents) => writeFileSync(join(dir, file), contents);
   const run = (command, args) => {
-    const result = spawnSync(command, args, { cwd: dir, encoding: 'utf8' });
+    const result = appleToolchain.spawnSync(command, args, { cwd: dir, encoding: 'utf8' });
     expect(result.status, result.stderr).toBe(0);
     return result.stdout.trim();
   };
@@ -60,10 +60,10 @@ import ClangResources
     print("Swift and Objective-C resources read")
 }
 `);
-    const args = ['swift', 'build', '--build-system', 'native', '--disable-build-manifest-caching', '-c', 'release'];
-    const bin = run('xcrun', [...args, '--show-bin-path']);
-    run('xcrun', [...args, '--print-manifest-job-graph']);
-    run('xcrun', [...args, ...swiftResourceOverlay(bin)]);
+    const args = ['build', '--build-system', 'native', '--disable-build-manifest-caching', '-c', 'release'];
+    const bin = run('swift', [...args, '--show-bin-path']);
+    run('swift', [...args, '--print-manifest-job-graph']);
+    run('swift', [...args, ...swiftResourceOverlay(bin)]);
     const bundle = join(dir, 'Relocated.app'), contents = join(bundle, 'Contents');
     mkdirSync(join(contents, 'MacOS'), { recursive: true });
     mkdirSync(join(contents, 'Resources'));

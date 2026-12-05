@@ -120,7 +120,7 @@ impl Header {
 /// Metadata inspection allocates no image/decoder buffers and inspects at most
 /// 256 KiB before IDAT. Encoded length is checked before any file buffering.
 pub(super) fn inspect(
-    input: &mut (impl Read + Seek),
+    input: &mut impl super::jpeg_decode::InspectInput,
     encoded_bytes: u64,
 ) -> Result<Header, Refusal> {
     if encoded_bytes > MAX_ENCODED_BYTES {

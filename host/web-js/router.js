@@ -182,13 +182,17 @@ function go_(r, location) {
   const out = copy(r), t = out[1][other][1]; if (fragment) t[t.length - 1] = arrive(t.at(-1), fragment); return select_(out, out[1][other][0]);
 }
 /** The selected stack popped to its visit `id` beneath the top, where that visit is at `location`'s address; it takes
- * the location's fragment, an empty one too. Otherwise `push`. Two history entries can name one visit (a link to a
- * fragment of the page shown adds an entry and no visit), and a `replace` moves a visit an earlier entry still names,
- * so the visit alone does not say which entry the browser went to. */
+ * the location's fragment, an empty one too. Two history entries can name one visit (a link to a fragment of the page
+ * shown adds an entry and no visit), and a `replace` moves a visit an earlier entry still names, so the visit alone
+ * does not say which entry the browser went to. A visit held beneath the top at another address leaves a new visit at
+ * the location's, over a top already there too: the history refuses an entry whose visit the stack holds when the
+ * stack did not change (routes.js `popped`). Otherwise `push`. */
 function visit_(r, location, id) {
-  const s = stack_(r), at = s.findIndex(e => e[0] === id);
-  if (at < 0 || at > s.length - 2 || s[at][2] !== canonical(location)) return push_(r, location);
-  const out = copy(r), t = stack_(out); t[at] = arrive(t[at], fragmentOf(location)); t.length = at + 1; return out;
+  const s = stack_(r), at = s.findIndex(e => e[0] === id), d = dest(r, location);
+  if (at < 0 || at > s.length - 2 || !d) return push_(r, location);
+  const out = copy(r), t = stack_(out), fragment = fragmentOf(location);
+  if (t[at][2] === d.url) { t[at] = arrive(t[at], fragment); t.length = at + 1; } else t.push(mint(out, d, fragment));
+  return out;
 }
 const stack_ = r => r[1].find(t => t[0] === r[0])?.[1] ?? [];
 const top_ = r => stack_(r).at(-1) ?? [0, "", "", "", empty(), ""];
@@ -223,17 +227,24 @@ export const x_path = (name, ...values) => path(Routes.find(r => r.name === name
  * `navigate` (LLP 1038 D7, D11). */
 let RouterSlot = null, Shown = null, Early = null;
 /** The platform's own Back from the selected visit `id`, with no `navigate` handler (LLP 1115 D5): the router's `back`
- * as a commit of its own, the runner's `host_back`. */
-function hostBack(id) { const r = RouterSlot?.n.v; if (r && validRouter(r) && top_(r)[0] === id && depth_(r) > 1) Origin.as(Origin.person(), () => commit(() => W(RouterSlot, back_(r)), "host back")); }
+ * as a commit of its own, the runner's `host_back`. A page with no navigation root is a document, whose Back is to the
+ * history entry beneath, at `location` and holding `visit`: where the visit beneath is at that address it is `hostGo`
+ * there, which gives the visit the entry's fragment. A visit a `replace` moved is shown as it is, and its entry
+ * follows it. */
+function hostBack(id, location, visit) {
+  const r = RouterSlot?.n.v; if (!r || !validRouter(r) || top_(r)[0] !== id || depth_(r) < 2) return;
+  if (location !== undefined && !rooted() && stack_(r).at(-2)[2] === canonical(location)) return hostGo(location, visit);
+  Origin.as(Origin.person(), () => commit(() => W(RouterSlot, back_(r)), "host back"));
+}
 /** The platform's own navigation to `location`, with no `navigate` handler (LLP 1115.000 D4.3), as a commit of its
  * own; nothing when it leaves the router as it is. Under a navigation root it is the router's `go`, the runner's
  * `host_go`: a link, or a browser entry, at a location the stack holds returns to that visit, as the platform's stack
  * pops to a screen it holds. A page with no navigation root is a document: a link is a new visit, as a browser's is a
  * new entry however often its address was visited, and a Back or Forward to the entry that holds `visit` returns to
- * that visit while the stack holds it beneath the top at the entry's address, else makes a new one there. */
+ * that visit while the stack holds it beneath the top at the entry's address, else goes to that address (`visit_`). */
 function hostGo(location, visit) {
   const r = RouterSlot?.n.v; if (!r || !validRouter(r)) return;
-  const next = navigating(pageRoot()?.querySelector("[navigationBack]") ? go_ : (r, to) => visit_(r, to, visit), r, location);
+  const next = navigating(rooted() ? go_ : (r, to) => visit_(r, to, visit), r, location);
   if (next !== r) Origin.as(Origin.person(), () => commit(() => W(RouterSlot, next), "host go"));
 }
 // @ref LLP 1153 D5 — the scroll to a fragment, the browser's own step made once the route's data has arrived (the
@@ -248,6 +259,7 @@ function hostGo(location, visit) {
 let Navigations = [], Due = null, Scheduled = null, Activations = 0;
 const fragments = () => loadOnce(loads, "Fragments", () => import("./fragment.js"));
 const pageRoot = () => document.getElementById("exact-root");
+const rooted = () => pageRoot()?.querySelector("[navigationBack]");
 function navigating(f, r, location) {
   location = stripShareIdParam(location);
   let next = f(r, location); const fragment = fragmentOf(location), t = top_(next);

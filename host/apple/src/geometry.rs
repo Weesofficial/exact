@@ -1,5 +1,5 @@
 //! A shaped inline run's viewport union, read from its native presenter.
-use exact_runner::geometry::GeometryAnswer;
+use exact_runner::geometry::{GeometryAnswer, InlineAnswer};
 use std::ffi::c_void;
 
 /// The presenter's reply; an absent run has `available == 0`.
@@ -46,16 +46,24 @@ impl exact_runner::geometry::InlineGeometry for InlineGeometry {
         (self.metrics?(self.ctx, view, out.as_mut_ptr()) != 0).then_some(out)
     }
 
-    fn frame(&self, view: u32) -> GeometryAnswer {
+    fn answer(
+        &self,
+        _: &exact_kernel::Kernel,
+        _: exact_kernel::NodeKey,
+        view: u32,
+    ) -> InlineAnswer {
         let r = (self.read)(self.ctx, view);
-        GeometryAnswer {
+        if r.available == 0 {
+            return InlineAnswer::Unavailable;
+        }
+        InlineAnswer::Viewport(GeometryAnswer {
             x: r.x,
             y: r.y,
             width: r.width,
             height: r.height,
             provisional: false,
-            unavailable: r.available == 0,
-        }
+            unavailable: false,
+        })
     }
 
     fn range_frame(&self, view: u32, start: u32, end: u32) -> GeometryAnswer {

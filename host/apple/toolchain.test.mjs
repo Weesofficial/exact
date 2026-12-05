@@ -3,6 +3,7 @@ import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSyn
 import { homedir, tmpdir } from 'node:os';
 import { relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import * as appleToolchain from './toolchain.mjs';
 import { appleCommand, crossSdk, experimental, spawn as appleSpawn, spawnSync as appleSpawnSync, swiftDebugInfo, swiftOptimization, swiftOptimizationKey } from './toolchain.mjs';
 import { widgetReload } from './widgets.mjs';
 import { appleComposition } from './link.mjs';
@@ -11,7 +12,7 @@ import { decodeProfile, simulatorTempDirectory, xcodeRefusal } from './devices.m
 import { appleCrossReport, CROSS_IOS_ROWS, distributionToolchain, ensureWatchSDK, installWatchSDK } from './sdk.mjs';
 import { iosTestRuns } from './xctest.mjs';
 import { lockHeld, takeLock } from '../web/build-lock.mjs';
-import { appleCargo, cargoDiagnosticsCommand } from '../../scripts/cargo-check.mjs';
+import { appleCargo, buildCommand, cargoDiagnosticsCommand } from '../../scripts/cargo-check.mjs';
 
 test.skipIf(process.platform !== 'darwin')('certificate signing names its identity, bounds keychain waits and explains failures', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-signing-'));
@@ -110,7 +111,9 @@ test.skipIf(process.platform !== 'darwin')('Swift builds use the selected Xcode 
       writeFileSync(resolve(selected, tool), '#!/bin/sh\necho "Apple Swift version 6.4.2: $*"\n', { mode: 0o755 });
     }
     writeFileSync(resolve(bin, 'xcrun'), '#!/bin/sh\nif [ "$1" = "--sdk" ]; then echo 26.0; exit 0; fi\ntool="$1"; shift\nexec "$DEVELOPER_DIR/$tool" "$@"\n', { mode: 0o755 });
-    const options = { env: { ...process.env, DEVELOPER_DIR: selected, PATH: `${bin}:${process.env.PATH}` }, encoding: 'utf8' };
+    const env = { ...process.env, DEVELOPER_DIR: selected, PATH: `${bin}:${process.env.PATH}` };
+    delete env.EXACT_EXTERNAL_SANDBOX;
+    const options = { env, encoding: 'utf8' };
     expect(xcodeRefusal('macosx', (cmd, args) => spawnSync(cmd, args, options), selected)).toBeNull();
     expect(spawnSync('swift', ['--version'], options).stdout.trim()).toBe('Apple Swift version 6.2.4');
     for (const [tool, args] of [['swift', ['build', '--target', 'ExactKit']], ['swiftc', ['--version']]]) {
@@ -1053,4 +1056,69 @@ test('swift build writes no debug info for a development archive, and with EXACT
   // A simulator build installed here may be debugged; a device release archive ships a dSYM; the Mac app runs here.
   for (const args of [['--ios'], ['--tvos'], ['--ios', '--sim', 'iPhone 17'], ['--device', '--archive', 'a.ipa', '--unsigned', '--no-install'], ['--device', '--no-install'], ['--bundle', '--no-install']])
     expect(swiftDebugInfo(on, args)).toEqual([]);
+});
+
+test('EXACT_EXTERNAL_SANDBOX=1 adds --disable-sandbox to macOS SwiftPM subcommands alone, without doubling it', () => {
+  const on = { env: { EXACT_EXTERNAL_SANDBOX: '1' } };
+  const subcommands = [
+    ['build', '--product', 'ExactMac'],
+    ['test', '--skip-build', '--list-tests'],
+    ['run', 'FixtureTool'],
+    ['package', '--package-path', 'host/apple', 'describe', '--type', 'json'],
+  ];
+  for (const value of [undefined, '', '0', 'true', 'yes', ' 1']) {
+    const options = { env: value === undefined ? {} : { EXACT_EXTERNAL_SANDBOX: value } };
+    for (const args of subcommands) expect(appleCommand('swift', args, options, 'darwin')).toEqual(['xcrun', ['swift', ...args], options]);
+  }
+  for (const args of subcommands) {
+    const before = [...args];
+    expect(appleCommand('swift', args, on, 'darwin')).toEqual(['xcrun', ['swift', args[0], '--disable-sandbox', ...args.slice(1)], on]);
+    expect(args).toEqual(before);
+  }
+  for (const args of [
+    ['build', '--disable-sandbox', '--product', 'ExactMac'],
+    ['build', '--product', 'ExactMac', '--disable-sandbox'],
+    ['package', '--package-path', 'host/apple', '--disable-sandbox', 'describe'],
+  ]) {
+    expect(appleCommand('swift', args, on, 'darwin')).toEqual(['xcrun', ['swift', ...args], on]);
+  }
+  for (const [command, args] of [
+    ['swiftc', ['--version']],
+    ['swiftc', ['build', 'Main.swift']],
+    ['swift', ['--version']],
+    ['swift', ['-']],
+    ['swift', ['script.swift']],
+    ['swift', []],
+  ]) {
+    expect(appleCommand(command, args, on, 'darwin')).toEqual(['xcrun', [command, ...args], on]);
+  }
+  expect(appleCommand('xcodebuild', ['-version'], on, 'darwin')).toEqual(['xcodebuild', ['-version'], on]);
+  expect(appleCommand('xcrun', ['--sdk', 'macosx', 'swiftc', '--version'], on, 'darwin')).toEqual(['xcrun', ['--sdk', 'macosx', 'swiftc', '--version'], on]);
+  expect(appleCommand('swift', ['build'], on, 'linux')).toEqual(['swift', ['build'], on]);
+  expect(appleCommand('swift', ['package', 'describe'], on, 'win32')).toEqual(['swift', ['package', 'describe'], on]);
+  const was = process.env.EXACT_EXTERNAL_SANDBOX;
+  try {
+    process.env.EXACT_EXTERNAL_SANDBOX = '1';
+    expect(appleCommand('swift', ['package', 'dump-package'], {}, 'darwin')).toEqual(['xcrun', ['swift', 'package', '--disable-sandbox', 'dump-package'], {}]);
+    delete process.env.EXACT_EXTERNAL_SANDBOX;
+    expect(appleCommand('swift', ['package', 'dump-package'], {}, 'darwin')).toEqual(['xcrun', ['swift', 'package', 'dump-package'], {}]);
+  } finally {
+    if (was === undefined) delete process.env.EXACT_EXTERNAL_SANDBOX; else process.env.EXACT_EXTERNAL_SANDBOX = was;
+  }
+  // scripts/app.mjs's `swift package describe` runs through buildCommand -> toolchain.mjs spawnSync -> appleCommand.
+  const calls = [];
+  const spawnSpy = spyOn(appleToolchain, 'spawnSync').mockImplementation((command, args, options) => {
+    calls.push([command, args, options]);
+    return { status: 0, stdout: '{}\n', stderr: '' };
+  });
+  try {
+    const args = ['package', '--package-path', 'host/apple', 'describe', '--type', 'json'];
+    buildCommand('swift', args, { workspace: '/fixture', name: 'fixture' }, on.env);
+    expect(calls).toHaveLength(1);
+    expect(calls[0][0]).toBe('swift');
+    expect(calls[0][1]).toEqual(args);
+    expect(calls[0][2].env).toBe(on.env);
+    expect(appleCommand(calls[0][0], calls[0][1], calls[0][2], 'darwin').slice(0, 2))
+      .toEqual(['xcrun', ['swift', 'package', '--disable-sandbox', '--package-path', 'host/apple', 'describe', '--type', 'json']]);
+  } finally { spawnSpy.mockRestore(); }
 });

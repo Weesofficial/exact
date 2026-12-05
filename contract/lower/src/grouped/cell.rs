@@ -5,7 +5,294 @@
 use super::inputs::{column_row, input_type};
 use super::{accessory, hidden, symbol};
 use contract_syntax::{Attr, Expr, Node};
-use exact_kernel::{Display, FlexDirection, NodeType, StyleId};
+use exact_kernel::{Display, FlexDirection, JustifyContent, NodeType, PropId, StyleId};
+use std::borrow::Cow;
+
+/// Apply the grouped sheet after choosing the row's authored content.
+/// A plain horizontal row can use the same inner box as a handwritten row.
+pub(crate) fn row(
+    node: &Node,
+    separated: bool,
+    swiped: bool,
+    class: super::ClassRows<'_>,
+    constants: &crate::keyframes::Context<'_>,
+) -> Node {
+    let wrap_justified = || {
+        let Node::Element {
+            tag,
+            positional,
+            attrs,
+            children,
+            span,
+            instance,
+            place,
+            panel: None,
+        } = node
+        else {
+            return None;
+        };
+        if swiped || tag != "row" || !positional.is_empty() || children.is_empty() {
+            return None;
+        }
+        let mut alignment = None;
+        let mut direction = None;
+        for attr in attrs {
+            match attr.name.as_str() {
+                "id" | "testId" | "color" => {}
+                "justify-content" if alignment.is_none() => {
+                    let value = literal(&attr.value, constants)?;
+                    if JustifyContent::from_name(value.trim())? == JustifyContent::Normal {
+                        return None;
+                    }
+                    alignment = Some(attr.clone());
+                }
+                "flex-direction" if direction.is_none() => {
+                    let value = literal(&attr.value, constants)?;
+                    if !matches!(value.trim(), "row" | "row-reverse") {
+                        return None;
+                    }
+                    direction = Some(attr.clone());
+                }
+                _ => return None,
+            }
+        }
+        let alignment = alignment?;
+        // Evaluate each constant image source once for accessory checks,
+        // label detection and the grouped sheet, while keeping the original
+        // image node in the inner row so lowering validates it as written.
+        let passive = |node: &Node| -> Option<(Node, Node)> {
+            let Node::Element {
+                tag,
+                children,
+                attrs,
+                positional,
+                ..
+            } = node
+            else {
+                return None;
+            };
+            let passive_attr = |a: &Attr| {
+                matches!(
+                    a.name.as_str(),
+                    "id" | "testId"
+                        | "font"
+                        | "font-family"
+                        | "font-size"
+                        | "font-weight"
+                        | "font-style"
+                        | "color"
+                        | "width"
+                        | "height"
+                        | "object-fit"
+                ) || matches!(
+                    crate::tags::attr(&a.name),
+                    Some(crate::tags::AttrTarget::Prop(PropId::AccessibilityLabel))
+                ) || (tag == "image"
+                    && matches!(
+                        crate::tags::attr(&a.name),
+                        Some(
+                            crate::tags::AttrTarget::Prop(PropId::AccessibilityElementsHidden)
+                                | crate::tags::AttrTarget::Styles(&[
+                                    StyleId::SymbolRendering | StyleId::SymbolPalette
+                                ])
+                        )
+                    ))
+            };
+            if !children.is_empty() || !attrs.iter().all(passive_attr) {
+                return None;
+            }
+            match (tag.as_str(), positional.as_slice()) {
+                ("text", _) => Some((node.clone(), node.clone())),
+                ("image", [source]) => {
+                    let src = Expr::Str(literal(source, constants)?.into_owned(), source.span());
+                    let mut folded = node.clone();
+                    let Node::Element { positional, .. } = &mut folded else {
+                        unreachable!()
+                    };
+                    positional[0] = src;
+                    Some((node.clone(), folded))
+                }
+                _ => None,
+            }
+        };
+        let (mut parts, folded): (Vec<_>, Vec<_>) = children
+            .iter()
+            .map(passive)
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .unzip();
+        if folded.last().and_then(symbol).and_then(accessory).is_some() {
+            return None;
+        }
+        let text = |node: &Node| matches!(node, Node::Element { tag, .. } if tag == "text");
+        let labels = &folded[usize::from(folded.first().and_then(symbol).is_some())..];
+        let speaks_for_row = (1..=2).contains(&labels.len()) && labels.iter().all(text);
+        let mut seen_title = false;
+        for part in &mut parts {
+            if let Node::Element {
+                tag, attrs, span, ..
+            } = part
+            {
+                if tag == "text" && std::mem::replace(&mut seen_title, true) {
+                    attrs.insert(0, super::attr("color", super::value::ink(*span), *span));
+                }
+            }
+        }
+        let mut outer_attrs = attrs.clone();
+        outer_attrs.retain(|a| !matches!(a.name.as_str(), "justify-content" | "flex-direction"));
+        if speaks_for_row {
+            outer_attrs.push(super::attr(
+                "grouped-plain-label",
+                Expr::Bool(true, *span),
+                *span,
+            ));
+        }
+        let mut inner_attrs = vec![super::s("width", "100%", *span), alignment];
+        inner_attrs.extend(direction);
+        let aligned = Node::Element {
+            tag: tag.clone(),
+            positional: Vec::new(),
+            attrs: outer_attrs,
+            children: vec![Node::Element {
+                tag: "row".into(),
+                positional: Vec::new(),
+                attrs: inner_attrs,
+                children: parts,
+                span: *span,
+                instance: *instance,
+                place: None,
+                panel: None,
+            }],
+            span: *span,
+            instance: *instance,
+            place: *place,
+            panel: None,
+        };
+        Some(super::styled(
+            &aligned,
+            Some(&folded),
+            separated,
+            swiped,
+            class,
+        ))
+    };
+    wrap_justified().unwrap_or_else(|| {
+        let content = crate::row_look::yielded(node);
+        super::styled(
+            content.as_ref().unwrap_or(node),
+            None,
+            separated,
+            swiped,
+            class,
+        )
+    })
+}
+
+fn literal<'a>(value: &'a Expr, constants: &crate::keyframes::Context<'_>) -> Option<Cow<'a, str>> {
+    match value {
+        Expr::Str(s, _) => Some(Cow::Borrowed(s)),
+        other => constants.template_constant(other, true).map(Cow::Owned),
+    }
+}
+
+pub(super) trait RegionScope: Sized {
+    fn for_when(&self) -> Self;
+    fn for_each(&self, var: &str, index: Option<&str>, list: &Expr) -> Self;
+    fn for_match(&self, name: &str, subject: &Expr) -> (Self, Self);
+}
+
+impl RegionScope for () {
+    fn for_when(&self) -> Self {}
+    fn for_each(&self, _: &str, _: Option<&str>, _: &Expr) -> Self {}
+    fn for_match(&self, _: &str, _: &Expr) -> (Self, Self) {
+        ((), ())
+    }
+}
+
+impl RegionScope for crate::keyframes::Context<'_> {
+    fn for_when(&self) -> Self {
+        self.for_none()
+    }
+    fn for_each(&self, var: &str, index: Option<&str>, list: &Expr) -> Self {
+        self.for_each(var, index, list)
+    }
+    fn for_match(&self, name: &str, subject: &Expr) -> (Self, Self) {
+        (self.for_match_some(name, subject), self.for_none())
+    }
+}
+
+/// `node` with `f` applied to each element it is or holds through `if`,
+/// `for` and `match`, carrying each region's lexical scope.
+pub(super) fn over<C: RegionScope>(
+    node: &Node,
+    ctx: &C,
+    f: &mut dyn FnMut(&Node, &C) -> Result<Node, crate::LowerError>,
+) -> Result<Node, crate::LowerError> {
+    let all = |nodes: &[Node],
+               ctx: &C,
+               f: &mut dyn FnMut(&Node, &C) -> Result<Node, crate::LowerError>| {
+        nodes
+            .iter()
+            .map(|n| over(n, ctx, f))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    Ok(match node {
+        Node::Element { .. } => f(node, ctx)?,
+        Node::When {
+            tag,
+            cond,
+            then,
+            otherwise,
+            span,
+        } => {
+            let inner = ctx.for_when();
+            Node::When {
+                tag: *tag,
+                cond: cond.clone(),
+                then: all(then, &inner, f)?,
+                otherwise: all(otherwise, &inner, f)?,
+                span: *span,
+            }
+        }
+        Node::Each {
+            tag,
+            var,
+            index,
+            list,
+            key,
+            body,
+            span,
+        } => {
+            let inner = ctx.for_each(var, index.as_deref(), list);
+            Node::Each {
+                tag: *tag,
+                var: var.clone(),
+                index: index.clone(),
+                list: list.clone(),
+                key: key.clone(),
+                body: all(body, &inner, f)?,
+                span: *span,
+            }
+        }
+        Node::Match {
+            tag,
+            subject,
+            some,
+            none,
+            span,
+        } => {
+            let (some_ctx, none_ctx) = ctx.for_match(&some.0, subject);
+            Node::Match {
+                tag: *tag,
+                subject: subject.clone(),
+                some: (some.0.clone(), all(&some.1, &some_ctx, f)?),
+                none: all(none, &none_ctx, f)?,
+                span: *span,
+            }
+        }
+        Node::Use { .. } | Node::Children { .. } => node.clone(),
+    })
+}
 
 /// A row's shown parts between a leading symbol and a trailing accessory.
 pub(super) fn texts(mut parts: Vec<&Node>, include_radio: bool) -> Vec<&Node> {

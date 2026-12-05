@@ -50,6 +50,10 @@ use contract_syntax::{Attr, Expr, Node, Span};
 /// accessibility sizes, which put the button under the text.
 const BUTTON_TITLE_BASIS: &str = "9rem";
 
+pub(super) fn ink(span: Span) -> Expr {
+    Expr::Str(super::SECONDARY.into(), span)
+}
+
 /// A `button` that holds a `text`: a labelled action, not a symbol alone.
 fn worded_button(node: &Node) -> bool {
     matches!(node, Node::Element { tag, children, .. } if tag == "button"

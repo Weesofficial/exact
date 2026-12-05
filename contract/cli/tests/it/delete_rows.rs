@@ -294,8 +294,8 @@ fn an_embedded_rows_lock_belongs_only_to_its_delete_button() {
             .join("\n");
         let source = app(&format!("{list}\n{row}"));
         let file = contract_syntax::parse(&source).unwrap();
-        let expanded = contract_syntax::expand(&file).unwrap();
-        let view = contract_lower::expand_row_deletes(&expanded, &file.styles);
+        let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
+        let view = contract_lower::expand_row_deletes(&checked.expanded, &checked);
         let content = attrs_for(&view, "locked").unwrap();
         assert!(content.iter().all(|a| a.name != "disabled"));
         let delete = attrs_for(&view, "locked-delete").unwrap();
@@ -323,6 +323,10 @@ fn a_delete_no_list_row_holds_is_named() {
             .collect()
     };
     assert!(warned(GROUPED).is_empty());
+    assert!(warned(
+        "list appearance=`auto` flex=1\n  section\n    row delete=remove(\"1\")\n      text \"One\""
+    )
+    .is_empty());
     assert!(warned(
         "list flex=1\n  for n in notes key=n.id\n    row delete=remove(n.id)\n      text n.title"
     )

@@ -177,7 +177,7 @@ extension GroupedListView {
     private func words(_ node: NodeView, _ row: GroupedListModel.Row) -> String {
         let parts = texts(node, less: row.accessoryView)
         var shown = parts.map(\.spokenContent)
-        if !row.custom {
+        if !row.custom || node.props["groupedPlainLabel"] == "true" {
             let cell = [row.title, row.secondary].compactMap { $0 }.filter { !$0.isEmpty }
             if cell.count != parts.count { return cell.joined(separator: ", ") }
             shown = cell
@@ -232,11 +232,13 @@ extension GroupedListView {
         assign(cell, \.isUserInteractionEnabled, !inert)
         assign(cell, \.accessibilityElementsHidden, inert || excluded(id))
         let radio = row.flatMap { $0.accessory == "radio" ? heard($0) : nil }
+        let speaksForRow = row?.projected == true
+            || (node?.props["groupedPlainLabel"] == "true" && row?.title != nil)
         #if os(iOS)
         if let cell = cell as? GroupedCell {
             cell.menuSource = row?.custom == false ? node : nil
             host.presenter.syncGroupedMenu(on: cell)
-            cell.speaksForRow = row?.projected == true
+            cell.speaksForRow = speaksForRow
             cell.checkRadio = radio == nil ? nil : { [weak self] in
                 guard let self, let row = rows[id], self.radio(row) != nil else { return false }
                 return select(id)
@@ -253,7 +255,7 @@ extension GroupedListView {
             if cell.detailEnabled != enabled { cell.accessories = accessories(row, cell: cell) }
             #endif
         }
-        if let row, row.projected { accessibility(cell, id, row) }
+        if let row, speaksForRow { accessibility(cell, id, row) }
         else {
             if cell.accessibilityLabel != nil { cell.accessibilityLabel = nil }
             cell.accessibilityTraits.remove([.button, .link, .selected, .header])

@@ -1400,6 +1400,18 @@ computed value is refused even when it comes to `"transparent"`, because whether
 has a card is fixed when the app is built. A section that gains and loses its card is two
 sections under `if`.
 
+On a plain horizontal `row` with no class, control, accessory, or other layout properties,
+literal `justify-content` (such as `"center"`) lays out its text and images in a full-width
+inner row, which appears in `tree` as an anonymous view. Write `color` on the row to set
+its inherited ink. A symbol in that box uses its authored font and inherits that ink unless
+it writes `color` or `-exact-symbol-rendering` (with `-exact-symbol-palette`
+for `palette`). A value text keeps the secondary label
+colour unless it writes its own. On iOS a title and value speak as one cell while the title
+has text. With an empty title, a named image stays available to VoiceOver unless it sets
+`aria-hidden=true`. A standard cell tints its leading symbol unless the image writes `color`.
+For controls, accessories, or conditional alignment, write an inner `row width="100%"` with
+its own `justify-content`.
+
 ```text
 list appearance="auto" listStyle="inset-grouped" flex=1
   section

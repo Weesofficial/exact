@@ -105,15 +105,18 @@ function menuRows() {
   // another query or fragment of the page closes none.
   const opened = new Map(); // popover -> the control that opened it, null for one only its page closes
   const pages = new WeakMap(); // popover -> the page it opened on, or was first seen open on
-  // The history entry's path, and until the router has written an entry the path the browser was served. A trailing
-  // slash names the same page.
-  const page = () => (navigation.entry?.url ?? location.pathname).split(/[?#]/)[0].replace(/(?!^)\/+$/, "");
+  // The history entry's path, or null until the router has written an entry; a trailing slash names the same page.
+  // A popover seen before then is on the page the browser was served, whose path is compared as the router writes
+  // it: its canonical form escapes more than a browser's does (`|`, in WebKit).
+  const path = url => url.split(/[?#]/)[0].replace(/(?!^)\/+$/, "");
+  const served = location.pathname;
+  const page = () => navigation.entry ? path(navigation.entry.url) : null;
   const dismissable = pop => pop.popover === "auto" || pop.popover === "hint"; // a dialog's `popover` is null
   const left = (pop, at) => {
-    const was = pages.get(pop);
-    if (was === at) return false;
+    const seen = pages.get(pop), was = seen === null ? path(navigation.canonical(served)) : seen;
+    if (at === null) return false;
     pages.set(pop, at);
-    return was !== undefined && dismissable(pop) && !document.querySelector("[navigationBack]");
+    return was !== at && was !== undefined && dismissable(pop) && !document.querySelector("[navigationBack]");
   };
   const focus = new WeakMap();
   // A menu a pointer opens shows no highlight until the pointer or a key moves it, as NSMenu and UIMenu (LLP 1115):

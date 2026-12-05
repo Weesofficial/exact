@@ -266,10 +266,11 @@ check('with no navigation root a move to another page closes the popovers a ligh
 }), 60000);
 
 check('a dialog is no popover: opening one starts no sweep', () => inChrome(async evaluate => {
-  await evaluate(`window.sweeps = 0; const raf = requestAnimationFrame; window.requestAnimationFrame = fn => raf(t => { if (fn.name === 'sweep') sweeps++; fn(t); })`);
+  // Every frame the page asks for as the dialog opens, whatever its callback; the waits here use the browser's own.
+  await evaluate(`window.asked = 0; window.frame = requestAnimationFrame; window.requestAnimationFrame = fn => { asked++; return frame(fn); }`);
   // A dialog's `toggle` is a task of its own.
-  await evaluate(`new Promise(ok => { const d = document.getElementById('sure'); d.addEventListener('toggle', () => requestAnimationFrame(() => requestAnimationFrame(ok))); d.showModal(); })`);
-  expect(await evaluate('sweeps')).toBe(0);
+  await evaluate(`new Promise(ok => { const d = document.getElementById('sure'); d.addEventListener('toggle', () => frame(() => frame(ok))); d.showModal(); })`);
+  expect(await evaluate('asked')).toBe(0);
 }), 60000);
 
 check('one sweep looks at the open popovers each frame, however often one reopens', () => inChrome(async (evaluate, press, until) => {

@@ -196,10 +196,10 @@ mod jni {
 
     static DECODER: OnceLock<Option<Decoder>> = OnceLock::new();
 
-    /// `Legacy.decode(source, width, height, x, y, w, h)`.
+    /// `Legacy.decode(source, fd, width, height, x, y, w, h, srgb, header)`.
     const DECODE: (&std::ffi::CStr, &std::ffi::CStr) = (
         c"decode",
-        c"(Ljava/nio/ByteBuffer;IIIIII)Landroid/graphics/Bitmap;",
+        c"(Ljava/nio/ByteBuffer;IIIIIIIZ[I)Landroid/graphics/Bitmap;",
     );
 
     /// The reader boots the host: below API 30 its decoder is found by the
@@ -289,6 +289,33 @@ mod jni {
         fn AndroidBitmap_unlockPixels(env: *mut JNIEnv, bitmap: jobject) -> i32;
     }
 
+    struct AttachedEnv {
+        vm: *mut JavaVM,
+        env: *mut JNIEnv,
+        attached: bool,
+    }
+    impl Drop for AttachedEnv {
+        fn drop(&mut self) {
+            if self.attached {
+                // SAFETY: attached by `attach_env` on this thread.
+                unsafe { ((**self.vm).DetachCurrentThread.expect("jni"))(self.vm) };
+            }
+        }
+    }
+    unsafe fn attach_env(vm: *mut JavaVM) -> Option<AttachedEnv> {
+        let mut env: *mut JNIEnv = std::ptr::null_mut();
+        let out = (&mut env as *mut *mut JNIEnv).cast::<*mut c_void>();
+        // Decode workers are the host's threads: attached for the call.
+        let mut attached = false;
+        if ((**vm).GetEnv.expect("jni"))(vm, out, JNI_VERSION_1_6) != JNI_OK {
+            if ((**vm).AttachCurrentThread.expect("jni"))(vm, out, std::ptr::null_mut()) != JNI_OK {
+                return None;
+            }
+            attached = true;
+        }
+        Some(AttachedEnv { vm, env, attached })
+    }
+
     /// `bytes` decoded at `full` and cropped to `crop` (x, y, width, height)
     /// into `pixels`, RGBA premultiplied, rows `stride` apart; whether every
     /// row was written. False with no reader to decode in.
@@ -300,6 +327,7 @@ mod jni {
         bytes: &[u8],
         full: (u32, u32),
         crop: [u32; 4],
+        srgb: bool,
         pixels: *mut c_void,
         stride: usize,
         len: usize,
@@ -307,39 +335,43 @@ mod jni {
         let Some(Some(d)) = DECODER.get() else {
             return false;
         };
-        let vm = d.vm;
-        let mut env: *mut JNIEnv = std::ptr::null_mut();
-        let out = (&mut env as *mut *mut JNIEnv).cast::<*mut c_void>();
-        // Decode workers are the host's threads: attached for the call.
-        let mut attached = false;
-        if ((**vm).GetEnv.expect("jni"))(vm, out, JNI_VERSION_1_6) != JNI_OK {
-            if ((**vm).AttachCurrentThread.expect("jni"))(vm, out, std::ptr::null_mut()) != JNI_OK {
-                return false;
-            }
-            attached = true;
-        }
+        let Some(guard) = attach_env(d.vm) else {
+            return false;
+        };
+        let env = guard.env;
+        let Ok(byte_len) = i64::try_from(bytes.len()) else {
+            return false;
+        };
         // The decoder reads `bytes` in place during the call.
         let source = ((**env).NewDirectByteBuffer.expect("jni"))(
             env,
             bytes.as_ptr() as *mut c_void,
-            bytes.len() as i64,
+            byte_len,
         );
+        if source.is_null() {
+            if ((**env).ExceptionCheck.expect("jni"))(env) != 0 {
+                ((**env).ExceptionClear.expect("jni"))(env);
+            }
+            return false;
+        }
         let args =
             [full.0, full.1, crop[0], crop[1], crop[2], crop[3]].map(|v| jvalue { i: v as jint });
         let args = [
             jvalue { l: source },
+            jvalue { i: -1 },
             args[0],
             args[1],
             args[2],
             args[3],
             args[4],
             args[5],
+            jvalue { z: u8::from(srgb) },
+            jvalue {
+                l: std::ptr::null_mut(),
+            },
         ];
-        let bitmap = if source.is_null() {
-            std::ptr::null_mut()
-        } else {
-            ((**env).CallStaticObjectMethodA.expect("jni"))(env, d.class, d.decode, args.as_ptr())
-        };
+        let bitmap =
+            ((**env).CallStaticObjectMethodA.expect("jni"))(env, d.class, d.decode, args.as_ptr());
         if ((**env).ExceptionCheck.expect("jni"))(env) != 0 {
             ((**env).ExceptionClear.expect("jni"))(env);
         }
@@ -369,20 +401,116 @@ mod jni {
             }
             if !d.recycle.is_null() {
                 ((**env).CallVoidMethodA.expect("jni"))(env, bitmap, d.recycle, std::ptr::null());
+                if ((**env).ExceptionCheck.expect("jni"))(env) != 0 {
+                    ((**env).ExceptionClear.expect("jni"))(env);
+                }
             }
             ((**env).DeleteLocalRef.expect("jni"))(env, bitmap);
         }
-        if !source.is_null() {
-            ((**env).DeleteLocalRef.expect("jni"))(env, source);
-        }
-        if attached {
-            ((**vm).DetachCurrentThread.expect("jni"))(vm);
-        }
+        ((**env).DeleteLocalRef.expect("jni"))(env, source);
         ok
+    }
+
+    /// Natural `(width, height, animated)` of an in-memory buffer via `Legacy.decode(..., header)`.
+    pub fn header_bytes(bytes: &[u8]) -> Option<(u32, u32, bool)> {
+        header_source(Some(bytes), -1)
+    }
+
+    /// Natural `(width, height, animated)` of an open seekable descriptor via `Legacy.decode(..., header)`.
+    pub fn header_fd(fd: std::os::fd::RawFd) -> Option<(u32, u32, bool)> {
+        (fd >= 0).then(|| header_source(None, fd)).flatten()
+    }
+
+    fn header_source(bytes: Option<&[u8]>, fd: i32) -> Option<(u32, u32, bool)> {
+        let d = DECODER.get()?.as_ref()?;
+        // SAFETY: `d` holds the process's `JavaVM`, `Legacy` global ref and `decode` method id;
+        // `bytes` and `fd` stay live for the duration of the synchronous JNI call.
+        unsafe {
+            let guard = attach_env(d.vm)?;
+            let env = guard.env;
+            let source = match bytes {
+                Some(bytes) => {
+                    let byte_len = i64::try_from(bytes.len()).ok()?;
+                    let buf = ((**env).NewDirectByteBuffer.expect("jni"))(
+                        env,
+                        bytes.as_ptr() as *mut c_void,
+                        byte_len,
+                    );
+                    if buf.is_null() {
+                        if ((**env).ExceptionCheck.expect("jni"))(env) != 0 {
+                            ((**env).ExceptionClear.expect("jni"))(env);
+                        }
+                        return None;
+                    }
+                    buf
+                }
+                None => std::ptr::null_mut(),
+            };
+            let out = ((**env).NewIntArray.expect("jni"))(env, 3);
+            if out.is_null() {
+                if ((**env).ExceptionCheck.expect("jni"))(env) != 0 {
+                    ((**env).ExceptionClear.expect("jni"))(env);
+                }
+                if !source.is_null() {
+                    ((**env).DeleteLocalRef.expect("jni"))(env, source);
+                }
+                return None;
+            }
+            let z = jvalue { i: 0 };
+            let args = [
+                jvalue { l: source },
+                jvalue { i: fd as jint },
+                z,
+                z,
+                z,
+                z,
+                z,
+                z,
+                jvalue { z: 0 },
+                jvalue { l: out },
+            ];
+            let bitmap = ((**env).CallStaticObjectMethodA.expect("jni"))(
+                env,
+                d.class,
+                d.decode,
+                args.as_ptr(),
+            );
+            let mut vals = [0 as jint; 3];
+            let mut ok = false;
+            if ((**env).ExceptionCheck.expect("jni"))(env) != 0 {
+                ((**env).ExceptionClear.expect("jni"))(env);
+            } else {
+                ((**env).GetIntArrayRegion.expect("jni"))(env, out, 0, 3, vals.as_mut_ptr());
+                if ((**env).ExceptionCheck.expect("jni"))(env) != 0 {
+                    ((**env).ExceptionClear.expect("jni"))(env);
+                } else {
+                    ok = vals[0] > 0 && vals[1] > 0;
+                }
+            }
+            if !bitmap.is_null() {
+                if !d.recycle.is_null() {
+                    ((**env).CallVoidMethodA.expect("jni"))(
+                        env,
+                        bitmap,
+                        d.recycle,
+                        std::ptr::null(),
+                    );
+                    if ((**env).ExceptionCheck.expect("jni"))(env) != 0 {
+                        ((**env).ExceptionClear.expect("jni"))(env);
+                    }
+                }
+                ((**env).DeleteLocalRef.expect("jni"))(env, bitmap);
+            }
+            ((**env).DeleteLocalRef.expect("jni"))(env, out);
+            if !source.is_null() {
+                ((**env).DeleteLocalRef.expect("jni"))(env, source);
+            }
+            ok.then_some((vals[0] as u32, vals[1] as u32, vals[2] != 0))
+        }
     }
 }
 #[cfg(target_os = "android")]
-pub use jni::{attach, decode, glyph};
+pub use jni::{attach, decode, glyph, header_bytes, header_fd};
 
 #[cfg(test)]
 mod tests {

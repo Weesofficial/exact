@@ -336,7 +336,7 @@ import { appLocation } from './site.js'; export const launchVisits = () => brows
 export { canonical };`],
     ['router.js', 'index = matchPattern(Routes, url, (name, value) => { params[Names.indexOf(name)] = value; });', 'index = url.startsWith("/") ? matchPattern(Routes, url, (name, value) => { params[Names.indexOf(name)] = value; }) : -1;'],
     ['document.js', 'projectRoots(history, dispatchNavigation, say, After, hostBack, hostGo, routeMatches, canonical);',
-      'projectRoots(history, location => dispatchNavigation(appLocation(location)), say, After, hostBack, hostGo && ((location, visit) => hostGo(appLocation(location), visit)), routeMatches && (href => routeMatches(appLocation(href))), canonical);'],
+      'projectRoots(history, location => dispatchNavigation(appLocation(location)), say, After, hostBack && ((id, location, visit) => hostBack(id, location && appLocation(location), visit)), hostGo && ((location, visit) => hostGo(appLocation(location), visit)), routeMatches && (href => routeMatches(appLocation(href))), canonical);'],
     ['router.js', 'url: top[5] ? `${top[2]}#${top[5]}` : top[2]', 'url: siteLocation(top[5] ? `${top[2]}#${top[5]}` : top[2])'],
     ['router.js', '[e[0], e[2]]', '[e[0], siteLocation(e[2])]'], ['router.js', 'map(d => [d.url, d.tab])', 'map(d => [siteLocation(d.url), d.tab])'],
     ['router.js', 'shown[2] + href : a.href', 'siteLocation(shown[2]) + href : a.href'],

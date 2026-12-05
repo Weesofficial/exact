@@ -3,6 +3,7 @@ import { viewParent, pageScroller, isDocumentScroll, syncDocumentScrollLock, isD
 import { Fit } from './document.js';
 import { Hooks } from './tree.js';
 import { onMount, onEnd } from './rt.js';
+import { rowsWait } from './mount.js';
 
 /** The elements that may be the page's scroller: `<html data-scrolldocument>`
  * while one is (D4), which the shell's rule reads, as the web host's glue.
@@ -165,6 +166,12 @@ const dispatchDocScroll = (prop, ending) => ev => {
 const ownsScroll = e => "$scrollTop" in e || "$scrollLeft" in e || "$followEnd" in e || !!e.$list || e.$zoom != null;
 export function markDocument() {
   if (Launched === undefined) Launched = document.querySelector?.("#exact-root [navigationBack]")?.getAttribute("navigationKey") ?? null;
+  // `<html>` is served marked where the page rendered ahead scrolls the document. Once no row of that page waits to
+  // be adopted, the mark is this view's to keep or take away: a page built in place of the one served, or a row built
+  // afresh in it (mount.js), may have no such scroller. The first marks come before a box of that page is built, so
+  // it is built under the root's `display` it keeps: under the served mark the shell lays the root out as a grid, and
+  // a later change of `display` builds every box again.
+  if (!Marked && !rowsWait()) Marked = !!document.documentElement?.hasAttribute?.("data-scrolldocument");
   const offer = pageOffer(ownsScroll);
   if (!Docs.size && !Marked && !Page && !offer) return;
   const live = [];

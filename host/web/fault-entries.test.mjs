@@ -237,6 +237,65 @@ test('launch validates payload keys before selecting the existing fixture kind',
   expect(launchFacts({ failFetch: spec, platform: 'ios' }).failFetch).toBe(spec);
 });
 
+test('set-cookie fixtures are accepted on native hosts and refused on the web (#3525)', async () => {
+  const { DRIVEN_NATIVE_HOSTS, agentPage, faultSpec, launchFacts, withFaults } = await import('../../scripts/agent-launch-facts.mjs');
+  const { open } = await import('../../scripts/agent-session.mjs');
+  const fetchCookie = faultSpecOf([{
+    prefix: 'http://127.0.0.1:4311/v1/auth/email-otp/verify',
+    method: 'POST',
+    hits: 0,
+    armed: true,
+    response: { status: 200, headers: { 'set-cookie': 'app.session=tok; Path=/; HttpOnly', 'content-type': 'application/json' }, body: '{"account_id":"a1"}' },
+  }]);
+  const fetchCookiePairs = faultSpecOf([{
+    prefix: 'http://127.0.0.1:4311/v1/auth/multi',
+    method: 'POST',
+    hits: 0,
+    armed: true,
+    response: { status: 200, headers: [['set-cookie', 'sid=1; HttpOnly'], ['set-cookie', 'csrf=2'], ['set-cookie2', 'old=3']], body: '{}' },
+  }]);
+  const streamCookie = faultSpecOf([{
+    family: 'stream',
+    prefix: 'http://127.0.0.1:4311/v1/auth/stream',
+    method: 'POST',
+    hits: 0,
+    armed: true,
+    stream: { status: 200, headers: [['set-cookie', 's1=a'], ['set-cookie2', 's2=b']], mode: 'events', steps: [{ kind: 'end', afterMs: 0 }] },
+  }]);
+  const badCookieValue = faultSpecOf([{
+    prefix: 'http://127.0.0.1:4311/v1/auth/bad',
+    hits: 0,
+    armed: true,
+    response: { status: 200, headers: { 'set-cookie': 'sid=1\r\nEvil: 1' }, body: '' },
+  }]);
+  const fetchRefusal = 'answer fetch: set-cookie and set-cookie2 headers cannot be exposed on the web host; scope cookie tests to native hosts';
+  const streamRefusal = 'answer stream: set-cookie and set-cookie2 headers cannot be exposed on the web host; scope cookie tests to native hosts';
+
+  const nativeHosts = ['android', 'host', 'host-ios', 'ios', 'linux', 'mac', 'macos', 'windows'];
+  expect([...DRIVEN_NATIVE_HOSTS].sort()).toEqual(nativeHosts);
+  for (const host of nativeHosts) {
+    for (const spec of [fetchCookie, fetchCookiePairs, streamCookie]) {
+      expect(faultSpec(spec, host)).toBe(spec);
+      expect(launchFacts({ failFetch: spec }, host).failFetch).toBe(spec);
+    }
+    expect(() => faultSpec(badCookieValue, host)).toThrow('answer fetch: invalid header name or value');
+  }
+
+  for (const [spec, message] of [[fetchCookie, fetchRefusal], [fetchCookiePairs, fetchRefusal], [streamCookie, streamRefusal]]) {
+    expect(() => parseFaults(spec)).toThrow(message);
+    expect(() => faultSpec(spec)).toThrow(message);
+    expect(() => faultSpec(spec, 'web')).toThrow(message);
+    expect(() => faultSpec(spec, 'tvos')).toThrow(message);
+    expect(() => faultSpec(spec, 'unknown-host')).toThrow(message);
+    expect(() => launchFacts({ failFetch: spec })).toThrow(message);
+    expect(() => launchFacts({ failFetch: spec, platform: 'ios' }, 'web')).toThrow(message);
+    expect(() => withFaults('http://127.0.0.1:9/?agent=1', spec)).toThrow(message);
+    expect(() => agentPage(new URL('http://127.0.0.1:9/'), { facts: launchFacts({ failFetch: spec }, 'ios'), env: {} })).toThrow(message);
+    await expect(open({ host: 'web', failFetch: spec })).rejects.toThrow(message);
+    await expect(open({ host: 'tvos', failFetch: spec })).rejects.toThrow(message);
+  }
+});
+
 test('unknown fault entries are refused during launch and reload without changing the table', async () => {
   const { faultSpec } = await import('../../scripts/agent-launch-facts.mjs');
   const before = faultOp({ fail: '/original', times: 2 });
