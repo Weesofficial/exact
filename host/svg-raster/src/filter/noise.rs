@@ -87,16 +87,16 @@ impl Lattice {
         let ry1 = ry0 - 1.0;
         if let Some(s) = stitch {
             if bx0 >= s.wrap_x {
-                bx0 -= s.width;
+                bx0 = bx0.wrapping_sub(s.width);
             }
             if bx1 >= s.wrap_x {
-                bx1 -= s.width;
+                bx1 = bx1.wrapping_sub(s.width);
             }
             if by0 >= s.wrap_y {
-                by0 -= s.height;
+                by0 = by0.wrapping_sub(s.height);
             }
             if by1 >= s.wrap_y {
-                by1 -= s.height;
+                by1 = by1.wrapping_sub(s.height);
             }
         }
         let (bx0, bx1, by0, by1) = (
@@ -168,8 +168,8 @@ pub(crate) fn turbulence(w: usize, h: usize, linear: bool, rect: Rect, s: Space,
         stitch = Some(Stitch {
             width,
             height,
-            wrap_x: (tx * fx + PERLIN_N) as i64 + width,
-            wrap_y: (ty * fy + PERLIN_N) as i64 + height,
+            wrap_x: ((tx * fx + PERLIN_N) as i64).wrapping_add(width),
+            wrap_y: ((ty * fy + PERLIN_N) as i64).wrapping_add(height),
         });
     }
     for y in rect.1..rect.3 {
@@ -188,11 +188,14 @@ pub(crate) fn turbulence(w: usize, h: usize, linear: bool, rect: Rect, s: Space,
                     sum += if p.fractal { n } else { n.abs() } / ratio;
                     vec = [vec[0] * 2.0, vec[1] * 2.0];
                     ratio *= 2.0;
+                    // The spec's `int`s double each octave and pass `i64` by
+                    // the 64th (`MAX_OCTAVES`); they wrap, as a release build
+                    // does, where an octave adds less than 2^-50.
                     if let Some(s) = st.as_mut() {
-                        s.width *= 2;
-                        s.wrap_x = 2 * s.wrap_x - PERLIN_N as i64;
-                        s.height *= 2;
-                        s.wrap_y = 2 * s.wrap_y - PERLIN_N as i64;
+                        s.width = s.width.wrapping_mul(2);
+                        s.wrap_x = s.wrap_x.wrapping_mul(2).wrapping_sub(PERLIN_N as i64);
+                        s.height = s.height.wrapping_mul(2);
+                        s.wrap_y = s.wrap_y.wrapping_mul(2).wrapping_sub(PERLIN_N as i64);
                     }
                 }
                 let value = if p.fractal { (sum + 1.0) / 2.0 } else { sum };
@@ -217,6 +220,34 @@ mod tests {
             for channel in 0..4 {
                 assert!(lattice.noise2(channel, point, None).is_finite());
             }
+        }
+    }
+
+    /// `numOctaves` at the kernel's cap, stitched, or over a vast tile:
+    /// the stitch values outgrow `i64` and the noise is still drawn.
+    #[test]
+    fn stitched_turbulence_survives_every_octave_and_any_tile() {
+        for tile in [(0.0, 0.0, 100.0, 100.0), (0.0, 0.0, 3.0e38, 3.0e38)] {
+            let img = turbulence(
+                8,
+                8,
+                false,
+                (0, 0, 8, 8),
+                Space {
+                    origin: (0.0, 0.0),
+                    scale: (1.0, 1.0),
+                },
+                Params {
+                    base: (0.05, 0.05),
+                    octaves: exact_svg_filter::MAX_OCTAVES,
+                    seed: 1.0,
+                    fractal: true,
+                    stitch: true,
+                    tile,
+                },
+            );
+            assert!(img.px.iter().all(|v| v.is_finite()), "{tile:?}");
+            assert!(img.px.iter().any(|v| *v > 0.0), "{tile:?}");
         }
     }
 
