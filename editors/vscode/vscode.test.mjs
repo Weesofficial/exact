@@ -61,6 +61,20 @@ test('a view repeats with `for`, which is a control keyword and indents; the ret
   assert.ok(!indents.test(line('each')));
 });
 
+test('a number with an exponent is one number, and a bare hex color is a string, as the lexer reads them', () => {
+  const { repository } = JSON.parse(readFileSync(resolve(import.meta.dir, 'syntaxes/exact-contract.tmLanguage.json'), 'utf8'));
+  const matches = (rule, scope) => repository[rule].patterns.filter(p => p.match && p.name?.startsWith(scope)).map(p => new RegExp(p.match));
+  const whole = (rules, line, word) => rules.some(r => r.exec(line)?.[0] === word);
+  // docs/contract-grammar.md: `1e300`, `2.5E-3` and `4e+2` are each one number; `2em` is a number and a unit.
+  const numbers = matches('numbers', 'constant.numeric');
+  for (const [line, word] of [['min=-1e300', '1e300'], ['x = 2.5E-3', '2.5E-3'], ['y = 4e+2', '4e+2'], ['z = 12.5', '12.5']]) assert.ok(whole(numbers, line, word), line);
+  assert.ok(!numbers.some(r => r.test('width=2em')), '2em');
+  // `#` and 3, 4, 6 or 8 hex digits is the string `"#1f9d62"`; any other `#` is refused.
+  const strings = matches('strings', 'string');
+  for (const color of ['#fff', '#ffff', '#1f9d62', '#1f9d6244']) assert.ok(whole(strings, `color=${color}`, color), color);
+  for (const not of ['color=#12345', 'color=#1f9d62x', 'color=#ff-1']) assert.ok(!strings.some(r => r.test(not)), not);
+});
+
 test('`.contract` is registered with the TypeScript 7 extension once content mappers are on, and nothing else is woken', async () => {
   const manifest = JSON.parse(readFileSync(resolve(import.meta.dir, 'package.json'), 'utf8'));
   assert.ok(existsSync(resolve(import.meta.dir, manifest.main)) && manifest.files.includes('extension.js'));
