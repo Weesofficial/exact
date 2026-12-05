@@ -272,7 +272,7 @@ mod tests {
             .get(&paragraph)
             .expect("placed inline capture");
         assert!(inline.views().any(|view| view == tail));
-        let local = inline.frame(tail).unwrap();
+        let local = inline.local_frame(tail).unwrap();
         let rect = painted.clone().with_scroll_rect(local).unwrap().rect;
         assert!((rect.0 - local.0 - 10.).abs() < 0.01, "{local:?}: {rect:?}");
         assert!(

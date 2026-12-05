@@ -1,15 +1,17 @@
 import { test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { HOST_DEV, cargoEnvironment, injectedProfiles, resolveApp } from './app.mjs';
 import { failureMark, propertyHolds, runTests, stateExpectation, stateHolds, unarranged } from './agent-test.mjs';
 import { open } from './agent.mjs';
 import { serveBuildTree } from '../host/web/serve.mjs';
 import { fileURLToPath } from 'node:url';
-import { engineTests } from './coverage.mjs';
+import { engineTests, notApplicable } from './coverage.mjs';
 
 const engineTest = await engineTests(['chromium']);
+const linuxHostTest = notApplicable(['darwin', 'linux'].includes(process.platform) ? null : 'headless Linux host runs on macOS and Linux');
 
 test('script state equality compares lists and records structurally', () => {
   const holds = (got, value) => stateHolds(got, { comparison: 'equal', value });
@@ -518,6 +520,198 @@ test "held exactTimeout and AbortSignal.timeout skip clock settle and fire on cl
     expect(result.results.map(t => t.failures)).toEqual([[], []]);
     expect([result.passed, result.failed]).toEqual([2, 0]);
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
+}, 180_000);
+
+function writeSetCookieFixture(dir, crateName) {
+  const file = join(dir, 'app.test.contract');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'app.json'), JSON.stringify({
+    name: 'Cookie Fixture',
+    app: { id: `test.${crateName}`, name: 'Cookie Fixture' },
+    host: { web: {}, linux: {} },
+    deploy: { store: { web: '0', linux: '0' } },
+    rust: false,
+  }));
+  writeFileSync(join(dir, 'app.contract'), `shape Session
+  accountId: string
+  cookie: string
+component App
+  state mode = "idle"
+  state rev = 0
+  resource session = verify(mode, rev) as shape Session
+  action signIn
+    mode = "fetch"
+    rev = rev + 1
+  action signInMulti
+    mode = "multi"
+    rev = rev + 1
+  action signInStream
+    mode = "stream"
+    rev = rev + 1
+  view
+    column
+      text session.accountId testId="account"
+      text session.cookie testId="cookie"
+      button "Sign in" testId="signin" press=signIn
+      button "Multi" testId="multi" press=signInMulti
+      button "Stream" testId="stream" press=signInStream
+`);
+  writeFileSync(join(dir, 'app.ts'), `export const grants = 'net.fetch http://127.0.0.1:4311';
+export async function answer(_source: string, args: unknown[]) {
+  const mode = args[0] as string;
+  if (mode === 'idle') return { accountId: 'signed-out', cookie: '' };
+  if (mode === 'stream') {
+    let cookies = '';
+    return fetch('http://127.0.0.1:4311/v1/auth/stream', {
+      method: 'POST',
+      exactStreamOpen: true,
+      exactStream(ev: any) {
+        if (ev.type === 'open') {
+          cookies = ev.headers.getSetCookie().join('|');
+          return { accountId: 'stream-open', cookie: cookies };
+        }
+        return { accountId: 'stream-' + ev.type, cookie: cookies };
+      },
+    });
+  }
+  const path = mode === 'multi' ? '/v1/auth/multi' : '/v1/auth/email-otp/verify';
+  const res = (await fetch('http://127.0.0.1:4311' + path, { method: 'POST' })) as any;
+  const body = (await res.json()) as { account_id: string };
+  const sc = res.headers.getSetCookie().join('|');
+  const sc2 = res.headers.get('set-cookie2') ?? '';
+  return { accountId: body.account_id, cookie: sc2 ? sc + '|2:' + sc2 : sc };
+}
+`);
+  writeFileSync(file, `test "a sign-in keeps the session cookie" on linux
+  answer fetch "http://127.0.0.1:4311/v1/auth/email-otp/verify" method POST with 200 header "set-cookie" "app.session=tok; Path=/; HttpOnly" {"account_id":"a1"}
+  tap "signin"
+  clock data
+  expect text "account" == "a1"
+  expect text "cookie" == "app.session=tok; Path=/; HttpOnly"
+  reload
+  tap "signin"
+  clock data
+  expect text "cookie" == "app.session=tok; Path=/; HttpOnly"
+  expect no failures
+test "repeated set-cookie, set-cookie2 and stream cookies survive reload" on linux
+  answer fetch "http://127.0.0.1:4311/v1/auth/multi" method POST with 200 header "set-cookie" "sid=1; HttpOnly" header "set-cookie" "csrf=2; SameSite=Strict" header "set-cookie2" "old=3" {"account_id":"a2"}
+  answer stream "http://127.0.0.1:4311/v1/auth/stream" method POST with 200 header "set-cookie" "s1=a" header "set-cookie" "s2=b"
+    event "ok" after 0
+    end after 100
+  tap "multi"
+  clock data
+  expect text "account" == "a2"
+  expect text "cookie" == "sid=1; HttpOnly|csrf=2; SameSite=Strict|2:old=3"
+  tap "stream"
+  clock data
+  expect text "cookie" == "s1=a|s2=b"
+  reload
+  tap "multi"
+  clock data
+  expect text "cookie" == "sid=1; HttpOnly|csrf=2; SameSite=Strict|2:old=3"
+  expect no failures
+test "unscoped set-cookie fixture"
+  answer fetch "http://127.0.0.1:4311/v1/auth/email-otp/verify" method POST with 200 header "set-cookie" "app.session=tok; Path=/; HttpOnly" {"account_id":"a1"}
+  tap "signin"
+  clock data
+  expect text "cookie" == "app.session=tok; Path=/; HttpOnly"
+  expect no failures
+test "web mid-test set-cookie fixture" on web
+  clock data
+  answer fetch "http://127.0.0.1:4311/v1/auth/email-otp/verify" method POST with 200 header "set-cookie" "app.session=tok; Path=/; HttpOnly" {"account_id":"a1"}
+test "web stream set-cookie fixture" on web
+  answer stream "http://127.0.0.1:4311/v1/auth/stream" method POST with 200 header "set-cookie" "s1=a"
+    end after 0
+test "web with prefer platform ios refuses set-cookie" on web
+  prefer platform ios
+  answer fetch "http://127.0.0.1:4311/v1/auth/email-otp/verify" method POST with 200 header "set-cookie" "app.session=tok; Path=/; HttpOnly" {"account_id":"a1"}
+`);
+  return file;
+}
+
+linuxHostTest('set-cookie fixtures pass on headless Linux (#3525)', async () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const targetDir = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : resolve(root, 'target');
+  mkdirSync(join(root, 'target'), { recursive: true });
+  const home = mkdtempSync(join(root, 'target', 'set-cookie-linux-'));
+  const crateName = `cookie-${home.split('-').at(-1).toLowerCase()}`;
+  const dir = join(home, crateName);
+  const prevTarget = process.env.CARGO_TARGET_DIR;
+  let linuxBin = '', testFailed = false, cleanError = null;
+  try {
+    const file = writeSetCookieFixture(dir, crateName);
+    const linuxBuild = spawnSync(process.execPath, ['scripts/build-linux.mjs', dir], {
+      cwd: root,
+      env: { ...process.env, EXACT_APP_DIR: dir, CARGO_TARGET_DIR: targetDir },
+      encoding: 'utf8',
+      timeout: 300_000,
+    });
+    expect(linuxBuild.status, linuxBuild.stdout + linuxBuild.stderr).toBe(0);
+    linuxBin = linuxBuild.stdout.trim().split('\n').find(l => l.endsWith(`/${crateName}-linux`)) ?? '';
+
+    process.env.CARGO_TARGET_DIR = targetDir;
+    const linuxResult = await runTests({ host: 'linux', app: dir, file, atEnd: async (_s, end) => ({ launch: end.launch }) });
+    expect([linuxResult.passed, linuxResult.failed, linuxResult.skipped]).toEqual([3, 0, 3]);
+    expect(linuxResult.results.slice(0, 3).map(t => t.failures)).toEqual([[], [], []]);
+    expect(linuxResult.results.slice(0, 3).map(t => t.end?.error)).toEqual([undefined, undefined, undefined]);
+    expect(linuxResult.results.slice(3).map(t => t.skipped)).toEqual(['on web', 'on web', 'on web']);
+  } catch (error) {
+    testFailed = true;
+    throw error;
+  } finally {
+    if (prevTarget === undefined) delete process.env.CARGO_TARGET_DIR;
+    else process.env.CARGO_TARGET_DIR = prevTarget;
+    const shells = join(dir, '.exact', 'shells');
+    if (existsSync(join(shells, 'Cargo.toml'))) {
+      const builtApp = resolveApp(dir, { useOutput: false });
+      const cleaned = spawnSync(
+        'cargo',
+        ['clean', '--offline', ...injectedProfiles(builtApp), '--profile', HOST_DEV, '-p', builtApp.crate('linux')],
+        { cwd: builtApp.workspace, env: cargoEnvironment({ ...process.env, CARGO_TARGET_DIR: targetDir }), encoding: 'utf8', timeout: 60_000 },
+      );
+      if (cleaned.status !== 0) cleanError = new Error(`cargo clean -p ${builtApp.crate('linux')} failed (${cleaned.status}): ${cleaned.stderr || cleaned.stdout}`);
+      else if (existsSync(join(targetDir, 'host-dev', 'build', builtApp.crate('linux')))) cleanError = new Error(`cargo clean -p ${builtApp.crate('linux')} left ${join(targetDir, 'host-dev', 'build', builtApp.crate('linux'))}`);
+    }
+    if (linuxBin) for (const suffix of ['', '.d', '.settings.json']) rmSync(linuxBin + suffix, { force: true });
+    rmSync(join(targetDir, 'host-dev', `test.${crateName}.desktop`), { force: true });
+    rmSync(join(targetDir, '.exact-crates', crateName), { force: true });
+    rmSync(home, { recursive: true, force: true });
+    if (cleanError && !testFailed) throw cleanError;
+  }
+}, 360_000);
+
+engineTest.chromium('set-cookie fixtures are refused on web (#3525)', async () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const targetDir = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : resolve(root, 'target');
+  mkdirSync(join(root, 'target'), { recursive: true });
+  const dir = mkdtempSync(join(root, 'target', 'set-cookie-web-'));
+  const dist = join(dir, 'dist');
+  const server = createServer((req, res) => serveBuildTree(dist, req, res));
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const appOrigin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const file = writeSetCookieFixture(dir, 'cookie-web');
+    const webBuild = spawnSync(process.execPath, ['host/web-js/build.mjs', 'cookie-web', '--out', dist, '--render', 'none'], {
+      cwd: root,
+      env: { ...process.env, EXACT_APP_DIR: dir, CARGO_TARGET_DIR: targetDir },
+      encoding: 'utf8',
+      timeout: 150_000,
+    });
+    expect(webBuild.status, webBuild.stdout + webBuild.stderr).toBe(0);
+
+    const webResult = await runTests({ host: 'web', app: dir, file, webDist: dist, url: `${appOrigin}/` });
+    expect([webResult.passed, webResult.failed, webResult.skipped]).toEqual([0, 4, 2]);
+    expect(webResult.results.slice(0, 2).map(t => t.skipped)).toEqual(['on linux', 'on linux']);
+    const fetchRefusal = 'answer fetch: set-cookie and set-cookie2 headers cannot be exposed on the web host; scope cookie tests to native hosts';
+    const streamRefusal = 'answer stream: set-cookie and set-cookie2 headers cannot be exposed on the web host; scope cookie tests to native hosts';
+    expect(webResult.results[2].failures[0]).toContain(fetchRefusal);
+    expect(webResult.results[3].failures[0]).toContain(fetchRefusal);
+    expect(webResult.results[4].failures[0]).toContain(streamRefusal);
+    expect(webResult.results[5].failures[0]).toContain(fetchRefusal);
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 }, 180_000);
 
 const treeText = async (session, id) => (await session.tree(id, { shallow: true })).nodes[0].props.text;

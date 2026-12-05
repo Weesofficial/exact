@@ -234,16 +234,16 @@ impl Painter {
             self.backend.pop_clip();
         }
         if let Some(inline) = inline_frame::Captured::new(kernel, node, &paragraph, &palette) {
-            let origin = (
-                content.0,
-                content.1
+            let local_origin = (
+                geometry.inset.0 + kernel.text_item_box(node).map_or(0., |item| item.x),
+                geometry.inset.1
                     + if frags.is_empty() {
                         kernel.text_line_offset(node)
                     } else {
                         0.
                     },
             );
-            let inline = inline.place(origin, frags, ts);
+            let inline = inline.place(origin, local_origin, frags, ts);
             self.highlight_reader(&inline);
             self.row_inline(node.id, &inline);
             walk.inline.insert(node.id, inline);

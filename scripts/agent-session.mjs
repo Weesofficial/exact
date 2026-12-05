@@ -1,6 +1,6 @@
 // A drive's session (scripts/agent.mjs `open`): one carrier opened on a host, and the operations a drive performs
 // on it — reads, the clock, screenshots; its input is agent-input.mjs's.
-import { webPort, launchFacts, bakedPlans, launchEnvironment, linuxPlanBinary } from './agent-launch.mjs';
+import { DRIVEN_NATIVE_HOSTS, webPort, launchFacts, bakedPlans, launchEnvironment, linuxPlanBinary } from './agent-launch.mjs';
 import {
   sourceMapReaders,
   identifyResources,
@@ -131,7 +131,7 @@ export async function open({
   browser ??= 'chrome';
   if (!['chrome', 'firefox', 'webkit'].includes(browser))
     throw new Error(`browser: chrome, firefox or webkit, not ${browser}`);
-  const facts = launchFacts({ seed, locale, formatLocale, timeZone, epoch, platform, failFetch, substitutes, restoreSubstitutes, env });
+  const facts = launchFacts({ seed, locale, formatLocale, timeZone, epoch, platform, failFetch, substitutes, restoreSubstitutes, env }, host);
   env = { ...env, ...launchEnvironment(facts, host) };
   if (world && !['web', 'mac', 'macos', 'ios', 'linux', 'windows'].includes(host))
     throw new Error(`world restore unavailable on this host yet: ${host}`);
@@ -214,7 +214,7 @@ export async function open({
       url = undefined;
     }
   }
-  if (url !== undefined && ['macos', 'mac', 'ios', 'linux', 'android', 'windows', 'host', 'host-ios'].includes(host)) {
+  if (url !== undefined && DRIVEN_NATIVE_HOSTS.has(host)) {
     // @ref LLP 1038 D5/D11 — a native scheme/path is a launch location;
     // HTTP(S) keeps the existing development-plan locator form.
     if (/^https?:\/\//i.test(url)) {

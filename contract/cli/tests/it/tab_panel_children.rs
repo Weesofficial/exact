@@ -172,8 +172,9 @@ fn the_lean_embedding_reads_a_row_panels_children_as_the_plan_does() {
       text "One"
       text "Two""#;
     let file = contract_syntax::parse(&app(panel, "")).unwrap();
+    let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
     let (expanded, _) = contract_syntax::expand_typed(&file);
-    let view = contract_lower::expand_row_deletes(&expanded, &file.styles);
+    let view = contract_lower::expand_row_deletes(&expanded, &checked);
     let embedded = Node::walk(&view)
         .find_map(|n| match n {
             Node::Element {
@@ -229,8 +230,9 @@ fn a_list_panel_holds_its_swipe_rows_inside_the_arm() {
   row role="tabpanel" id="swipe-row" delete=pick("/b")
     text "Row""#;
     let file = contract_syntax::parse(&app(panel, "")).unwrap();
+    let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
     let (expanded, _) = contract_syntax::expand_typed(&file);
-    let view = contract_lower::expand_row_deletes(&expanded, &file.styles);
+    let view = contract_lower::expand_row_deletes(&expanded, &checked);
     let original_list = &expanded.root.view[0].child_lists()[0][1];
     let (original_tag, original_rows) = arm(original_list);
     let (
