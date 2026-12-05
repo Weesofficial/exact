@@ -233,6 +233,19 @@ test('Enter indents after every opener whose body is a block, and not after a li
     assert.ok(!indents.test(whole), whole);
 });
 
+test('Enter indents after an enum, a source, a property, a bare decoration, a part and a `fn` whose body is on the next line', () => {
+  const { indentationRules } = JSON.parse(readFileSync(resolve(import.meta.dir, 'language-configuration.json'), 'utf8'));
+  const indents = new RegExp(indentationRules.increaseIndentPattern);
+  // docs/contract-grammar.md: `enum-decl`, `source`, `decoration`, `part`, `function` and `property` each take a block.
+  for (const opener of ['enum Status', 'source feed(page: number) as shape Feed', 'decoration mention', '  ::placeholder',
+    'fn label(n: number): string =', 'always "the counter is a whole number of at least one"', 'after "increment" "increment adds one"',
+    'after clock "the probe never touches what the user set"'])
+    assert.ok(indents.test(opener), opener);
+  for (const whole of ['decoration mention color="light-dark(#1083fe, #208bfe)"', 'fn first(value: A-B): number = value.x',
+    'fn f(): number = 1 // a =', '    after(500, tick)', 'never refuses "reset"', 'text "enum"'])
+    assert.ok(!indents.test(whole), whole);
+});
+
 test('Forma grammar, Forma language config, and Contract snippets parse and match package.json', () => {
   const pkg = JSON.parse(readFileSync(resolve(import.meta.dir, 'package.json'), 'utf8'));
   const formaGrammar = JSON.parse(readFileSync(resolve(import.meta.dir, 'syntaxes/exact-forma.tmLanguage.json'), 'utf8'));

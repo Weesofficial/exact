@@ -85,6 +85,6 @@
     "offSide": true
   },
   "indentationRules": {
-    "increaseIndentPattern": "^\\s*(?:(?:component|shape|style|keyframes|routes|action|task|sequence|when|if|else|for|match|case|provide)\\b.*|(?:props|inject|view|theme|params|parts|perf)\\s*|members\\s+[A-Za-z_]\\w*\\s*|font\\s+\"[^\"\\\\]+\"\\s*|test\\s+\"[^\"\\\\]+\"(?:\\s+on\\s+[a-z]+(?:\\s*,\\s*[a-z]+)*)?\\s*)(?://.*)?$"
+    "increaseIndentPattern": "^\\s*(?:(?:component|shape|style|keyframes|routes|action|task|sequence|when|if|else|for|match|case|provide)\\b.*|(?:props|inject|view|theme|params|parts|perf)\\s*|members\\s+[A-Za-z_]\\w*\\s*|(?:enum|decoration)\\s+[A-Za-z_][\\w-]*\\s*|source\\s+[A-Za-z_][\\w-]*\\s*\\(.*|fn\\s+[^/]*=\\s*|::(?:placeholder|backdrop|view-transition-new|view-transition-old)\\s*|always\\s+\"[^\"\\\\]*\"\\s*|after\\s+(?:\"[^\"\\\\]*\"|clock)\\s+\"[^\"\\\\]*\"\\s*|font\\s+\"[^\"\\\\]+\"\\s*|test\\s+\"[^\"\\\\]+\"(?:\\s+on\\s+[a-z]+(?:\\s*,\\s*[a-z]+)*)?\\s*)(?://.*)?$"
   }
 }
