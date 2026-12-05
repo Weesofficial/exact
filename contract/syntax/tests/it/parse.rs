@@ -313,6 +313,13 @@ fn rejections_carry_stable_ids_and_spans() {
             "syntax-tab-indent",
             3,
         ),
+        // Indentation is spaces: a no-break space is not one, there as
+        // between tokens.
+        (
+            "component A\n\u{a0}\u{a0}view\n",
+            "syntax-unexpected-char",
+            2,
+        ),
         (
             "component A\n  state x = \"open\n",
             "syntax-unterminated-string",

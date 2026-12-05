@@ -137,6 +137,9 @@ impl Lexer {
             if trimmed.is_empty() || trimmed.starts_with("//") {
                 return Ok(());
             }
+            // Indentation is spaces (a tab is refused below): other Unicode
+            // whitespace, such as a no-break space, is refused as a character.
+            let trimmed = line.trim_start_matches([' ', '\t']);
             let indent = line.len() - trimmed.len();
             // A declaration keyword in the first column cannot continue an
             // expression (it is never a value): a bracket left open above
