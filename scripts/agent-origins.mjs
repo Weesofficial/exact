@@ -125,7 +125,7 @@ export function prefixMatchesGrants(prefix, granted) {
   if (prefix.startsWith('/')) return granted.includes('self');
   return granted.some((o) => o === 'loopback' ? isLoopbackPrefix(prefix) : /^https?:$/.test(o)
     ? prefix === o || prefix.startsWith(`${o}//`)
-    : o.startsWith(prefix) || prefix.startsWith(o));
+    : o.startsWith(prefix) || prefix.startsWith(o + '/') || prefix === o);
 }
 
 /** `"backend"`, `"self"`, and `"/…"` follow the app's net.fetch grants at test runtime. Literal prefixes stay literal. */

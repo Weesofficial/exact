@@ -72,3 +72,13 @@ test('faultGrants reads net.fetch grants under --url when webDist or EXACT_WEB_D
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a fault prefix past a granted origin matches it only at a path boundary, as the host matches a URL', async () => {
+  const { prefixMatchesGrants } = await import('./agent-origins.mjs');
+  const granted = ['http://localhost:3000', 'https://api.example.com'];
+  for (const prefix of ['http://localhost:3000', 'http://localhost:3000/api', 'http://localhost:30', 'https://api.example.com/v1'])
+    expect(prefixMatchesGrants(prefix, granted)).toBe(true);
+  // No URL under a granted origin starts with these, so the fault changes nothing (host/web/faults.js `url.startsWith(prefix)`).
+  for (const prefix of ['http://localhost:30001/api', 'https://api.example.com.evil/v1', 'https://api.example.comx'])
+    expect(prefixMatchesGrants(prefix, granted)).toBe(false);
+});
