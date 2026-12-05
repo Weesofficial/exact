@@ -85,6 +85,24 @@ test('what a shared cache must not keep is fetched every time', async () => {
   }
 });
 
+test('a max-age that is not delta-seconds, or is given twice, leaves the answer stale, as the executor cache reads it', async () => {
+  // RFC 9111 §1.2.2 and §4.2.1; host/executor/src/cache.rs `Directives::of` takes such a max-age as 0, over Expires.
+  const o = origin({
+    'http://api.test/bare': { 'cache-control': 'max-age' },
+    'http://api.test/hex': { 'cache-control': 'max-age=0x3c' },
+    'http://api.test/fraction': { 'cache-control': 'max-age=1.5' },
+    'http://api.test/twice': { 'cache-control': 'max-age=0, max-age=60' },
+    'http://api.test/word': { 'cache-control': 'max-age=soon', expires: 'Fri, 30 Oct 2026 13:00:00 GMT' },
+    'http://api.test/quoted': { 'cache-control': 'max-age="60"' },
+  });
+  for (const path of ['bare', 'hex', 'fraction', 'twice', 'word']) {
+    const url = `http://api.test/${path}`;
+    expect([path, (await o.get(url)).body]).not.toEqual([path, (await o.get(url)).body]);
+  }
+  // A quoted delta-seconds is still one: RFC 9111 §5.2 has a recipient accept the quoted form.
+  expect((await o.get('http://api.test/quoted')).body).toBe((await o.get('http://api.test/quoted')).body);
+});
+
 test('an answer kept for an anonymous request is given to one with credentials only if marked shareable', async () => {
   const o = origin({
     'http://api.test/anon': { 'cache-control': 'max-age=60' },

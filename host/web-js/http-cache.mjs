@@ -30,11 +30,15 @@ export const directives = value => {
   const out = new Map();
   for (const part of (value ?? '').toLowerCase().split(',')) {
     const [name, arg] = part.split('=').map(s => s?.trim());
-    if (name) out.set(name, arg?.replace(/^"|"$/g, '') ?? true);
+    // A directive given twice keeps its first value (RFC 9111 §4.2.1).
+    if (name && !out.has(name)) out.set(name, arg?.replace(/^"|"$/g, '') ?? true);
   }
   return out;
 };
-const seconds = v => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : null; };
+/** Delta-seconds (RFC 9111 §1.2.2), or null for any other value. */
+const seconds = v => typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : null;
+/** A response's lifetime directive: null when absent, 0 when not delta-seconds (host/executor/src/cache.rs `Directives`). */
+const lifetimeOf = (cc, name) => cc.has(name) ? seconds(cc.get(name)) ?? 0 : null;
 
 /** A fetch with a shared cache before `outbound`. `now()` is ms since the epoch. */
 export function cachingFetch(outbound, { entries = 256, bytes = 64 << 20, entryBytes = 8 << 20, now = Date.now } = {}) {
@@ -62,7 +66,7 @@ export function cachingFetch(outbound, { entries = 256, bytes = 64 << 20, entryB
     const varyNames = (response.headers.get('vary') ?? '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
     if (varyNames.includes('*')) return;
     const date = Date.parse(response.headers.get('date') ?? ''), received = now();
-    let lifetime = seconds(cc.get('s-maxage')) ?? seconds(cc.get('max-age'));
+    let lifetime = lifetimeOf(cc, 's-maxage') ?? lifetimeOf(cc, 'max-age');
     if (lifetime === null && response.headers.has('expires')) {
       const expires = Date.parse(response.headers.get('expires'));
       lifetime = Number.isNaN(expires) ? 0 : Math.max(0, (expires - (Number.isNaN(date) ? received : date)) / 1000);
