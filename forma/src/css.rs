@@ -64,9 +64,13 @@ pub(crate) fn over_limit(text: &str) -> Option<(&'static str, String)> {
     // As the reader nests: a quoted string's text is no function.
     // (a single-quoted family's text is no function either: the reader
     // counts the levels it recurses whatever this scan saw)
-    let (mut depth, mut deepest, mut quoted) = (0usize, 0usize, None);
+    let (mut depth, mut deepest, mut quoted, mut escaped) = (0usize, 0usize, None, false);
     for b in text.bytes() {
+        if quoted == Some(b'"') && std::mem::take(&mut escaped) {
+            continue;
+        }
         match (b, quoted) {
+            (b'\\', Some(b'"')) => escaped = true,
             (b'"' | b'\'', None) => quoted = Some(b),
             (q, Some(open)) if q == open => quoted = None,
             (_, Some(_)) => {}
@@ -203,9 +207,22 @@ impl Reader<'_> {
             ));
         }
         if b == b'"' {
-            let end = self.text[start + 1..]
-                .find('"')
-                .ok_or("a string with no closing `\"`")?;
+            // A `\` escapes the next character, as `lex` reads strings.
+            let (mut end, mut escaped) = (None, false);
+            for (i, &c) in self.s[start + 1..].iter().enumerate() {
+                if std::mem::take(&mut escaped) {
+                    continue;
+                }
+                match c {
+                    b'\\' => escaped = true,
+                    b'"' => {
+                        end = Some(i);
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            let end = end.ok_or("a string with no closing `\"`")?;
             self.i = start + 1 + end + 1;
             return Ok(Item::Str(self.text[start + 1..start + 1 + end].to_string()));
         }
@@ -337,11 +354,15 @@ impl Reader<'_> {
     fn platform(&mut self, start: usize, name: &str) -> Result<Item, String> {
         let text = self.text;
         let open = self.i;
-        let (mut depth, mut quoted) = (0usize, false);
+        let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
         let close = text[open..]
             .char_indices()
             .find(|&(_, c)| {
+                if quoted && std::mem::take(&mut escaped) {
+                    return false;
+                }
                 match c {
+                    '\\' if quoted => escaped = true,
                     '"' => quoted = !quoted,
                     '(' if !quoted => depth += 1,
                     ')' if !quoted && depth == 0 => return true,

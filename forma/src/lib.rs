@@ -16,6 +16,8 @@ mod checked;
 mod color_fn;
 mod component;
 mod css;
+#[cfg(test)]
+mod css_string_escapes;
 mod edit;
 pub mod export;
 mod export_batch;
