@@ -14,7 +14,8 @@ pub(crate) enum Item {
     Percent(f64),
     /// A dimension: a number and its unit (`12px`, `90deg`).
     Dim(f64, String),
-    /// A quoted string, unescaped.
+    /// Raw value text: for a quoted string, the delimiters are omitted and
+    /// escapes are preserved.
     Str(String),
     /// A function: its lower-cased name, its comma-separated arguments,
     /// and its text as written.

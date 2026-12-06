@@ -8,7 +8,19 @@ fn an_escaped_quote_does_not_end_a_string() {
     let [Item::Func(_, args, _), Item::Dim(..)] = items.as_slice() else {
         panic!("{items:?}")
     };
-    assert!(matches!(args[0].as_slice(), [Item::Str(_)]));
+    assert_eq!(args[0].as_slice(), [Item::Str(r#"say \"hi\""#.into())]);
+
+    // An even run of backslashes ends the string; an odd run escapes the quote;
+    // a multi-byte character after `\` leaves the following `"` intact.
+    for raw in [r#"a\\"#, r#"a\\\"b"#, r#"a\é"#] {
+        let src = format!(r#""{raw}" 1px"#);
+        assert_eq!(
+            parse(&src).unwrap(),
+            [Item::Str(raw.into()), Item::Dim(1.0, "px".into())]
+        );
+    }
+    assert!(parse(r#""unclosed\""#).is_err());
+    assert!(parse(r#""unclosed\\\"#).is_err());
 }
 
 #[test]
