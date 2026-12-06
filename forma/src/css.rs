@@ -219,7 +219,11 @@ impl Reader<'_> {
         if numeric {
             return self.number();
         }
-        if signed && self.peek(1).is_none_or(|c| c.is_ascii_whitespace()) {
+        // CSS Values 4, calc(): white space on both sides of `+` and `-`.
+        let spaced = start == 0
+            || self.s[start - 1].is_ascii_whitespace()
+            || matches!(self.s[start - 1], b'(' | b',');
+        if signed && spaced && self.peek(1).is_none_or(|c| c.is_ascii_whitespace()) {
             self.i += 1;
             return Ok(Item::Op(b as char));
         }
