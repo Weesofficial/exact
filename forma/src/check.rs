@@ -830,7 +830,8 @@ impl<'a> Checker<'a> {
                 if self.names.get(name.as_str()).is_some_and(|&j| j != i)
                     || self.dials.contains_key(name.as_str())
                     || !(self.named_length)(name)
-                        && !crate::motion::KEYWORDS.contains(&name.as_str()) =>
+                        && !crate::motion::KEYWORDS
+                            .contains(&name.to_ascii_lowercase().as_str()) =>
             {
                 Some(self.named_kind(name, i, walk))
             }

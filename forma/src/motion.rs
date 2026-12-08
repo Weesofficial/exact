@@ -26,7 +26,9 @@ const FUNCTIONS: &[&str] = &["cubic-bezier", "steps", "linear", "-exact-spring"]
 pub(crate) fn inferred(items: &[Item]) -> Option<crate::Kind> {
     match items {
         [Item::Dim(_, unit)] if unit == "ms" || unit == "s" => Some(crate::Kind::Duration),
-        [Item::Ident(w)] if KEYWORDS.contains(&w.as_str()) => Some(crate::Kind::Easing),
+        [Item::Ident(w)] if KEYWORDS.contains(&w.to_ascii_lowercase().as_str()) => {
+            Some(crate::Kind::Easing)
+        }
         [Item::Func(f, ..)] if FUNCTIONS.contains(&f.as_str()) => Some(crate::Kind::Easing),
         _ => None,
     }
@@ -82,7 +84,9 @@ pub(crate) fn easing(items: &[Item], names: &mut dyn Names) -> Result<String, Fo
     let text = match one {
         Item::Ident(name) => match names.named(name)? {
             Named::Easing(text) => return Ok(text),
-            Named::Unknown if KEYWORDS.contains(&name.as_str()) => name.clone(),
+            Named::Unknown if KEYWORDS.contains(&name.to_ascii_lowercase().as_str()) => {
+                name.to_ascii_lowercase()
+            }
             Named::Unknown => {
                 return fail(
                     "forma-unknown-token",

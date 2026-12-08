@@ -16,6 +16,7 @@ mod limits;
 mod limits_counts;
 mod limits_sweep;
 mod limits_walks;
+mod motion_case;
 mod pair;
 mod parity;
 mod scale;
