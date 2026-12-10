@@ -1234,3 +1234,25 @@ fn uses_env_and_reads_viewport_change_cover_relative_viewport_rows() {
     let wider = k.env().with_screen(Some((500.0, 600.0)));
     assert!(k.reads_viewport_change(&wider));
 }
+
+#[test]
+fn shape_margin_px_text_is_a_css_number() {
+    // `5.` is not a CSS number token: text-indent and row-gap refuse `5.px`.
+    for text in ["5.px", "5.e1px"] {
+        let mut style = StyleProps::default();
+        assert!(
+            style
+                .set_dynamic(StyleId::ShapeMargin, &StyleValue::Text(text.into()))
+                .is_err(),
+            "{text:?}"
+        );
+    }
+    let mut style = StyleProps::default();
+    style
+        .set_dynamic(StyleId::ShapeMargin, &StyleValue::Text("+.5e1px".into()))
+        .unwrap();
+    assert_eq!(
+        style.get(StyleId::ShapeMargin),
+        crate::RowValue::Number(5.0)
+    );
+}

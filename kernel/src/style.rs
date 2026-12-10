@@ -434,7 +434,8 @@ impl StyleValue<'_> {
                 StyleValue::Text(s) => s
                     .trim()
                     .strip_suffix("px")
-                    .and_then(|s| exact_num::parse_f32(s).ok()),
+                    .and_then(parse_css_number)
+                    .map(|n| n as f32),
                 _ => None,
             };
             return value.filter(|n| n.is_finite() && *n >= 0.0).ok_or(StyleValueError::WrongKind {
