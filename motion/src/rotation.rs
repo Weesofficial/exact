@@ -3,7 +3,7 @@
 //! zero, so a keyframe can take its node's axis without losing that intent
 //! when the plan serializes it.
 
-use crate::{math, Value};
+use crate::{math, transform::parse_css_number, Value};
 use exact_num::Shortest;
 
 fn angle(text: &str) -> Option<f64> {
@@ -17,7 +17,7 @@ fn angle(text: &str) -> Option<f64> {
     .into_iter()
     .find_map(|(unit, factor)| lower.strip_suffix(unit).map(|n| (n, factor)))
     .unwrap_or((&lower, 1.0));
-    let n = exact_num::parse_f64(n).ok()? * factor;
+    let n = parse_css_number(n)? * factor;
     n.is_finite().then_some(n)
 }
 
@@ -60,9 +60,9 @@ fn united(text: &str) -> Option<f64> {
 fn four(a: f64, x: &str, y: &str, z: &str) -> Option<Value> {
     let v = Value::four(
         a,
-        exact_num::parse_f64(x).ok()?,
-        exact_num::parse_f64(y).ok()?,
-        exact_num::parse_f64(z).ok()?,
+        parse_css_number(x)?,
+        parse_css_number(y)?,
+        parse_css_number(z)?,
     );
     // Native axis rows are f32; zero is the omitted-axis sentinel.
     let axis = [v.y, v.z, v.w].map(|n| n as f32);

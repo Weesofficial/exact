@@ -665,8 +665,7 @@ pub fn scale(text: &str) -> Option<Value> {
     }
     let factor = |text: &str| {
         let (n, divisor) = text.strip_suffix('%').map_or((text, 1.0), |n| (n, 100.0));
-        exact_num::parse_f64(n)
-            .ok()
+        crate::transform::parse_css_number(n)
             .map(|n| n / divisor)
             .filter(|n| n.is_finite())
     };

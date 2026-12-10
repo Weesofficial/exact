@@ -491,7 +491,7 @@ fn strip_unit<'a>(text: &'a str, unit: &str) -> Option<&'a str> {
 }
 
 /// CSS Syntax 3 §4.3.3 `<number>`: `[+-]?(\d+|\d*\.\d+)([eE][+-]?\d+)?`.
-fn parse_css_number(s: &str) -> Option<f64> {
+pub(crate) fn parse_css_number(s: &str) -> Option<f64> {
     let unsigned = s.strip_prefix(['+', '-']).unwrap_or(s);
     if unsigned.is_empty() {
         return None;
