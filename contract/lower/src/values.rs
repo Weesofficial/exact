@@ -9,7 +9,7 @@ use crate::style_names::press_refusal;
 use crate::{edits, err, media, symbols, tags, vocab, FontUse, LowerError};
 use contract_syntax::{Attr, Expr, Span, TemplatePart, UnOp};
 use contract_types::{Ref, Scope, Shapes, Ty};
-use exact_kernel::style::sides as box_sides;
+use exact_kernel::style::{parse_css_number, sides as box_sides};
 use exact_kernel::{PropId, StyleId, StyleValue, StyleValueError};
 pub(crate) use length_tokens::{call_tokens, fallback_tokens, grid_tokens};
 use std::{cell::Cell, rc::Rc};
@@ -857,7 +857,7 @@ fn style_value_leaf(
                 && !rows.iter().all(|row| !row.enum_names().is_empty())
             {
                 StyleValue::Auto
-            } else if let Some(pct) = s.strip_suffix('%').and_then(|p| p.parse::<f64>().ok()) {
+            } else if let Some(pct) = s.strip_suffix('%').and_then(parse_css_number) {
                 StyleValue::Percent(pct)
             } else {
                 StyleValue::Text(s.as_str().into())
