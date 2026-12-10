@@ -1256,3 +1256,27 @@ fn shape_margin_px_text_is_a_css_number() {
         crate::RowValue::Number(5.0)
     );
 }
+
+#[test]
+fn velocity_and_rotate_axis_read_css_numbers() {
+    // `5.` is no CSS number: opacity and translate refuse it.
+    for text in ["5. 1", "1 5.e1", ".e1 1"] {
+        let mut style = StyleProps::default();
+        assert!(
+            style
+                .set_dynamic(StyleId::TranslateVelocity, &StyleValue::Text(text.into()))
+                .is_err(),
+            "{text:?}"
+        );
+    }
+    let mut style = StyleProps::default();
+    style
+        .set_dynamic(
+            StyleId::TranslateVelocity,
+            &StyleValue::Text("+.5 1e1".into()),
+        )
+        .unwrap();
+    assert!(crate::style::space::RotateAxis::parse("1. 0 0").is_none());
+    assert!(crate::style::space::RotateAxis::parse("0 5.e0 0").is_none());
+    assert!(crate::style::space::RotateAxis::parse("1 0 0").is_some());
+}

@@ -54,10 +54,16 @@ pub fn link() {
     let _ = LINKED.set((rotate_grammar, RotateAxis::grammar));
 }
 
+/// An `f32` read from CSS's number grammar: no `5.`, `inf`, `NaN` or `1_0`.
+fn css_f32(n: &str) -> Option<f32> {
+    super::parse_css_number(n)?;
+    exact_num::parse_f32(n).ok()
+}
+
 pub(super) fn velocity(text: &str) -> Result<Vec2, StyleValueError> {
-    let mut numbers = text.split_whitespace().map(str::parse::<f32>);
+    let mut numbers = text.split_whitespace().map(css_f32);
     match (numbers.next(), numbers.next(), numbers.next()) {
-        (Some(Ok(x)), Some(Ok(y)), None) if x.is_finite() && y.is_finite() => Ok(Vec2 { x, y }),
+        (Some(Some(x)), Some(Some(y)), None) if x.is_finite() && y.is_finite() => Ok(Vec2 { x, y }),
         _ => Err(StyleValueError::WrongKind {
             style: StyleId::TranslateVelocity,
             expected: "two finite numbers, x and y velocity in CSS px/s",
@@ -141,7 +147,7 @@ fn axis_only(text: &str) -> Option<[f32; 3]> {
             _ => None,
         },
         [x, y, z] => {
-            let v = [x, y, z].map(|n| exact_num::parse_f32(n).ok().filter(|n| n.is_finite()));
+            let v = [x, y, z].map(|n| css_f32(n).filter(|n| n.is_finite()));
             let [Some(x), Some(y), Some(z)] = v else {
                 return None;
             };
