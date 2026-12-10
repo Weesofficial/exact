@@ -108,7 +108,7 @@ pub(crate) fn flex_component(value: &Expr, index: usize) -> Result<Expr, LowerEr
         Expr::Let { body, .. } => **body = flex_component(body, index)?,
         Expr::Typed(inner, ..) => out = flex_component(inner, index)?,
         Expr::Str(text, span) => {
-            let number = |s: &str| s.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0);
+            let number = |s: &str| exact_kernel::style::parse_css_number(s).filter(|n| *n >= 0.0);
             let (grow, shrink, basis) = match text.trim() {
                 word if word.eq_ignore_ascii_case("none") => (0.0, 0.0, "auto"),
                 word if word.eq_ignore_ascii_case("auto") => (1.0, 1.0, "auto"),
