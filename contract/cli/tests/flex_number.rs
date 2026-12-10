@@ -3,7 +3,7 @@
 
 #[test]
 fn flex_factor_is_a_css_number_token() {
-    for value in ["1. 1", "1 1.", "1.e2", "1. 1 10px"] {
+    for value in ["1. 1", "1 1.", "1.e2", "1. 1 10px", "0.", "1 0.", "0.e2"] {
         let source = format!("component App\n  view\n    column flex=\"{value}\"\n");
         assert!(
             contract::compile(&source).is_err(),

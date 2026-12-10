@@ -665,7 +665,7 @@ fn unitless_zero(id: StyleId, value: &StyleValue) -> Option<StyleValue<'static>>
     if id.codec() == StyleCodec::LineHeight || !(admits_relative(id) || stroke) {
         return None;
     }
-    let n = exact_num::parse_f64(text.trim_matches(['\t', '\n', '\u{c}', '\r', ' '])).ok()?;
+    let n = super::parse_css_number(text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']))?;
     (n == 0.0).then_some(StyleValue::Number(0.0))
 }
 
