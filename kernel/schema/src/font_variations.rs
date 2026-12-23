@@ -58,9 +58,7 @@ impl FontVariations {
         loop {
             let (tag, rest) = crate::font_features::split_tag(remaining.trim_start())?;
             let mut parts = rest.splitn(2, ',');
-            let value = exact_num::parse_f32(parts.next()?.trim())
-                .ok()
-                .filter(|v| v.is_finite())?;
+            let value = exact_num::css_f32(parts.next()?.trim())?;
             if let Some(axis) = out.axes[..out.len as usize]
                 .iter_mut()
                 .find(|(t, _)| *t == tag)
@@ -150,6 +148,8 @@ mod tests {
             r#""wghts" 650"#,
             r#""wght""#,
             r#""wght" x"#,
+            r#""wght" 400."#,
+            r#""wght" 4.e2"#,
             r#""wght" 650,"#,
             "",
         ] {
