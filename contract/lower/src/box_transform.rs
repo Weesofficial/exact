@@ -162,11 +162,15 @@ fn literal(text: &str, span: Span) -> Result<[Expr; 3], String> {
         let Some(close) = rest[open..].find(')').map(|c| c + open) else {
             return Err(format!("`{}(` has no closing parenthesis", name));
         };
-        let args: Vec<&str> = rest[open + 1..close]
-            .split(',')
-            .map(str::trim)
-            .filter(|a| !a.is_empty())
-            .collect();
+        let args: Vec<&str> = rest[open + 1..close].split(',').map(str::trim).collect();
+        // The rows separate their values with spaces, so one would read
+        // `10px 5px` as two arguments.
+        if args.iter().any(|a| a.split_whitespace().count() != 1) {
+            return Err(format!(
+                "`{}` needs one value for each argument, with a comma between arguments",
+                &rest[..=close]
+            ));
+        }
         let (index, value) = function(name, &args, span)?;
         match last {
             Some(l) if l == index => {

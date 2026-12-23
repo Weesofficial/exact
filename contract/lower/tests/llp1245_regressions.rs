@@ -477,6 +477,31 @@ fn css_numbers_require_a_digit_after_the_decimal_point() {
 }
 
 #[test]
+fn transform_functions_take_one_value_between_commas() {
+    let compile = |v: &str| {
+        let src = format!("component App:\n  view:\n    column transform=\"{v}\"\n");
+        lower_all_with_design(&src, None)
+    };
+    for invalid in [
+        "translate(10px 5px)",
+        "translate(, 5px)",
+        "translate(5px,)",
+        "translate(5px,, 6px)",
+        "translateX(5px 6px)",
+        "translateY(5px 6px)",
+        "rotate(x 45deg)",
+        "scale(2,)",
+    ] {
+        let errors = compile(invalid).expect_err(invalid);
+        assert!(
+            errors[0].message.contains("a comma between arguments"),
+            "{invalid}: {errors:?}"
+        );
+    }
+    compile("translate( 10px , 5px ) rotate( 45deg ) scale( 2 )").unwrap();
+}
+
+#[test]
 fn transition_and_range_accept_disabled_and_step_timing() {
     lower_all_with_design(
         "component App:\n  view:\n    column transition=\"none 1s\" animation-range=\"50% 50%\"\n",
