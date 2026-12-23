@@ -458,6 +458,8 @@ fn css_numbers_require_a_digit_after_the_decimal_point() {
         ("shape-margin", "5.px", "5px"),
         ("rotate", "1. 0 0 45deg", "1 0 0 45deg"),
         ("rotate", "5.deg", ".5turn"),
+        ("transform", "scale(1.)", "scale(.5)"),
+        ("transform", "scale(50.%)", "scale(50%)"),
     ] {
         let tag = if attr.starts_with("column") {
             "text \"Story\""

@@ -197,8 +197,7 @@ fn function(name: &str, args: &[&str], span: Span) -> Result<(usize, Expr), Stri
             Some(n) => (n, 0.01),
             None => (a, 1.0),
         };
-        exact_num::parse_f64(n)
-            .ok()
+        exact_motion::word::number(n)
             .filter(|n| n.is_finite())
             .map(|n| n * k)
             .ok_or_else(|| format!("`scale({a})` is not a number"))
