@@ -9,3 +9,6 @@ theme
   family.bad: family = "Inter", 12px
   type.hair = -exact-hairline/1.2 Inter
   type.oblique = oblique 16px
+  type.weight-point: type = 700. 16px
+  type.size-point: type = 16.px/22px
+  type.leading-point = 16px/1.

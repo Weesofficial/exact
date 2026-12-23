@@ -6,3 +6,6 @@
 9:24: forma-kind: `"Inter", 12px`: unquoted font-family name `12px` is not a sequence of CSS identifiers; quote it
 10:15: forma-kind: `-exact-hairline` is a named length no font size takes
 11:18: forma-kind: `oblique 16px`: `font-style` is `normal` or `italic` on every host; write `italic`
+12:29: forma-kind: `700.`: a type token's size is px, `rem`, `em` or a text style
+13:27: forma-kind: `16.px`: a type token's size is px, `rem`, `em` or a text style
+14:24: forma-kind: `1.`: a line height is a number, a length or `normal`

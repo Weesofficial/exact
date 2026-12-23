@@ -99,7 +99,7 @@ pub(crate) fn fold(
             "normal" => {
                 return fail("forma-kind", format!("`{text}`: a type token writes only what it names, so `normal` says nothing; leave the style or weight out, or write the weight as a number"));
             }
-            w if weight.is_none() && w.parse::<f64>().is_ok() => {
+            w if weight.is_none() && exact_num::is_css_number(w) => {
                 let n: f64 = w.parse().unwrap_or_default();
                 if !(1.0..=1000.0).contains(&n) || n.fract() != 0.0 {
                     return fail(
@@ -199,7 +199,7 @@ fn dimension(word: &str) -> Option<Result<Length, FoldError>> {
         ("rem", Length::Rem),
         ("em", Length::Em),
     ] {
-        if let Some(n) = word.strip_suffix(unit).and_then(|n| n.parse::<f64>().ok()) {
+        if let Some(n) = word.strip_suffix(unit).and_then(exact_num::css_f64) {
             return Some(if n > 0.0 && n.is_finite() {
                 Ok(make(n))
             } else {
@@ -214,7 +214,7 @@ fn leading(word: &str, names: &mut dyn Names) -> Result<String, FoldError> {
     if word == "normal" {
         return Ok(word.into());
     }
-    if let Ok(n) = word.parse::<f64>() {
+    if let Some(n) = exact_num::css_f64(word) {
         return if n >= 0.0 && n.is_finite() {
             Ok(num(n))
         } else {
