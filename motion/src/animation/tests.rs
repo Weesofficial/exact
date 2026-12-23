@@ -258,6 +258,29 @@ fn keyframes_that_name_different_axes_are_refused() {
 }
 
 #[test]
+fn keyframe_numbers_require_a_digit_after_the_decimal_point() {
+    for (invalid, valid) in [
+        ("50.%{opacity:1}", "50.5%{opacity:1}"),
+        ("to{opacity:1.}", "to{opacity:.5}"),
+        ("to{opacity:5.%}", "to{opacity:5%}"),
+        ("to{scale:1.e1}", "to{scale:1e1}"),
+        ("to{rotate:5.deg}", "to{rotate:.5deg}"),
+        ("to{translate:5.px}", "to{translate:+5px}"),
+        ("to{translate:5.%}", "to{translate:-5%}"),
+        ("to{r:5.px}", "to{r:5px}"),
+        ("to{font-weight:100.}", "to{font-weight:100}"),
+        ("to{font-stretch:50.%}", "to{font-stretch:50%}"),
+        (
+            "to{font-variation-settings:'wght' 400.}",
+            "to{font-variation-settings:'wght' 400}",
+        ),
+    ] {
+        Keyframes::parse(valid).unwrap_or_else(|e| panic!("{valid}: {e}"));
+        assert!(Keyframes::parse(invalid).is_err(), "accepted {invalid}");
+    }
+}
+
+#[test]
 fn a_refusal_states_the_rule_in_words() {
     let longhand = |name: &str, value: &str| {
         Animation::default()

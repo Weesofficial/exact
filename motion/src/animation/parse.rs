@@ -311,7 +311,7 @@ impl Keyframes {
                     Some(_) => 1.0,
                     None => selector
                         .strip_suffix('%')
-                        .and_then(|n| exact_num::parse_f64(n.trim()).ok())
+                        .and_then(|n| word::number(n.trim()))
                         .filter(|n| (0.0..=100.0).contains(n))
                         .map(|n| n / 100.0)
                         .ok_or_else(|| {
@@ -777,7 +777,7 @@ fn is_name(part: &str) -> bool {
 
 fn length(value: &str) -> Option<f64> {
     let n = word::strip_unit(value, "px").unwrap_or(value);
-    exact_num::parse_f64(n.trim()).ok()
+    word::number(n.trim())
 }
 
 enum ParsedValues {
@@ -894,8 +894,7 @@ fn keyframe_value(property: Property, value: &str) -> Result<Value, ParseError> 
         // lengths in x and y, percentages in z and w.
         Property::Translate => {
             let axis = |part: &str| match part.strip_suffix('%') {
-                Some(n) => exact_num::parse_f64(n.trim())
-                    .ok()
+                Some(n) => word::number(n.trim())
                     .filter(|n| n.is_finite())
                     .map(|n| (0.0, n)),
                 None => length(part).map(|l| (l, 0.0)),
@@ -915,12 +914,12 @@ fn keyframe_value(property: Property, value: &str) -> Result<Value, ParseError> 
         }
         Property::Rotate => {
             let n = word::strip_unit(value, "deg").unwrap_or(value);
-            Value::scalar(exact_num::parse_f64(n.trim()).map_err(|_| bad())?)
+            Value::scalar(word::number(n.trim()).ok_or_else(bad)?)
         }
         Property::Scale | Property::Opacity => {
             let v = match value.strip_suffix('%') {
-                Some(n) => exact_num::parse_f64(n.trim()).map_err(|_| bad())? / 100.0,
-                None => exact_num::parse_f64(value).map_err(|_| bad())?,
+                Some(n) => word::number(n.trim()).ok_or_else(bad)? / 100.0,
+                None => word::number(value).ok_or_else(bad)?,
             };
             Value::scalar(v)
         }
@@ -939,8 +938,7 @@ fn keyframe_value(property: Property, value: &str) -> Result<Value, ParseError> 
         Property::FontWeight => Value::scalar(match word::keyword(value, &["normal", "bold"]) {
             Some("normal") => 400.0,
             Some(_) => 700.0,
-            None => exact_num::parse_f64(value)
-                .ok()
+            None => word::number(value)
                 .filter(|n| (1.0..=1000.0).contains(n))
                 .ok_or_else(bad)?,
         }),
@@ -961,7 +959,7 @@ fn keyframe_value(property: Property, value: &str) -> Result<Value, ParseError> 
                 Some((_, n)) => *n,
                 None => value
                     .strip_suffix('%')
-                    .and_then(|n| exact_num::parse_f64(n.trim()).ok())
+                    .and_then(|n| word::number(n.trim()))
                     .filter(|n| *n >= 0.0)
                     .ok_or_else(bad)?,
             };
@@ -992,9 +990,7 @@ fn variation_axes(
         if tag.len() != 4 || !tag.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
             return None;
         }
-        let number = exact_num::parse_f64(number)
-            .ok()
-            .filter(|n| n.is_finite())?;
+        let number = word::number(number).filter(|n| n.is_finite())?;
         Some((u32::from_be_bytes(tag.as_bytes().try_into().ok()?), number))
     };
     let mut out: Vec<(u32, f64)> = Vec::new();
