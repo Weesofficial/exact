@@ -460,6 +460,7 @@ fn css_numbers_require_a_digit_after_the_decimal_point() {
         ("rotate", "5.deg", ".5turn"),
         ("transform", "scale(1.)", "scale(.5)"),
         ("transform", "scale(50.%)", "scale(50%)"),
+        ("transform", "scale(1, 1.e0)", "scale(1, 1e0)"),
     ] {
         let tag = if attr.starts_with("column") {
             "text \"Story\""
