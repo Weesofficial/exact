@@ -10,6 +10,7 @@ fn live_number_styles_select_only_the_required_formatter() {
             (r#""decimal""#, Decimal, "1,234.5"),
             (r#""compact""#, Styled, "1.2K"),
             (r#""percent""#, Styled, "123,450%"),
+            (r#""percent", 1"#, Styled, "123,450.0%"),
             (r#""currency", "USD""#, Styled, "$1,234.50"),
             (r#""decimal", 0"#, Styled, "1,235"),
         ] {
@@ -74,7 +75,7 @@ for (const [locale, f, [n, style, code], expected] of rows) {{
     compared++;
 }}
 if ($styled(NaN, "percent", "") !== "") throw Error("NaN");
-if (compared !== 240) throw Error("compared " + compared);
+if (compared !== 244) throw Error("compared " + compared);
 if (created !== formats.size) throw Error(created + " formatters for " + formats.size + " formats");"#
     );
     assert!(std::process::Command::new("bun")

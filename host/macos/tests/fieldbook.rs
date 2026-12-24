@@ -915,6 +915,29 @@ component App:
 }
 
 #[test]
+fn a_live_read_links_the_page_that_says_when_the_window_is_away() {
+    let config = exact_macos::MacosAppConfig::defaults_for("Room");
+    let live = r#"
+source title() -> string:
+  url "https://rooms.example/title"
+  live
+component App:
+  resource room = title()
+  view:
+    text room
+"#;
+    for (source, expected) in [
+        (live.to_owned(), true),
+        (live.replace("  live\n", ""), false),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+        let (header, _) = exact_macos::links::emit_links(&selected);
+        assert_eq!(header.contains("exact_mac_window_page("), expected);
+    }
+}
+
+#[test]
 fn glass_link_covers_each_native_button_style_and_leaves_plain_boxes_alone() {
     let config = exact_macos::MacosAppConfig::defaults_for("Glass");
     let emit = |source: &str| {

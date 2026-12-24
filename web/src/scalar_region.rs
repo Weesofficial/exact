@@ -28,7 +28,10 @@ pub(super) fn script(
     for &view in &visible {
         let site = runner.view_site(view).ok_or("region site")?;
         let node = plan.node(site);
-        if projection::nodes::unread_control(plan, site.0 as usize, &node) {
+        if crate::list_window::pitch(plan, site)
+            .is_some_and(|w| !w.complete(runner.collection(view)))
+            || projection::nodes::unread_control(plan, site.0 as usize, &node)
+        {
             return Ok(None);
         }
         for id in node.handlers.iter() {

@@ -86,6 +86,8 @@ pub use host_commands::{
     EditorCommand, HostCommand, RangeMode, ReplacementSelection, RevealPosition, ShareRequest,
     TextRange, TextReplacement,
 };
+#[cfg(exact_live_reads)]
+mod feeds;
 mod input;
 mod journal;
 #[cfg(not(exact_core_no_std))]
@@ -854,6 +856,8 @@ where
         self.wake.open();
         #[cfg(any(exact_orientationlock, feature = "development"))]
         self.orientation.open();
+        #[cfg(exact_live_reads)]
+        session.hide_feeds(self.window_page().hidden);
         self.session = Some(session);
         #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
         {
@@ -1441,6 +1445,8 @@ mod fuzz_tests;
 mod kept_answers_tests;
 #[cfg(test)]
 mod kept_tests;
+#[cfg(all(test, exact_live_reads))]
+mod live_read_tests;
 #[cfg(test)]
 mod routing_tests;
 #[cfg(all(test, exact_native))]

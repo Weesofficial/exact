@@ -1379,7 +1379,7 @@ pub fn button_symbol(scene: &Snapshot, companion: &TerminalCompanion, node: u32)
     (source.starts_with("symbol:") && scene.row::<Text>(*caption).is_some()).then_some(*image)
 }
 
-/// A control's text nodes in reading order.
+/// A control's text nodes in reading order, without those that are not displayed.
 pub fn label(snapshot: &Snapshot, control: u32) -> String {
     let (mut texts, mut stack) = (Vec::new(), vec![control]);
     while let Some(id) = stack.pop() {
@@ -1387,7 +1387,8 @@ pub fn label(snapshot: &Snapshot, control: u32) -> String {
             texts.push(text.as_str());
         }
         if let Some(item) = snapshot.item(id) {
-            stack.extend(item.children.iter().rev().copied());
+            let shown = |child: &u32| !snapshot.display_none(*child);
+            stack.extend(item.children.iter().rev().copied().filter(shown));
         }
     }
     texts.join(" ")

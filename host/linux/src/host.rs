@@ -95,6 +95,9 @@ pub trait Calls {
         None
     }
 
+    #[cfg(feature = "notifications")]
+    fn flush_reminders(&mut self) {}
+
     #[cfg(feature = "clipboard")]
     fn write_text(&self, _text: &str) {}
 
@@ -633,6 +636,8 @@ where
                 // A completion in the next turn cannot reuse the initiating press.
                 self.ask(call, press && turn == 0);
             }
+            #[cfg(feature = "notifications")]
+            self.calls.flush_reminders();
             // What a function answered at once is here already; the rest arrives later.
             let mail = self.take_mail();
             self.deliveries += mail.len() as u64;

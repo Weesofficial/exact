@@ -67,6 +67,8 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
             |_, _| Ok(()),
         ),
         crate::Due::Timer(index) => timers::step(session, index, false, at),
+        #[cfg(exact_live_reads)]
+        crate::Due::Feed(index) => session.ask_feed(index),
         crate::Due::Poll(_) => Ok(Vec::new()),
         crate::Due::LiveTime => session.tick_live_times(),
     }

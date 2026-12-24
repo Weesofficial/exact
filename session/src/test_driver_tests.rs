@@ -31,6 +31,8 @@ mod controls_tests;
 mod defer_send_tests;
 #[path = "test_driver_tests/expect_no_failures_tests.rs"]
 mod expect_no_failures_tests;
+#[path = "test_driver_tests/live_read_tests.rs"]
+mod live_read_tests;
 #[path = "test_driver_tests/menu_tests.rs"]
 mod menu_tests;
 #[path = "test_driver_tests/source_error_code_tests.rs"]

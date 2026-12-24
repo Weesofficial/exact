@@ -385,6 +385,8 @@ fn transform_and_hover_reads_follow_the_selected_scene() {
     let config = MacosAppConfig::defaults_for("hello");
     let common = [
         include_str!("../swift/Applier.swift"),
+        include_str!("../swift/Placement.swift"),
+        include_str!("../swift/ViewRecycling.swift"),
         include_str!("../swift/Input.swift"),
     ];
     for (attrs, transform, hover) in [

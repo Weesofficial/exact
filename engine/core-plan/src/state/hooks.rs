@@ -752,7 +752,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     Ok(())
                 })
             })
-            .map_err(|verdict| format!("replace_design_plan refused: {verdict:?}"))?;
+            .map_err(|verdict| {
+                refused.get().map_or_else(
+                    || format!("replace_design_plan refused: {verdict:?}"),
+                    |id| crate::style_refusal(p, id.0),
+                )
+            })?;
         self.journal.append(&mut journal);
         if let Some((paint, link)) = paint_link {
             link(paint, p, &mut self.core, &order);

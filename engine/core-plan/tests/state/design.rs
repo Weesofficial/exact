@@ -34,7 +34,7 @@ fn direct_line_height_choices_follow_only_committed_design_edits() {
   view:
     column:
       text "Choice" testId="choice" font-size=20 line-height=(tall ? "normal" : "20px")
-      text "Other" line-height=(tall ? "24px" : "22px")
+      text "Other" testId="other" line-height=(tall ? "24px" : "22px")
 "#,
     );
     let design = |factor| {
@@ -63,7 +63,10 @@ fn direct_line_height_choices_follow_only_committed_design_edits() {
     let error = session
         .replace_design_plan(PlanRef::new(design("3")), REFUSE_SECOND, &[root])
         .unwrap_err();
-    assert!(error.starts_with("replace_design_plan refused:"), "{error}");
+    assert_eq!(
+        error,
+        r#"Invalid `line-height` binding 8 on testId "other". Check the computed value and its units."#
+    );
     assert!(session.take_revision().is_none());
     assert_eq!(height(&session), 40.);
     toggle(&mut session);
@@ -225,29 +228,109 @@ component App:
   view:
     column:
       for k in rows key=k:
-        column width=raw:
+        column width=raw min-width=100:
           row width=raw
+          text "Item" width="auto"
 "#
         ))
     };
-    let mut session =
-        exact_core_link::boot(&design(44), 7, Default::default(), StyleColumn::Web).unwrap();
+    let bounds = Constraints::new(320 * 64, 640 * 64);
+    let mut session = exact_core_link::boot(&design(12), 7, bounds, StyleColumn::Web).unwrap();
     let root = session.reader().node_at(0).unwrap().id;
-    let widths = |s: &Session| {
-        let row = s.reader().child_order(root).get(0).unwrap();
-        let child = s.reader().child_order(row).get(0).unwrap();
-        [row, child].map(|id| s.core().computed_style(id).unwrap().width)
+    let check = |s: &Session, index, px| {
+        let reader = s.reader();
+        let row = reader.child_order(root).get(index).unwrap();
+        let children = reader.child_order(row);
+        let text = children.get(1).unwrap();
+        for id in [row, children.get(0).unwrap(), text] {
+            assert_eq!(
+                s.core().computed_style(id).unwrap().width,
+                StyleValue::Length(px * 64)
+            );
+        }
+        assert_eq!(
+            reader.get(text).unwrap().layout.unwrap().rect.width,
+            px * 64
+        );
+        text
     };
-    let expected = [StyleValue::Length(44 * 64); 2];
-    assert_eq!(widths(&session), expected);
+    let first = check(&session, 0, 12);
     session.action(ActionsId(0), &[]).unwrap();
-    assert_eq!(widths(&session), expected);
+    check(&session, 0, 12);
+    assert_eq!(check(&session, 1, 12), first);
     session
         .replace_design_plan(
-            PlanRef::new(design(52)),
+            PlanRef::new(design(24)),
             exact_core_link::dynamic(StyleColumn::Web),
             &[root],
         )
         .unwrap();
-    assert_eq!(widths(&session), [StyleValue::Length(52 * 64); 2]);
+    check(&session, 0, 24);
+    assert_eq!(check(&session, 1, 24), first);
+}
+
+#[test]
+fn direct_height_diagnostics_keep_their_identity_after_a_repeated_sibling() {
+    let plan = compile(
+        r#"fn leading(tail: string) -> string = `1.${tail}`
+component App:
+  state height = "20px"
+  action change:
+    height = "1.5"
+  view:
+    column:
+      for keyName in ["a", "b"] key=keyName:
+        text keyName
+      text "Fixed" line-height=leading("5")
+      text "Live" line-height=height
+"#,
+    );
+    let mut session =
+        exact_core_link::boot(&plan, 1, Default::default(), StyleColumn::Web).unwrap();
+    let root = session.reader().node_at(0).unwrap().id;
+    assert_eq!(session.journal().len(), 1);
+    session.action(ActionsId(0), &[]).unwrap();
+    let original = session.journal().to_vec();
+    assert_eq!(
+        original,
+        [
+            r#"view 2: invalid line-height value "1.5"; unset"#,
+            r#"view 3: invalid line-height value "1.5"; unset"#,
+        ]
+    );
+    session
+        .replace_design_plan(
+            PlanRef::new(plan.clone()),
+            exact_core_link::dynamic(StyleColumn::Web),
+            &[root],
+        )
+        .unwrap();
+    assert_eq!(&session.journal()[2..], original);
+}
+
+#[test]
+fn an_unselected_saved_height_is_checked_when_it_becomes_visible() {
+    let plan = compile(
+        r#"component App:
+  state saved = "1.5" persist
+  state show = false
+  action reveal:
+    show = true
+  view:
+    column:
+      for k in [1] key=k:
+        text "A" line-height=(show ? saved : "20px")
+"#,
+    );
+    exact_core_link::emit(&plan).unwrap();
+    let mut session =
+        exact_core_link::boot(&plan, 1, Default::default(), StyleColumn::Web).unwrap();
+    let root = session.reader().node_at(0).unwrap().id;
+    let row = session.reader().child_order(root).get(0).unwrap();
+    assert_eq!(line_height(&session, row), 20.);
+    assert!(matches!(
+        session.action(ActionsId(0), &[]),
+        Err(exact_core_plan::ActionError::MalformedStyle { .. })
+    ));
+    assert_eq!(line_height(&session, row), 20.);
 }

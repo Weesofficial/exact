@@ -15,7 +15,7 @@ drawing-activities = ["activity-queries"]
 bundled-page = []
 page-activities = ["drawing-activities", "bundled-page"]
 activity-compiler = ["activity-queries", "dep:contract"]
-providers = []
+providers = ["dep:exact-module-schema"]
 facts = []
 signed-updates = ["facts", "dep:exact-delivery"]
 signed-live = ["facts", "exact-core-plan/gtk-live"]
@@ -33,6 +33,7 @@ exact-origin-state = { path = "../../../engine/origin-state", optional = true }
 exact-js-ibex = { path = "../../../js/ibex", optional = true }
 url = { version = "2", optional = true }
 exact-auth-oauth = { path = "../../../auth/oauth", optional = true }
+exact-module-schema = { path = "../../../modules/schema", optional = true }
 exact-motion = { path = "../../../motion" }
 exact-core-link = { path = "../../../engine/core-link" }
 exact-core-plan = { path = "../../../engine/core-plan" }

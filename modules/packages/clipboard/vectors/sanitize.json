@@ -166,6 +166,24 @@
       "input": "a<div><p>&amp;&#x301;&amp;lt;</p></div><script>omit</script><pre>x\n</pre><p>y<br><br></p>",
       "output": "a<div><p>&amp;\u0301&amp;lt;</p></div><pre>x\n</pre><p>y<br><br></p>",
       "plain": "a\n&\u0301&lt;\nx\ny\n\n"
+    },
+    {
+      "name": "ruby keeps its markup in HTML and its base text in plain text",
+      "input": "<p><ruby>日本<rt>にほん</rt></ruby>語</p>",
+      "output": "<p><ruby>日本<rt>にほん</rt></ruby>語</p>",
+      "plain": "日本語"
+    },
+    {
+      "name": "ruby drops attributes in HTML and fallback parentheses in plain text",
+      "input": "<ruby class=\"r\" onclick=\"alert(1)\">日<rp style=\"x\">(</rp><rt onload=\"y\">ひ</rt><rp>)</rp></ruby>",
+      "output": "<ruby>日<rp>(</rp><rt>ひ</rt><rp>)</rp></ruby>",
+      "plain": "日"
+    },
+    {
+      "name": "nested ruby and breaks inside an annotation leave the next base intact",
+      "input": "<ruby>東<rt><b>と</b><br><ruby>う<rt>u</rt></ruby>!</rt>京<rt>きょう</rt></ruby>&amp;&lt;rt&gt;",
+      "output": "<ruby>東<rt><b>と</b><br><ruby>う<rt>u</rt></ruby>!</rt>京<rt>きょう</rt></ruby>&amp;&lt;rt&gt;",
+      "plain": "東京&<rt>"
     }
   ],
   "png": [

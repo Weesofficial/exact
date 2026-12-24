@@ -201,18 +201,13 @@ impl Parser<'_> {
                                             prop: name.clone(),
                                         },
                                     )?;
-                                    if p.eat_punct("=") {
-                                        let def = p.expr()?;
-                                        p.names
-                                            .vnext_mut()
-                                            .prop_defaults
-                                            .insert((comp_name.clone(), name.clone()), def);
-                                    }
-                                } else if p.at_punct("=") {
-                                    return p.err(
-                                        "syntax-expected-newline",
-                                        format!("an inject has no default: a component above `provide`s `{name}`"),
-                                    );
+                                }
+                                if p.eat_punct("=") {
+                                    let def = p.expr()?;
+                                    p.names
+                                        .vnext_mut()
+                                        .prop_defaults
+                                        .insert((comp_name.clone(), name.clone()), def);
                                 }
                                 p.item_end()?;
                                 Ok(Param {

@@ -84,4 +84,5 @@
 # Page slides add a script, a stylesheet and their emission (+127).
 # An action refuses a number from arithmetic that is not finite before a visit stores it (+32 lines).
 # The end of a composition carries text that the address check follows (+1 line).
-lines = 6326
+# A box can keep its place out of Back and Forward, and any other word for it is refused (+40 lines).
+lines = 6366

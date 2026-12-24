@@ -426,6 +426,9 @@ pub(crate) fn script(
     }
     page.view_helpers = f.expr_helpers.get();
     f.expr_helpers.set(head_helpers.union(page.view_helpers));
+    // A split page's continuation takes over lists that the first script has already filled.
+    let continued = census.split_regions && census.list_windows.enabled();
+    let adopt_windows = page.window_baked || continued;
     let component_keys = !census.emitted_component_defs.is_empty();
     census.emitted_component_defs.clear();
     let view_functions = census.view_functions.take();
@@ -595,7 +598,7 @@ pub(crate) fn script(
     let exits = !plan.facts.motion.exits.is_empty();
     const RECORD_EXIT: &str = "if(row.exit)(parent._exits??=new Map).set(node,row.exit);";
     // The projected spans belong to the editor and have no authored child rows.
-    let mut descend = String::from(pick(page.window_baked, "&&row.windowPitch===undefined"));
+    let mut descend = String::from(pick(adopt_windows, "&&row.windowPitch===undefined"));
     descend.push_if(f.replies.atoms, "&&!row.atoms");
     let mut adoption = if cold_patch {
         String::new()
@@ -744,6 +747,7 @@ pub(crate) fn script(
     runtime = crate::number_rows::wire(plan, runtime, true)?;
     if delivery {
         runtime = sources::wire(plan, runtime, &instance_slots, late, development)?;
+        runtime = crate::live_reads::wire(plan, runtime)?;
         if has_kept {
             runtime = crate::web_keep::template(plan, runtime)?;
         }
@@ -867,7 +871,10 @@ pub(crate) fn script(
         (true, true) => "if(row.pins||row.mode)pinChildren(node,row);",
         (true, false) => "if(row.pins)pinChildren(node,row);",
     };
-    let multi = if cold && !plan_hover {
+    // A retained row must use the same event table as the continuation.
+    let retained_events =
+        census.list_windows.enabled() && kinds.iter().copied().any(events::extended);
+    let multi = if cold && !plan_hover && !retained_events {
         census.events_multiple
     } else {
         plan.multiple_handlers()
@@ -988,6 +995,7 @@ pub(crate) fn script(
     row_hooks.source_selection = events::selects_source(plan);
     row_hooks.root_capture = events::root_capture(plan);
     row_hooks.modal_keys = events::modal_keys(authored.unwrap_or(plan));
+    row_hooks.focus_path = plan.shared_focus_path();
     row_hooks.client_shell = plan.facts.route_options.client_shell;
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
     row_hooks.route_blur = route_blur;
@@ -1126,13 +1134,22 @@ pub(crate) fn script(
     if census.list_windows.enabled() {
         js.push_str(&crate::list_window::runtime(
             development,
-            (routed, routed && kept_windows.is_some()),
+            // Kept heights serve a restore. A page with only `manual` boxes has none.
+            (
+                routed,
+                kept_windows.is_some() && !crate::route_scroll::scroll_kinds(plan).is_empty(),
+            ),
             routed
                 && authored.is_some_and(|plan| {
                     crate::routes::input(plan) && plan.facts.cold_region.is_none()
                 }),
             census.list_windows,
-            page.window_baked.then_some(adoption_inputs),
+            crate::list_window::Adoption {
+                publication: adopt_windows.then_some(adoption_inputs),
+                continued,
+                cold,
+                artwork: (cold || continued) && page.boot.rows.has_artwork(),
+            },
             viewport_lists,
             kinds.contains(&E::Intersect),
             (
@@ -1270,23 +1287,21 @@ pub(crate) fn script(
         if !boot_validation.is_empty() {
             let _ = write!(js, "try{{{boot_validation}}}catch(error){{verdict='CommitRefused';turn.error=error;return;}}");
         }
-        // Calls share definition keys in the markup until adoption stamps instance keys. So do rows:
-        // without adoption the first turn makes a row again, and the text typed into it is lost.
-        // Adoption goes by position, so the first view must be the published one. An element that
-        // the first turn makes again reports a load that was over before the script ran.
-        let mut events = plan.handlers.iter().map(|handler| handler.event);
-        let row_text = !events.any(|kind| matches!(kind, E::Load | E::Error))
-            && census.fragment.is_none()
-            && census.embed.is_none()
+        // Calls share definition keys in the markup until adoption stamps instance keys. So do rows.
+        // Without adoption the first turn makes a row again and moves the elements after it, and
+        // what a person did there is lost: text, choices, focus. Adoption goes by position, so the
+        // first view must be the published one. Restored state changes that view, and a resource
+        // counts as pending in the document but not in the first view.
+        page.adopts = page.stamp_keys
+            && !cold_patch
             && plan.router.is_none()
-            && persisted_slots.is_empty()
             && plan.resources.is_empty()
-            && plan.view_nodes().any(|(_, node)| {
-                node.node_type == exact_kernel_style::NodeType::TextInput as u8
-                    && plan.repeated(node.arm)
-            });
+            && persisted_slots.is_empty()
+            && census.fragment.is_none()
+            && census.embed.is_none();
         if !cold_patch
             && !component_keys
+            && !page.adopts
             && !isolated
             && page.cold.actions()
             && !page.deferred_href
@@ -1297,7 +1312,6 @@ pub(crate) fn script(
             && !routed
         {
             js.push_str("if(r._log?.length");
-            js.push_if(row_text, "||[...r.querySelectorAll('input:not([type=checkbox],[type=range],[type=color]),textarea')].some(n=>n.value!==n.defaultValue)");
             js.push_if(development, "||globalThis.exactSessionCold");
             js.push(')');
         }

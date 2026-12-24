@@ -134,6 +134,13 @@ impl<'m, T: SubstitutionValue> Subst<'m, T> {
         }
     }
 
+    /// File-level defaults cannot capture a component's local binders.
+    pub(super) fn shadow(&mut self, name: &str) {
+        if self.map.contains_key(name) {
+            self.binders.push((name.to_owned(), None));
+        }
+    }
+
     pub(super) fn with_value_only(mut self, names: &'m BTreeSet<String>) -> Self {
         self.value_only = names;
         self

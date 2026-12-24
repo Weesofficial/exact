@@ -232,6 +232,8 @@ fn emitted_comparison(label: &str, browser: bool) {
             );
         }
         add("double-back", "/", json!([a, b, back]));
+        // The nearest /items/a is the page shown, not the one chosen.
+        add("back-two", "/items/a", json!([b, a, {"op":"back","by":2}]));
         add("back-cancel", "/", json!([a, back, reply]));
         add("stateless", "/unknown", json!([]));
         add("kept", "/items/a", json!([reply, b, back]));
@@ -309,7 +311,7 @@ fn seed_publications(site: &std::path::Path, subject: &str, files: &Value) -> (V
     let mut seed_cases = if subject == generate::NOTES {
         json!({"notes-late-save":"notes-save-left","notes-drop-refresh":"notes-slice","notes-back-request":"notes-back-request","notes-wrong-id":"notes-slice","entry-on-load":"newest-save"})
     } else {
-        json!({"late-reply-applied":"return-A-old-first","back-does-not-cancel":"back-cancel","raw-url-entry":"plus","refused-address":"refused-live","double-back":"double-back","stateless-script":"stateless","entry-on-load":"counter-back"})
+        json!({"late-reply-applied":"return-A-old-first","back-does-not-cancel":"back-cancel","raw-url-entry":"plus","refused-address":"refused-live","double-back":"double-back","return-one-page":"back-two","stateless-script":"stateless","entry-on-load":"counter-back"})
     };
     if subject == generate::FIXTURE {
         for (name, _, _, _) in VISIT_SEEDS {
@@ -365,8 +367,8 @@ fn routes_product_dimensions_and_engine_entries() {
     }
     let alphabet = generate::alphabet();
     let sequences: usize = (0..=4).map(|n| product::words(&alphabet, n).len()).sum();
-    assert_eq!(alphabet.len(), 23);
-    assert_eq!(sequences, 292561);
+    assert_eq!(alphabet.len(), 24);
+    assert_eq!(sequences, 346201);
     let source = std::fs::read_to_string(generate::root().join("route/src/router.rs")).unwrap();
     for line in source.lines().filter(|line| line.starts_with("pub fn ")) {
         assert!(
@@ -476,7 +478,6 @@ fn routes_check_stays_under_its_line_ceiling() {
         "web/tests/routes/cold-stack.mjs",
         "web/tests/routes/forward-fallback.mjs",
         "web/tests/routes/redo-browser.mjs",
-        "web/tests/routes/traversal.test.mjs",
         "web/tests/routes/generate.rs",
         "web/tests/routes/product.rs",
         "web/tests/routes/tabs.rs",
@@ -537,7 +538,7 @@ fn seeded_routes_ceiling_refuses_growth() {
     ceiling(ROUTES_CHECK_CEILING);
     assert!(std::panic::catch_unwind(|| ceiling(ROUTES_CHECK_CEILING + 1)).is_err());
 }
-const ROUTES_CHECK_CEILING: usize = 20935;
+const ROUTES_CHECK_CEILING: usize = 21858;
 fn ceiling(lines: usize) {
     assert!(
         lines <= ROUTES_CHECK_CEILING,
@@ -795,6 +796,7 @@ fn emitted_seeds(subject: &str) -> Vec<(&'static str, &'static str, &'static str
         ("raw-url-entry", "nav=routeMove('open',nav,d.url,d);", "nav=routeMove('open',nav,d.url,d);nav.stack.at(-1)[2]=location.pathname+location.search;"),
         ("refused-address", "d??=routeURL(raw);if(op==='reset'){out.stack=[];}const stack=out.stack,found=", "history.replaceState(history.state,'',raw);d??=routeURL(raw);if(op==='reset'){out.stack=[];}const stack=out.stack,found="),
         ("double-back", "out.stack=stack.slice(0,index+1);", "out.stack=stack.slice(0,Math.max(1,index));"),
+        ("return-one-page", "out.stack=stack.slice(0,index+1);", "out.stack=stack.slice(0,Math.max(index+1,stack.length-1));"),
     ]
     };
     rows.extend([
@@ -911,14 +913,14 @@ fn seed_routes(
     }
 }
 
-/// Every word through length two (all 529 pairs of operations, so every shortest history of two steps),
-/// and 32 length-four words drawn from seed 1172011: 561 histories in about 1.5 processor seconds,
+/// Every word through length two (all 576 pairs of operations, so every shortest history of two steps),
+/// and 32 length-four words drawn from seed 1172011: 608 histories in about 1.5 processor seconds,
 /// so the route unit stays under its budget.
 #[test]
 fn routes_history_blocking() {
     history_product(product::blocking(1172011, 32), 1);
 }
-/// All 279,841 length-four words, which run every one of the 292,561 words as a checkpoint prefix.
+/// All 331,776 length-four words, which run every one of the 346,201 words as a checkpoint prefix.
 #[test]
 #[ignore = "The whole history product runs hourly"]
 fn routes_history_product_hourly() {

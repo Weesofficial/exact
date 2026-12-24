@@ -106,7 +106,7 @@ fn day_keys_use_the_table_s_date_formats() {
         ("9999-12-31", 253_402_214_400_000.0),
     ] {
         for tag in tags {
-            for style in ["medium", "month-year", "iso"] {
+            for style in ["medium", "month-year", "iso", "weekday", "weekday-narrow"] {
                 let want = formatting(
                     Stdlib::FormatDate,
                     &[
@@ -330,6 +330,16 @@ fn number_formats_preserve_carries_even_ties_and_extreme_exponents() {
             number(f64::MAX, "decimal", Value::Number(100.), tag),
             Value::str(&format!("{large}{}", "0".repeat(100)))
         );
+        let sign = if tag.is_empty() { "%" } else { "\u{a0}%" };
+        let percent = format!(
+            "17{group}976{group}931{group}348{group}623{group}157{}{point}{}{sign}",
+            format!("{group}000").repeat(98),
+            "0".repeat(100)
+        );
+        assert_eq!(
+            number(f64::MAX, "percent", Value::Number(100.), tag),
+            Value::str(&percent)
+        );
     }
     for (n, decimal, compact) in [
         (1e-12, "0", "0,000000000001".to_owned()),
@@ -370,10 +380,25 @@ fn locale_formatting_refuses_unknown_styles_currencies_and_handles_empty_record(
     let init = b.constant(&Value::str("empty"));
     let format = b.slot("#format", string, init);
     b.locale("empty", false, "\u{1e}", &[]);
+    // Give decimal and percent different separators even if the table uses the same one.
+    let distinct = contract_lower::formats::record("de").replacen(',', ".", 1);
+    b.locale("distinct", false, &distinct, &[]);
     b.locale("de", false, &contract_lower::formats::record("de"), &[]);
     b.set_locale(locale);
     b.set_format(format);
     let plan = b.finish().expect("plan");
+
+    let percent = |n| {
+        let args = [
+            Value::Number(n),
+            Value::str("percent"),
+            Value::Number(1.),
+            Value::str("distinct"),
+        ];
+        formatting(Stdlib::FormatNumber, &args, &plan)
+    };
+    assert_eq!(percent(0.996), Some(Value::str("99,6\u{a0}%")));
+    assert_eq!(percent(f64::INFINITY), Some(Value::str("")));
 
     let zero = Value::Number(0.);
     let bad = Value::str("bogus");

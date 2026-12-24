@@ -332,12 +332,14 @@ impl Args<'_> {
         self.localized_format(Stdlib::FormatTime)
     }
     fn calendar_diff(&self) -> Result<Value, Trap> {
-        let months = match self.text(2)? {
-            "years" => false,
-            "months" => true,
+        use exact_stdlib::time::{calendar_diff, CalendarUnit::*};
+        let unit = match self.text(2)? {
+            "years" => Years,
+            "months" => Months,
+            "days" => Days,
             _ => return Err(self.mismatch()),
         };
-        let n = exact_stdlib::time::calendar_diff(self.text(0)?, self.text(1)?, months);
+        let n = calendar_diff(self.text(0)?, self.text(1)?, unit);
         Ok(n.map_or(Value::NONE, |n| Value::some(Value::Number(n as f64))))
     }
     /// A mapping that changes nothing answers with its argument, as the current engine does.

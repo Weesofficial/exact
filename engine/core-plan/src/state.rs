@@ -232,6 +232,8 @@ mod guards;
 pub mod hooks;
 pub(crate) mod visits;
 pub use guards::{RouteOps, TabGuardVerdict};
+#[cfg(exact_live_reads)]
+mod feeds;
 pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod settlement;

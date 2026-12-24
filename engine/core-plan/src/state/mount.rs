@@ -297,7 +297,12 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     {
         state.locale = locale::Device::sample(p, host_facts.as_ref(), None);
     }
-    let (locale, _) = state.stage_host_facts::<DATA>(p, host_facts);
+    let (locale, _) = state.stage_host_facts::<DATA>(
+        p,
+        host_facts,
+        #[cfg(exact_localized)]
+        None,
+    );
     if let Some((slot, table)) = locale {
         #[cfg(exact_localized)]
         if let Some((id, value)) = state.locale.as_ref().and_then(|d| d.format(p, table)) {

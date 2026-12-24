@@ -29,6 +29,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-role-keys"
         | "lower-scroll-grows"
         | "lower-flex-on-block"
+        | "lower-field-invisible"
         | "lower-width-padding"
         | "lower-swipe-wiring"
         | "lower-transform-drag-ineligible"

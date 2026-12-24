@@ -294,7 +294,7 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
             Err(err) => return Outcome::refused(vec![refused(err, Some("--sim <udid|name>"))]),
         };
         return stamp_ios_once(app, &sim, remember, |out| match host {
-            InteractiveHost::Resident => Resident::launch(DEV_SESSION, out, app).map(drop),
+            InteractiveHost::Resident => Resident::launch_live(DEV_SESSION, out, app).map(drop),
             InteractiveHost::Modules => runner.modules.build(app, out).map(drop),
         });
     }
@@ -470,7 +470,7 @@ impl IosRunner {
         );
         let (publication, pid) = match host {
             InteractiveHost::Resident => {
-                let publication = Resident::launch(DEV_SESSION, &gen_dir, &self.app)?;
+                let publication = Resident::launch_live(DEV_SESSION, &gen_dir, &self.app)?;
                 interactive::boot_and_raise(&sim)?;
                 let pid = interactive::launch_interactive(&sim, &publication, DEFAULT_IOS_URL)?;
                 (Some(publication), pid)

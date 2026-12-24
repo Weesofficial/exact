@@ -18,6 +18,12 @@ pub const FUNCTIONS: &str = ".with_functions()";
 /// Archive marker for the arithmetic table and opcode.
 pub const FUNCTION_SUFFIX: &str = "+functions";
 
+/// The engine's build input for a plan with a `live` source. Without it a product holds
+/// none of the code that asks again.
+pub const LIVE_READS: &str = ".with_live_reads()";
+/// Archive marker for `live` sources, after the marker for functions.
+pub const LIVE_SUFFIX: &str = "+live";
+
 /// Archives select their reader before the product links are available.
 pub const fn archive(paged: bool, defaults: bool) -> &'static str {
     match (paged, defaults) {

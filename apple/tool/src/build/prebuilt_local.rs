@@ -223,28 +223,16 @@ pub(super) fn prepare_for(
     let building = if host.exists() {
         None
     } else {
-        reject_if!(kind == ResidentKind::Core && !recipe.stampable && super::catalogue::declared("cache:apple-resident") =>
+        reject_if!(kind == ResidentKind::Core && !recipe.live && super::catalogue::declared("cache:apple-resident") =>
             Failure::environment(format!("resident simulator host {key} was not published; rerun the resident_host publisher")));
         claim_host_build(&host, &key)?
     };
     let Some(building) = building else {
         let validate_started = Instant::now();
         validate(&host, &key)?;
-        let elapsed = validate_started.elapsed().as_millis() as u64;
-        let steps = [
-            step(
-                ARCHIVE,
-                BuildStatus::Reused,
-                format!("restored from catalogue cache {key}"),
-                Some(0),
-            ),
-            step(
-                LINK,
-                BuildStatus::Reused,
-                format!("restored from catalogue cache {key}"),
-                Some(elapsed),
-            ),
-        ];
+        let reason = format!("restored from catalogue cache {key}");
+        let steps = [(ARCHIVE, Instant::now()), (LINK, validate_started)]
+            .map(|(name, started)| step(name, BuildStatus::Reused, &reason, started));
         return Ok(Prepared {
             host,
             key,
@@ -285,27 +273,24 @@ pub(super) fn prepare_for(
         &work,
         frozen_home.as_deref(),
     )?;
-    let archive_step = if fresh {
-        step(
-            ARCHIVE,
+    let (status, reason) = if fresh {
+        (
             BuildStatus::Reused,
             "Cargo reported the selected archive fresh",
-            Some(archive_started.elapsed().as_millis() as u64),
         )
     } else {
-        step(
-            ARCHIVE,
+        (
             BuildStatus::Rebuilt,
             "Cargo reported the selected archive out of date or absent",
-            Some(archive_started.elapsed().as_millis() as u64),
         )
     };
+    let archive_step = step(ARCHIVE, status, reason, archive_started);
     let link_started = Instant::now();
     let mut swift = String::new();
     let product = app_product_at(
         Options::development(true),
         ("host", &root().join("apple/development/app.contract")),
-        recipe.stampable,
+        recipe.live,
         false,
         Some(("host", &work, &recipe)),
         BuildAction::RecordSwift {
@@ -317,12 +302,8 @@ pub(super) fn prepare_for(
     reject_if!(selection["swift flag selection"] != swift =>
         "resident Swift arguments differ from its build record: compiled {swift:?}, recorded {:?}",
         selection["swift flag selection"]);
-    let link = step(
-        LINK,
-        BuildStatus::Rebuilt,
-        format!("no prebuilt host at catalogue key {key}"),
-        Some(link_started.elapsed().as_millis() as u64),
-    );
+    let reason = format!("no prebuilt host at catalogue key {key}");
+    let link = step(LINK, BuildStatus::Rebuilt, reason, link_started);
     for file in ["hello.plan", "hello.sites", "hello.selections"] {
         fs::remove_file(product.bundle.join(file))?;
     }

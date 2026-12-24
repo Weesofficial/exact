@@ -22,6 +22,7 @@ tempfile = "3"
 png = "0.18"
 zlib-rs = "0.6"
 exact-module-schema = { path = "../modules/schema" }
+exact-pkg-notifications = { path = "../modules/packages/notifications" }
 contract = { path = "../contract/cli", default-features = false }
 contract-lower = { path = "../contract/lower" }
 contract-syntax = { path = "../contract/syntax" }

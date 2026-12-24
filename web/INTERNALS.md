@@ -371,7 +371,7 @@ seeds (hourly).
 
 ## Route histories
 
-The route-history product (23 operations, words up to length four) runs against
+The route-history product (24 operations, words up to length four) runs against
 the emitted publication through the one comparison, described in
 `apps/web-fixture/routes/README.md`.
 

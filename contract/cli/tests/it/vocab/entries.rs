@@ -4,6 +4,19 @@
 use super::*;
 
 #[test]
+fn reminder_help_names_the_linux_host_limits() {
+    let help = stdout(&vocab(&["scheduleLocal"]));
+    for term in [
+        "Linux",
+        "app worker",
+        "host.linux.updates",
+        "notifications.deliver",
+    ] {
+        assert!(help.contains(term), "{help}");
+    }
+}
+
+#[test]
 fn search_tab_help_distinguishes_placement_from_focus() {
     let text = stdout(&vocab(&["search"]));
     let help = text.split_whitespace().collect::<Vec<_>>().join(" ");

@@ -109,7 +109,7 @@ pub struct SimulatorLink {
 
 impl SimulatorLink {
     pub fn link(&self, input: LinkInput<'_>) -> std::result::Result<(), StampError> {
-        resident::Resident::check_interactive(input.plan)
+        resident::check_unlinked(input.plan, false)
             .and_then(|()| link_app(input, Some(self)))
             .map_err(|e| StampError::new("stamp.module-link", e.to_string()))
     }

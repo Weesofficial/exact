@@ -96,3 +96,27 @@ pub(super) fn inspect<const SELECT: u32>(
     }
     record("resources.stand-in", oversized);
 }
+
+/// The resources and completions of each kind of source.
+pub(super) fn completions(
+    p: &Plan,
+    sources: &Sources,
+    controls: bool,
+    site: &mut impl FnMut(AdmissionSite, &str),
+    record: &mut impl FnMut(&str, usize),
+) {
+    for (index, r) in p.resources.iter().enumerate() {
+        let res_id = exact_plan::ResourcesId(index as u32);
+        let kind = sources.kind(p.str(r.source));
+        for prefix in ["resource", "completion"] {
+            let key = format!("{prefix}.{kind}");
+            if matches!(kind, "modules" | "modules.live") {
+                site(AdmissionSite::Resource(res_id), &key);
+            }
+            record(&key, 1);
+        }
+        if p.str(p.type_(r.ty).name) == "Entry" && !controls {
+            record("resources.entry", 1);
+        }
+    }
+}

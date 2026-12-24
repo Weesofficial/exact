@@ -5,9 +5,10 @@
 //! Purely syntactic, so both type inference (which needs to see a handler's
 //! real call site through a prop) and lowering run on the same expansion.
 //!
-//! Injects resolve at compile time. Each `children` renders a fresh instance
-//! in the caller's scope, plus the bindings the receiver lists under `slot`.
-//! The region around that outlet owns the instance (LLP 1243.002 D4).
+//! Injects resolve at compile time, from the nearest provider or their own
+//! default. Each `children` renders a fresh instance in the caller's scope,
+//! plus the bindings the receiver lists under `slot`. The region around that
+//! outlet owns the instance (LLP 1243.002 D4).
 
 use crate::ast::{
     Action, Attr, Binding, Component, Expr, File, MutationDecl, Node, Param, ResourceDecl, Stmt,
@@ -581,8 +582,9 @@ fn expand_once(
             span: None,
         }],
     };
-    let none = BTreeMap::new();
-    let mut subst = Subst::new(&none, &records);
+    let defaults = vnext::root_defaults(app_root, &mut root, &mut ctx);
+    let default_names = defaults.keys().cloned().collect();
+    let mut subst = Subst::new(&defaults, &records).with_value_only(&default_names);
     use_node::root_providers(&mut ctx, &mut subst, app_root);
     // The implicit not-found screen wraps the expanded outlet (LLP 1116.009 D2).
     let outlet_view = routes::expand_outlets(file, &source.view);

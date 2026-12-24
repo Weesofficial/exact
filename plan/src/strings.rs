@@ -174,21 +174,33 @@ impl Plan {
     /// (RFC 4647 lookup: `zh-Hant-TW`, `zh-Hant`, `zh`), else the base.
     /// `None` when the plan has no strings.
     pub fn resolve_locale(&self, requested: &str) -> Option<&str> {
+        self.resolve_languages(&[requested]).map(|id| self.str(id))
+    }
+
+    /// Try every subtag prefix of each preferred language before moving to
+    /// the next. A match for the base language also ends the search.
+    pub fn resolve_languages(&self, languages: &[impl AsRef<str>]) -> Option<crate::StrId> {
         let base = self.locales.first()?;
-        let mut tag = requested;
-        loop {
-            if let Some(row) = self
-                .locales
-                .iter()
-                .find(|row| self.str(row.name).eq_ignore_ascii_case(tag))
-            {
-                return Some(self.str(row.name));
+        for language in languages {
+            let mut tag = language.as_ref();
+            if !valid_preference(tag) {
+                continue;
             }
-            match tag.rfind('-') {
-                Some(end) => tag = &tag[..end],
-                None => return Some(self.str(base.name)),
+            loop {
+                if let Some(row) = self
+                    .locales
+                    .iter()
+                    .find(|row| self.str(row.name).eq_ignore_ascii_case(tag))
+                {
+                    return Some(row.name);
+                }
+                let Some((prefix, _)) = tag.rsplit_once('-') else {
+                    break;
+                };
+                tag = prefix;
             }
         }
+        Some(base.name)
     }
 
     /// `key`'s text in the table named `locale`, or in the base when that

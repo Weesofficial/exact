@@ -31,9 +31,5 @@ pub(crate) fn install(arguments: &str) -> String {
 }
 
 pub(crate) fn publish(page: &mut Page) {
-    page.html.push_str("<script>");
-    page.html
-        .push_str(&install("document.currentScript.parentElement"));
-    page.html.push_str("</script>");
-    page.has_inline_script = true;
+    page.run_once(&install("document.currentScript.parentElement"));
 }

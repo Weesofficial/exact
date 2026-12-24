@@ -1,4 +1,4 @@
-const windowLists=new WeakMap();/*control.height-holder*/
+const windowLists=/*control.edge-map*/new WeakMap();/*control.height-holder*/
 function windowRows(node,row){
   const rows=row.children,pitch=row.windowPitch;
   /*control.restore-slots*/let state=windowLists.get(node);

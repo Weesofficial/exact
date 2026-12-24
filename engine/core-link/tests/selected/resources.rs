@@ -238,6 +238,40 @@ component App:
 }
 
 #[test]
+fn live_sources_require_their_own_decoder_and_a_clock() {
+    let app = r#"source get() -> string:
+  url "https://example.com/item"
+  live
+component App:
+  resource item = get()
+  view:
+    text item
+"#;
+    let mut plan = contract::compile(app).unwrap();
+    let plain = contract::compile(&app.replace("  live\n", "")).unwrap();
+    for (p, enabled) in [(&plain, false), (&plan, true)] {
+        let links = exact_core_link::emit(p).unwrap();
+        assert_eq!(links.contains(".with_live_reads()"), enabled);
+        let mac = exact_core_link::emit_appkit(p, false, false, true, false).unwrap();
+        assert_eq!(mac.contains(".with_page()"), enabled);
+        // The read is the app's only timing need.
+        assert_eq!(exact_core_plan::never_wakes(p), !enabled);
+        assert_eq!(
+            exact_core_plan::host_facts::reads_window_visibility(p),
+            enabled
+        );
+        let bytes = p.encode();
+        let base = exact_plan::Plan::decode_admitted::<{ exact_plan::table_id::BASE_MASK }>(&bytes);
+        assert_eq!(base.is_err(), enabled);
+        let decoded = exact_plan::Plan::decode(&bytes).unwrap();
+        assert_eq!(decoded.is_live(p.fetches[0].source), enabled);
+        assert_eq!(decoded.encode(), bytes);
+    }
+    plan.lives.push(plan.lives[0].clone());
+    assert!(plan.validate().is_err());
+}
+
+#[test]
 fn only_app_members_select_the_array_writer() {
     let family = "  resource files = path(id) for id in ids key=id as shape string";
     let http = "  resource answers = read(id) for id in ids key=id as shape number";

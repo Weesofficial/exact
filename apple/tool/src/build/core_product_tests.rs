@@ -1034,7 +1034,7 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
 }
 
 #[test]
-fn standalone_wall_clock_is_selected_by_exact_time_alone() {
+fn standalone_wall_clock_selects_preferences_only_with_catalogs() {
     let hello = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     let viewport = contract::compile(
         r#"type Size = { width: number }
@@ -1062,11 +1062,14 @@ component App:
 "#,
     )
     .unwrap();
+    let catalog =
+        contract::compile_path(&root().join("semantics/corpus/localized/texts.contract")).unwrap();
     for (app, selected) in [
         (&hello, false),
         (&viewport, false),
         (&wall, true),
         (&place, true),
+        (&catalog, true),
     ] {
         let ordinary = SessionArchive::for_plan(app, false, None);
         assert_eq!(ordinary.is_some(), selected);
@@ -1084,6 +1087,10 @@ component App:
             assert_eq!(header.contains(&symbol), selected);
             assert_eq!(registry.contains(&symbol), selected);
             assert_eq!(registry.contains("observeWallClock"), selected);
+            assert_eq!(
+                registry.contains("currentLocaleDidChangeNotification"),
+                app.locale.is_some()
+            );
         }
         for piece in ["session", "inputs"] {
             let plan = own.ios_plan(false, ("rust", "aarch64-apple-ios", piece), false);
@@ -1091,6 +1098,10 @@ component App:
             assert_eq!(
                 args.iter().any(|arg| arg.contains("exact_wall_clock")),
                 selected
+            );
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_localized")),
+                app.locale.is_some()
             );
             assert_eq!(plan.uses_no_std(), piece == "session");
         }

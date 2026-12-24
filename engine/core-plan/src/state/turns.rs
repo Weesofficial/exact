@@ -22,17 +22,23 @@ impl State {
         &mut self,
         plan: &'p Plan,
         mut facts: Option<HostFacts>,
+        #[cfg(exact_localized)] pending: Option<&super::locale::Device>,
     ) -> (Option<(SlotsId, &'p str)>, Option<HostFacts>) {
+        #[cfg(exact_localized)]
         let locale = plan.locale.and_then(|slot| {
-            let requested = facts.as_ref().map_or("", |f| f.locale.as_str());
-            #[cfg(exact_localized)]
-            let requested = if self.locale.as_ref().is_some_and(|d| d.overridden) {
-                self.graph.slots[slot.0 as usize].value.as_str()?
+            let device = pending.or(self.locale.as_deref())?;
+            let table = if device.overridden {
+                plan.resolve_locale(self.graph.slots[slot.0 as usize].value.as_str()?)?
             } else {
-                requested
+                plan.str(device.system)
             };
-            Some((slot, plan.resolve_locale(requested)?))
+            Some((slot, table))
         });
+        #[cfg(not(exact_localized))]
+        let locale: Option<(SlotsId, &str)> = {
+            debug_assert!(plan.locale.is_none());
+            None
+        };
         let previous = self.data.as_mut().filter(|_| DATA).and_then(|data| {
             if let Some((_, table)) = locale {
                 data.host_facts()?;
@@ -483,7 +489,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         #[cfg(exact_localized)]
         let device =
             super::locale::Device::sample(&self.plan, Some(&next), state.locale.as_deref());
-        let (locale, previous) = state.stage_host_facts::<DATA>(&self.plan, Some(next));
+        let (locale, previous) = state.stage_host_facts::<DATA>(
+            &self.plan,
+            Some(next),
+            #[cfg(exact_localized)]
+            device.as_deref(),
+        );
         let mut intents = match &state.data {
             Some(data) if previous.is_some() => refresh_rows(data.host_fact_rows()),
             _ => ActionIntents::default(),

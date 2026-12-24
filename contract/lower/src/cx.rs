@@ -33,6 +33,8 @@ pub enum StopMode {
 pub struct LowerOptions {
     /// True only for an explicit Android publication or check.
     pub android_target: bool,
+    /// True only for an explicit iOS publication or check.
+    pub ios_target: bool,
     /// Admit web-only handlers during a web build or language check.
     pub web_target: bool,
     /// Recheck named paths after expansion for opted-in web tables.
@@ -135,6 +137,7 @@ impl LowerReads {
 #[derive(Default)]
 pub(crate) struct LowerCx {
     pub android_target: bool,
+    pub ios_target: bool,
     pub web_target: bool,
     pub native_scene: bool,
     pub reserve_literals: bool,
@@ -202,6 +205,7 @@ impl LowerCx {
     pub(crate) fn from_options(options: LowerOptions) -> Self {
         Self {
             android_target: options.android_target,
+            ios_target: options.ios_target,
             web_target: options.web_target,
             reserve_literals: options.reserve_literals,
             icon_paths: options.observe_icon_paths.then(Vec::new),

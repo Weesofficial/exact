@@ -133,7 +133,7 @@ fn resident_interactive_launches_and_presents() {
         std::process::id()
     ));
     let publication =
-        Resident::launch("dev-interactive", &out, &root().join("apps/hello")).unwrap();
+        Resident::launch_live("dev-interactive", &out, &root().join("apps/hello")).unwrap();
     let mut device = Simulator::named(&format!("interactive-{}", std::process::id())).unwrap();
     let pin = simulator::pin();
     let sim = interactive::HumanSimulator {
@@ -218,5 +218,7 @@ fn resident_launch_omits_the_standalone_record() {
     std::fs::remove_dir_all(&out).unwrap();
 }
 
+#[path = "resident/interactive_http.rs"]
+mod interactive_http;
 #[path = "resident/stages.rs"]
 mod stages;

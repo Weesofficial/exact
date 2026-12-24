@@ -282,7 +282,7 @@ pub(crate) fn admitted(
         ("routes", plan.routes.iter().filter(|r| !r.notfound).nth(1).is_some()
             && plan.routes.iter().all(route) && documents.len() == plan.routes.len()
             && plan.query_params.is_empty()
-            && crate::route_scroll::scroll_kinds(plan).is_empty()),
+            && !crate::route_scroll::scrolls(plan)),
         ("slots", plan.slots.iter().enumerate().all(|(index, s)| {
             router == SlotsId(index as u32) || s.owner.is_none() && !s.persist && !s.late
                 && matches!(plan.type_(s.ty).kind, TypeKind::String | TypeKind::Bool | TypeKind::Number)

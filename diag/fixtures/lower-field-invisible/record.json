@@ -1,0 +1,34 @@
+{
+  "id": "lower-field-invisible",
+  "class": "finding",
+  "severity": "warning",
+  "message": "on iOS, nothing shows where the `input` \"Name\" is until it has focus or text: UIKit draws no border, background or label for a plain text field. Add `placeholder=\"Name\"`, or draw its box with a background, border or shadow",
+  "range": {
+    "file": "app.contract",
+    "start": 177,
+    "end": 182,
+    "line": 8,
+    "column": 7
+  },
+  "lost": null,
+  "expected": null,
+  "actual": null,
+  "related": [],
+  "host_fact": null,
+  "fixes": [
+    {
+      "title": "Explain `lower-field-invisible`",
+      "applicability": "none",
+      "action": {
+        "kind": "command",
+        "argv": [
+          "exact",
+          "explain",
+          "lower-field-invisible"
+        ]
+      }
+    }
+  ],
+  "doc": "diag/REFERENCE.md#lower-field-invisible",
+  "consequences": []
+}

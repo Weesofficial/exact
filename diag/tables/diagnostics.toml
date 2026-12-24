@@ -40,7 +40,8 @@
 # 64: An installed Android builder can refuse module inputs (LLP 1172.008.003 D3).
 # 65: Offline release key generation and signing (LLP 1172.014 E5).
 # 66: A Mac signing input needs a separate recovery step when its digest cannot be verified.
-ids = 66
+# 67: A plain text field that UIKit leaves blank gets a warning naming its fix.
+ids = 67
 
 # The reference page's sections, in order. A section lists the ids that start
 # with each of its prefixes, in prefix order then table order. Every id matches
@@ -689,6 +690,21 @@ class = "finding"
 severity = "error"
 title = "An inherited dial supplies no value to compute with"
 rule = "An inherited dial leaves presentation unsaid. An expression cannot compute with a platform-owned value: author the dial, or use it directly."
+
+[[diagnostic]]
+id = "lower-field-invisible"
+layer = "lower"
+class = "finding"
+severity = "warning"
+title = "A text field shows nothing on iOS"
+rule = """
+UIKit draws no border, background or label for a plain text field, so one that
+starts empty with no `placeholder` leaves a blank space on the screen. The
+other hosts draw a box for it. A check for iOS warns when the field has no
+background, border or shadow of its own and nothing around it shows one. A
+grouped list, a card or a bar counts. A page background does not. Add a
+`placeholder` or draw the field's box.
+"""
 
 [[diagnostic]]
 id = "lower-termination-bound"

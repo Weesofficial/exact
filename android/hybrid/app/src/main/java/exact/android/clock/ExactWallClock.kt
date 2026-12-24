@@ -31,7 +31,7 @@ internal fun createWithWallClock(
     val created = WallClockNative.create(
         plan, sharedApp, sid, primary, rooted, initialUrl, savedNav, kept, ibc,
         window.width, window.height, window.font, window.top, window.right, window.bottom, window.left, dark,
-        measurer, waker, clock.epochMs, clock.utcOffsetMinutes, clock.timeZone, clock.locale, clock.formatLocale,
+        measurer, waker, clock.epochMs, clock.utcOffsetMinutes, clock.timeZone, preferredLanguages(clock.locale), clock.formatLocale,
         version?.first, version?.second,
     )
     check(created != 0L) { "Could not open the Android clock session" }
@@ -67,7 +67,7 @@ internal data class WallClockSnapshot(
     val formatLocale: String,
 ) {
     fun refresh(handle: Long, nowMs: Long): Boolean =
-        WallClockNative.refresh(handle, nowMs, epochMs, utcOffsetMinutes, timeZone, locale, formatLocale)
+        WallClockNative.refresh(handle, nowMs, epochMs, utcOffsetMinutes, timeZone, preferredLanguages(locale), formatLocale)
 }
 
 /** Refresh a live session on time, zone, offset and locale changes and after a pause (LLP 1027.000.000). */

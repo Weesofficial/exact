@@ -347,7 +347,7 @@ fn ios_paste_refusal_distinguishes_text_from_image_attachments() {
     count = files.length
   view:
     column:
-      textarea value=draft input=edit paste=pasted aria-label="Note"
+      textarea value=draft input=edit paste=pasted placeholder="Note" aria-label="Note"
 "#;
     let check = |source: &str| {
         super::run(
@@ -422,10 +422,14 @@ fn apple_collection_preflight_selects_the_standalone_product() {
     let source = include_bytes!("../../../apps/notes/release/app.contract").as_slice();
     let manifest = include_bytes!("../../../apps/notes/release/app.json").as_slice();
     let unsigned = include_bytes!("../../../apps/notes/fixtures/local/app.json").as_slice();
-    let local = include_bytes!("../../../apps/notes/fixtures/local/app.contract").as_slice();
+    // A placeholder leaves the collection as the one finding.
+    let local = include_str!("../../../apps/notes/fixtures/local/app.contract").replace(
+        "aria-label=\"New note\"",
+        "placeholder=\"New note\" aria-label=\"New note\"",
+    );
     let account = [("app.contract", source), ("app.json", manifest)];
     let bundled = [account[0], account[1], ("app.ibc", &b"fixture"[..])];
-    let local_app = [("app.contract", local), ("app.json", unsigned)];
+    let local_app = [("app.contract", local.as_bytes()), ("app.json", unsigned)];
     let refused = |files: super::Files<'_>| {
         let (out, _) = super::run("exact check ios --json", files);
         assert_eq!(out.verdict, Verdict::Findings);

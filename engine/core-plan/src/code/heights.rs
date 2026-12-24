@@ -42,25 +42,56 @@ impl Writers {
 
 type Choices = Vec<(Value, bool)>;
 
+pub(super) enum WriterUse {
+    Required,
+    Conditional,
+}
+
 impl crate::LineHeights {
     /// A live pixel suffix already has a reader. Whole literals in other
     /// expressions are linked separately.
     pub fn needs_writers(p: &Plan, b: &BindingsRow) -> bool {
-        let Some(code) = domain::value_expr(p, b) else {
-            return false;
-        };
+        Self::writer_use(p, b).is_some()
+    }
+
+    pub(super) fn writer_use(p: &Plan, b: &BindingsRow) -> Option<WriterUse> {
+        let code = domain::value_expr(p, b)?;
         let bytes = p.code_at(code);
         if crate::direct(&bytes, Op::LoadSlot).is_some() {
-            return true;
+            return Some(WriterUse::Required);
         }
         let mut pixels = false;
+        let mut load = false;
+        let mut choice = None;
+        let mut literal = None;
+        let mut next = Some(0);
         for i in super::Scan::instructions(&bytes) {
             if i.op == Op::BindLocal || i.op == Op::Concat && !pixels {
-                return true;
+                return Some(WriterUse::Required);
             }
             pixels = i.op == Op::Str && p.str(exact_plan::StrId(i.args[0] as u32)) == "px";
+            // Until the first live branch there is only one path. After it,
+            // a jump can supply a guard from outside the preceding instruction.
+            if let Some(start) = next {
+                if i.pc < start {
+                    continue;
+                }
+                let target = i.args[0] as usize;
+                next = match i.op {
+                    Op::Jump => Some(target),
+                    Op::JumpIfFalse => literal.map(|yes| if yes { 0 } else { target }),
+                    Op::JumpIfNone | Op::Map | Op::Filter => None,
+                    _ => next,
+                };
+                literal = (i.op == Op::Bool).then_some(i.args[0] != 0);
+            }
+            // A jump can join a nested guard before the height is chosen.
+            if load && exact_plan::bytecode::returns_value(&bytes, i.pc) == Some(true) {
+                choice = Some(WriterUse::Conditional);
+            }
+            load = matches!(i.op, Op::LoadSlot | Op::LoadDerive);
         }
-        false
+        choice
     }
 
     /// Only a complete set of operands can account for a partial length

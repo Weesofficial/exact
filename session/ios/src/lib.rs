@@ -229,7 +229,7 @@ impl Ios {
             fs::File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut draft_key)),
         )?;
         let draft_key = draft_key.iter().map(|byte| format!("{byte:02x}")).collect();
-        let product = checked(Resident::launch_with(session, &out, app, |name| {
+        let product = checked(Resident::launch_with(session, &out, app, false, |name| {
             exact_session_host::stage::advance(root, name).map_err(Into::into)
         }))?;
         compiler_inputs.check(&out.join("source"))?;

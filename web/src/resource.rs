@@ -1,6 +1,6 @@
 //! The asynchronous slice is held to Engine::deliver until LLP 1172.011 step 3a.
 use crate::control_emission::{choose, optional, pick};
-use crate::events::Template;
+use crate::events::{self, Template};
 pub(crate) use crate::expr::expr;
 use crate::expr::{lower, Scope};
 use crate::grouped;
@@ -47,6 +47,7 @@ fn independent_turns(plan: &Plan) -> bool {
         || plan.takes_mouse_record()
         || !plan.mutations.is_empty()
         || plan.facts.replies.enabled()
+        || crate::live_reads::enabled(plan)
         || !plan.resource_pages.is_empty()
         || crate::list_window::enabled(plan)
         || crate::web_persist::has_persisted_slots(plan)
@@ -849,6 +850,7 @@ impl<'a> NodeContext<'a> {
         }
         let mut handlers = Vec::new();
         let mut mounted_action = None;
+        let mut within = String::new();
         let window = crate::list_window::pitch(plan, node_id);
         for id in node.handlers.iter() {
             use exact_plan::EventKind;
@@ -914,24 +916,15 @@ impl<'a> NodeContext<'a> {
                     body.insert_str(0, &crate::routes::dev_link_press(plan));
                 }
             }
-            let extra = crate::active::events::extended(h.event);
+            let extra = events::extended(h.event);
+            let mut capture = String::new();
+            let read = plan.event_field_read(h.action, events::WITHIN);
             if plan.view_event_name(&h).is_none()
                 && (extra || matches!(h.event, EventKind::Press | EventKind::Input))
             {
-                let authored = h.args.len as usize;
-                let count = (plan.action(h.action).params.len as usize)
-                    .checked_sub(authored)
-                    .ok_or("event arguments exceed action parameters")?;
-                let values = crate::active::events::arguments(
-                    event,
-                    count,
-                    event.carried == crate::active::events::Carried::Scroll && window.is_some(),
-                )?;
-                let prefix = values
-                    .iter()
-                    .enumerate()
-                    .map(|(i, v)| format!("const p{}={v};", authored + i))
-                    .collect::<String>();
+                let (prefix, early) =
+                    events::parameters(plan, &h, event, window.is_some(), read.as_deref())?;
+                capture = early;
                 body = prefix + &body;
             }
             let mode_arg = crate::window_mode::argument(plan);
@@ -947,7 +940,20 @@ impl<'a> NodeContext<'a> {
                 if census.data_regions && link {
                     turn = format!("/*split-blur{{*/if(/*}}split-blur*/{turn}/*split-blur{{*/==='Deferred'&&{})e.preventDefault();/*}}split-blur*/", plain_link(plan));
                 }
-                if !(census.development || transactional(plan)) {
+                let transactional = census.development || transactional(plan);
+                let focus = matches!(h.event, EventKind::Focusin | EventKind::Focusout);
+                if let Some(test) = read.filter(|_| focus && plan.shared_focus_path()) {
+                    within = format!(",within:{test}");
+                }
+                let stop = if focus && plan.focus_paths().contains(&id) {
+                    pick(plan.shared_focus_path(), "stopFocus(e);")
+                } else {
+                    pick(
+                        !(transactional && crate::commands::handles_key(plan, &h)),
+                        "e.stopPropagation();",
+                    )
+                };
+                if !transactional {
                     if scope.guarded_resource
                         || guarded(plan, None)
                         || crate::mutation::can_cycle_gates(plan)
@@ -955,9 +961,9 @@ impl<'a> NodeContext<'a> {
                             && crate::routes::wrap_direct_handlers(plan, census.development)
                     {
                         // The control writer settles a field whose edit this turn refuses.
-                        format!("e=>{{e.stopPropagation();{turn}}}")
+                        format!("e=>{{{stop}{capture}{turn}}}")
                     } else {
-                        format!("e=>{{e.stopPropagation();{body}gates();render()}}")
+                        format!("e=>{{{stop}{capture}{body}gates();render()}}")
                     }
                 } else {
                     let control_result = matches!(h.event, EventKind::Input | EventKind::Change)
@@ -966,17 +972,12 @@ impl<'a> NodeContext<'a> {
                         crate::control::admission::writer();
                     }
                     let turn = crate::commands::menu_turn(plan, h.event, turn);
-                    let stop = if crate::commands::handles_key(plan, &h) {
-                        ""
-                    } else {
-                        "e.stopPropagation();"
-                    };
                     let answers = matches!(
                         h.event,
                         EventKind::Reachstart | EventKind::Reachend | EventKind::Hover
                     );
                     let result = pick(control_result || answers, "return ");
-                    format!("e=>{{{stop}{result}{turn}}}")
+                    format!("e=>{{{stop}{capture}{result}{turn}}}")
                 }
             };
             if captures_row {
@@ -985,8 +986,9 @@ impl<'a> NodeContext<'a> {
             press = crate::modules::handler(plan, &h, event, press)?;
             if node.handlers.len > 1 {
                 handlers.push(format!(
-                    "{{press:{press}{}}}",
-                    crate::active::events::event_field(h.event)
+                    "{{press:{press}{}{}}}",
+                    events::event_field(h.event),
+                    std::mem::take(&mut within)
                 ));
             }
             let key = format!("handler {}", id.0);
@@ -1160,7 +1162,7 @@ impl<'a> NodeContext<'a> {
                 props::artwork::namespace(namespace, &node, census.defer_art)
             });
             let row = format!(
-                "{{tag:'{tag}'{namespace_field}{},{fields},{content}{interaction}{event}{inert}{split_row}{scroll_frame}{choice}{pins}{pin}{window}{focus}{media}{native_view}{editor}}}",
+                "{{tag:'{tag}'{namespace_field}{},{fields},{content}{interaction}{event}{within}{inert}{split_row}{scroll_frame}{choice}{pins}{pin}{window}{focus}{media}{native_view}{editor}}}",
                 ["", ",control:1", ",control:2"][control as usize]
             );
             let row = props::artwork::wrap(plan, &node, row);

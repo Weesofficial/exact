@@ -185,26 +185,35 @@ pub(crate) fn collect_and_report(
         walker.check_expr(&f.body, &ret_exp, &format!("fn {}", f.name), &scope, None);
     }
 
-    // 2. Prop defaults (`vn.prop_defaults`).
+    // 2. Prop and inject defaults.
     if let Some(vn) = file.names.vnext() {
         let top = Scope::default();
         for ((comp_name, prop_name), def_expr) in &vn.prop_defaults {
-            let exp = file
+            let Some((ci, c)) = file
                 .components
                 .iter()
                 .enumerate()
                 .find(|(_, c)| c.name == *comp_name)
-                .and_then(|(ci, c)| {
-                    let pi = c.props.iter().position(|p| p.name == *prop_name)?;
-                    types.components.get(ci)?.props.get(pi).cloned()
-                })
+            else {
+                continue;
+            };
+            let mut inputs = c.props.iter().chain(&c.injects);
+            let Some(pi) = inputs.position(|p| p.name == *prop_name) else {
+                continue;
+            };
+            let kind = if pi < c.props.len() { "prop" } else { "inject" };
+            let exp = types
+                .components
+                .get(ci)
+                .and_then(|ct| ct.props.get(pi))
+                .cloned()
                 .filter(|t| !matches!(t, Ty::Unknown))
                 .map(Expected::Ty)
                 .unwrap_or(Expected::Any);
             walker.check_expr(
                 def_expr,
                 &exp,
-                &format!("prop default {comp_name}.{prop_name}"),
+                &format!("{kind} default {comp_name}.{prop_name}"),
                 &top,
                 None,
             );
@@ -322,6 +331,7 @@ pub(crate) fn collect_and_report(
                     | "type-template-part"
                     | "type-operand"
                     | "type-prop"
+                    | "type-provide"
                     | "type-mismatch"
                     | "type-action-arg"
             ))

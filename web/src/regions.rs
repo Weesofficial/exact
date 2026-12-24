@@ -44,6 +44,8 @@ pub(crate) struct Document {
     pub cold: crate::control::ColdControls,
     pub rebind_controls: bool,
     pub stamp_keys: bool,
+    /// The markup holds the first rows of a virtualized list.
+    pub window_baked: bool,
     pub view: std::ops::Range<usize>,
     pub edits: Vec<Edit>,
     pub sites: BTreeMap<exact_plan::NodesId, bool>,

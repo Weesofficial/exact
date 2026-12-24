@@ -5,7 +5,7 @@ use exact_core_data::host_facts::HostFacts;
 use exact_plan::strings::format_tag;
 
 pub(super) struct Device {
-    system: String,
+    pub(super) system: StrId,
     regional: String,
     pub(super) overridden: bool,
 }
@@ -17,13 +17,20 @@ impl Device {
         old: Option<&Self>,
     ) -> Option<Box<Self>> {
         plan.locale?;
-        let system = facts.map_or("", |f| f.locale.as_str());
+        let languages = facts.map_or(&[][..], |f| {
+            if f.preferred_languages.is_empty() {
+                core::slice::from_ref(&f.locale)
+            } else {
+                f.preferred_languages.as_slice()
+            }
+        });
+        let system = plan.resolve_languages(languages)?;
         let regional = facts.map_or("", regional);
         if old.is_some_and(|d| d.system == system && d.regional == regional) {
             return None;
         }
         Some(Box::new(Self {
-            system: system.to_owned(),
+            system,
             regional: regional.to_owned(),
             overridden: old.is_some_and(|d| d.overridden),
         }))
@@ -50,14 +57,12 @@ impl Device {
                 pc,
                 op: Opcode::Command,
             })?;
-        let requested = if preference.is_empty() {
-            self.system.as_str()
+        let table = if preference.is_empty() {
+            plan.str(self.system)
         } else {
-            preference
+            plan.resolve_locale(preference)
+                .ok_or(Trap::Malformed { pc })?
         };
-        let table = plan
-            .resolve_locale(requested)
-            .ok_or(Trap::Malformed { pc })?;
         writes.push((
             plan.locale.ok_or(Trap::Malformed { pc })?,
             Value::str(table),

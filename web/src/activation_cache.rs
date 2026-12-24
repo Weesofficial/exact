@@ -6,14 +6,16 @@
 //! `resource::script` inputs. This module captures the complete set of inputs that
 //! `resource::script` reads from `Plan`, `Page`, and `Census` into an explicit hashable key
 //! `ActivationInput`, stores the emitted `ActivationOutput`, and replays it identically on
-//! cache hits.
+//! cache hits. Route workers share one cache. A worker that needs a script another one is
+//! computing waits for it.
 
 use crate::census::Census;
 use crate::plan::{Facts, Plan};
-use crate::projection::Page;
+use crate::projection::{styles::LayoutDefaults, Page};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 /// Complete key of every input `resource::script` reads across documents of one publication.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -26,7 +28,13 @@ pub(crate) struct ActivationInput {
     unreachable_destructive: BTreeSet<u32>,
     viewport_bake_keys: Vec<(u32, bool)>,
     tx_constant_derives_hash: [u8; 32],
-    flags: [bool; 21],
+    mounted_shadows: BTreeSet<usize>,
+    inline_ground: Option<u32>,
+    flags: [bool; 22],
+    /// What the page and earlier pages selected. The output holds the same flags after the
+    /// script, so a page takes it only when it starts from the same ones.
+    script_flags: ScriptFlags<bool>,
+    selections: [bool; 11],
 }
 
 /// Complete output written by `resource::script` onto `Page` and `Census`.
@@ -40,8 +48,12 @@ struct ActivationOutput {
     view_helpers: crate::expr::Helpers,
     boot: crate::tx_lazy::Boot,
     row_helpers: String,
-    css_uses_delta: Vec<(usize, usize)>,
+    drag_style: String,
+    css_uses_delta: Vec<(Arc<str>, usize)>,
     // Census deltas
+    layout_defaults: LayoutDefaults,
+    press_rules: Vec<(usize, String)>,
+    ink_order: &'static str,
     route_selectors: BTreeMap<(String, String), usize>,
     mode_css: BTreeMap<(String, usize), String>,
     emitted: BTreeMap<String, BTreeSet<&'static str>>,
@@ -105,27 +117,93 @@ fn script_flags(facts: &Facts) -> ScriptFlags<&Cell<bool>> {
 
 #[derive(Default)]
 pub(crate) struct ActivationCache {
-    entries: HashMap<ActivationInput, ActivationOutput>,
+    /// `None` while a worker computes the script.
+    entries: HashMap<ActivationInput, Option<Arc<ActivationOutput>>>,
     #[cfg(test)]
     pub(crate) hits: usize,
     #[cfg(test)]
     pub(crate) misses: usize,
+    #[cfg(test)]
+    waiting: usize,
+}
+
+#[derive(Default)]
+pub(crate) struct SharedActivationCache {
+    state: Mutex<ActivationCache>,
+    ready: Condvar,
+}
+
+/// The right to compute one script. Dropping it hands over the output, or, after a refusal,
+/// an error or a panic, lets a waiting worker compute the script.
+struct Claim<'a> {
+    cache: &'a SharedActivationCache,
+    key: ActivationInput,
+    output: Option<ActivationOutput>,
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        let mut cache = self.cache.lock();
+        if let Some(output) = self.output.take() {
+            #[cfg(test)]
+            {
+                cache.misses += 1;
+            }
+            cache
+                .entries
+                .insert(self.key.clone(), Some(Arc::new(output)));
+        } else {
+            cache.entries.remove(&self.key);
+        }
+        self.cache.ready.notify_all();
+    }
+}
+
+impl SharedActivationCache {
+    /// A panic leaves the table whole: it is only held to look up or replace an entry.
+    pub(crate) fn lock(&self) -> MutexGuard<'_, ActivationCache> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The output for `key`, or the right to compute it.
+    fn output(&self, key: ActivationInput) -> Result<Arc<ActivationOutput>, Claim<'_>> {
+        let mut cache = self.lock();
+        while let Some(entry) = cache.entries.get(&key) {
+            if let Some(output) = entry.clone() {
+                #[cfg(test)]
+                {
+                    cache.hits += 1;
+                }
+                return Ok(output);
+            }
+            #[cfg(test)]
+            {
+                cache.waiting += 1;
+            }
+            let woken = self.ready.wait(cache);
+            cache = woken.unwrap_or_else(PoisonError::into_inner);
+        }
+        cache.entries.insert(key.clone(), None);
+        Err(Claim {
+            cache: self,
+            key,
+            output: None,
+        })
+    }
 }
 
 impl ActivationCache {
     /// Whether `resource::script` can be safely memoized for this build mode.
-    /// Development builds collect inspector and edit records while emitting the view.
     pub(crate) fn eligible(plan: &Plan, census: &Census) -> bool {
-        !census.development
-            && census.paint.is_none()
+        census.paint.is_none()
             && census.edit_scripts.is_none()
-            && census.sites.is_empty()
+            && (census.development || census.sites.is_empty())
             && census.embed.is_none()
             && census.fragment.is_none()
             && plan.facts.cold_region.is_none()
     }
 
-    pub(crate) fn key(plan: &Plan, page: &Page, census: &Census) -> ActivationInput {
+    pub(crate) fn key(plan: &Plan, page: &mut Page, census: &mut Census) -> ActivationInput {
         ActivationInput {
             route_arms: plan.facts.route_arms.clone(),
             cold: page.cold,
@@ -140,6 +218,10 @@ impl ActivationCache {
                 .map(|(&k, (_, b))| (k, *b))
                 .collect(),
             tx_constant_derives_hash: plan.facts.tx_constant_derives.hash(),
+            mounted_shadows: census.mounted_shadows.clone(),
+            inline_ground: census.inline_ground.map(|site| site.0),
+            script_flags: script_flags(&plan.facts).map(Cell::get),
+            selections: selections(page, census).map(|flag| *flag),
             flags: [
                 census.pattern_cover,
                 plan.facts.variable_address,
@@ -155,6 +237,7 @@ impl ActivationCache {
                 page.cold_control.is_some(),
                 page.initial_read,
                 page.window_baked,
+                page.covered,
                 // A control writer already removes the script on every document.
                 page.stamp_keys && !crate::projection::nodes::controlled(plan),
                 plan.facts.mounted_turn,
@@ -168,39 +251,27 @@ impl ActivationCache {
     }
 
     pub(crate) fn run(plan: &Plan, page: &mut Page, census: &mut Census) -> Result<(), String> {
-        let Some(cache_rc) = Self::eligible(plan, census)
-            .then(|| census.activation_cache.clone())
-            .flatten()
-        else {
+        census.press_rules.clear();
+        let cache = census.activation_cache.clone();
+        let Some(cache) = cache.filter(|_| Self::eligible(plan, census)) else {
             return crate::resource::script(plan, page, census);
         };
         let key = Self::key(plan, page, census);
-        {
-            let cache = cache_rc.borrow();
-            if let Some(output) = cache.entries.get(&key) {
-                apply_output(plan, page, census, output);
-                #[cfg(test)]
-                {
-                    drop(cache);
-                    cache_rc.borrow_mut().hits += 1;
-                }
+        let mut claim = match cache.output(key) {
+            Ok(output) => {
+                apply_output(plan, page, census, &output);
                 return Ok(());
             }
-        }
-        let prev_mode_css = census.mode_css.clone();
+            Err(claim) => claim,
+        };
         let prev_emitted_handlers = census.emitted_handlers;
         let prev_css_uses = census.css_sheet.snapshot_uses();
-        // The document's own materials are not the script's.
+        // What the document's own markup selected is not the script's.
         let materials = plan.facts.materials.take();
+        let layout_defaults = std::mem::take(&mut census.layout_defaults);
         crate::resource::script(plan, page, census)?;
         if census.refusals.is_empty() {
-            let mut mode_css = BTreeMap::new();
-            for (k, v) in &census.mode_css {
-                if prev_mode_css.get(k) != Some(v) {
-                    mode_css.insert(k.clone(), v.clone());
-                }
-            }
-            let output = ActivationOutput {
+            claim.output = Some(ActivationOutput {
                 activation: page.activation.clone(),
                 activation_view: page.activation_view.clone(),
                 activation_module: page.activation_module,
@@ -210,9 +281,13 @@ impl ActivationCache {
                 view_helpers: page.view_helpers,
                 boot: page.boot,
                 row_helpers: page.row_helpers.clone(),
+                drag_style: page.drag_style.clone(),
                 css_uses_delta: census.css_sheet.diff_uses(&prev_css_uses),
+                layout_defaults: census.layout_defaults,
+                press_rules: std::mem::take(&mut census.press_rules),
+                ink_order: census.ink_order,
                 route_selectors: census.route_selectors.clone(),
-                mode_css,
+                mode_css: census.mode_css.clone(),
                 emitted: census.emitted.clone(),
                 document_handlers: census.document_handlers.clone(),
                 emitted_handlers: census
@@ -226,15 +301,11 @@ impl ActivationCache {
                 selections: selections(page, census).map(|flag| *flag),
                 materials: plan.facts.materials.borrow().clone(),
                 local_insets_fact: plan.facts.local_insets.get(),
-            };
-            let mut cache = cache_rc.borrow_mut();
-            #[cfg(test)]
-            {
-                cache.misses += 1;
-            }
-            cache.entries.insert(key, output);
+            });
         }
+        drop(claim);
         plan.facts.materials.borrow_mut().extend(materials);
+        census.layout_defaults.include(&layout_defaults);
         Ok(())
     }
 }
@@ -250,7 +321,15 @@ fn apply_output(plan: &Plan, page: &mut Page, census: &mut Census, out: &Activat
     page.view_helpers = out.view_helpers;
     page.boot = out.boot;
     page.row_helpers.clone_from(&out.row_helpers);
+    page.drag_style.clone_from(&out.drag_style);
 
+    census.layout_defaults.include(&out.layout_defaults);
+    for (site, rule) in &out.press_rules {
+        census.press_rule(*site, rule);
+    }
+    if !out.ink_order.is_empty() {
+        census.ink_order = out.ink_order;
+    }
     for (k, v) in &out.route_selectors {
         if census.route_selectors.get(k) != Some(v) {
             census.route_selectors.insert(k.clone(), *v);
@@ -296,101 +375,5 @@ fn apply_output(plan: &Plan, page: &mut Page, census: &mut Census, out: &Activat
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{plan::ConstantDerives, prepare_recorded};
-
-    #[test]
-    fn seeded_activation_cache_tx_split_constant_derives_matches_uncached() {
-        let src = r##"type Doc = { slug: string, title: string, body: string }
-fn allDocs() -> Doc[] = [1, 2, 3, 4, 5, 6].map(i => Doc(
-  slug=`doc-${i}`,
-  title=`Guide ${i}`,
-  body=`Detailed technical reference guide ${i} covering multi-page static publication caching, CSS sheet replay, and transactional route splitting.`
-))
-routes nav
-  home "/" render=build
-  doc "/docs/:slug" render=build pages=allDocs().map(d => d.slug)
-  notfound render=build
-component App
-  state q = ""
-  state tab = "a"
-  derive docs = allDocs()
-  derive cur = top(nav)
-  derive active = cur.name == "doc" ? first(docs.filter(d => d.slug == cur.params.slug)) : none
-  action follow(u: string)
-    nav = go(nav, u)
-  action editQ(v: string)
-    q = v
-  action pick(t: string)
-    tab = t
-  view
-    column navigationKey=`${cur.id}` navigate=follow padding=16 background-color="#ffffff"
-      header padding=12 background-color="#f8fafc" backgroundMaterial=(tab == "a" ? "sidebar" : "regular")
-        link href=path("home")
-          text "Home"
-        input type="text" value=q input=editQ aria-label="Search" padding=8
-      if cur.name == "home"
-        column gap=8 padding=12
-          h1 "Portal Home"
-          for d in docs key=d.slug
-            link href=path("doc", d.slug) padding=8
-              text d.title
-      elif cur.name == "doc":
-        match active
-          case some(d)
-            column gap=8 padding=12
-              head title=d.title description=d.body
-              h1 d.title
-              text d.body
-              row role="tablist" gap=8
-                button role="tab" press=pick("a") padding=8
-                  text "A"
-                button role="tab" press=pick("b") padding=8
-                  text "B"
-              text (tab == "a" ? d.title : d.body)
-          case none
-            text "Missing"
-      else
-        text "404"
-"##;
-        let (_dir, mut request) = crate::regressions_tests::fixture(src);
-        request.development = false;
-        let mut c_on = Census::default();
-        let on = prepare_recorded(&request, &mut c_on).unwrap();
-
-        let mut c_off = Census::default();
-        std::rc::Rc::get_mut(&mut c_off.publication_work)
-            .unwrap()
-            .disable_activation_cache = true;
-        let off = prepare_recorded(&request, &mut c_off).unwrap();
-
-        assert_eq!(c_on.publication_work.row_label_scans.get(), 1);
-        assert_eq!(c_off.publication_work.row_label_scans.get(), 1);
-        let cache = c_on.activation_cache.as_ref().unwrap().borrow();
-        assert!(
-            cache.hits >= 5,
-            "6 concrete /docs/:slug pages with folded tx_constant_derives must hit ActivationCache (hits={}, misses={})",
-            cache.hits,
-            cache.misses
-        );
-        assert_eq!(
-            on.files, off.files,
-            "ActivationCache output must be 100% byte-identical to uncached build"
-        );
-
-        // Seeded mutation (W1): differing tx_constant_derives must produce distinct cache keys.
-        let compiled = contract::compile(src).unwrap();
-        let mut p1 = Plan::new(&compiled);
-        let mut p2 = Plan::new(&compiled);
-        p1.facts.tx_constant_derives = ConstantDerives::new(BTreeMap::from([(0u32, "[1]".into())]));
-        p2.facts.tx_constant_derives = ConstantDerives::new(BTreeMap::from([(0u32, "[2]".into())]));
-        let page = Page::default();
-        let census = Census::default();
-        assert_ne!(
-            ActivationCache::key(&p1, &page, &census),
-            ActivationCache::key(&p2, &page, &census),
-            "different folded constant derives must never share an ActivationCache entry"
-        );
-    }
-}
+#[path = "activation_cache_tests.rs"]
+mod tests;

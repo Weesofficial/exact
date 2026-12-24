@@ -81,6 +81,30 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
 }
 
 #[test]
+fn canvas_catalogs_select_the_reader_and_device_languages() {
+    let source = include_str!("../../tests/canvas/resident/app.contract");
+    let file = root().join("semantics/corpus/localized/texts.contract");
+    let plain = contract::compile(source).unwrap();
+    let translated = source.replace("text \"Change\"", "text t(\"plain\")");
+    let translated = contract::compile_path_source(&file, &translated).unwrap();
+    for (plan, localized) in [(plain, false), (translated, true)] {
+        assert_eq!(plan.locale.is_some(), localized);
+        for host in [
+            Host::Standalone {
+                ibex_carrier: false,
+                app_http: false,
+            },
+            Host::Resident(ResidentKind::Canvas),
+        ] {
+            let resident = matches!(host, Host::Resident(_));
+            let flags = Configuration::for_plan(&plan, resident).rust_flags(host, false);
+            assert_eq!(flags.contains("exact_localized"), localized, "{flags}");
+            assert_eq!(flags.contains("exact_wall_clock"), localized, "{flags}");
+        }
+    }
+}
+
+#[test]
 fn canvas_clock_follows_the_plan_without_adding_an_archive() {
     for (source, clock) in [
         (

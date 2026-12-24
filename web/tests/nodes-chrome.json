@@ -283,7 +283,7 @@
   },
   {
    "property": "scrollRestoration",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the session of a site with routes reads it"
   },
   {
    "property": "scrollStart",

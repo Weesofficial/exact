@@ -478,7 +478,7 @@ pub fn schema() -> ModuleSchema {
         ],
         providers: vec![ProviderDecl {
             name: "default".into(),
-            default_for_targets: vec![Target::Ios, Target::Android, Target::Web, Target::Macos],
+            default_for_targets: vec![Target::Ios, Target::Android, Target::Web, Target::Macos, Target::Linux],
             targets: vec![
                 limited(
                     Target::Ios,
@@ -507,7 +507,12 @@ pub fn schema() -> ModuleSchema {
                     vec!["local".into()],
                     "macOS supports scheduleLocal only. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
                 ),
-                refused(Target::Linux, desktop),
+                limited(
+                    Target::Linux,
+                    "org.freedesktop.portal.Notification",
+                    vec!["local".into()],
+                    "Linux supports scheduleLocal only. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
+                ),
                 refused(Target::Windows, desktop),
                 refused(Target::Tvos, "tvOS does not show interactive notification banners."),
             ],

@@ -203,6 +203,21 @@ fn literal_regions_survive_css_expansion() {
     assert!(site.result["regions"]["templates"]["detail"].is_string());
 }
 
+/// The app places the box, and the page still scrolls there.
+#[test]
+fn a_page_with_its_own_scroll_box_has_no_literal_regions() {
+    let source = include_str!("commit-windows/handoff-literal/app.contract");
+    for (own, split) in [
+        ("", true),
+        (" overflow-y=\"auto\" scroll-restoration=\"manual\"", false),
+    ] {
+        let source = format!("{source}      column height=40{own}:\n        text \"Own\"\n");
+        let site = publish_with("literal-own-box", &source, false, |_| ());
+        let detail = &site.result["regions"]["templates"]["detail"];
+        assert_eq!(detail.is_string(), split, "{detail}");
+    }
+}
+
 #[test]
 fn release_literal_fixture_publishes() {
     publish(

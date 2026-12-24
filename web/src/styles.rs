@@ -573,7 +573,7 @@ impl super::Page {
 }
 
 /// Collected from cold elements and live templates for one publication.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct LayoutDefaults {
     pub(crate) markdown: crate::markup::Markers,
     heading: bool,
@@ -582,6 +582,14 @@ pub(crate) struct LayoutDefaults {
 }
 
 impl LayoutDefaults {
+    pub(crate) fn include(&mut self, other: &Self) {
+        self.markdown.outside |= other.markdown.outside;
+        self.markdown.inside |= other.markdown.inside;
+        self.heading |= other.heading;
+        self.button |= other.button;
+        self.rule |= other.rule;
+    }
+
     pub fn mark(
         &mut self,
         tag: &str,

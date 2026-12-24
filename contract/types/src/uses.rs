@@ -570,6 +570,8 @@ pub(crate) fn prefer_call_sites(
         "type-action-signature",
         "type-action-prop-shape",
         "type-action-provide-shape",
+        "syntax-slot-name-taken",
+        "type-provide",
     ] {
         for e in errors.iter().filter(|e| e.id == id) {
             sites.push(e.clone());

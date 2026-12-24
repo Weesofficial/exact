@@ -367,6 +367,9 @@ pub(crate) fn staged_hello_command(
     if !plan.functions.is_empty() {
         code.push_str(exact_plan::code_links::FUNCTION_SUFFIX);
     }
+    if plan.has_live_sources() {
+        code.push_str(exact_plan::code_links::LIVE_SUFFIX);
+    }
     command.env("EXACT_ORIGIN_CODE", code);
     Ok(command)
 }

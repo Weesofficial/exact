@@ -12,8 +12,8 @@
 //! bits, every NaN one. Trigonometry uses exact_motion::math (libm 0.2.16),
 //! with tiny inputs, reduction boundaries and large inputs through 1e300.
 //! Each case also carries a numeral and two dates:
-//! `parseNumber` of the numeral and `calendarDiff` of the dates in years and
-//! in months (LLP 1102 §3.1, §3.4), as `exact_stdlib` reads them;
+//! `parseNumber` of the numeral and `calendarDiff` of the dates in years,
+//! months and days (LLP 1102 §3.1, §3.4), as `exact_stdlib` reads them;
 //! and two digit counts: `toFixed(a, d)`, `formatDecimal(a, g)` and
 //! `formatDecimal(trunc(a), g)` (§3.2), as the `format` capability prints.
 
@@ -25,7 +25,7 @@ use exact_stdlib::{number as stdnum, time as stdtime};
 use std::path::Path;
 use std::process::Command;
 
-const OPS: [&str; 25] = [
+const OPS: [&str; 26] = [
     "+",
     "-",
     "*",
@@ -48,6 +48,7 @@ const OPS: [&str; 25] = [
     "parseNumber",
     "years",
     "months",
+    "days",
     "toFixed",
     "formatDecimal",
     "formatDecimal∘trunc",
@@ -83,7 +84,8 @@ fn expected(c: &Case) -> String {
     let (a, b, n) = (c.a, c.b, c.n);
     let bit = |p: bool| if p { '1' } else { '0' };
     let opt = |v: Option<String>| v.unwrap_or_else(|| "none".into());
-    let diff = |months| opt(stdtime::calendar_diff(&c.from, &c.to, months).map(|n| n.to_string()));
+    use stdtime::CalendarUnit::*;
+    let diff = |unit| opt(stdtime::calendar_diff(&c.from, &c.to, unit).map(|n| n.to_string()));
     // `toFixed` and `formatDecimal` read no table: a plan with none serves.
     let plan = exact_plan::builder::PlanBuilder::new(exact_schema::SCHEMA_DIGEST, 1)
         .finish()
@@ -97,7 +99,7 @@ fn expected(c: &Case) -> String {
         None => "refused".into(),
     };
     format!(
-        "{:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {}{}{} {} {} {} {} {} {}",
+        "{:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {}{}{} {} {} {} {} {} {} {}",
         canon(a + b),
         canon(a - b),
         canon(a * b),
@@ -118,8 +120,9 @@ fn expected(c: &Case) -> String {
         bit(a <= b),
         bit(a == b),
         opt(stdnum::parse_number(&c.numeral).map(|x| format!("{:016x}", canon(x)))),
-        diff(false),
-        diff(true),
+        diff(Years),
+        diff(Months),
+        diff(Days),
         fmt(Stdlib::ToFixed, a, c.d),
         fmt(Stdlib::FormatDecimal, a, c.g),
         fmt(Stdlib::FormatDecimal, a.trunc(), c.g),
@@ -416,7 +419,7 @@ match line.splitOn \" \" with\n    \
 match OracleText.hexN 16 0 sa.toList, OracleText.hexN 16 0 sb.toList, sn.toNat?, sd.toNat?, sg.toNat? with\n      \
 | some (x, _), some (y, _), some n, some fd, some fg =>\n        \
 let a := F64.ofBits (UInt64.ofNat x)\n        let b := F64.ofBits (UInt64.ofNat y)\n        \
-out.putStrLn s!\"{{cb (a + b)}} {{cb (a - b)}} {{cb (a * b)}} {{cb (a / b)}} {{cb (Number.fmod a b)}} {{cb a.floor}} {{cb (Number.jsMax a b)}} {{cb (Number.jsMin a b)}} {{cb (Number.trunc a)}} {{cb (-a)}} {{cb (F64.ofNat n)}} {{cb a.ceil}} {{cb a.jsRound}} {{cb a.sin}} {{cb a.cos}} {{cb ((Value.sum [.num a, .num b, .num (-a)]).getD F64.nan)}} {{bit (decide (a < b))}}{{bit (decide (a ≤ b))}}{{bit (a == b)}} {{opt cb (Str.parseNumber num)}} {{opt toString (Str.calendarDiff d1 d2 false)}} {{opt toString (Str.calendarDiff d1 d2 true)}} [{{Format.toFixed a fd}}] [{{Format.formatDecimal a fg}}] [{{Format.formatDecimal (Number.trunc a) fg}}]\"\n      \
+out.putStrLn s!\"{{cb (a + b)}} {{cb (a - b)}} {{cb (a * b)}} {{cb (a / b)}} {{cb (Number.fmod a b)}} {{cb a.floor}} {{cb (Number.jsMax a b)}} {{cb (Number.jsMin a b)}} {{cb (Number.trunc a)}} {{cb (-a)}} {{cb (F64.ofNat n)}} {{cb a.ceil}} {{cb a.jsRound}} {{cb a.sin}} {{cb a.cos}} {{cb ((Value.sum [.num a, .num b, .num (-a)]).getD F64.nan)}} {{bit (decide (a < b))}}{{bit (decide (a ≤ b))}}{{bit (a == b)}} {{opt cb (Str.parseNumber num)}} {{opt toString (Str.calendarDiff d1 d2 \"years\")}} {{opt toString (Str.calendarDiff d1 d2 \"months\")}} {{opt toString (Str.calendarDiff d1 d2 \"days\")}} [{{Format.toFixed a fd}}] [{{Format.formatDecimal a fg}}] [{{Format.formatDecimal (Number.trunc a) fg}}]\"\n      \
 | _, _, _, _, _ => out.putStrLn \"?\"\n    \
 | _ => out.putStrLn \"?\"\n",
         data = data.display().to_string()

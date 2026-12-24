@@ -65,8 +65,9 @@ fn page_zoom_preserves_the_scroll_anchor_native_geometry_and_window_insets() {
         .unwrap()
         .0;
     let applier = include_str!("../../swift/Applier.swift");
-    let grid = &applier[applier.find("struct PixelGrid").unwrap()
-        ..applier.find("// Changes to a caption").unwrap()];
+    let placed = include_str!("../../swift/Placement.swift");
+    let grid = &placed
+        [placed.find("struct PixelGrid").unwrap()..placed.find("extension SessionView {").unwrap()];
     let (document_grid, _) = include_str!("../../swift/DocumentMotion.swift")
         .split_once("@MainActor struct MacDocumentMotion")
         .unwrap();
@@ -74,9 +75,9 @@ fn page_zoom_preserves_the_scroll_anchor_native_geometry_and_window_insets() {
         .lines()
         .find(|line| line.contains("let hasSurfaces ="))
         .unwrap();
-    let placement = &applier[applier.find("  func placement(").unwrap()
-        ..applier
-            .find("  @discardableResult\n  private func reorderSubviews")
+    let placement = &placed[placed.find("  func placement(").unwrap()
+        ..placed
+            .find("  @discardableResult\n  func reorderSubviews")
             .unwrap()];
     let route = include_str!("../../swift/RoutePlacement.swift");
     let attach = &route[route.find("  func attachRoute(").unwrap()..];

@@ -79,6 +79,13 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
   `"day-time"` adds ` at 11:30 PM`; `"list"` is Mail's; `"section"` a chat's separator.
 - Label an `input type="date"` value with `formatDate(due, 0, "medium")`.
   A `YYYY-MM-DD` key keeps its day at any valid offset; invalid dates print `""`.
+- For a weekly chart, show `formatDate(key, 0, "weekday-narrow")` and set
+  `aria-label=formatDate(key, 0, "weekday")` on the same text. For
+  `2026-09-03`, the labels are `T` and `Thursday` in English, `木` and
+  `木曜日` in Japanese. Narrow labels can repeat, so keep the date as the key.
+- Count calendar days with `calendarDiff(start, end, "days")`. March 7 to March 9
+  spans two days even when the clocks move forward. Reversing the keys gives
+  `some(-2)`. An invalid key gives `none`.
 - `utcOffset` is the current offset. Subtracting 86400000 milliseconds can miss a local day
   when clocks change. Pin `epoch` and `time-zone` in tests. Without them the date is 1970-01-01 UTC.
 

@@ -60,6 +60,7 @@ fn literal(p: &Plan, b: &Binding, expected: &str) -> bool {
 pub(super) fn supports(p: &Plan) -> bool {
     (p.router.is_some() || p.routes.is_empty())
         && p.timers.is_empty()
+        && !p.has_live_sources()
         && p.keyframes.is_empty()
         && !entry::may_show_dialog(p)
         && p.nodes.iter().all(|n| node(p, n))

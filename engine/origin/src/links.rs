@@ -4,7 +4,7 @@ use records::origin::EditLink;
 
 /// Whether launch needs a wall time or a device locale.
 pub fn reads_wall_clock(opened: &CollectionPlan) -> bool {
-    opened.plan().locale.is_some() || exact_origin_state::time::reads_wall_clock(opened.plan())
+    exact_origin_state::time::reads_wall_clock(opened.plan())
 }
 
 /// Whether the origin's executable code units read the elapsed clock.

@@ -173,7 +173,7 @@ export async function compareRoute(p,path,skip=()=>false,crypto=globalThis.crypt
   for(let i=0;i<p.expected.length;i++)try{
     if(i){const s=p.steps[i-1];
       if(s.op==='reload'){for(const f of events.get('pagehide')||[])f({persisted:false});await settle();fetches=[];boot();}
-      else if(s.op==='back'||s.op==='forward')history.go(s.op==='back'?-1:1);
+      else if(s.op==='back'||s.op==='forward')history.go(s.op==='back'?-(s.by??1):1);
       else if(s.op==='reply')x.reply(s.ticket,replyFor(s,p.expected[i]));
       else if(s.op==='land')root.exact.land();
       else if(s.op==='quiet'){}

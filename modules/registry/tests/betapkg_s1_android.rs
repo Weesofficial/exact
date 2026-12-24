@@ -14,6 +14,10 @@
 //! run with JUnit under Robolectric 4.17 from the Gradle cache.
 #![forbid(unsafe_code)]
 
+#[path = "betapkg_s1/artifact.rs"]
+mod artifact;
+
+use artifact::reported_artifact;
 use exact_module_schema::codegen::generate_kotlin;
 use exact_module_schema::{
     ContentionPolicy, ExecutionAffinity, ModuleSchema, OperationDecl, TypeRef,
@@ -251,6 +255,7 @@ fn compile_adapters(
     .map(|prefix| jar(&lib, prefix));
     let classpath = [
         jar(&lib, "kotlin-stdlib-"),
+        jar(&lib, "kotlinx-coroutines-core-jvm-"),
         android_jar(),
         androidx_core(out),
         cached("org.jspecify", "jspecify", ".jar"),
@@ -348,6 +353,11 @@ struct KotlinTest {
 
 const KOTLIN_TESTS: &[KotlinTest] = &[
     KotlinTest {
+        dir: "clipboard",
+        test: "android/test/ExactClipboardTest.kt",
+        class: "exact.modules.exact_clipboard.ExactClipboardTest",
+    },
+    KotlinTest {
         dir: "keyboard",
         test: "android/test/ExactKeyboardDismissTest.kt",
         class: "exact.modules.exact_keyboard.ExactKeyboardDismissTest",
@@ -400,6 +410,22 @@ const ROBOLECTRIC: &[(&str, &[&str])] = &[
     ("org.hamcrest", &["hamcrest-core"]),
 ];
 
+/// Load the same JNI entry points as the Android package into the host JVM.
+fn clipboard_library() -> &'static Path {
+    static LIBRARY: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    LIBRARY.get_or_init(|| {
+        reported_artifact(
+            Command::new(env!("CARGO"))
+                .args(["rustc", "--locked", "--lib", "-p", "exact-pkg-clipboard"])
+                .args(["--features", "jni", "--crate-type", "cdylib"])
+                .arg("--message-format=json-render-diagnostics"),
+            "exact_pkg_clipboard",
+            std::env::consts::DLL_EXTENSION,
+        )
+        .unwrap()
+    })
+}
+
 /// Compiles the Kotlin unit tests with their adapters (each adapter's source passed
 /// through `adapter_source`), the generated interfaces and the runtime, then runs them
 /// with JUnit under Robolectric on Android 15 (SDK 35, whose instrumented platform
@@ -413,6 +439,7 @@ fn run_kotlin_tests(
     let src = out.join("src");
     std::fs::create_dir_all(&src).unwrap();
     let mut sources = vec![modules_root().join("android-runtime/ExactModules.kt")];
+    sources.push(modules_root().join("packages/clipboard/android/ClipboardText.kt"));
     for test in KOTLIN_TESTS {
         let adapter = ADAPTERS.iter().find(|a| a.dir == test.dir).unwrap();
         let generated = generate_kotlin(&(adapter.schema)(), adapter.slice).unwrap();
@@ -444,7 +471,10 @@ fn run_kotlin_tests(
         "annotations-",
     ]
     .map(|prefix| jar(&lib, prefix));
-    let mut libraries = vec![jar(&lib, "kotlin-stdlib-")];
+    let mut libraries = vec![
+        jar(&lib, "kotlin-stdlib-"),
+        jar(&lib, "kotlinx-coroutines-core-jvm-"),
+    ];
     for (group, artifacts) in ROBOLECTRIC {
         libraries.extend(artifacts.iter().map(|a| library(group, a, out)));
     }
@@ -477,6 +507,10 @@ fn run_kotlin_tests(
     let mut runtime = vec![out.join("classes"), res];
     runtime.extend(libraries);
     let ran = Command::new(java())
+        .arg(format!(
+            "-Dexact.clipboard.library={}",
+            clipboard_library().display()
+        ))
         .arg("-cp")
         .arg(join_paths(&runtime))
         .arg("org.junit.runner.JUnitCore")
@@ -504,7 +538,7 @@ fn kotlin_unit_tests_pass_under_robolectric() {
     let _ = std::fs::remove_dir_all(&out);
     let report = verdict.unwrap();
     let ok = report.lines().find(|l| l.starts_with("OK ("));
-    assert_eq!(ok, Some("OK (7 tests)"), "{report}");
+    assert_eq!(ok, Some("OK (8 tests)"), "{report}");
     println!("Kotlin unit tests under Robolectric: {}", ok.unwrap());
 }
 
@@ -535,7 +569,7 @@ fn seeded_dismiss_without_the_ownership_check_fails_the_two_root_test() {
         "{err}"
     );
     assert!(err.contains("another root's IME was dismissed"), "{err}");
-    assert!(err.contains("Tests run: 7,  Failures: 1"), "{err}");
+    assert!(err.contains("Tests run: 8,  Failures: 1"), "{err}");
 }
 
 /// Seed: a startup that publishes offline when no default network is readable answers

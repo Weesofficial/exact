@@ -50,8 +50,9 @@ pub fn page(steps: &[Value], plan: &exact_plan::Plan, title: &str) -> Value {
 pub fn history(entry: &str, steps: &[Value]) -> String {
     std::iter::once(entry.to_owned())
         .chain(steps.iter().map(|s| {
-            [&s["op"], &s["url"], &s["ticket"], &s["id"], &s["value"]]
+            ["op", "url", "ticket", "id", "value", "by"]
                 .iter()
+                .map(|key| &s[key])
                 .filter(|v| !v.is_null())
                 .map(|v| v.as_str().map_or(v.to_string(), str::to_owned))
                 .collect::<Vec<_>>()

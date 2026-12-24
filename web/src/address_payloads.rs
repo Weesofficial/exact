@@ -179,15 +179,12 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 options.entry(select).or_default().push(site);
             }
         }
-        let handlers = || node.handlers.iter().map(|id| plan.handler(id));
-        if let Some(handler) = handlers().find(|h| h.event == EventKind::Navigate) {
-            navigation.extend(parameter(plan, &handler, 0));
-        }
-        for handler in handlers() {
+        for handler in node.handlers.iter().map(|id| plan.handler(id)) {
             let Disposition::Lowered(row) = events::disposition(handler.event) else {
                 continue;
             };
             match row.carried {
+                Carried::Location => navigation.extend(parameter(plan, &handler, 0)),
                 Carried::Selection => {
                     if let Some(p) = parameter(plan, &handler, 0) {
                         let properties: &[PropId] = if events::source_selection(plan, &node) {
@@ -204,6 +201,7 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 }
                 Carried::Scroll => scroll_key(graph, plan, site, &node, &handler)?,
                 Carried::Fixed(_)
+                | Carried::Focus
                 | Carried::None
                 | Carried::Text
                 | Carried::Composition
@@ -212,7 +210,6 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 | Carried::Files
                 | Carried::Number
                 | Carried::Key
-                | Carried::Location
                 | Carried::ImageError
                 | Carried::Drag => {}
             }
