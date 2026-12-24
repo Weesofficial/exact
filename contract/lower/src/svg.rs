@@ -476,7 +476,8 @@ impl Lowerer<'_> {
                                 .then(|| crate::edits::role_hint(&value, true))
                                 .flatten()
                                 .map(|edit| edit.clause())
-                        });
+                        })
+                        .or_else(|| crate::keyframes::separator(&value));
                     if let Some(hint) = hint {
                         ok = false;
                         errors.push(LowerError {

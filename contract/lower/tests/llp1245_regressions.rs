@@ -510,6 +510,21 @@ fn transform_functions_take_one_value_between_commas() {
 }
 
 #[test]
+fn a_keyframe_attribute_sets_only_its_own_property() {
+    let compile = |v: &str| {
+        let src = format!(
+            "keyframes pop\n  to color=\"{v}\"\n\ncomponent App:\n  view:\n    column animation=\"pop 1s\"\n"
+        );
+        lower_all_with_design(&src, None)
+    };
+    for invalid in ["red;", "red; opacity: 0", "red}50%{opacity:0"] {
+        let errors = compile(invalid).expect_err(invalid);
+        assert_eq!(errors[0].id, "lower-keyframes", "{invalid}: {errors:?}");
+    }
+    compile("red").unwrap();
+}
+
+#[test]
 fn transition_and_range_accept_disabled_and_step_timing() {
     lower_all_with_design(
         "component App:\n  view:\n    column transition=\"none 1s\" animation-range=\"50% 50%\"\n",

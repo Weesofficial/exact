@@ -27,6 +27,15 @@ pub(crate) fn constant(e: &Expr, fns: &[FnDecl]) -> Option<String> {
     )
 }
 
+/// Why `value` cannot be written into a keyframe's CSS, when a `;`, `{` or `}`
+/// in it would end the declaration and start another.
+pub(crate) fn separator(value: &str) -> Option<String> {
+    let c = value.chars().find(|c| matches!(c, ';' | '{' | '}'))?;
+    Some(format!(
+        "an attribute holds one value, with no `{c}`; write each property as its own attribute"
+    ))
+}
+
 /// Fold a constant template expression (`${1}px`, etc.) through known functions.
 /// Returns `None` if `e` is not a template or depends on runtime values.
 pub(crate) fn constant_template<'a>(
