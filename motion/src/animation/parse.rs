@@ -316,7 +316,7 @@ impl Keyframes {
                     Some(_) => 1.0,
                     None => selector
                         .strip_suffix('%')
-                        .and_then(|n| word::number(n))
+                        .and_then(word::number)
                         .filter(|n| (0.0..=100.0).contains(n))
                         .map(|n| n / 100.0)
                         .ok_or_else(|| {
@@ -979,7 +979,7 @@ fn keyframe_value(property: Property, value: &str) -> Result<Value, ParseError> 
                 Some((_, n)) => *n,
                 None => value
                     .strip_suffix('%')
-                    .and_then(|n| word::number(n))
+                    .and_then(word::number)
                     .filter(|n| *n >= 0.0)
                     .ok_or_else(bad)?,
             };
