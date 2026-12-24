@@ -889,6 +889,97 @@ decoder.dateDecodingStrategy = .millisecondsSince1970
 let word = try decoder.decode(WordSummary.self, from: JSONEncoder().encode(reply))
 ```
 
+### Stream a Swift fetch model
+
+On iOS and macOS 26 or later, expose one [SQLiteData model per window](https://exact.expo.dev/docs/platforms/macos#open-a-persistent-store-while-windows-load).
+Set each target's `minimumOS` to `"26.0"`. Build the example's `WordKit`
+for each target, add `"local/words"` to `packages` and start the account
+before creating the providers. Keep the dependencies' own deployment
+targets. For example, building `PerceptionCore` 2.0.12 at iOS 26 can
+fail on its obsolete `Bindable` declaration. Build the SQLiteData
+dependencies for iOS 16 and link them into `WordKit` at iOS 26.
+
+Use this declaration in `modules/words/module.contract`.
+
+```text
+type WordPage = { rows: string[], total: int, loading: bool, readFailed: bool, failedAttempt: int }
+module:
+  stream words: WordPage latest-value
+  async retryOpen(attempt: int) -> bool
+  async addWord(word: string) -> bool
+```
+
+Use the generated initializer to convert each snapshot. In
+`modules/words/apple/Words.swift`, capture the login once. A delayed
+write from this window must never reach the next login.
+
+```swift
+import ExactAppModules
+import struct ExactModules.CallContext
+import WordKit
+
+final class WordsModule: ExactModule {
+  private weak var account = Account.current
+  private var output: AsyncStream<WordPage>.Continuation?
+
+  func words(context: CallContext) -> AsyncStream<WordPage> {
+    output?.finish()
+    return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+      output = continuation
+      guard let account else { return continuation.finish() }
+      account.observe(continuation, makePage: WordPage.init)
+    }
+  }
+
+  func retryOpen(context: CallContext, args: LocalWords_RetryOpenArgs) async throws -> Bool {
+    guard let account else { throw CancellationError() }
+    return account.retry(args.attempt)
+  }
+
+  func addWord(context: CallContext, args: LocalWords_AddWordArgs) async throws -> Bool {
+    guard let account else { throw CancellationError() }
+    try await account.insert(args.word)
+    return true
+  }
+
+  override func destroy() {
+    output?.finish()
+    output = nil
+  }
+}
+```
+
+Mount one resource per window. Closing it cancels the reader through
+`onTermination`. A fast open can replace the loading snapshot before
+the first frame, so also check `current(page)`.
+
+```contract
+use WordPage, words, retryOpen, addWord from "local/words"
+
+component App:
+  resource page = words() as shape WordPage
+  mutation retried as shape bool
+  mutation added as shape bool
+  action retry:
+    send retried = retryOpen(attempt=page.failedAttempt)
+  action add:
+    send added = addWord(word="oak")
+  view:
+    column:
+      if !current(page) || page.loading:
+        text "Loading"
+      elif page.failedAttempt > 0:
+        button "Retry" press=retry disabled=pending(retried)
+      else:
+        text `Total: ${page.total}`
+        text page.rows.slice(0, 50).join(" ")
+        if page.readFailed:
+          text "Read failed"
+        button "Add oak" press=add
+      if failed(added) || failed(retried):
+        text "Action failed"
+```
+
 ### Rebuild the Swift adapter with the app
 
 On iOS and macOS, a precompiled library can own the query and return
@@ -1237,6 +1328,380 @@ call `events.intrinsicSize(width, height)` with positive dimensions in dp
 when its preferred size changes. The host ignores stale mount updates.
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
+
+### Recognize selected strokes on iPad
+
+Start with the [transparent canvas](https://github.com/expo/exact/blob/main/apple/tool/tests/appearance/ink/app.contract).
+For a two-character exercise, draw one character in each half. Split
+the strokes by the center of their ink bounds. Only the request number
+and answer cross back to Contract. For a lasso, use its selected IDs
+in place of the half-width test.
+
+Use the iOS 27 SDK. Replace the fixture's `modules` entry with
+`"packages": ["local/ink"]` and replace its provider with the one below.
+Declare the view in `modules/ink/module.contract`.
+
+```text
+type Recognition = { request: int, text: string }
+module:
+  view ink-canvas:
+    prop request: int
+    prop choice: string
+    event recognized(result: Recognition)
+```
+
+In `app.contract`, change the request on every selection, retry, clear
+and manual edit. A result queued before the props changed can arrive
+afterwards, so check its number in the action too.
+
+```contract
+use ink-canvas, Recognition from "local/ink"
+
+component App:
+  state request = 0
+  state choice = "idle"
+  state answer = ""
+  action select(side: string):
+    request = request + 1
+    choice = side
+    answer = ""
+  action edit(value: string):
+    request = request + 1
+    choice = "idle"
+    answer = value
+  action receive(result: Recognition):
+    if result.request == request:
+      answer = result.text
+  view:
+    column:
+      column position="relative" width=240 height=120:
+        view position="absolute" left=119 width=2 height=120 background-color="-exact-separator"
+        ink-canvas position="absolute" inset=0 request=request choice=choice recognized=receive
+      button "Left" press=select("left")
+      button "Right" press=select("right")
+      button "Clear" press=select("clear")
+      input value=answer input=edit aria-label="Answer"
+```
+
+In `modules/ink/ios/Ink.swift`, give each request its own
+[recognizer](https://developer.apple.com/documentation/pencilkit/pkstrokerecognizer).
+An old drawing update can then finish without changing the new
+recognizer's input.
+
+```swift
+import ExactAppModules
+import PencilKit
+import UIKit
+
+final class InkModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Ink.tag: Ink.factory { _, events in Ink(events: events) }]
+  }
+}
+
+private final class Ink: LocalInk_InkCanvas {
+  private let canvas = PKCanvasView()
+  private var active: Int64?
+  private var work: Task<Void, Never>?
+  override var view: UIView { canvas }
+
+  override init(events: ExactNativeEvents) {
+    super.init(events: events)
+    canvas.isOpaque = false
+    canvas.backgroundColor = .clear
+    canvas.drawingPolicy = .anyInput
+    canvas.tool = PKInkingTool(.pen, color: .label, width: 3)
+  }
+
+  override func update(_ props: Props) {
+    guard active != props.request else { return }
+    work?.cancel()
+    active = props.request
+    if props.choice == "clear" { canvas.drawing = PKDrawing() }
+    guard #available(iOS 27, *), props.choice == "left" || props.choice == "right",
+      let language = PKStrokeRecognizer.supportedLanguages.first(where: {
+        $0.languageCode?.identifier == "ja"
+      })
+    else { return }
+    let drawing = canvas.drawing
+    let selectedIDs = Set(drawing.strokes.filter {
+      ($0.renderBounds.midX < canvas.bounds.midX) == (props.choice == "left")
+    }.map(\.id))
+    guard !selectedIDs.isEmpty else { return }
+
+    work = Task { [weak self, request = props.request] in
+      let recognizer = PKStrokeRecognizer(preferredLanguages: [language])
+      await recognizer.updateDrawing(drawing)
+      guard !Task.isCancelled,
+        let text = await recognizer.recognizedText(strokeIDs: selectedIDs),
+        !Task.isCancelled, let self, active == request, canvas.drawing == drawing
+      else { return }
+      do {
+        try emitRecognized(Recognition(request: request, text: text))
+      } catch {
+        NSLog("Could not send the handwriting result")
+      }
+    }
+  }
+
+  override func destroy() {
+    active = nil
+    work?.cancel()
+  }
+}
+```
+
+Keep the input available on older systems, when Japanese is absent or
+when recognition returns `nil`. Test Japanese on a supported iPad.
+In a test double, suspend the left reply, select **Right** and resume
+the left reply. Repeat with **Clear**. Neither reply should emit.
+Queue a matching event, type an answer before dispatch and check that
+the typed answer survives.
+
+### Host a SwiftUI chart and present Translate
+
+Use one local module for a Swift Charts view and a Translate button.
+The [panel fixture](https://github.com/expo/exact/blob/main/host/macos/tests/package/Panel.contract) shows
+how to place multiple instances on one screen. For this example, set
+`host.ios.minimumOS` to `"17.4"` and `host.macos.minimumOS` to `"14.4"`
+or later. Add `"local/stats"` to `packages` and save this as
+`modules/stats/module.contract`.
+
+```text
+type Day = { id: string, count: int }
+module:
+  view daily-counts:
+    prop counts: Day[]
+    event selected(day: string)
+  view translation-anchor:
+    prop sentence: string
+    command show(sentence: string) once
+```
+
+In `app.contract`, give each paragraph a positioned box. The paragraph
+sets the height and its anchor fills the same box. Put the button
+outside the box. The paragraph and the anchor read the same sentence
+in the same revision.
+
+```contract
+use Day, daily-counts, translation-anchor from "local/stats"
+
+component App:
+  state selectedDay = ""
+  state count = 3
+  state firstSentence = "猫がいます。"
+  state sentence = "犬が走ります。"
+  action select(day: string):
+    selectedDay = day
+  action add:
+    count = count + 1
+  action showFirst:
+    translation-anchor.show(target="first", sentence=firstSentence)
+  action showSecond:
+    translation-anchor.show(target="second", sentence=sentence)
+  view:
+    column:
+      daily-counts counts=[Day(id="Mon", count=count), Day(id="Tue", count=5)] selected=select width="100%" height=160
+      text selectedDay
+      button "Add one" press=add
+      column position="relative":
+        text firstSentence
+        translation-anchor id="first" position="absolute" inset=0 pointer-events="none" sentence=firstSentence
+      button "Translate first" press=showFirst
+      column position="relative":
+        text sentence
+        translation-anchor id="second" position="absolute" inset=0 pointer-events="none" sentence=sentence
+      button "Translate second" press=showSecond
+```
+
+Put both widgets in `modules/stats/apple/Stats.swift`. Create the model
+and hosting view once per mount. On iOS,
+[UIHostingConfiguration](https://developer.apple.com/documentation/swiftui/uihostingconfiguration)
+supplies a content view. On Mac use
+[NSHostingView](https://developer.apple.com/documentation/swiftui/nshostingview).
+Give each day a stable, unique ID. Update the counts in place.
+Only a selection sends an event.
+
+```swift
+import Charts
+import ExactAppModules
+import SwiftUI
+import Translation
+
+final class StatsModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [
+      Bars.tag: Bars.factory { _, events in Bars(events: events) },
+      Anchor.tag: Anchor.factory { _, events in Anchor(events: events) }
+    ]
+  }
+}
+
+@MainActor private final class ChartModel: ObservableObject {
+  @Published var days: [Day] = []
+  @Published var selected: String?
+  var send: ((String) -> Void)?
+
+  func choose(_ id: String) {
+    guard days.contains(where: { $0.id == id }), id != selected else { return }
+    selected = id
+    send?(id)
+  }
+}
+
+private struct Counts: View {
+  @ObservedObject var model: ChartModel
+
+  var body: some View {
+    Chart(model.days, id: \.id) { day in
+      BarMark(x: .value("Day", day.id), y: .value("Count", day.count))
+        .foregroundStyle(day.id == model.selected ? Color.orange : Color.accentColor)
+    }
+    .accessibilityRepresentation {
+      ForEach(model.days, id: \.id) { day in
+        Button("\(day.id), \(day.count)") { model.choose(day.id) }
+      }
+    }
+    .chartOverlay { chart in
+      GeometryReader { layout in
+        Color.clear.contentShape(Rectangle()).onTapGesture { point in
+          guard let frame = chart.plotFrame, layout[frame].contains(point),
+            let id: String = chart.value(atX: point.x - layout[frame].minX)
+          else { return }
+          model.choose(id)
+        }
+      }
+    }
+  }
+}
+
+private final class Bars: LocalStats_DailyCounts {
+  private let model = ChartModel()
+  private lazy var hosted: ExactNativeView = { [model] in
+    #if os(iOS)
+      UIHostingConfiguration { Counts(model: model) }.makeContentView()
+    #else
+      NSHostingView(rootView: Counts(model: model))
+    #endif
+  }()
+  override var view: ExactNativeView { hosted }
+
+  override init(events: ExactNativeEvents) {
+    super.init(events: events)
+    model.send = { [weak self] id in
+      do { try self?.emitSelected(id) }
+      catch { NSLog("Could not send the selected day") }
+    }
+  }
+
+  override func update(_ props: Props) { model.days = props.counts }
+  override func destroy() { model.send = nil }
+}
+```
+
+On iOS, Translate needs a presenter. Give the anchor its own
+[child hosting controller](https://developer.apple.com/documentation/uikit/creating-a-custom-container-view-controller).
+Attach it to the nearest controller when the anchor enters the window
+and remove it when the anchor leaves. On Mac, the hosting view can
+present directly.
+
+Match the command's text to the current prop
+before presenting. Dismiss when that prop changes or the mount closes.
+Leave out the replacement action so the system handles language
+selection and dismissal without editing the paragraph.
+
+```swift
+@MainActor private final class TranslationModel: ObservableObject {
+  @Published var showing = false
+  @Published var sentence = ""
+}
+
+private struct TranslationTarget: View {
+  @ObservedObject var model: TranslationModel
+
+  var body: some View {
+    Color.clear
+      .accessibilityHidden(true)
+      .translationPresentation(isPresented: $model.showing, text: model.sentence)
+  }
+}
+
+private final class Anchor: LocalStats_TranslationAnchor {
+  private let model = TranslationModel()
+  private lazy var hosted: ExactNativeView = { [model] in
+    #if os(iOS)
+      return PassiveTarget(model: model)
+    #else
+      return PassiveTarget(rootView: TranslationTarget(model: model))
+    #endif
+  }()
+  override var view: ExactNativeView { hosted }
+
+  override func update(_ props: Props) {
+    if model.sentence != props.sentence {
+      model.showing = false
+      model.sentence = props.sentence
+    }
+  }
+
+  override func perform(_ command: Command) throws {
+    switch command {
+    case .show(let sentence):
+      guard sentence == model.sentence, !sentence.isEmpty,
+        hosted.window != nil, !hosted.bounds.isEmpty
+      else { throw CancellationError() }
+      model.showing = true
+    }
+  }
+
+  override func destroy() { model.showing = false }
+}
+
+#if os(iOS)
+  private final class PassiveTarget: UIView {
+    private let controller: UIHostingController<TranslationTarget>
+
+    init(model: TranslationModel) {
+      controller = UIHostingController(rootView: TranslationTarget(model: model))
+      super.init(frame: .zero)
+      isUserInteractionEnabled = false
+      controller.view.backgroundColor = .clear
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      var ancestor: UIResponder? = window == nil ? nil : next
+      while let node = ancestor, !(node is UIViewController) { ancestor = node.next }
+      let parent = ancestor as? UIViewController
+      guard parent !== controller.parent else { return }
+      if controller.parent != nil {
+        controller.willMove(toParent: nil)
+        controller.view.removeFromSuperview()
+        controller.removeFromParent()
+      }
+      if let parent {
+        parent.addChild(controller)
+        controller.view.frame = bounds
+        controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(controller.view)
+        controller.didMove(toParent: parent)
+      }
+    }
+  }
+#else
+  private final class PassiveTarget: NSHostingView<TranslationTarget> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  }
+#endif
+```
+
+Select **Mon** and press **Add one**. Change appearance and resize the
+window. The selected bar should stay orange, with one event in total.
+Press **Translate second**, dismiss the [system translation view](https://developer.apple.com/documentation/swiftui/view/translationpresentation%28ispresented%3Atext%3Aattachmentanchor%3Aarrowedge%3Areplacementaction%3A%29)
+and press **Translate first**. On iPad or Mac, check the popover's
+sentence and attachment each time. Both paragraphs should stay unchanged.
 
 ### Show a hosted page on iOS
 
@@ -1607,8 +2072,8 @@ Build a standalone app. The builder writes `audio` once in
 `UIBackgroundModes`. Check the selection with `exact module inspect ios`.
 Adding the mode requires a new binary. For the App Store, use
 `ios-archive` to import an externally signed archive.
-The built-in [`audio` element](BUILTINS.md) plays only in the foreground
-and cannot be used with this setting.
+The built-in `audio` and `video` elements can also use this setting. They
+need an [`audio_session`](BUILTINS.md#keep-listening-in-the-background-on-ios).
 
 The module owns the player and audio session. For playback, set the
 [`AVAudioSession` category to `.playback`](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback),

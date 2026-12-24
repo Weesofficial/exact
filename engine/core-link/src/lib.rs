@@ -497,19 +497,7 @@ fn link_product<const EMIT: bool>(
             || host == AdmissionHost::AppKit && has("command.saveFile.text"),
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));
-    let failures = !p.mutation_failures.is_empty();
-    let mut decoder = if !p.has_timer_delays() {
-        let name = if failures { "with_failures" } else { "new" };
-        format!("{name}({property_mask}, PAGED_CODE)")
-    } else {
-        format!("with_timer_delays({property_mask}, PAGED_CODE, {failures})")
-    };
-    if !p.declared_defaults().is_empty() {
-        decoder.push_str(exact_plan::code_links::FIELD_DEFAULTS);
-    }
-    if !p.refusals.is_empty() {
-        decoder.push_str(".with_refusals()");
-    }
+    let decoder = native::decoder_link(p, property_mask);
     writeln!(
         out,
         "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    clipboard: {clipboard},\n    property_mask: {property_mask},\n    decoder: exact_core_plan::Decoder::{decoder},\n    style_column: {style_column},\n    uikit_row_inset: None,\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}\n}}"

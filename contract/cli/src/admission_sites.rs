@@ -39,6 +39,38 @@ pub fn binding_declarations(
     uses
 }
 
+#[path = "press_detail.rs"]
+mod press_detail;
+
+fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
+    let remedy = if target == "ios" {
+        "Use a plain `dialog` without `role=\"alertdialog\"` and add `switch` to the checkbox."
+    } else {
+        "Keep the checkbox in a plain `dialog` by removing `role=\"alertdialog\"`."
+    };
+    contract_lower::LowerError {
+        id: "lower-alertdialog",
+        span,
+        message: format!("`{target}` cannot show a checkbox in a native alert. {remedy}"),
+    }
+    .into()
+}
+
+pub(crate) fn check_saved_host_support(plan: &Plan, target: &str) -> Result<(), Vec<CompileError>> {
+    let mut errors = Vec::new();
+    if target != "web" && crate::has_mounted_reorder(plan) {
+        errors.push(crate::collection::grid_refusal(target, Span::default()).into());
+    }
+    if !matches!(target, "macos" | "web") && exact_core_plan::alert_checkboxes(plan) {
+        errors.push(alert_checkbox_refusal(target, Span::default()));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
 pub(crate) fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "web")).then(|| contract_lower::LowerError {
         id: "lower-reorder-collection",
@@ -59,6 +91,12 @@ impl SourceMap {
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
+        if let Some(error) = sites
+            .form_width
+            .and_then(|span| crate::module_targets::form_width_refusal(target, span))
+        {
+            errors.push(error);
+        }
         let split = sites.split_read;
         if let Some(span) = split.filter(|_| !crate::module_targets::can_read_split(target)) {
             errors.push(refusal(
@@ -144,10 +182,27 @@ impl SourceMap {
                 ),
             ));
         }
-        if let Some(span) = sites.mouse_detail.filter(|_| target != "macos") {
+        if target != "macos" {
+            for &span in &sites.alert_checkboxes {
+                errors.push(alert_checkbox_refusal(target, span));
+            }
+        }
+        if sites.mouse_detail.is_some() && matches!(target, "ios" | "android") {
+            let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
+            if let Some((node, kind)) =
+                press_detail::unsupported(plan, &sites.mouse_detail_actions, target)
+            {
+                errors.push(refusal(
+                    "mouse-detail-target", sites.nodes[node].span,
+                    format!("On `{target}` a native {kind} supplies no pointer count for `press`. Omit `MouseEvent.detail` here or use an ordinary button in the page."),
+                ));
+            }
+        }
+        let counts = matches!(target, "macos" | "ios" | "android");
+        if let Some(span) = sites.mouse_detail.filter(|_| !counts) {
             errors.push(refusal(
                 "mouse-detail-target", span,
-                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
+                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android."),
             ));
         }
         if let Some(span) = sites.section_reorder {

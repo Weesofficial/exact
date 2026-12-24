@@ -347,7 +347,8 @@ pub(super) fn inline_derive(
 }
 
 pub(super) fn ordered_instruction(plan: &Plan, instruction: &Instruction) -> bool {
-    matches!(instruction.op, Opcode::Div | Opcode::Rem) || can_refuse(plan, instruction)
+    matches!(instruction.op, Opcode::CallFn | Opcode::Div | Opcode::Rem)
+        || can_refuse(plan, instruction)
 }
 
 pub(crate) fn can_refuse(plan: &Plan, instruction: &Instruction) -> bool {

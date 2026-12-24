@@ -26,12 +26,6 @@ extension MacDialogHost {
     openAlerts.values.contains { ($0 as? MacPrompt)?.field.node == node }
   }
 
-  func retirePrompts() {
-    for (id, alert) in openAlerts where alert is MacPrompt {
-      dismissDialog(id, notifyClose: false)
-    }
-  }
-
   func missingPrompt(_ id: UInt32, in scene: Snapshot) -> Bool {
     guard let field = (openAlerts[id] as? MacPrompt)?.field else { return false }
     return scene.node(field.node)?.generation != field.generation

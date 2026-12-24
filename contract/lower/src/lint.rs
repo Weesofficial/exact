@@ -670,7 +670,8 @@ pub fn lint_unused_with_views(
     // only what needs no context: a literal value outside SVG (whose
     // attributes lowering renames). An attribute's name, a value read from a
     // prop, and a row whose meaning depends on its element are the caller's.
-    fn literal(nodes: &[Node], out: &mut Vec<Span>) {
+    // A literal video policy has the same tag and choices at every call.
+    fn literal<'a>(nodes: &'a [Node], out: &mut Vec<&'a Attr>) {
         for n in nodes {
             match n {
                 Node::Element {
@@ -679,9 +680,11 @@ pub fn lint_unused_with_views(
                     children,
                     ..
                 } if tag != "svg" => {
-                    out.extend(attrs.iter().filter_map(|a| {
-                        matches!(a.value, Expr::Str(..) | Expr::Number(..)).then_some(a.span)
-                    }));
+                    out.extend(
+                        attrs
+                            .iter()
+                            .filter(|a| matches!(a.value, Expr::Str(..) | Expr::Number(..))),
+                    );
                     literal(children, out);
                 }
                 Node::Element { .. } => {}
@@ -693,17 +696,23 @@ pub fn lint_unused_with_views(
             }
         }
     }
-    let mut spans = Vec::new();
+    let mut literals = Vec::new();
     for (i, c) in file.components.iter().enumerate() {
         if unused(i) {
-            literal(&c.view, &mut spans);
+            literal(&c.view, &mut literals);
         }
     }
-    if spans.is_empty() {
+    if literals.is_empty() {
         return Vec::new();
     }
     let mut errors = lint_components(file, views, unused);
-    errors.retain(|e| e.id == "lower-attr-value" && spans.contains(&e.span));
+    errors.retain(|e| {
+        literals.iter().any(|a| {
+            (e.id == "lower-attr-value" && a.span == e.span)
+                || (a.name == crate::media::VIDEO_POLICY
+                    && (a.span == e.span || a.value.span() == e.span))
+        })
+    });
     errors
 }
 
@@ -753,6 +762,10 @@ fn lint_components(
                                 && !native::declared(cx, tag, a)
                                 && !names.imported.contains(&a.name.as_str())
                         }) {
+                            if a.name == crate::media::VIDEO_POLICY {
+                                errors.extend(crate::media::check_video_policy(tag, a).err());
+                                continue;
+                            }
                             if a.name == "a11y-merge" {
                                 if !matches!(a.value, Expr::Bool(_, _)) {
                                     errors.push(LowerError {

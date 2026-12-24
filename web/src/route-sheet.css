@@ -41,7 +41,7 @@
     --sheet-side:max(32px, env(safe-area-inset-left,0px), env(safe-area-inset-right,0px));
     --sheet-end:max(32px, env(safe-area-inset-top,0px), env(safe-area-inset-bottom,0px));
     --sheet-height:min(45rem, 100dvh - 2 * var(--sheet-end));
-    width:min(35rem, 100vw - 2 * var(--sheet-side))!important;
+    width:min(var(--sheet-width,35rem), 100% - 2 * var(--sheet-side))!important;
     height:var(--sheet-height)!important;
     max-height:var(--sheet-height)!important;
     border-radius:32px;

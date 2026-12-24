@@ -538,6 +538,22 @@ impl Pass<'_> {
                     self.opaque(Input::Reply(ResourcesId(a)))
                 }
                 Opcode::FailureMutation => self.opaque(Input::Mutation(exact_plan::MutationsId(a))),
+                // A compiled-once body is read at its call, its arguments as its locals,
+                // as if it were written there.
+                Opcode::CallFn => {
+                    let row = self.plan.functions.get(a as usize)?;
+                    self.visit_expression(super::Kind::Function, u64::from(a));
+                    let locals = work.take(usize::from(row.arity))?;
+                    let mut body = Reader::new(self.plan.code(row.body));
+                    let called = State {
+                        locals,
+                        ..State::default()
+                    };
+                    let len = row.body.len as usize;
+                    let at = self.block(&mut body, len, scope, called, 0, reads_scope)?;
+                    work.steps = self.graph.pair(Op::Sum, work.steps, at.steps);
+                    at.value
+                }
             };
             work.stack.push(value);
         }

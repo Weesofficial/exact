@@ -153,6 +153,14 @@ pub fn check_plan_target(
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
+pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "macos" | "web")).then(|| name_error(
+        "route-sizing",
+        format!("`{target}` cannot set a form sheet’s preferred width. Omit `width` to use the platform size."),
+        span,
+    ))
+}
+
 pub(crate) fn list_action_refusal(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
         id: "lower-handler-type", span,
@@ -178,6 +186,11 @@ pub(crate) fn check_target(
     sources: Option<&Sources>,
     input: &Path,
 ) -> Result<(), Vec<CompileError>> {
+    if !plan.route_form_widths.is_empty() {
+        if let Some(error) = form_width_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
     if !can_read_split(target) && plan.reads_split() {
         return Err(vec![name_error(
             "route-split-target",

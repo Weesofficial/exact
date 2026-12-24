@@ -368,7 +368,9 @@ extension SessionView {
     }
   }
 
-  @objc func press(_ control: UIControl) {
+  private func pointerPress<T>(_ target: T, detail: UInt32) -> Bool { false }
+
+  func controlPress(_ control: UIControl, detail: UInt32) {
     guard let snapshot = snapshot,
       views[UInt32(clamping: control.tag)] === control,
       let n = snapshot.node(UInt32(control.tag)), !snapshot.inert(n.node),
@@ -403,11 +405,11 @@ extension SessionView {
             else { return nil }
             return node.node
           }
-          self.dispatchPress(node, target: captured, shown: shown)
+          self.dispatchPress(node, target: captured, shown: shown, detail: detail)
         }
       }
     #endif
-    dispatchPress(n.node, generation: n.generation, snapshot: snapshot)
+    dispatchPress(n.node, generation: n.generation, snapshot: snapshot, detail: detail)
   }
 
   private func pressTarget(_ node: UInt32, _ generation: UInt32, in snapshot: Snapshot)
@@ -416,19 +418,19 @@ extension SessionView {
     ExactSceneTarget(revision: snapshot.header.revision, node: node, generation: generation)
   }
 
-  func dispatchPress(_ node: UInt32, generation: UInt32, snapshot: Snapshot) {
+  func dispatchPress(_ node: UInt32, generation: UInt32, snapshot: Snapshot, detail: UInt32 = 0) {
     let target = pressTarget(node, generation, in: snapshot)
-    dispatchPress(node, target: target, snapshot: snapshot)
+    dispatchPress(node, target: target, snapshot: snapshot, detail: detail)
   }
 
   private func dispatchPress(
     _ node: UInt32?, target: ExactSceneTarget, snapshot: Snapshot? = nil,
-    shown: CapturedPress? = nil
+    shown: CapturedPress? = nil, detail: UInt32
   ) {
     if let node {
       if followHref(node) { return }
       #if ALERTS
-        if dialogues.activate(node) { return }
+        if dialogues.activate(node, detail: detail) { return }
       #endif
     }
     #if DEVELOPMENT
@@ -438,9 +440,12 @@ extension SessionView {
       #endif
     #endif
     #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
-      if let input = shown ?? snapshot?.shown(target) { deliverPress(input) }
+      if let input = shown ?? snapshot?.shown(target), !pointerPress(input, detail: detail) {
+        deliverPress(input)
+      }
     #elseif !CAPTURED_SESSION
       guard let session = session else { return }
+      if pointerPress(target, detail: detail) { return }
       var press = target
       guard exact_session_press(session, &press) else { return refuse(sessionError()) }
       runPosted(activation: true)

@@ -235,7 +235,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         | P::EntersFullScreenWhenPlaybackBegins | P::ExitsFullScreenWhenPlaybackEnds
         | P::ShowsTimecodes | P::AllowsVideoFrameAnalysis | P::RequiresLinearPlayback
         | P::PreferredPeakBitRate | P::PreferredForwardBufferDuration
-        | P::AutomaticallyWaitsToMinimizeStalling | P::PreventsDisplaySleepDuringVideoPlayback => {
+        | P::AutomaticallyWaitsToMinimizeStalling | P::PreventsDisplaySleepDuringVideoPlayback
+        | P::AudiovisualBackgroundPlaybackPolicy => {
             Behaviour("platform video player hints have no HTML attribute equivalent on the web")
         }
         P::Virtualized => List("data-exact-list", Printer::Boolean),

@@ -275,6 +275,12 @@ impl Origin {
     }
 }
 
+/// The product's own entries for native interactions, under the names that the host calls.
+pub(super) fn native_entries(prefix: &str, header: &mut String, registry: &mut String) {
+    header.push_str(&format!("bool {prefix}native(void *, const ExactSceneTarget *, uint32_t, uint64_t, const uint8_t *, size_t);\nbool {prefix}native_decision(void *, ExactSceneNativeDecision *);\n"));
+    registry.push_str(&format!("let exact_session_native = {prefix}native\nlet exact_session_native_decision = {prefix}native_decision\n"));
+}
+
 /// The range of the collection declaration in the source bytes used for this build.
 pub fn collection_declaration_range(map: &SourceMap) -> Option<Range> {
     let (file, text, span) = map.collection_source()?;

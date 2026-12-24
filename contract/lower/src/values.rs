@@ -1309,7 +1309,7 @@ pub(crate) fn check_prop_value(
     Ok(())
 }
 /// The string literals `e` can be: itself, or the arms of a `?:`, `match` or `let`.
-fn string_leaves<'e>(e: &'e Expr, out: &mut Vec<(&'e str, Span)>) {
+pub(crate) fn string_leaves<'e>(e: &'e Expr, out: &mut Vec<(&'e str, Span)>) {
     match e {
         Expr::Str(s, span) => out.push((s, *span)),
         Expr::Ternary(_, a, b, _)

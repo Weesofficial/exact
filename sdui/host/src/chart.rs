@@ -145,6 +145,9 @@ pub fn lower_chart(
     if matches!(mark, ChartMark::Bar | ChartMark::Area) {
         min_y = min_y.min(0.0);
     }
+    if mark == ChartMark::Bar {
+        max_y = max_y.max(0.0);
+    }
     let dx = if (max_x - min_x).abs() < 1e-12 {
         1.0
     } else {
@@ -246,12 +249,17 @@ pub fn lower_chart(
         ChartMark::Bar => {
             let slot_w = plot_w / (points.len() as f32);
             let bar_w = (slot_w * 0.72).max(1.0);
-            let base_y = project_y(min_y);
+            let zero_y = project_y(0.0);
             for (i, p) in points.iter().enumerate() {
                 let cx = pad + (i as f32 + 0.5) * slot_w;
                 let py = project_y(p.y);
-                let top = py.min(base_y);
-                let h = (base_y - py).abs().max(1.0);
+                // A value too small to see still gets one unit; zero gets none.
+                let h = if p.y == 0.0 {
+                    0.0
+                } else {
+                    (zero_y - py).abs().max(1.0)
+                };
+                let top = if p.y > 0.0 { zero_y - h } else { zero_y };
                 nodes.push(shape_node(
                     Geometry::Rect {
                         x: cx - bar_w * 0.5,

@@ -112,6 +112,25 @@ fn seeded_mouse_press_replays_only_the_shown_target_and_retains_the_release() {
     ] {
         assert_eq!(engine.post(shown(generation, bad)), Verdict::AppRefused);
     }
+    #[cfg(all(exact_native, exact_press_detail, not(exact_core_no_std)))]
+    {
+        // Account views post the displayed revision and generation around the native action.
+        let (mut account, _) = boot();
+        let tap = Event::Native {
+            target: Target::new(scene.header.revision, node, generation),
+            kind: NativeEvent::Activate,
+            request: 0,
+            value: "0,0,0,1".into(),
+        };
+        assert_eq!(
+            account.post(shown(generation + 1, tap.clone())),
+            Verdict::Queued
+        );
+        assert_eq!(account.run(), Verdict::Dropped);
+        assert_eq!(account.post(shown(generation, tap)), Verdict::Queued);
+        assert_eq!(account.run(), Verdict::Accepted);
+        assert!(!account.turns(1)[0].writes.is_empty());
+    }
     let event = mouse(12.5, 18., 1);
     assert_eq!(
         engine.post(shown(generation + 1, event.clone())),

@@ -522,7 +522,8 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
         "ExactExternalLinkStub must not reference HrefNative (P9)"
     );
     assert!(
-        activity_kt.contains("externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs())"),
+        activity_kt.contains("externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs())")
+            && activity_kt.contains("externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs(), payload)"),
         "ExactActivity must dispatch presses atomically through externalLink.dispatchPress on owner"
     );
     assert!(hit_kt.contains("if (node.inert || !inside || node.isPointerNone) return false"));

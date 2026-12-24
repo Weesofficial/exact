@@ -660,6 +660,10 @@
   {
    "property": "typeSelect",
    "reason": "remove `-exact-type-select` and use visible search text outside macOS workspace tables"
+  },
+  {
+   "property": "audiovisualBackgroundPlaybackPolicy",
+   "reason": "platform video player hints have no HTML attribute equivalent on the web"
   }
  ],
  "View": {

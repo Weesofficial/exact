@@ -9,7 +9,7 @@ use exact_sdui_host::{
 };
 use exact_sdui_server::JsonlCompiler;
 use exact_sdui_wire::{NumFmt, ScalarValue, SeriesPoint};
-use exact_vector::record::validate_runtime_wire;
+use exact_vector::record::{decode_runtime, validate_runtime_wire, Geometry};
 
 const MORTGAGE_CHART_JSONL: &str = r#"
 {"op":"init","id":"mchart","title":"Amortization"}
@@ -104,6 +104,53 @@ fn all_six_declarative_chart_marks_emit_valid_runtime_vectors() {
         } else {
             assert_eq!(lowered.x_ticks.len(), 3);
             assert_eq!(lowered.y_ticks.len(), 3);
+        }
+    }
+}
+
+/// The web's chart draws the same table (`web/src/sdui/chart_tests.rs`).
+/// Each bar is its top and height in a chart of 200 by 200.
+#[test]
+fn bars_rise_and_fall_from_zero() {
+    let table: serde_json::Value = serde_json::from_str(include_str!("chart_bars.json")).unwrap();
+    let numbers = |list: &serde_json::Value| -> Vec<f64> {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_f64().unwrap())
+            .collect()
+    };
+    for case in table.as_array().unwrap() {
+        let points: Vec<SeriesPoint> = numbers(&case["values"])
+            .into_iter()
+            .enumerate()
+            .map(|(i, y)| SeriesPoint { x: i as f64, y })
+            .collect();
+        let chart = lower_chart(
+            ChartMark::Bar,
+            0,
+            "change",
+            &points,
+            NumFmt::Plain,
+            200.0,
+            200.0,
+        )
+        .unwrap();
+        assert_eq!(
+            [chart.y_min, chart.y_max].map(f64::from).to_vec(),
+            numbers(&case["scale"]),
+            "{case}"
+        );
+        let nodes = decode_runtime(&chart.wire).unwrap().nodes;
+        let wanted = case["bars"].as_array().unwrap();
+        assert_eq!(nodes.len(), wanted.len(), "{case}");
+        for (node, wanted) in nodes.iter().zip(wanted) {
+            let Some(Geometry::Rect { y, h, .. }) = node.shape.as_ref().map(|s| &s.geometry) else {
+                panic!("{case}: a bar is a rectangle")
+            };
+            for (got, wanted) in [*y, *h].into_iter().zip(numbers(wanted)) {
+                assert!((f64::from(got) - wanted).abs() < 0.01, "{case}: {got}");
+            }
         }
     }
 }

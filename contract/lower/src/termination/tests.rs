@@ -349,6 +349,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("route_windows", "route policy"),
         ("route_inspectors", "route"),
         ("route_sheet_sizes", "route form"),
+        ("route_form_widths", "route width"),
         ("route_sheet_options", "route undimmed edge_attached scroll_expands width_follows"),
         ("query_params", "name"),
         // Hosts or authored state.
@@ -356,6 +357,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("slots", "name ty init owner late persist"),
         // Authored expressions and their uses.
         ("derives", "name ty body owner unsettled"),
+        ("functions", "arity body"),
         ("args", "expr"),
         ("actions", "name params writes body"),
         ("writes", "slot"),
@@ -539,4 +541,40 @@ fn a_computed_delay_counts_toward_the_timer_bound() {
         .find(|b| b.site == Site::Timer(TimersId(0)))
         .unwrap();
     assert_eq!(timer.steps, Bound::AtMost(24));
+}
+
+#[test]
+fn shared_arithmetic_preserves_range_bounds() {
+    let plan = compile(
+        r#"fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7
+component App:
+  state out = 0
+  action fixed:
+    out = range(score(2, 3)).length
+  action live(n: number):
+    out = range(score(n, 1)).length
+  action large:
+    out = range(score(3000, 0)).length
+  view:
+    text `${out}`
+"#,
+    );
+    assert_eq!(plan.functions.len(), 1);
+    let (sites, _) = Pass::new(&plan).run();
+    let steps = |i| {
+        sites
+            .iter()
+            .find(|s| s.site == Site::Action(ActionsId(i)))
+            .unwrap()
+            .steps
+            .clone()
+    };
+    assert_eq!(
+        [steps(0), steps(1), steps(2)],
+        [
+            Bound::AtMost(111),
+            Bound::FromInput(Input::Parameter(ActionsId(1), 0)),
+            Bound::AtMost(92996),
+        ]
+    );
 }

@@ -232,23 +232,14 @@ impl Entry {
         if face.multiline {
             face.submit = C::CTRL_ENTER.is_some_and(|(id, _)| meta.id.as_deref() == Some(id));
         }
-        let max = face.max_length.unwrap_or(4096);
-        if !(1..=4096).contains(&max) {
-            return Err("set maxlength between 1 and 4096 on the input".into());
-        }
-        face.max_length = Some(max);
         let flags = snap.item(node).unwrap().node.flags;
         if flags & (flag::EDITABLE | flag::DISABLED) != flag::EDITABLE
             || face.secure
             || face.read_only
-            || initial.contains(['\0', '\r'])
-            || initial.encode_utf16().count() > max as usize
         {
-            return Err("use an editable field within maxlength and LF line endings".into());
+            return Err("use an editable plain text field".into());
         }
-        if face.label.trim().is_empty() {
-            return Err("label the input with aria-label".into());
-        }
+        face.max_length = Some(admit::display_limit(&face.label, face.max_length, initial)?);
         Ok(Self {
             face,
             accepted: 0,

@@ -2,7 +2,7 @@
 //! role="alertdialog"` is grouped into its title, a `message` box holding its
 //! explanatory texts and an `actions` box holding its buttons, so a host that
 //! draws the alert itself can scroll a long message while the title, a
-//! prompt's field and the buttons stay in view (`host/web/index.html`,
+//! prompt field, checkbox and buttons stay in view (`host/web/index.html`,
 //! `kernel/src/arena/alert.rs`). The hosts that present the platform's alert
 //! read through the two boxes. The author writes the alert flat; only a shape
 //! whose parts the source proves is grouped, and any other stays as written.
@@ -14,7 +14,7 @@ use contract_syntax::{Attr, Expr, Node, Span};
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Part {
     Message,
-    Field,
+    Input,
     Actions,
 }
 
@@ -71,8 +71,8 @@ pub(crate) fn check_authored(attrs: &[Attr]) -> Result<(), LowerError> {
 impl Lowerer<'_> {
     /// The children of an alert-shaped `dialog` grouped into its parts, or
     /// `None` to keep them as written: when it is no alert, its author lays
-    /// it out, or its rows are not texts, then fields (one showing at a time,
-    /// as menus.rs holds a prompt to), then buttons, each `if`, `for` or
+    /// it out, or its rows are not texts, then inputs (a prompt field and
+    /// a suppression checkbox), then buttons, each `if`, `for` or
     /// `match` holding rows of one part. Its title is its `aria-label`, else
     /// its first row (`exact_kernel_style::confirmation::alert_text`, which leaves
     /// out an empty one), so the title must be literal words, not blank: a
@@ -159,7 +159,7 @@ impl Lowerer<'_> {
                 message,
             ));
         }
-        out.extend(of(Part::Field));
+        out.extend(of(Part::Input));
         out.push(group(
             "row",
             vec![implied("alertPart", "actions", span)],
@@ -183,7 +183,7 @@ impl Lowerer<'_> {
                 }
                 match tag.as_str() {
                     "text" => Some(Part::Message),
-                    "input" => Some(Part::Field),
+                    "input" => Some(Part::Input),
                     "button" => Some(Part::Actions),
                     _ => None,
                 }

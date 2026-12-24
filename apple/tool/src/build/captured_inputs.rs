@@ -175,7 +175,7 @@ impl CapturedInputs {
             (direct, session, "scroll_clearance", "bool", &scroll("ExactScrollClearance")),
             (direct, session, "navigation_clearance", "bool", &scroll("ExactNavigationClearance")),
             (live_routes, session, "inset_readers", "ExactInsetReaders", "void *"),
-            (live_routes, session, "sheet_preferences", "void", "void *, void *, void (*)(void *, uint32_t, bool), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t)"),
+            (live_routes, session, "sheet_preferences", "void", "void *, void *, void (*)(void *, uint32_t, bool, double), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t)"),
             (live_routes, session, "route_stops", "void", "void *, void *, void (*)(void *, uint32_t, size_t, const char *, double)"),
             (direct, session, "reads_native_hierarchy", "bool", "void *, bool"),
             (direct, session, "viewport_cover", "bool", "void *"),

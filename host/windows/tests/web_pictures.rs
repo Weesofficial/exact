@@ -58,7 +58,7 @@ impl Window {
 
     fn load(source: &str) -> Self {
         let plan = contract::compile(source).unwrap();
-        let program = Program::admit(plan, "/").unwrap();
+        let program = Program::preview(&plan.encode(), "/").unwrap();
         let (wake, woken) = mpsc::channel();
         let display = Display::open(&program, (100, 80), 96, move || {
             let _ = wake.send(());

@@ -424,8 +424,8 @@ fn most(rows: &[&Row], depth: usize) -> usize {
 /// that is not an alert's, the host that meets it presents what it finds.
 fn alert_shaped(rows: &[Row]) -> bool {
     let of = |keep: &dyn Fn(&Row) -> bool| rows.iter().filter(|r| keep(r)).collect::<Vec<_>>();
-    // A prompt's text field is what it asks, as explanatory text is.
-    let texts = of(&|r| r.tag == "text" || text_field(r));
+    // A prompt field or a labelled checkbox can supply the question.
+    let texts = of(&|r| r.tag == "text" || text_field(r) || r.checkbox());
     let actions = of(&|r| r.tag == "button" && has(&r.attrs, "press"));
     let cancels = of(&|r| r.tag == "button" && !has(&r.attrs, "press"));
     !actions.iter().chain(&cancels).any(|r| r.repeats)
@@ -466,6 +466,7 @@ fn has(attrs: &[Attr], name: &str) -> bool {
 /// is inlined as two nodes with one span.
 struct Row<'a> {
     tag: &'a str,
+    positional: &'a [Expr],
     attrs: Vec<Attr>,
     span: Span,
     repeats: bool,
@@ -473,6 +474,10 @@ struct Row<'a> {
 }
 
 impl Row<'_> {
+    fn checkbox(&self) -> bool {
+        self.tag == "input" && literal(&self.attrs, "type") == Some("checkbox")
+    }
+
     /// Whether `self` and `other` are on different arms of one `if` or
     /// `match`, so never both present.
     fn exclusive(&self, other: &Row) -> bool {
@@ -491,7 +496,7 @@ impl Row<'_> {
 impl Lowerer<'_> {
     /// `hr` is void; a popover or `dialog` whose role is `alertdialog` is a
     /// confirmation, which an Apple host presents as the platform's sheet.
-    /// Its rows are text, text fields when it is an alert (a prompt),
+    /// Its rows are text, an optional prompt field and suppression checkbox,
     /// actions (a `button` with `press` that hides it) and at most one
     /// cancel (a `button` without `press` that hides it), with at least one
     /// action unless it is an alert with no field: text and its one
@@ -501,7 +506,7 @@ impl Lowerer<'_> {
     /// it is a confirmation whose rows are an alert's ([`alert_shaped`]),
     /// which decides the `closedby` a `dialog` implies and may take.
     pub(crate) fn check_menu_shapes(
-        &self,
+        &mut self,
         tag: &str,
         attrs: &[Attr],
         children: &[Node],
@@ -523,6 +528,43 @@ impl Lowerer<'_> {
         let mut rows = Vec::new();
         self.rows(children, false, &mut Vec::new(), &mut rows);
         let alert = alert_shaped(&rows);
+        for (index, row) in rows.iter().enumerate().filter(|(_, r)| r.checkbox()) {
+            if row.repeats
+                || !row.arms.is_empty()
+                || rows[..index]
+                    .iter()
+                    .any(|r| r.checkbox() || r.tag == "button")
+                || !alert
+                || !dialog
+                || has(attrs, "popover")
+                || has(attrs, "closedby") && literal(attrs, "closedby") != Some("closerequest")
+            {
+                return err(
+                    "lower-alertdialog",
+                    "An alert takes one direct checkbox before its buttons, outside `if`, `match` and `for`. Include a Cancel button and at most two actions. For other layouts use a plain `dialog`.",
+                    row.span,
+                );
+            }
+            if !has(&row.attrs, "aria-label")
+                || literal(&row.attrs, "aria-label").is_some_and(|s| s.trim().is_empty())
+                || !has(&row.attrs, "checked")
+                || !has(&row.attrs, "change")
+                || row
+                    .positional
+                    .iter()
+                    .any(|word| contract_syntax::is_input_switch(row.tag, word))
+                || literal(&row.attrs, "role") == Some("switch")
+            {
+                return err(
+                    "lower-alertdialog",
+                    "Use a labelled, bound checkbox without `switch`, as in `input type=\"checkbox\" bind=suppress aria-label=\"Do not ask again\"`.",
+                    row.span,
+                );
+            }
+            if let Some(sites) = &mut self.sites {
+                sites.alert_checkboxes.insert(row.span);
+            }
+        }
         // A prompt asks one thing, whatever its `id`:
         // fields on arms of one `if` or `match` never show together.
         let fields: Vec<&Row> = rows.iter().filter(|r| text_field(r)).collect();
@@ -607,7 +649,7 @@ impl Lowerer<'_> {
                 "text" => {}
                 // A prompt (a rename's): the alert with a text field, whose
                 // edits are the field's `input` as typing in place is.
-                "input" if text_field(row) => {}
+                "input" if text_field(row) || row.checkbox() => {}
                 // The hosts present buttons only; a `link` is refused as
                 // any other element row is.
                 "button" if has(&row.attrs, "press") => {
@@ -665,7 +707,11 @@ impl Lowerer<'_> {
             let choice = std::ptr::from_ref(node) as usize;
             let branches: Vec<&'n [Node]> = match node {
                 Node::Element {
-                    tag, attrs, span, ..
+                    tag,
+                    positional,
+                    attrs,
+                    span,
+                    ..
                 } => {
                     let mut all = self
                         .class_rows(attrs)
@@ -675,6 +721,7 @@ impl Lowerer<'_> {
                     all.extend(attrs.iter().cloned());
                     out.push(Row {
                         tag,
+                        positional,
                         attrs: all,
                         span: *span,
                         repeats,

@@ -32,7 +32,8 @@ component App:
         column navigationKey=`${e.id}` height="100%" width="100%":
           if searching:
             input value=draft input=edit testId="search" aria-label="Search"
-          button "Close search" press=closeSearch testId="close-search" scale=(shrink ? 0.8 : 0.9)
+          column scale=(shrink ? 0.8 : 0.9):
+            button "Close search" press=closeSearch testId="close-search"
           link href="/" contextmenu=aim contextPopover=`actions-${e.id}`:
             text "Menu"
           link href=destination:

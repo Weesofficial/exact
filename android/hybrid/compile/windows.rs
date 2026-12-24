@@ -65,6 +65,10 @@ impl Features {
         let scheme = link::plan_uses_color_scheme(plan);
         let admission = scheme || link::plan_uses_accent_color(plan);
         let mut flags = vec!["--cfg=exact_android_canvas", "--cfg=exact_native"];
+        flags.extend(
+            plan.takes_mouse_record()
+                .then_some("--cfg=exact_press_detail"),
+        );
         flags.extend((!colours).then_some("--cfg=exact_no_scene_colours"));
         flags.extend(typography.then_some("--cfg=exact_typography"));
         flags.extend(decoration.then_some("--cfg=exact_text_decoration"));
@@ -118,6 +122,10 @@ impl Features {
 
     pub(crate) fn kotlin_sources(&self, src: &Path, dir: &Path) -> Result<Vec<PathBuf>> {
         let mut sources = kotlin_files(src)?;
+        if self.link_flags.contains(&"--cfg=exact_press_detail") {
+            sources.retain(|p| !p.ends_with("PressDetailStub.kt"));
+            sources.push(src.join("press/PressDetail.kt"));
+        }
         if self.stub_inputs {
             sources.retain(|p| !p.ends_with("InputEditText.kt"));
             sources.push(src.join("fields/InputEditTextStub.kt"));

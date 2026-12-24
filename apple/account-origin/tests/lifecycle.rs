@@ -551,6 +551,34 @@ fn seeded_prewarm_reading_keychain_is_caught() {
 }
 
 #[test]
+fn a_sheet_dismissal_posts_one_root_visit_to_the_account_engine() {
+    use exact_apple_account_origin::{exact_account_view_dismiss_modal, exact_account_view_free};
+    use exact_engine_api::{Cause, Engine, Event, Verdict};
+
+    let world = World::local();
+    let mut host = signed_out_cold(&world);
+    let from = host.engine().next_turn_index();
+    // SAFETY: the view borrows the live origin exclusively until freed.
+    unsafe {
+        let view = AccountOrigin::view((&mut host.origin).into());
+        let queued = exact_account_view_dismiss_modal(view, 47, 2);
+        exact_account_view_free(view);
+        assert!(queued);
+    }
+    let engine = host.engine();
+    engine.run();
+    assert_eq!(engine.run(), Verdict::Idle);
+    let turns = engine.turns(from);
+    assert_eq!(turns.len(), 1);
+    assert_eq!(
+        turns[0].cause,
+        Cause::Event(Event::DismissModal {
+            modal_root_visit: 47
+        })
+    );
+}
+
+#[test]
 fn account_development_sites_belong_to_the_shown_mount() {
     use exact_apple_account_origin::{
         exact_account_view_development_sites, exact_account_view_error, exact_account_view_free,

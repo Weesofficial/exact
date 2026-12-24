@@ -16,7 +16,7 @@ fn supports(plan: &Plan, code: Code, body: Body) -> bool {
         match step.op {
             Number | Bool | Str | Return => {}
             List | Neg if body == Body::Initializer => {}
-            LoadParam if body == Body::Action => {}
+            LoadParam | Field if body == Body::Action => {}
             LoadItem if body == Body::Read => reads = true,
             LoadSlot if body != Body::Initializer => reads = true,
             Add | Sub | Eq | Ne | Lt | Le | Gt | Ge | Not | Concat => {}
@@ -42,19 +42,27 @@ pub(super) fn supported(plan: &Plan) -> bool {
         !s.persist && !s.late && s.owner.is_none() && supports(plan, s.init, Body::Initializer)
     }) && plan.actions.iter().all(|a| {
         a.params.len <= 1
-            && a.params
-                .iter()
-                .all(|id| plan.type_(plan.param(id).ty).kind == TypeKind::String)
+            && a.params.iter().all(|id| {
+                matches!(
+                    plan.type_(plan.param(id).ty).kind,
+                    TypeKind::String | TypeKind::Record
+                )
+            })
             && !a.writes.is_empty()
             && supports(plan, a.body, Body::Action)
     }) && plan.handlers.iter().all(|h| {
-        let params = plan.action(h.action).params;
+        let param = plan
+            .action(h.action)
+            .params
+            .iter()
+            .next()
+            .map(|id| plan.type_(plan.param(id).ty).kind);
         h.args.is_empty()
-            && match h.event {
-                EventKind::Press => params.is_empty(),
-                EventKind::Input => params.len == 1,
-                _ => false,
-            }
+            && matches!(
+                (h.event, param),
+                (EventKind::Press, None | Some(TypeKind::Record))
+                    | (EventKind::Input, Some(TypeKind::String))
+            )
     }) && plan.regions.iter().all(|r| match r.kind {
         RegionKind::When => local_read(plan, r.subject),
         RegionKind::Each => {

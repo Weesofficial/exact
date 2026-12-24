@@ -165,7 +165,7 @@ final class DialogHost {
   var controllers: [UInt32: UIViewController] = [:]
   var moving = false
   func setTestIdentifier(_ node: UInt32, _ identifier: String?) {}
-  func activate(_ node: UInt32) -> Bool { false }
+  func activate(_ node: UInt32, detail: UInt32) -> Bool { false }
 }
 
 /// No keyboard opens in this harness.

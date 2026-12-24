@@ -21,7 +21,7 @@ fn canvas_button_hints_follow_the_plan_or_reload_capability() {
             "component App:\n  view:\n    button \"Share\" {attribute}\n"
         ))
         .unwrap();
-        let config = Configuration::for_plan(&plan);
+        let config = Configuration::for_plan(&plan, false);
         for (ibex_carrier, app_http) in [(false, false), (true, false), (true, true)] {
             let fixed = Host::Standalone {
                 ibex_carrier,
@@ -31,7 +31,8 @@ fn canvas_button_hints_follow_the_plan_or_reload_capability() {
             assert_eq!(flags.contains("exact_advisory"), hints);
             assert_eq!(flags.contains("exact_app_http"), app_http);
         }
-        let flags = config.rust_flags(Host::Resident(ResidentKind::Canvas), true);
+        let flags = Configuration::for_plan(&plan, true)
+            .rust_flags(Host::Resident(ResidentKind::Canvas), true);
         assert!(flags.contains("exact_advisory"));
         assert!(!flags.contains("exact_app_http"));
     }
@@ -92,7 +93,7 @@ fn canvas_clock_follows_the_plan_without_adding_an_archive() {
         ),
     ] {
         let plan = contract::compile(source).unwrap();
-        let selected = Configuration::for_plan(&plan);
+        let selected = Configuration::for_plan(&plan, false);
         assert!(!selected.field_events);
         assert_eq!(selected.clock, clock);
     }
@@ -119,7 +120,7 @@ fn canvas_input_only_registry_matches_the_product_capture_entries() {
     )
     .unwrap();
     assert!(crate::selection::native(&plan, "Canvas"));
-    let selected = Configuration::for_plan(&plan);
+    let selected = Configuration::for_plan(&plan, false);
     assert!(selected.secure_field && !selected.field_events);
     let (mut product_header, mut product_swift) = (String::new(), String::new());
     emit_field_entries(
@@ -226,7 +227,7 @@ fn canvas_resident_defines_follow_plan_status_and_inert() {
         ),
     ] {
         let plan = contract::compile(source).unwrap();
-        let config = Configuration::for_plan(&plan);
+        let config = Configuration::for_plan(&plan, true);
         assert_eq!(config.status_announcements, want_status, "{name}");
         assert_eq!(config.authored_inert, want_inert, "{name}");
         for (label, kind) in [
@@ -296,6 +297,7 @@ pub extern "C" fn canvas_source() -> *const u8 { file!().as_ptr() }
     let original = fs::read(&wrapper).unwrap();
     let configuration = Configuration::for_plan(
         &contract::compile("component App\n  view\n    text \"Canvas\"\n").unwrap(),
+        true,
     );
     for kind in [ResidentKind::Canvas, ResidentKind::CanvasCalls] {
         fs::write(&wrapper, &original).unwrap();
@@ -334,6 +336,30 @@ pub extern "C" fn canvas_source() -> *const u8 { file!().as_ptr() }
 }
 
 #[test]
+fn resident_canvas_captures_presses_without_a_reader_in_the_initial_plan() {
+    let plan = contract::compile(include_str!("../../tests/canvas/resident/app.contract")).unwrap();
+    let standalone = Host::Standalone {
+        ibex_carrier: false,
+        app_http: false,
+    };
+    for host in [
+        standalone,
+        Host::Resident(ResidentKind::Canvas),
+        Host::Resident(ResidentKind::CanvasCalls),
+    ] {
+        let resident = matches!(host, Host::Resident(_));
+        let config = Configuration::for_plan(&plan, resident);
+        let rust = config.rust_flags(host, true);
+        let swift = config
+            .swift_input_flags()
+            .any(|flag| flag == "CANVAS_FIELD_EVENTS");
+        assert_eq!(rust.contains("exact_press_detail"), resident);
+        assert_eq!(rust.contains("exact_canvas_field_events"), resident);
+        assert_eq!(swift, resident);
+    }
+}
+
+#[test]
 fn canvas_composition_uses_the_shown_native_entry() {
     for handler in ["input=edit", "compositionend=finish"] {
         let plan = contract::compile(&format!(
@@ -350,7 +376,7 @@ fn canvas_composition_uses_the_shown_native_entry() {
 "#
         ))
         .unwrap();
-        let config = Configuration::for_plan(&plan);
+        let config = Configuration::for_plan(&plan, false);
         assert!(
             config
                 .swift_input_flags()

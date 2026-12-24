@@ -7,6 +7,6 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web", "apps", "contract/corpus", "contract/reference/docs/recipes/corner-overlay.md", "engine", "model", "semantics/corpus/timers/reconnect.contract"]
+paths = ["web", "apps", "contract/corpus", "contract/reference/docs/recipes/corner-overlay.md", "engine", "model", "sdui/server/tests/chart_bars.json", "semantics/corpus/timers/reconnect.contract"]
 
 reason = "The full suite includes routed publications, component scaling and pagination. Only the checks named in the static-web-*-subset units block."

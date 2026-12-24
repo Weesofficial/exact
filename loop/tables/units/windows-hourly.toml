@@ -1,0 +1,5 @@
+check = "cargo test -p exact-windows --features files,player,local-chat,script-file,text-export,embedded-pictures,web-pictures,global-shortcuts --bins hourly_ -- --test-threads=2"
+gate = false
+package = "exact-windows"
+paths = ["host/windows", "host/linux/src", "host/linux/Cargo.toml", "apps/files", "apps/player", "apps/local-chat"]
+reason = "The Files and Player tests that need more than about 200 ms of processor time each."

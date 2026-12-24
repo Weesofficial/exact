@@ -54,9 +54,9 @@ extension SessionView {
     let listensForPress = (control?.flags ?? 0) & (1 << 7) != 0
     if listensForPress != toggle.allControlEvents.contains(.touchUpInside) {
       if listensForPress {
-        toggle.addTarget(self, action: #selector(press(_:)), for: .touchUpInside)
+        toggle.addTarget(self, action: #selector(press), for: .touchUpInside)
       } else {
-        toggle.removeTarget(self, action: #selector(press(_:)), for: .touchUpInside)
+        toggle.removeTarget(self, action: #selector(press), for: .touchUpInside)
       }
     }
     let authored: ExactSceneAuthored? = snapshot.row(id, .authored)

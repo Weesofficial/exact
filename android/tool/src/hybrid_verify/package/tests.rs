@@ -726,6 +726,14 @@ fn windows_compiles_selected_kotlin_in_private_storage() {
         "package exact.android\nconst val unused = 0",
     )
     .unwrap();
+    fs::copy(
+        crate::workspace()
+            .unwrap()
+            .join(android::KOTLIN)
+            .join("PressDetailStub.kt"),
+        src.join("PressDetailStub.kt"),
+    )
+    .unwrap();
     fs::write(src.join("Tier2HostStub.kt"), "package exact.android").unwrap();
     fs::write(src.join("Tier2Shaper.kt"), "must not compile").unwrap();
     fs::create_dir(src.join("optional")).unwrap();
@@ -743,6 +751,7 @@ fn windows_compiles_selected_kotlin_in_private_storage() {
     assert!(contains(b"Lexact/android/ExactActivity;"));
     assert!(contains(b"Lkotlin/Unit;"));
     assert!(!contains(b"ImageEventsStubKt"));
+    assert!(!contains(b"PressDetail"));
     for path in ["classes", "app-classes.jar", "dex"] {
         assert!(!stage.join(path).exists());
     }

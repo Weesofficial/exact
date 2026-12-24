@@ -12,6 +12,7 @@ component Sheet:
     turns = turns / divisor
   view:
     column testId="holder":
+      text "The seven columns show the total for each day from Monday to Sunday." font-size=16 testId="caption"
       column id="note-sheet" testId="note-sheet" height=sheetPx
       button press=snapSheet(250, 100) testId="collapse":
         text "Collapse"

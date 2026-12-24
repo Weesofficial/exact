@@ -60,7 +60,7 @@ for file in "$host"/*.kt; do
     case "$file" in
         */FieldSchemeStub.kt|*/CaretStub.kt|*/ExactDynamicPaletteStub.kt) continue ;;
         */ExactDialogHostStub.kt|*/ScrollSnapStub.kt|*/WheelScrollStub.kt|*/ExactNativeViewHostStub.kt) continue ;;
-        */GrowingFieldStub.kt|*/LayoutMotionStub.kt) continue ;;
+        */GrowingFieldStub.kt|*/LayoutMotionStub.kt|*/PressDetailStub.kt) continue ;;
         */MaterialBackdropStub.kt|*/ExactPredictiveBackStub.kt|*/BoxShadowStub.kt|*/StatusBarStub.kt|*/SelectMenuStub.kt|*/Tier2Shaper.kt|*/InlineControlsStub.kt|*/ParagraphStub.kt|*/VirtualHitTestStub.kt|*/ListRevealsStub.kt|*/RoundedClipsStub.kt|*/SceneOverflowStub.kt) continue ;;
         */LinkRoleStub.kt) file="$host/links/LinkRole.kt" ;;
     esac
@@ -68,14 +68,14 @@ for file in "$host"/*.kt; do
 done
 kotlinc -jvm-target 17 -no-stdlib -no-reflect -classpath "$sdk:$std" -d "$out/test.jar" "$@" \
     "$host/scroll/WheelScroll.kt" "$host/scroll/ScrollSnap.kt" "$host"/nativeviews/*.kt \
-    "$host"/predictiveback/*.kt \
+    "$host/press/PressDetail.kt" "$host"/predictiveback/*.kt \
     "$host/window/StatusBar.kt" "$host/paint/BoxShadow.kt" \
     "$host/fields/FieldScheme.kt" "$host/fields/Caret.kt" "$host/colours/ExactDynamicPalette.kt" \
     "$host/fields/GrowingField.kt" "$host/layout/LayoutMotion.kt" \
     "$host/paragraph/Paragraph.kt" "$host/paragraph/InlineControls.kt" "$host/geometry/VirtualHitTest.kt" \
     "$host/lists/ListReveals.kt" "$host/scroll/SceneOverflow.kt" "$host/scroll/RoundedClips.kt" \
     "$host/glass/MaterialBackdrop.kt" "$host/dialogs/SheetDetentState.kt" "$host/dialogs/SheetPredictiveBackState.kt" \
-    "$host/dialogs/ExactDialogHost.kt" "$probe/CanvasProbe.kt" "$probe/FieldProbe.kt" "$host/pickers/SelectMenu.kt" "$probe/SelectMenuProbe.kt" "$probe/WheelProbe.kt" android/hybrid/tests/jvm/AccessibilityScrollTest.kt
+    "$host/dialogs/ExactDialogHost.kt" "$probe/CanvasProbe.kt" "$probe/FieldProbe.kt" "$probe/FieldScrollProbe.kt" "$host/pickers/SelectMenu.kt" "$probe/SelectMenuProbe.kt" "$probe/WheelProbe.kt" android/hybrid/tests/jvm/AccessibilityScrollTest.kt
 java -cp "$out/test.jar:$sdk:$std" exact.android.AccessibilityScrollTest
 d8 --lib "$sdk" --min-api 29 --output "$out" "$out/test.jar" "$std"
 aapt2 link -I "$sdk" --manifest "$probe/AndroidManifest.xml" -o "$out/probe.apk"

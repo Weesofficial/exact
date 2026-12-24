@@ -15,6 +15,7 @@ use exact_kernel_style::{PropId, StyleCodec, StyleId};
 /// A prop's literal value grammar, shared by its refusal and `contract vocab`.
 pub fn accepts(prop: PropId) -> Option<&'static str> {
     match prop {
+        PropId::AudiovisualBackgroundPlaybackPolicy => Some(r#""automatic", "pauses" or "continuesIfPossible""#),
         PropId::LiftInset => Some("inset(<px>) with an optional round <px> radius"),
         PropId::LiftBackground => Some("auto, transparent, or an Exact background or grouped background role"),
         PropId::DropAccept => Some("one literal x-exact/<name> with a drop action"),
@@ -145,6 +146,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("dataTransfer", "`link` with `href` and `draggable`"),
     ("dragstart", "a draggable `link` with `dataTransfer`"),
     ("dragend", "a draggable `link` with `dataTransfer`"),
+    (crate::media::VIDEO_POLICY, "`video`"),
     // @ref LLP 1098 D1, D2 — the media session's, `media::check_session`.
     ("metadata", "`audio` or `video`"),
     ("seekbackward", "an `audio` or `video` with `metadata=`"),

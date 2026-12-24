@@ -395,8 +395,23 @@ component FittedSheet:
           text `Controller  ${reading(insets(owner))}` testId="sheet-fitted-sheet-band"
           EdgeChecks(prefix="sheet-fitted-sheet-root", label="Content edges", actual=distances(box), reference=(ready ? some(edges) : none))
 
+component ResultsSheet:
+  props:
+    routeKey: string
+    close: action
+  view:
+    column navigationKey=routeKey navigationPresentation="modal" navigationBar="none" navigationScroll="results-list" id="results" testId="results" position="absolute" left=0 top=0 width="100%":
+      column padding=16 gap=12:
+        text "Weekly results show the number of journeys for each day, Monday through Sunday." font-size=16 testId="results-caption"
+        scroll id="results-list" height=160:
+          column gap=12:
+            for week in range(12) key=week:
+              text `Week ${week + 1}`
+        button "Done" press=close buttonStyle="filled"
+
 component FormScreen:
   props:
+    results: action
     routeKey: string
     open: action
   resource chain = exactNativeChain("sheet-form-root") as shape Hierarchy
@@ -409,6 +424,7 @@ component FormScreen:
         column padding=16 gap=16:
           text "Open the form sheet and change the window size. Watch the bottom inset as the sheet moves to or from the edge."
           button "Open the form sheet" press=open buttonStyle="filled" testId="sheet-form-open"
+          button "Show results" press=results buttonStyle="tinted"
           RootChecks(name="sheet-form", box=box, chain=chain)
 
 fn bottomEdge(row: Band?) -> number? = match row { case some(b) => match b.frame { case some(f) => some(f.y + f.height), case none => none }, case none => none }

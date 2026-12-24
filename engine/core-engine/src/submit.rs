@@ -842,13 +842,19 @@ where
             } => (revision == target.revision && generation == target.generation)
                 .then_some(*input)
                 .ok_or(Verdict::Dropped),
+            // An account origin posts its counted activation with the displayed target.
             #[cfg(exact_native)]
             Event::Native {
                 target,
                 ref mut kind,
+                ref value,
                 request: _request,
                 ..
-            } if captured => {
+            } if captured
+                || cfg!(exact_press_detail)
+                    && *kind == NativeEvent::Activate
+                    && !value.is_empty() =>
+            {
                 if !self.native_receiver(*kind) {
                     return Err(Verdict::AppRefused);
                 }

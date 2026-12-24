@@ -157,8 +157,19 @@ fn account_archive_uses_the_scene_catalogue_read_by_swift() {
     fs::copy(fixture.join("app.json"), tools.join("app.json")).unwrap();
     let app = tools.join("app.contract");
     let mut directories = std::collections::BTreeSet::new();
-    for (column, admission) in [("column:", false), ("column color-scheme=\"dark\":", true)] {
-        fs::write(&app, source.replace("column:", column)).unwrap();
+    for (column, admission, detail) in [
+        ("column:", false, false),
+        ("column color-scheme=\"dark\":", true, false),
+        ("column:", false, true),
+    ] {
+        let mut text = source.replace("column:", column);
+        if detail {
+            text = text.replace(
+                "action signIn:",
+                "action signIn(e: MouseEvent):\n    let count = e.detail",
+            );
+        }
+        fs::write(&app, text).unwrap();
         let output = link_command(tools, tools, "linker")
             .env("EXACT_HOURLY_PRIVATE_TARGET", tools)
             .args(["build", "simulator", "--app"])
@@ -181,6 +192,7 @@ fn account_archive_uses_the_scene_catalogue_read_by_swift() {
             "{args}"
         );
         assert_eq!(flags.contains("exact_scene_admission"), admission, "{args}");
+        assert_eq!(flags.contains("exact_press_detail"), detail, "{args}");
         let directory = args
             .lines()
             .skip_while(|arg| *arg != "--target-dir")

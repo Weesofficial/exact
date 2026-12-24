@@ -397,7 +397,8 @@ fn reusable_sheet_hosts_read_the_loaded_routes_in_declaration_and_height_order()
             "insets.dynamic_padding",
             "loadedRoutes(self)?.detents(",
             "exact_session_sheet_preferences(",
-            "func routeSheetStyle(",
+            "func configureRouteSheet(",
+            "func updateFormSheetHeights(",
             "sheet.prefersEdgeAttachedInCompactHeight",
             "sheet.prefersScrollingExpandsWhenScrolledToEdge",
             "sheet.widthFollowsPreferredContentSizeWhenEdgeAttached",
@@ -440,7 +441,7 @@ fn loaded_sheet_stops_preserve_the_declared_index_after_sorting() {
         r#"
 routes nav:
   home "/":
-    form "/form" modal sizing="form" detents="large,50%" undimmed="50%" edgeAttached=true scrollExpands=false widthFollowsPreferredContentSize=true:
+    form "/form" modal sizing="form" width=640 detents="large,50%" undimmed="50%" edgeAttached=true scrollExpands=false widthFollowsPreferredContentSize=true:
       child "/form/child" modal sizing="page" detents="medium large" scrollExpands=true widthFollowsPreferredContentSize=false
     panel "/panel" modal detents="300 180" undimmed="300"
     fit "/fit" modal detents="fit-content"
@@ -453,12 +454,12 @@ component App:
     .unwrap();
     #[derive(Default)]
     struct Preferences {
-        sizes: Vec<(u32, bool)>,
+        sizes: Vec<(u32, bool, f64)>,
         options: Vec<(u32, bool, Option<bool>, Option<bool>, usize)>,
     }
-    extern "C" fn size(raw: *mut c_void, route: u32, form: bool) {
+    extern "C" fn size(raw: *mut c_void, route: u32, form: bool, width: f64) {
         let rows = unsafe { &mut *raw.cast::<Preferences>() };
-        rows.sizes.push((route, form));
+        rows.sizes.push((route, form, width));
     }
     extern "C" fn options(
         raw: *mut c_void,
@@ -486,7 +487,7 @@ component App:
         size,
         options,
     );
-    assert_eq!(rows.sizes, [(2, true), (3, false)]);
+    assert_eq!(rows.sizes, [(2, true, 640.), (3, false, 0.)]);
     assert_eq!(
         rows.options,
         [
@@ -1210,14 +1211,23 @@ component App:
         emitted
     };
     let emitted = render(source, true);
-    assert!(emitted.contains("case 2: return .formSheet"));
-    assert!(emitted.contains("case 3: return .pageSheet"));
+    assert!(emitted.contains("case 2: nav.modalPresentationStyle = .formSheet"));
+    assert!(emitted.contains("case 3: nav.modalPresentationStyle = .pageSheet"));
+    assert!(!emitted.contains("nav.preferredContentSize"));
+    assert!(!emitted.contains("func updateFormSheetHeights("));
+    let sized = render(
+        &source.replace(r#"sizing="form""#, r#"sizing="form" width=640.5"#),
+        true,
+    );
+    assert!(sized.contains("func updateFormSheetHeights("));
+    assert!(sized
+        .contains("nav.preferredContentSize = CGSize(width: 640.5, height: view.bounds.height)"));
     assert!(emitted.contains("case 2: return [.large()]"));
-    assert!(!render(source, false).contains("func routeSheetStyle("));
+    assert!(!render(source, false).contains("func configureRouteSheet("));
     let automatic = source
         .replace(r#" sizing="form""#, "")
         .replace(r#" sizing="page""#, "");
-    assert!(!render(&automatic, true).contains("func routeSheetStyle("));
+    assert!(!render(&automatic, true).contains("func configureRouteSheet("));
     for invalid in [
         source.replace("form", "large"),
         source.replace("modal sizing", "fullscreen sizing"),

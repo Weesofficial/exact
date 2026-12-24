@@ -145,8 +145,13 @@ fn plan_info(plan: &Plan, shared: &[(String, String)]) -> String {
             &writes,
         ));
     }
+    let functions: Vec<String> = plan
+        .functions
+        .iter()
+        .map(|f| format!("({}, \"{}\")", f.arity, hex(plan.code(f.body))))
+        .collect();
     format!(
-        "{{ strings := #[{}],\n    types := #[{}],\n    slots := [{}],\n    derives := [{}],\n    executables := [{}],\n    resources := [{}],\n    mutations := [{}],\n    bodies := [{}] }}",
+        "{{ strings := #[{}],\n    types := #[{}],\n    slots := [{}],\n    derives := [{}],\n    executables := [{}],\n    resources := [{}],\n    mutations := [{}],\n    functions := [{}],\n    bodies := [{}] }}",
         strings.join(", "),
         types.join(", "),
         slots.join(", "),
@@ -154,6 +159,7 @@ fn plan_info(plan: &Plan, shared: &[(String, String)]) -> String {
         executables.join(", "),
         resources.join(", "),
         mutations.join(", "),
+        functions.join(", "),
         bodies.join(",\n      ")
     )
 }

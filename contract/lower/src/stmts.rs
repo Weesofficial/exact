@@ -142,6 +142,7 @@ impl Lowerer<'_> {
         body: &[Stmt],
         scope: &Scope,
     ) -> Result<(), LowerError> {
+        let first_detail = self.sites.as_mut().and_then(|s| s.mouse_detail.take());
         let first_write = self.sites.as_ref().map_or(0, |sites| sites.writes.len());
         if let Some(origin) = &mut self.origin {
             origin.set_action(action);
@@ -153,6 +154,10 @@ impl Lowerer<'_> {
         self.block(action, &mut asm, body, scope, &mut 0, None)?;
         let code = self.b.code(asm);
         if let Some(sites) = &mut self.sites {
+            if sites.mouse_detail.is_some() {
+                sites.mouse_detail_actions.push(action);
+            }
+            sites.mouse_detail = first_detail.or(sites.mouse_detail);
             // The runtime identifies a write by its action and instruction offset.
             for (pc, _) in &mut sites.writes[first_write..] {
                 *pc |= u64::from(action.0) << 32;

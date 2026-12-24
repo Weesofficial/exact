@@ -736,6 +736,7 @@ impl crate::Session {
                 exact_scene::Target::new(revision, id, gen),
                 NativeEvent::Close,
                 0,
+                "",
                 false,
                 now_ms,
             );
@@ -747,6 +748,7 @@ impl crate::Session {
         target: exact_scene::Target,
         kind: exact_scene::NativeEvent,
         request: u64,
+        value: &str,
         fence_pending_dialog: bool,
         now_ms: u64,
     ) -> bool {
@@ -754,7 +756,7 @@ impl crate::Session {
             target,
             kind,
             request,
-            value: String::new(),
+            value: value.to_owned(),
         };
         let identity = self.shown_identity;
         if exact_engine_api::ShownInputs::post_shown(
@@ -778,21 +780,17 @@ impl crate::Session {
 
     pub(crate) fn try_press_dialog(
         &mut self,
-        revision: u64,
-        node: u32,
-        generation: u32,
+        shown: exact_scene::Target,
+        mouse: &str,
         now_ms: u64,
     ) -> Option<bool> {
-        match classify_press(&self.snapshot, node) {
+        let action = classify_press(&self.snapshot, shown.node);
+        let mut activate =
+            || self.post_native_dialog_event(shown, NativeEvent::Activate, 0, mouse, false, now_ms);
+        match action {
             DialogPressAction::Ordinary => None,
             DialogPressAction::AlertAction { owner } => {
-                let ok = self.post_native_dialog_event(
-                    exact_scene::Target::new(revision, node, generation),
-                    NativeEvent::Activate,
-                    0,
-                    false,
-                    now_ms,
-                );
+                let ok = activate();
                 if ok {
                     self.close_dialog_and_notify(owner, now_ms);
                 } else {
@@ -801,14 +799,7 @@ impl crate::Session {
                 Some(ok)
             }
             DialogPressAction::Invoker { target, command } => {
-                let ok = self.post_native_dialog_event(
-                    exact_scene::Target::new(revision, node, generation),
-                    NativeEvent::Activate,
-                    0,
-                    false,
-                    now_ms,
-                );
-                if !ok {
+                if !activate() {
                     return Some(false);
                 }
                 // Defer declarative transitions until `take_delta` / `acknowledge_delta` advances
@@ -887,6 +878,7 @@ impl crate::Session {
             exact_scene::Target::new(rev, id, gen),
             NativeEvent::RequestClose,
             req_id,
+            "",
             fence_pending_dialog,
             now_ms,
         );
@@ -936,6 +928,7 @@ impl crate::Session {
             exact_scene::Target::new(revision, action_node, generation),
             exact_scene::NativeEvent::Activate,
             0,
+            "",
             false,
             now_ms,
         );

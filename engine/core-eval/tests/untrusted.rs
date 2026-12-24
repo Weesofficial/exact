@@ -18,7 +18,7 @@ fn before(op: Opcode) -> &'static [u8] {
         | PendingMutation | FailedResource | NativeProps | LoadIndex | Filter | FailureResource
         | FailedMutation | FailureMutation | CurrentResource | HasMoreResource | CappedResource
         | PendingMoreResource | FailedMoreResource | FailureMoreResource | MoreResource
-        | RetryResource | CallActionProp => &[],
+        | RetryResource | CallActionProp | CallFn => &[],
     }
 }
 
@@ -31,6 +31,7 @@ fn table(p: &Plan, operand: Operand) -> Option<usize> {
         Operand::Idx("types") => p.types.len(),
         Operand::Idx("resources") => p.resources.len(),
         Operand::Idx("mutations") => p.mutations.len(),
+        Operand::Idx("functions") => p.functions.len(),
         Operand::Idx(other) => panic!("declare the length of table {other}"),
         _ => return Option::None,
     })
@@ -124,7 +125,53 @@ fn every_table_operand_traps_as_malformed_at_its_position() {
     let (failures, trapped) = failures(lower);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     // Three invalid values per indexed operand.
-    assert_eq!(trapped, 25 * 3);
+    assert_eq!(trapped, 26 * 3);
+}
+
+/// A function call inside a list callback takes its arguments from the
+/// callback's own values: one that reaches below them for the caller's
+/// operand traps at the call instead of running on it.
+#[test]
+fn a_function_call_takes_no_operand_from_outside_its_callback() {
+    let mut b = exact_plan::builder::PlanBuilder::from_plan(plan());
+    let mut body = exact_plan::asm::Asm::new();
+    body.load_local(0).load_local(1).simple(Opcode::Add);
+    let code = b.code(body);
+    b.function(2, code);
+    let p = b.finish().unwrap();
+    let number = |n: f64| [&[Opcode::Number as u8][..], &n.to_le_bytes()].concat();
+    let op = |o: Opcode, arg: &[u8]| [&[o as u8][..], arg].concat();
+    // 5, [1].map(x => { add(<5>, x); x }): the callback holds one operand.
+    let mut wire = [
+        number(5.0),
+        number(1.0),
+        op(Opcode::List, &1u32.to_le_bytes()),
+    ]
+    .concat();
+    let map = wire.len();
+    wire.extend(op(Opcode::Map, &0u32.to_le_bytes()));
+    wire.extend(op(Opcode::LoadLocal, &0u16.to_le_bytes()));
+    let call = wire.len();
+    wire.extend(op(Opcode::CallFn, &0u32.to_le_bytes()));
+    wire.extend([Opcode::Pop as u8]);
+    wire.extend(op(Opcode::LoadLocal, &0u16.to_le_bytes()));
+    let end = (wire.len() as u32).to_le_bytes();
+    wire[map + 1..map + 5].copy_from_slice(&end);
+    wire.push(Opcode::Return as u8);
+    let steps = lower(&wire).unwrap();
+    assert!(
+        matches!(run(&steps, &p, &mut Snapshot), Err(Trap::Malformed { pc }) if pc == call),
+        "{:?}",
+        run(&steps, &p, &mut Snapshot)
+    );
+    let arithmetic = [
+        number(5.0),
+        number(1.0),
+        op(Opcode::CallFn, &0u32.to_le_bytes()),
+    ]
+    .concat();
+    let steps = lower(&[arithmetic, vec![Opcode::Return as u8]].concat()).unwrap();
+    assert_eq!(run(&steps, &p, &mut Snapshot), Ok(Value::Number(6.0)));
 }
 
 /// The accessor this check replaced indexed the strings table directly.
@@ -718,4 +765,51 @@ fn seeded_projected_drop_keeps_the_result_across_a_branch() {
             assert_eq!(row.reads, 2);
         }
     }
+}
+
+#[test]
+fn function_bodies_are_checked_when_a_plan_is_built_or_decoded() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, FunctionsId};
+    let mut b = PlanBuilder::from_plan(plan());
+    let mut code = Asm::new();
+    code.load_local(0).simple(Opcode::Neg);
+    let valid = b.code(code);
+    b.function(1, valid);
+    let mut p = b.finish().unwrap();
+    Plan::decode(&p.encode()).unwrap();
+    let mut accepted = Vec::new();
+    for (name, seed) in [
+        ("NaN", Asm::new().number(f64::NAN)),
+        ("infinity", Asm::new().number(f64::INFINITY)),
+        ("foreign local", Asm::new().load_local(1)),
+        ("state", Asm::new().load_slot(SlotsId(0))),
+        ("boolean", Asm::new().bool(true)),
+        (
+            "recursion",
+            Asm::new().load_local(0).call_fn(FunctionsId(0)),
+        ),
+        ("underflow", Asm::new().number(1.).simple(Opcode::Add)),
+        ("two results", Asm::new().number(1.).number(2.)),
+        ("early return", Asm::new().number(1.).simple(Opcode::Return)),
+        ("empty", &mut Asm::new()),
+    ] {
+        let bytes = std::mem::take(seed).finish();
+        let body = exact_plan::Code {
+            offset: p.code_len() as u32,
+            len: bytes.len() as u32,
+        };
+        p.code_mut().extend(bytes);
+        p.functions[0].body = body;
+        if p.validate_semantics().is_ok() {
+            accepted.push((name, "semantics"));
+        }
+        if p.validate().is_ok() {
+            accepted.push((name, "validate"));
+        }
+        if Plan::decode(&p.encode()).is_ok() {
+            accepted.push((name, "decode"));
+        }
+        p.code_mut().truncate(body.offset as usize);
+    }
+    assert!(accepted.is_empty(), "{accepted:?}");
 }

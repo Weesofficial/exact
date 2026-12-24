@@ -13,6 +13,7 @@ internal object HrefNative {
         node: Int,
         generation: Int,
         nowMs: Long,
+        mouse: String,
     ): String?
 }
 
@@ -34,9 +35,10 @@ internal class ExactExternalLink {
         nodeId: Int,
         gen: Int,
         nowMs: Long,
+        mouse: String = "",
     ) {
         val epochBefore = readAuthEpoch(appHandle)
-        val extUrl = HrefNative.pressOrExternalHref(handle, rev, nodeId, gen, nowMs)
+        val extUrl = HrefNative.pressOrExternalHref(handle, rev, nodeId, gen, nowMs, mouse)
         if (extUrl != null) {
             activity.postOwnerResult {
                 if (activity.isDestroyed || activity.isFinishing) return@postOwnerResult

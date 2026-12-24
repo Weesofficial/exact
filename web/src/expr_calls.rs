@@ -42,6 +42,7 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         O::Jump | O::JumpIfFalse | O::JumpIfNone => Lowered("a conditional expression or statements, with equal arm stack shapes"),
         O::Unwrap | O::Pop | O::BindLocal | O::DropLocal | O::Return => Lowered("the stack discipline it states"),
         O::LoadLocal => Lowered("the local, by its index from the first"),
+        O::CallFn => Elsewhere("arithmetic functions, checked by the scalar and mapped score pages"),
         O::Call => Lowered("by the function's own disposition"),
         O::Map => Lowered("{0}.map((x,i)=>body)"),
         O::Filter => Lowered("{0}.filter((x,i)=>body)"),
@@ -158,3 +159,36 @@ pub(crate) fn can_refuse(function: Stdlib) -> bool {
 #[cfg(test)]
 #[path = "expr_calls_tests.rs"]
 mod tests;
+
+/// Use the same numbered placeholders as the standard arithmetic forms.
+pub(crate) fn arithmetic_fn(
+    plan: &super::Plan,
+    row: &exact_plan::FunctionsRow,
+) -> super::Checked<String> {
+    let scope = super::Scope {
+        fn_arity: row.arity,
+        ..Default::default()
+    };
+    super::lower(plan, row.body, &scope)
+}
+
+/// Substitute names and unsigned integers directly. Bind each computed argument
+/// once in source order. The dollar prefix cannot capture a substituted name.
+pub(crate) fn arithmetic_call(form: &str, mut args: Vec<String>) -> String {
+    let mut params = Vec::new();
+    let mut inputs = Vec::new();
+    for (i, arg) in args.iter_mut().enumerate() {
+        if arg.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+            continue;
+        }
+        let name = format!("$f{i}");
+        inputs.push(std::mem::replace(arg, name.clone()));
+        params.push(name);
+    }
+    let body = super::print(form, &args);
+    if params.is_empty() {
+        body
+    } else {
+        format!("(({})=>{body})({})", params.join(","), inputs.join(","))
+    }
+}

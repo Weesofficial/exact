@@ -194,19 +194,34 @@ fn check_worker(source: &str, selection: bool, replacements: bool) {
 fn macos_prompt_links_only_for_a_field_inside_an_alert() {
     let config = MacosAppConfig::defaults_for("Prompt");
     let prompt = include_str!("../mail/rename.contract");
+    let rename = prompt.find(r#"button "Rename""#).unwrap();
+    let archive = prompt.find(r#"button "Archive…""#).unwrap();
+    let only_prompt = prompt[..archive]
+        .lines()
+        .filter(|line| !line.contains(r#"type="checkbox""#))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let only_archive = format!("{}{}", &prompt[..rename], &prompt[archive..]);
     let separate = r#"component App:
   view:
     column:
       input aria-label="Name"
+      input type="checkbox" aria-label="Remember"
       dialog id="notice" role="alertdialog" aria-label="Notice":
         text "Saved"
         button "OK" command="close" commandfor="notice"
 "#;
-    for (source, needed) in [(prompt, true), (separate, false)] {
+    for (source, field, checkbox) in [
+        (prompt, true, true),
+        (only_prompt.as_str(), true, false),
+        (only_archive.as_str(), false, true),
+        (separate, false, false),
+    ] {
         let plan = contract::compile(source).unwrap();
         let selected = select_for_plan(&plan, &config, true);
-        assert!(selected.dialogs && selected.field);
+        assert!(selected.dialogs);
         let (_, links) = emit_links(&selected);
-        assert_eq!(links.contains(".accessoryView = "), needed);
+        assert_eq!(links.contains(".accessoryView = "), field);
+        assert_eq!(links.contains(".showsSuppressionButton = "), checkbox);
     }
 }

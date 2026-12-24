@@ -4,6 +4,29 @@ pub(super) fn check(row: &contract_syntax::RouteDecl) -> Result<(), TypeError> {
     let has_fallback = || row.fields.iter().any(|f| f.name == "detents");
     for field in &row.fields {
         let name = field.name.as_str();
+        if name == "width" && !row.split {
+            if !row
+                .fields
+                .iter()
+                .any(|f| f.name == "sizing" && matches!(&f.value, Expr::Str(s, _) if s == "form"))
+            {
+                return err(
+                    "route-split-field",
+                    format!(
+                        r#"`width` needs a split or a modal with `sizing="form"` (route `{}`)"#,
+                        row.name
+                    ),
+                    field.span,
+                );
+            }
+            if !matches!(field.value, Expr::Number(n, _) if n.is_finite() && n > 0.) {
+                return err(
+                    "route-sizing",
+                    "Use a positive number literal for form `width` or omit it.",
+                    field.span,
+                );
+            }
+        }
         let boolean = matches!(
             name,
             "edgeAttached" | "scrollExpands" | "widthFollowsPreferredContentSize"

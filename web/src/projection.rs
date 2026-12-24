@@ -1031,7 +1031,7 @@ fn open(
                             list,
                             attrs,
                         );
-                    split::append_cold_modal_attrs(plan, site.0 as usize, &node, attrs);
+                    split::append_cold_modal_attrs(plan, runner, site.0 as usize, &node, attrs);
                     if covered {
                         page.covered = true;
                         collect_links = false;

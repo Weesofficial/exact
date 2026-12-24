@@ -1,6 +1,19 @@
 component App:
   state draft = "Practice"
   state saved = "Practice"
+  state remember = false
+  state suppress = false
+  state preference = false
+  state atClose = false
+  state archives = 0
+  state closes = 0
+  action archive:
+    preference = suppress
+    archives = archives + 1
+  action discard:
+    atClose = suppress
+    suppress = preference
+    closes = closes + 1
   state selected = false
   state focuses = 0
   action selectOnce:
@@ -10,6 +23,7 @@ component App:
       selectText("name")
   action edit(value: string):
     draft = value
+    remember = true
   action save:
     saved = draft
   action reset:
@@ -21,17 +35,26 @@ component App:
       text saved testId="saved"
       text `${focuses}|${selected}` testId="focus"
       text draft testId="draft"
+      text (remember ? "Yes" : "No") testId="remember"
       button "Rename" testId="open" command="show-modal" commandfor="rename"
       dialog id="rename" role="alertdialog" aria-label="Rename deck" close=reset:
         if draft != "":
           input id="name" bind=draft focus=selectOnce testId="name" aria-label="Deck name"
+        input type="checkbox" bind=remember aria-label="Remember" disabled=(draft == "Locked") inert=(draft == "Read only")
         button "Save" press=save command="close" commandfor="rename"
         button "Cancel" command="close" commandfor="rename"
       button "Rename on commit" testId="commit" command="show-modal" commandfor="deferred"
       dialog id="deferred" role="alertdialog" aria-label="Rename deck":
         input value=draft change=edit testId="pending" aria-label="Deck name"
+        input type="checkbox" bind=remember aria-label="Remember"
         button "Save" press=save command="close" commandfor="deferred"
         button "Cancel" command="close" commandfor="deferred"
+      button "Archive…" testId="ask" command="show-modal" commandfor="archive"
+      dialog id="archive" role="alertdialog" aria-label="Archive message?" close=discard:
+        input type="checkbox" bind=suppress aria-label="Do not ask again" testId="box"
+        button "Archive" press=archive command="close" commandfor="archive"
+        button "Cancel" command="close" commandfor="archive"
+      text `${archives}/${closes}/${preference}/${atClose}/${suppress}` testId="result"
       list virtualized=true width=240 height=120 estimated-item-height=40:
         for i in range(12) key=i:
           text `Card ${i}` height=40

@@ -1,6 +1,44 @@
 use super::super::SwiftHooks;
 
 #[test]
+fn list_buttons_that_read_press_detail_keep_their_touch() {
+    let plan = contract::compile(
+        r#"component App:
+  state clicks = -1
+  action pick(e: MouseEvent):
+    clicks = e.detail
+  view:
+    column:
+      text `Counts ${clicks}` testId="counts"
+      list virtualized=true height=144 estimated-item-height=48:
+        for i in range(20) key=i:
+          row height=48:
+            button "Talk" press=pick width="100%" height=48 testId=`talk-${i}`
+"#,
+    )
+    .unwrap();
+    let mut hooks = SwiftHooks {
+        row_recycle: crate::selection::reports(&plan),
+        press_detail: plan.takes_mouse_record(),
+        ..Default::default()
+    };
+    assert!(hooks.row_recycle && hooks.press_detail);
+    let mut sources = Vec::new();
+    hooks.attach_optional_bridges(
+        std::path::Path::new("."),
+        false,
+        &plan,
+        false,
+        &mut String::new(),
+        &mut sources,
+    );
+    assert!(!hooks.row_raster);
+    assert!(!sources
+        .iter()
+        .any(|path| path.ends_with("RowRasterHost.swift")));
+}
+
+#[test]
 fn row_raster_hooks_are_absent_unless_opted_in() {
     let mut default_list = String::new();
     SwiftHooks {

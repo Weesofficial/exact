@@ -42,6 +42,40 @@ extension ExactMacAppDelegate {
         host.bounds == document && sheet.sheetParent === window && host.routeSheets.front === sheet)
     }
     fit(240, top: 0, bottom: 0)
+    func presenterWidth(_ width: CGFloat, expected: CGFloat, page: NSView = form) {
+      window.setContentSize(CGSize(width: width, height: window.contentView!.frame.height))
+      until("width \(expected) in \(width) on \(page === form ? "form" : "detail")") {
+        host.bounds.width == width && pane.bounds.width == expected
+          && page.window === sheet && page.bounds.width == expected
+          && !host.routeSheets.probePending
+      }
+    }
+    precondition(document.width > 640)
+    presenterWidth(document.width, expected: 640)
+    press("caption")
+    func captionHeight(_ matches: (CGFloat) -> Bool) {
+      until("caption fits at \(pane.bounds.width)") {
+        guard let caption = view("days") else { return false }
+        return matches(caption.frame.height) && pane.bounds.height == 240 + caption.frame.height
+          && !host.routeSheets.probePending
+      }
+    }
+    captionHeight { $0 > 0 }
+    let line = view("days")!.frame.height
+    presenterWidth(420, expected: 420)
+    captionHeight { $0 > line }
+    presenterWidth(document.width, expected: 640)
+    captionHeight { $0 == line }
+    press("caption")
+    fit(240, top: 0, bottom: 0)
+    press("push")
+    until("detail in form") { view("detail")?.window === sheet && !host.routeSheets.probePending }
+    let detail = view("detail")!
+    presenterWidth(420, expected: 420, page: detail)
+    presenterWidth(document.width, expected: 640, page: detail)
+    press("pop")
+    until("return to form") { view("detail") == nil }
+    fit(240, top: 0, bottom: 0)
     pane.additionalSafeAreaInsets = .init(top: 9, left: 13, bottom: 17, right: 0)
     fit(240, top: 9, bottom: 17)
     press("edge")
@@ -93,12 +127,15 @@ extension ExactMacAppDelegate {
     let width = pane.bounds.width - 80
     sheet.setContentSize(CGSize(width: width, height: 288))
     until("native width") { form.bounds.width == width && !host.routeSheets.probePending }
+    presenterWidth(720, expected: width)
+    presenterWidth(document.width, expected: width)
     press("choose")
     until("nested half") {
       guard let child = view("options")?.window, child.sheetParent === sheet,
         let body = child.contentView
       else { return false }
-      return body.bounds.height == 144 && view("options")?.frame == body.bounds
+      return body.bounds.height == 144 && body.bounds.width == width
+        && view("options")?.frame == body.bounds
         && view("done")?.window === child && pane.bounds.height == 288
     }
     press("done")
@@ -142,6 +179,7 @@ extension ExactMacAppDelegate {
     for fullSize in [false, true] {
       if fullSize { window.styleMask.insert(.fullSizeContentView) }
       window.layoutIfNeeded()
+      root.setBoundsSize(CGSize(width: root.frame.width / 2, height: root.frame.height))
       let frame = host.frame
       press("show")
       until("embedded form") { view("form")?.window?.sheetParent === window }
@@ -155,7 +193,8 @@ extension ExactMacAppDelegate {
           guard let button = view("finish"), button.window === presented else { return false }
           let expected = cover ? body.bounds : body.safeAreaRect
           return host.session.map { exact_session_viewport_cover($0) } == cover
-            && body.bounds.height == (cover ? 288 : 314) && page.frame == expected
+            && body.bounds.width == 640 && body.bounds.height == (cover ? 288 : 314)
+            && page.frame == expected
             && button.convert(button.bounds, to: body).maxY == expected.maxY
             && !host.routeSheets.probePending
         }

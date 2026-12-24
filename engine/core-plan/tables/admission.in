@@ -34,6 +34,8 @@ admission! {
         // Screen requests stay refused unless the target links their respective consumers.
         Wakelock,
         Orientationlock,
+        // Only the selected UIKit player has a background policy reader.
+        AudiovisualBackgroundPlaybackPolicy,
         Decorations,
         AtomFaces,
         KeepMounted,
@@ -313,6 +315,7 @@ admission! {
         ("table.route_windows", Metadata),
         ("table.route_inspectors", Metadata),
         ("table.route_sheet_sizes", Metadata),
+        ("table.route_form_widths", Metadata),
         ("table.route_sheet_options", Metadata),
         ("table.visit_inputs", Metadata),
         ("command.openWindow", Metadata),

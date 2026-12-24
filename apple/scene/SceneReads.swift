@@ -102,9 +102,13 @@ final class Snapshot {
     Array(slice { exact_snapshot_order(raw, $0) })
   }
   var hasModal: Bool { exact_snapshot_has_modal(raw) }
-  func scrollExtent(_ id: UInt32) -> CGSize {
+  func scrollExtent(_ id: UInt32, inset: CGFloat = 0) -> CGSize {
     var (w, h): (Float, Float) = (0, 0)
-    exact_snapshot_scroll_extent(raw, id, &w, &h)
+    #if SCROLL && BOX_PAINT
+      exact_snapshot_scroll_extent_inset(raw, id, Float(inset), &w, &h)
+    #else
+      exact_snapshot_scroll_extent(raw, id, &w, &h)
+    #endif
     return CGSize(width: CGFloat(w), height: CGFloat(h))
   }
   var all: [UInt32] {

@@ -257,7 +257,7 @@ final class Snapshot {
   func parent(_ id: Int64) -> Int64 { id >= 0 ? (parents[UInt32(id)] ?? -1) : -1 }
   func text(_ id: UInt32) -> String { textMap[id] ?? "" }
   func name(_ id: UInt32) -> String { labels[id] ?? text(id) }
-  func scrollExtent(_ id: UInt32) -> CGSize { nodes[id]?.frame.size ?? .zero }
+  func scrollExtent(_ id: UInt32, inset: CGFloat) -> CGSize { nodes[id]?.frame.size ?? .zero }
   func font(_ id: UInt32) -> Float? { nil }
   func role(_ id: UInt32) -> SceneRole {
     nodes[id]?.kind == SceneKind.text.rawValue ? .text : .none

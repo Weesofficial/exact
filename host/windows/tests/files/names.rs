@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn seeded_all_names_reveals_a_moved_name_and_keeps_the_page_on_escape() {
+fn hourly_seeded_all_names_reveals_a_moved_name_and_keeps_the_page_on_escape() {
     use exact_windows::{Display, Held, Input};
 
     let root = tempfile::tempdir().unwrap();
@@ -95,7 +95,7 @@ fn seeded_directory_names_fit_the_count_and_utf8_limits_together() {
 }
 
 #[test]
-fn seeded_paging_through_names_keeps_the_highlight_visible_across_scales() {
+fn hourly_seeded_paging_through_names_keeps_the_highlight_visible_across_scales() {
     use exact_windows::{Held, Input};
     let names: Vec<_> = (0..=PAGE).map(|i| format!("Tea {i:03}.txt")).collect();
     let (_root, mut app, _, wait) = selection::listing(&names);
