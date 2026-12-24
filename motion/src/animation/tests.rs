@@ -297,6 +297,21 @@ fn keyframe_numbers_require_a_digit_after_the_decimal_point() {
 }
 
 #[test]
+fn a_keyframe_unit_follows_its_number_with_no_space() {
+    for invalid in [
+        "50 %{opacity:1}",
+        "to{opacity:50 %}",
+        "to{rotate:45 deg}",
+        "to{r:5 px}",
+        "to{font-stretch:75 %}",
+    ] {
+        assert!(Keyframes::parse(invalid).is_err(), "accepted {invalid}");
+        let valid = invalid.replace(' ', "");
+        Keyframes::parse(&valid).unwrap_or_else(|e| panic!("{valid}: {e}"));
+    }
+}
+
+#[test]
 fn a_refusal_states_the_rule_in_words() {
     let longhand = |name: &str, value: &str| {
         Animation::default()

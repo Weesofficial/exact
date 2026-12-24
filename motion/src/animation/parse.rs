@@ -316,7 +316,7 @@ impl Keyframes {
                     Some(_) => 1.0,
                     None => selector
                         .strip_suffix('%')
-                        .and_then(|n| word::number(n.trim()))
+                        .and_then(|n| word::number(n))
                         .filter(|n| (0.0..=100.0).contains(n))
                         .map(|n| n / 100.0)
                         .ok_or_else(|| {
@@ -785,7 +785,7 @@ fn is_name(part: &str) -> bool {
 
 fn length(value: &str) -> Option<f64> {
     let n = word::strip_unit(value, "px").unwrap_or(value);
-    word::number(n.trim())
+    word::number(n)
 }
 
 enum ParsedValues {
@@ -902,9 +902,7 @@ fn keyframe_value(property: Property, value: &str) -> Result<Value, ParseError> 
         // lengths in x and y, percentages in z and w.
         Property::Translate => {
             let axis = |part: &str| match part.strip_suffix('%') {
-                Some(n) => word::number(n.trim())
-                    .filter(|n| n.is_finite())
-                    .map(|n| (0.0, n)),
+                Some(n) => word::number(n).filter(|n| n.is_finite()).map(|n| (0.0, n)),
                 None => length(part).map(|l| (l, 0.0)),
             };
             let mut parts = value.split_whitespace();
@@ -922,7 +920,7 @@ fn keyframe_value(property: Property, value: &str) -> Result<Value, ParseError> 
         }
         Property::Rotate => {
             let n = word::strip_unit(value, "deg").unwrap_or(value);
-            Value::scalar(word::number(n.trim()).ok_or_else(bad)?)
+            Value::scalar(word::number(n).ok_or_else(bad)?)
         }
         Property::Scale => {
             let factor = |s: &str| match s.strip_suffix('%') {
@@ -940,7 +938,7 @@ fn keyframe_value(property: Property, value: &str) -> Result<Value, ParseError> 
         }
         Property::Opacity => {
             let v = match value.strip_suffix('%') {
-                Some(n) => word::number(n.trim()).ok_or_else(bad)? / 100.0,
+                Some(n) => word::number(n).ok_or_else(bad)? / 100.0,
                 None => word::number(value).ok_or_else(bad)?,
             };
             Value::scalar(v)
@@ -981,7 +979,7 @@ fn keyframe_value(property: Property, value: &str) -> Result<Value, ParseError> 
                 Some((_, n)) => *n,
                 None => value
                     .strip_suffix('%')
-                    .and_then(|n| word::number(n.trim()))
+                    .and_then(|n| word::number(n))
                     .filter(|n| *n >= 0.0)
                     .ok_or_else(bad)?,
             };
