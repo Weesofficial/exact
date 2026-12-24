@@ -162,16 +162,7 @@ fn literal(text: &str, span: Span) -> Result<[Expr; 3], String> {
         let Some(close) = rest[open..].find(')').map(|c| c + open) else {
             return Err(format!("`{}(` has no closing parenthesis", name));
         };
-        let args: Vec<&str> = rest[open + 1..close].split(',').map(str::trim).collect();
-        // The rows separate their values with spaces, so one would read
-        // `10px 5px` as two arguments.
-        if args.iter().any(|a| a.split_whitespace().count() != 1) {
-            return Err(format!(
-                "`{}` needs one value for each argument, with a comma between arguments",
-                &rest[..=close]
-            ));
-        }
-        let (index, value) = function(name, &args, span)?;
+        let (index, value) = function(name, &rest[open + 1..close], span)?;
         match last {
             Some(l) if l == index => {
                 return Err(format!("`{}(…)` is written twice", ROWS[index]));
@@ -194,7 +185,18 @@ fn literal(text: &str, span: Span) -> Result<[Expr; 3], String> {
 /// A function as its row's index and value. The row's own parser reads a
 /// length or an angle when the row lowers; a number is read here, since
 /// `scale(x, y)` must be one factor and the `scale` row is a number.
-fn function(name: &str, args: &[&str], span: Span) -> Result<(usize, Expr), String> {
+fn function(name: &str, text: &str, span: Span) -> Result<(usize, Expr), String> {
+    // The rows separate values with spaces. Passing `10px 5px` through
+    // as one argument to `translateX` would move the box on both axes.
+    let single = |s: &str| !s.is_empty() && !s.contains(char::is_whitespace);
+    let mut parts = text.split(',').map(str::trim_ascii);
+    let args: &[&str] = match (parts.next(), parts.next(), parts.next()) {
+        (Some(x), None, _) if single(x) => &[x],
+        (Some(x), Some(y), None) if single(x) && single(y) => &[x, y],
+        _ => &[],
+    };
+    let takes =
+        |expected: &str| format!("`{name}({text})` is invalid. `{name}(…)` takes {expected}");
     let lower = name.to_ascii_lowercase();
     let one_factor = |a: &str| -> Result<f64, String> {
         let (n, k) = match a.strip_suffix('%') {
@@ -210,11 +212,14 @@ fn function(name: &str, args: &[&str], span: Span) -> Result<(usize, Expr), Stri
         ("translate", [x, y]) => (0, Expr::Str(format!("{x} {y}"), span)),
         ("translatex", [x]) => (0, Expr::Str((*x).into(), span)),
         ("translatey", [y]) => (0, Expr::Str(format!("0 {y}"), span)),
-        ("translate" | "translatex" | "translatey", _) => {
-            return Err(format!("`{name}(…)` takes one or two lengths"));
+        ("translate", _) => {
+            return Err(takes(
+                "one or two lengths or percentages, with a comma between arguments",
+            ));
         }
+        ("translatex" | "translatey", _) => return Err(takes("one length or percentage")),
         ("rotate" | "rotatez", [a]) => (1, Expr::Str((*a).into(), span)),
-        ("rotate" | "rotatez", _) => return Err(format!("`{name}(…)` takes one angle")),
+        ("rotate" | "rotatez", _) => return Err(takes("one angle")),
         ("scale", [n]) => (2, Expr::Number(one_factor(n)?, span)),
         ("scale", [x, y]) => {
             let (x, y) = (one_factor(x)?, one_factor(y)?);
@@ -226,7 +231,11 @@ fn function(name: &str, args: &[&str], span: Span) -> Result<(usize, Expr), Stri
             }
             (2, Expr::Number(x, span))
         }
-        ("scale", _) => return Err("`scale(…)` takes one or two numbers".into()),
+        ("scale", _) => {
+            return Err(takes(
+                "one or two equal factors, with a comma between arguments",
+            ))
+        }
         ("scalex" | "scaley" | "scalez" | "scale3d", _) => {
             return Err(format!(
                 "`{name}(…)` scales one axis; the `scale` row is one factor for both"

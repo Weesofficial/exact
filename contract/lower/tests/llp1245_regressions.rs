@@ -482,23 +482,31 @@ fn transform_functions_take_one_value_between_commas() {
         let src = format!("component App:\n  view:\n    column transform=\"{v}\"\n");
         lower_all_with_design(&src, None)
     };
-    for invalid in [
-        "translate(10px 5px)",
-        "translate(, 5px)",
-        "translate(5px,)",
-        "translate(5px,, 6px)",
-        "translateX(5px 6px)",
-        "translateY(5px 6px)",
-        "rotate(x 45deg)",
-        "scale(2,)",
+    let comma = "a comma between arguments";
+    for (invalid, remedy) in [
+        ("translate(10px 5px)", comma),
+        ("translate(, 5px)", comma),
+        ("translate(5px,)", comma),
+        ("translate(5px,, 6px)", comma),
+        ("translate(5px, 6px 7px)", comma),
+        ("translate(10px,\u{a0}5px)", comma),
+        ("translateX(5px 6px)", "takes one length"),
+        ("translateY(5px 6px)", "takes one length"),
+        ("translateX(5px, 6px)", "takes one length"),
+        ("rotate(x 45deg)", "takes one angle"),
+        ("rotateZ(z 45deg)", "takes one angle"),
+        ("scale(2,)", comma),
     ] {
-        let errors = compile(invalid).expect_err(invalid);
-        assert!(
-            errors[0].message.contains("a comma between arguments"),
-            "{invalid}: {errors:?}"
-        );
+        let errors = compile(invalid)
+            .err()
+            .unwrap_or_else(|| panic!("accepted {invalid:?}"));
+        let error = &errors[0];
+        assert_eq!(error.id, "lower-attr-tag");
+        assert!(error.message.contains(remedy), "{invalid:?}: {error:?}");
     }
-    compile("translate( 10px , 5px ) rotate( 45deg ) scale( 2 )").unwrap();
+    let spaced = compile("translate( 10px ,\t5px ) rotate( 45deg ) scale( 2 )").unwrap();
+    let compact = compile("translate(10px,5px) rotate(45deg) scale(2)").unwrap();
+    assert_eq!(spaced.0.encode(), compact.0.encode());
 }
 
 #[test]
