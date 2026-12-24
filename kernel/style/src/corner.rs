@@ -174,10 +174,7 @@ fn corner(word: &str) -> Result<Corner, &'static str> {
         // Through exact-num, never `str::parse`: std's float reader (its
         // tables) would ride every web core, since every style write can
         // reach this check.
-        exact_num::parse_f32(arg)
-            .ok()
-            .filter(|k| k.is_finite())
-            .ok_or("superellipse() takes a number, infinity or -infinity")?
+        exact_num::css_f32(arg).ok_or("superellipse() takes a number, infinity or -infinity")?
     };
     Ok(Corner::Superellipse(k))
 }

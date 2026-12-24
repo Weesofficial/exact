@@ -30,6 +30,7 @@ fn what_is_refused_is_named() {
         ),
         ("circle", "squircle"),
         ("superellipse(nan)", "a number"),
+        ("superellipse(2.)", "a number"),
         ("superellipse(2", "its )"),
     ] {
         let e = CornerShape::check(text).unwrap_err();

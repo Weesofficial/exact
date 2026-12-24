@@ -334,32 +334,20 @@ impl DashArray {
         }
         let mut buf = [0.0f32; Self::MAX];
         let mut len = 0usize;
-        let bytes = t.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            while i < bytes.len() && (bytes[i] == b',' || bytes[i].is_ascii_whitespace()) {
-                i += 1;
+        for group in t.split(',') {
+            let mut parts = group.split_ascii_whitespace().peekable();
+            // A comma stands between two numbers.
+            parts.peek()?;
+            for part in parts {
+                if len == Self::MAX {
+                    return None;
+                }
+                let n = exact_motion::word::strip_unit(part, "px").unwrap_or(part);
+                buf[len] = exact_num::css_f32(n).filter(|v| *v >= 0.0)?;
+                len += 1;
             }
-            if i >= bytes.len() {
-                break;
-            }
-            let start = i;
-            while i < bytes.len() && bytes[i] != b',' && !bytes[i].is_ascii_whitespace() {
-                i += 1;
-            }
-            if len == Self::MAX {
-                return None;
-            }
-            let part = &t[start..i];
-            let n = exact_motion::word::strip_unit(part, "px").unwrap_or(part);
-            let v = exact_num::parse_f64(n).ok()? as f32;
-            if !v.is_finite() || v < 0.0 {
-                return None;
-            }
-            buf[len] = v;
-            len += 1;
         }
-        (len > 0).then(|| DashArray(buf[..len].to_vec()))
+        Some(DashArray(buf[..len].to_vec()))
     }
 
     /// The value as CSS reads it.
@@ -406,6 +394,17 @@ mod tests {
             assert_eq!(dash.css(), "5 2", "{text}");
         }
         assert_eq!(DashArray::parse("5pt 2"), None);
+    }
+
+    #[test]
+    fn dash_lengths_are_css_numbers_with_a_comma_only_between_two() {
+        for text in ["4, 2", "4 , 2", "4,2"] {
+            let dash = DashArray::parse(text).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!(dash.css(), "4 2", "{text}");
+        }
+        for text in ["", ",", ", 4 2", "4 2,", "4,, 2", "4. 2", "4 2.px"] {
+            assert_eq!(DashArray::parse(text), None, "{text:?}");
+        }
     }
 
     #[test]

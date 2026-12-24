@@ -24,16 +24,8 @@ impl ShapeLength {
         } else {
             s
         };
-        // Rust's float parser also accepts inf/NaN; CSS numbers do not.
-        if s.is_empty()
-            || !s
-                .bytes()
-                .all(|c| c.is_ascii_digit() || b"+-.eE".contains(&c))
-        {
-            return None;
-        }
-        let n = exact_num::parse_f32(s).ok()?;
-        n.is_finite().then_some(if percent {
+        let n = exact_num::css_f32(s)?;
+        Some(if percent {
             Self::Percent(n)
         } else {
             Self::Px(n)
@@ -429,6 +421,8 @@ mod tests {
     fn rejected_vocabulary_and_malformed_values() {
         for css in [
             "",
+            "inset(1.px)",
+            "circle(50.%)",
             "auto",
             "none none",
             "none()",

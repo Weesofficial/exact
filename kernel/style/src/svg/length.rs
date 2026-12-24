@@ -109,11 +109,7 @@ impl Length {
 /// (CSS Values 4 §6, dimensions and percentages). [`Length::parse`] trims the
 /// whole text first.
 fn number(t: &str) -> Option<f32> {
-    if t.is_empty() || t.ends_with(char::is_whitespace) {
-        return None;
-    }
-    let v = exact_num::parse_f64(t).ok()? as f32;
-    v.is_finite().then_some(v)
+    exact_num::css_f32(t)
 }
 
 /// The nearest SVG viewport's size in user units (SVG 2 §8.9): its view
@@ -200,6 +196,13 @@ mod tests {
                 let text = format!("3{space}{unit}");
                 assert_eq!(Length::parse(&text), None, "{text:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_decimal_point_needs_a_digit_after_it() {
+        for text in ["3.", "3.px", "50.%", "1.e1px"] {
+            assert_eq!(Length::parse(text), None, "{text}");
         }
     }
 }
