@@ -472,7 +472,7 @@ fn compile_loaded_lowered_with_holes(
             return Err(vec![sources.resolve(error.into())]);
         }
     }
-    if let Some(target @ ("ios" | "macos" | "android")) = host {
+    if let Some(target @ ("ios" | "macos" | "android" | "linux")) = host {
         if file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
         }
@@ -547,6 +547,15 @@ fn compile_loaded_lowered_with_holes(
             let Some(source) = file.sources.iter().find(|s| s.name == resource.source) else {
                 continue;
             };
+            let live = contract_syntax::SourceForm::Live.word();
+            if let Some(line) = source.lines.iter().find(|l| l.key == live) {
+                let error = contract_lower::LowerError {
+                    id: "source-line",
+                    message: format!("Event stream `{}` already keeps its answer up to date. Remove `live` from `{}`.", resource.name, source.name),
+                    span: line.span,
+                };
+                return Err(vec![sources.resolve(error.into())]);
+            }
             if let Some(line) = source.lines.iter().find(|l| {
                 l.key == contract_syntax::SourceForm::Refusal.word()
                     && matches!(l.refusal_field(false), Ok(Some(_)))
@@ -1180,6 +1189,7 @@ fn compile_file_as_shared<'a>(
     let mut lower_warnings = Vec::new();
     let lower_options = LowerOptions {
         android_target: host == Some("android"),
+        ios_target: host == Some("ios"),
         web_target,
         reserve_literals,
         declared_views: declared_views.clone(),

@@ -101,7 +101,7 @@ impl Node {
         )
     }
 }
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Markers {
     pub(crate) outside: bool,
     pub(crate) inside: bool,

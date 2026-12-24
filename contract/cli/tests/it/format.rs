@@ -48,6 +48,7 @@ component App:
       input type="date" value=due change=pick aria-label="Due"
       text label(due) testId="due"
       text formatDate(due, 840, "iso") testId="key"
+      text formatDate(due, 0, "weekday-narrow") aria-label=formatDate(due, 0, "weekday") testId="narrow"
 "#;
     let plan = contract::compile(src).unwrap();
     let mut r = Runner::boot(
@@ -60,10 +61,14 @@ component App:
     .unwrap();
     assert_eq!(text(&r, "due"), "Oct 16, 2026");
     assert_eq!(text(&r, "key"), "2026-10-16");
+    assert_eq!(text(&r, "narrow"), "F");
+    r.advance(8. * 86_400_000.).unwrap();
+    assert_eq!(text(&r, "narrow"), "F");
     r.act("pick", vec![Value::str("2024-02-29")]).unwrap();
     assert_eq!(text(&r, "due"), "Feb 29, 2024");
     r.act("pick", vec![Value::str("2026-02-29")]).unwrap();
     assert_eq!(text(&r, "due"), "");
+    assert_eq!(text(&r, "narrow"), "");
     for call in [
         r#"formatDate(true, 0, "medium")"#,
         r#"formatDate(["2026-10-16"], 0, "medium")"#,
@@ -183,7 +188,7 @@ fn the_roster_names_are_the_roster_s() {
     assert_eq!(e.id, "type-arity", "{e}");
     assert!(
         e.message.contains(
-            r#"formatDate(number | string, number, "medium" | "month-year" | "month-day" | "iso")"#
+            r#"formatDate(number | string, number, "medium" | "month-year" | "month-day" | "iso" | "weekday" | "weekday-narrow")"#
         ),
         "{e}"
     );
@@ -198,6 +203,7 @@ fn a_field_s_number_an_age_and_an_iso_day() {
     let src = r#"component App
   state field = " 12.5 "
   state born = "2024-02-29"
+  derive days = match calendarDiff("2026-03-07", "2026-03-09", "days") { case some(n) => n.toString(), case none => "?" }
   derive amount = match parseNumber(field) { case some(n) => n, case none => 0 }
   derive age = match calendarDiff(born, "2025-02-28", "years") { case some(n) => n.toString(), case none => "?" }
   action type(s: string)
@@ -206,6 +212,7 @@ fn a_field_s_number_an_age_and_an_iso_day() {
     column
       text `${round(amount)} ${ceil(amount)} ${round(-amount)}` testId="amount"
       text age testId="age"
+      text days testId="days"
 "#;
     let plan = contract::compile(src).unwrap();
     assert_eq!(crate::exact_runner::uses(&plan).to_string(), "");
@@ -218,6 +225,7 @@ fn a_field_s_number_an_age_and_an_iso_day() {
     )
     .unwrap();
     assert_eq!(text(&r, "amount"), "13 13 -12");
+    assert_eq!(text(&r, "days"), "2");
     assert_eq!(text(&r, "age"), "0", "Feb 29 completes a year on Mar 1");
     r.act("type", vec![Value::str("12px")]).unwrap();
     assert_eq!(text(&r, "amount"), "0 0 0");
@@ -236,11 +244,15 @@ fn a_field_s_number_an_age_and_an_iso_day() {
     assert_eq!(text(&r, "x"), "2026-09-21");
     // A unit is a listed literal, as a style is.
     let e = contract::compile(
-        "component A\n  view\n    text (calendarDiff(\"2024-01-01\", \"2025-01-01\", \"days\") == none).toString()\n",
+        "component A\n  view\n    text (calendarDiff(\"2024-01-01\", \"2025-01-01\", \"weeks\") == none).toString()\n",
     )
     .unwrap_err();
     assert_eq!(e.id, "type-format-style", "{e}");
-    assert!(e.message.contains(r#"one of `"years"`, `"months"`"#), "{e}");
+    assert!(
+        e.message
+            .contains(r#"one of `"years"`, `"months"`, `"days"`"#),
+        "{e}"
+    );
     let e =
         contract::compile("component A\n  view\n    text round(\"2\").toString()\n").unwrap_err();
     assert_eq!(e.id, "type-argument", "{e}");
@@ -315,6 +327,8 @@ fn a_total_its_currency_and_a_share() {
       text formatNumber(total, "currency", "USD") testId="usd"
       text formatNumber(total, "currency", "JPY") testId="yen"
       text formatNumber(share, "percent") testId="share"
+      text formatNumber(249 / 250, "percent", 1) testId="progress"
+      text formatNumber(249 / 250, "percent") testId="whole"
       text formatNumber(total, "decimal", 2) testId="cents"
 "#;
     let plan = contract::compile(src).unwrap();
@@ -331,6 +345,8 @@ fn a_total_its_currency_and_a_share() {
     assert_eq!(text(&r, "usd"), "$1,481.47");
     assert_eq!(text(&r, "yen"), "¥1,481");
     assert_eq!(text(&r, "share"), "26%");
+    assert_eq!(text(&r, "progress"), "99.6%");
+    assert_eq!(text(&r, "whole"), "100%");
     assert_eq!(text(&r, "cents"), "1,481.47");
     r.act("refund", vec![]).unwrap();
     assert_eq!(text(&r, "usd"), "-$5.00");
@@ -348,18 +364,13 @@ fn a_total_its_currency_and_a_share() {
             r#"given `"XYZ"`"#,
         ),
         (r#"formatNumber(total, "money")"#, r#"given `"money"`"#),
-        // a digit count is `decimal`'s only.
         (
             r#"formatNumber(total, "currency", 2)"#,
-            r#"fraction digit count only with `"decimal"`"#,
+            r#"fraction digit count only with `"decimal"` or `"percent"`"#,
         ),
         (
-            r#"formatNumber(total, "percent", 0)"#,
-            r#"fraction digit count only with `"decimal"`"#,
-        ),
-        (
-            r#"formatNumber(total, "percent", 1 + 1)"#,
-            r#"two arguments"#,
+            r#"formatNumber(total, "compact", 1)"#,
+            r#"fraction digit count only with `"decimal"` or `"percent"`"#,
         ),
     ] {
         let e =
@@ -367,9 +378,12 @@ fn a_total_its_currency_and_a_share() {
         assert_eq!(e.id, "type-format-style", "{call}: {e}");
         assert!(e.message.contains(says), "{call}: {e}");
     }
-    // Computed or negative fraction digits with `"decimal"` report `type-literal-digits`
-    // (never ISO 4217 currency codes).
     for (call, given) in [
+        (
+            r#"formatNumber(total, "percent", 1 + 1)"#,
+            "given an expression",
+        ),
+        (r#"formatNumber(total, "percent", 101)"#, "given `101`"),
         (
             r#"formatNumber(total, "decimal", 1 + 1)"#,
             "given an expression",

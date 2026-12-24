@@ -251,18 +251,21 @@ impl Viewport {
     }
 }
 
-/// The text inside a node. Runs of one paragraph join, and paragraphs do not.
+/// The text shown inside a node. Runs of one paragraph join, and paragraphs do not.
 fn words(scene: &Snapshot, node: u32, out: &mut String) {
     let kind = |id: u32| scene.item(id).and_then(|i| SceneKind::of(i.node.kind));
     let text = |id: Option<u32>| id.and_then(kind) == Some(SceneKind::Text);
-    if text(Some(node)) && !text(scene.parent(node)) && !out.is_empty() {
+    if text(Some(node)) && !text(scene.parent(node)) && !out.is_empty() && !out.ends_with(' ') {
         out.push(' ');
     }
     if let Some((_, own)) = scene.row::<Text>(node) {
         out.push_str(own);
     }
     for &child in scene.item(node).map_or(&[][..], |i| &i.children) {
-        words(scene, child, out);
+        let authored = scene.row::<Authored>(child);
+        if authored.is_none_or(|(r, _)| r.state & (state::HIDDEN | state::DISPLAYNONE) == 0) {
+            words(scene, child, out);
+        }
     }
 }
 
@@ -284,7 +287,7 @@ fn build<C: Sources>(
         };
         let authored = scene.row::<Authored>(node).map(|(row, _)| *row);
         let states = authored.map_or(0, |row| row.state);
-        if states & state::HIDDEN != 0 || host.hides(node) {
+        if states & (state::HIDDEN | state::DISPLAYNONE) != 0 || host.hides(node) {
             continue;
         }
         let mut inside = parent;
@@ -375,6 +378,8 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
         }
         let mut all = String::new();
         words(scene, node, &mut all);
+        // A paragraph with no shown text leaves its separator behind.
+        all.truncate(all.trim_end().len());
         all
     };
     if SceneKind::of(item.kind) == Some(SceneKind::Field) {

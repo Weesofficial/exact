@@ -40,6 +40,10 @@ const PAGE: &str = r##"component App:
         for i in range(30) key=i:
           li:
             text `Row ${i}`
+            text "Moved" display="none"
+            text "Mark" aria-hidden=true
+            text:
+              text "Old" display="none"
       button command="show-modal" commandfor="ask" testId="open":
         text "Ask"
       dialog id="ask" aria-label="Sure?":
@@ -99,6 +103,8 @@ fn seeded_the_tree_names_what_the_frame_shows_and_nothing_else() {
     let page = outline.iter().position(|e| *e == start[0]).unwrap();
     assert_eq!(&outline[page..page + start.len()], &start, "{outline:?}");
     assert_eq!(outline.last(), Some(&(Kind::Button, "Ask")));
+    let hidden = ["Decoration", "Moved", "Mark", "Old"];
+    assert!(!outline.iter().any(|(_, name)| hidden.contains(name)));
 
     assert_eq!(named(&tree, "Name").value.as_deref(), Some("Ada"));
     assert_eq!(named(&tree, "Secret").value, None);

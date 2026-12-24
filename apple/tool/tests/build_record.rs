@@ -214,14 +214,15 @@ fn walk(dir: &Path) {
             .status()
             .unwrap()
             .success());
-        let restored = Resident::launch_with("build-why", &dir.join("legacy"), &app, |stage| {
-            assert_eq!(
-                stage, "bundle assembly",
-                "legacy catalogue must skip compilation"
-            );
-            Ok(())
-        })
-        .expect("warm open must accept the main builder's catalogue");
+        let restored =
+            Resident::launch_with("build-why", &dir.join("legacy"), &app, false, |stage| {
+                assert_eq!(
+                    stage, "bundle assembly",
+                    "legacy catalogue must skip compilation"
+                );
+                Ok(())
+            })
+            .expect("warm open must accept the main builder's catalogue");
         assert_eq!(steps(restored.build()), expected(Reused, Reused));
         assert!(!report.exists(), "warm open invoked Cargo rustc");
         assert_eq!(catalogue_files(&cache.0), files);
@@ -303,7 +304,7 @@ fn walk(dir: &Path) {
     assert_eq!(steps(edited.build()), expected(Reused, Reused));
     edited_plan(edited.build(), initial).unwrap();
 
-    let failure = Resident::launch_with("build-why", &dir.join("refused"), &app, |stage| {
+    let failure = Resident::launch_with("build-why", &dir.join("refused"), &app, false, |stage| {
         assert_eq!(stage, "bundle assembly");
         Err("seeded bundle assembly refusal".into())
     });

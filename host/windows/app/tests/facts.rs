@@ -42,6 +42,7 @@ fn place(day: f64, offset: f64, zone: &str) -> Place {
         offset,
         zone: zone.into(),
         locale: "ja-JP".into(),
+        preferred_languages: Vec::new(),
         format_locale: "ja-JP".into(),
     }
 }
@@ -72,4 +73,22 @@ fn seeded_an_app_reads_the_date_and_follows_a_change() {
     send(&mut display, Input::Size(500, 400));
     show(&mut display);
     assert_eq!(said(&watch), "20001 330 Asia/Kolkata ja-JP 500 moving");
+}
+
+#[test]
+fn a_change_to_the_second_language_reaches_the_clock() {
+    use exact_windows::place::Clock;
+    let mut device = place(20_000., 540., "Asia/Tokyo");
+    device.preferred_languages = vec!["ja-JP".into(), "fr-CA".into()];
+    set(device.clone());
+    let mut clock = Clock::start(|| SYSTEM.with_borrow(|p| Ok(p.clone().unwrap()))).unwrap();
+    let mut facts = Default::default();
+    clock.apply(&mut facts);
+    assert_eq!(facts.preferred_languages, ["ja-JP", "fr-CA"]);
+    device.preferred_languages[1] = "de-AT".into();
+    set(device);
+    assert!(clock.changed(true).unwrap());
+    clock.apply(&mut facts);
+    assert_eq!(facts.preferred_languages, ["ja-JP", "de-AT"]);
+    assert_eq!(facts.locale, "ja-JP");
 }

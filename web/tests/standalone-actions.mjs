@@ -143,6 +143,7 @@ function compareSlots(record, mode, phase, expected, found) {
 }
 try {
   await send('Page.enable');
+  if (input.zone) await send('Emulation.setTimezoneOverride', {timezoneId: input.zone});
   if (input.locale) {
     await send('Emulation.setLocaleOverride', {locale: input.locale});
     const locale = await evaluate('Intl.NumberFormat().resolvedOptions().locale');

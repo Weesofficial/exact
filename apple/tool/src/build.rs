@@ -390,8 +390,10 @@ fn build_at(
         Some((compiled, bytes, vector_data))
     };
     // Account apps dispatch through the door. Their view is never a Session pointer.
-    let ibex_carrier = origin.is_none() && app_bytecode.is_some();
-    let app_http = ibex_carrier && app_http(app_bytecode.as_deref());
+    // A shared host links both before it has seen an app's code.
+    let live = resident.is_some_and(|(_, _, recipe)| recipe.live);
+    let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
+    let app_http = live || ibex_carrier && app_http(app_bytecode.as_deref());
     own.config.app_http = app_http;
     let (dedicated, mut session_archive) = own.select_session_archive(
         compiled.as_ref().map(|((plan, _), _, _)| plan),

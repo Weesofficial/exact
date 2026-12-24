@@ -16,6 +16,7 @@
 mod card;
 mod concepts;
 mod frames;
+mod near;
 mod recipes;
 
 use concepts::Concept;
@@ -24,6 +25,7 @@ use contract_lower::tags::{self, AttrTarget, Tag};
 use contract_lower::vocab;
 use contract_syntax::HOST_COMMANDS;
 use exact_kernel_style::{PropId, StyleId};
+use near::{named_like, one_edit};
 use serde_json::{json, Value};
 use std::process::ExitCode;
 
@@ -495,8 +497,8 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
         if name == "resize" {
             println!("  given an action, the element resize event: ResizeObserver's, after layout, with the content box's width and height and its `DOMRectReadOnly`");
         }
-        if matches!(name, "focusin" | "focusout") {
-            println!("  bubbles from the focused child without making this node a Tab stop; an action may take `FocusEvent(target: string, relatedTarget: option<string>)` on every host (`focusout` also fires on a move between descendants and on the focused node's removal)");
+        if matches!(name, "focus" | "blur" | "focusin" | "focusout") {
+            println!("  `focus` and `blur` apply to the control itself. `focusin` and `focusout` bubble without making ancestors Tab stops. Moving between descendants or removing the focused child also sends `focusout`.\n  On the web, `FocusEvent.within` tells whether the other element is this listener or a descendant, even without an ID. Native hosts supply `none` for `relatedTarget` and refuse reads of `within`.");
         }
         if matches!(name, "swiperight" | "swipeleft") {
             println!("  the node follows a sideways drag in that direction (a node may have both), 64 points freely and then a fifth of the finger's travel; its action runs once, when the finger lifts at or past 64 points. The direction is the screen's, in a right-to-left layout too. A finger reaches it only with `touch-action=\"pan-y\"`. A list row's Delete is `delete=` (the concept `swipe`). docs/contract-for-agents.md#swipe-to-reply");
@@ -720,69 +722,6 @@ const MEANS: &[(&[&str], &str)] = &[
     ),
 ];
 
-/// The recipes, patterns and concepts whose name is one edit from the name or
-/// has it as a word (`random`, `shuffle`: `random-and-shuffle`; `dates`: the
-/// concept `date`); a concept is also found by the names it answers to.
-fn named_like(name: &str) -> Vec<String> {
-    let q = name.to_lowercase();
-    let like = |candidate: &str| {
-        let whole = candidate.to_lowercase();
-        one_edit(&whole, &q)
-            || (q.len() >= 5 && whole.contains(&q))
-            || whole.split(['-', ':']).any(|w| {
-                !matches!(w, "and" | "that" | "the")
-                    && (w == q
-                        || (q.len() >= 5 && one_edit(w, &q))
-                        || (q.len() >= 4 && w.starts_with(&q))
-                        || (w.len() >= 4 && q.len() <= w.len() + 2 && q.starts_with(w)))
-            })
-    };
-    let recipes = recipes::RECIPES.iter().map(|(r, _)| (*r, "a recipe"));
-    let patterns = recipes::PATTERNS.iter().map(|(p, _)| (*p, "a pattern"));
-    let concepts = concepts::concepts()
-        .into_iter()
-        .filter(|c| like(c.name) || c.names.iter().any(|n| like(n)))
-        .map(|c| (c.name, "a concept"));
-    let mut found: Vec<(&str, &str)> = Vec::new();
-    for (name, kind) in recipes
-        .chain(patterns)
-        .filter(|(n, _)| like(n))
-        .chain(concepts)
-    {
-        // `tabs` is a recipe and a pattern, and one lookup prints both.
-        if !found.iter().any(|(n, _)| *n == name) && found.len() < 4 {
-            found.push((name, kind));
-        }
-    }
-    found
-        .into_iter()
-        .map(|(name, kind)| format!("`contract vocab {name}` ({kind})"))
-        .collect()
-}
-
-/// Whether two names differ by one insertion, deletion, substitution or
-/// swap of neighbours, or by case alone.
-fn one_edit(a: &str, b: &str) -> bool {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    if a == b {
-        return false;
-    }
-    if a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| x.eq_ignore_ascii_case(y)) {
-        return true;
-    }
-    let prefix = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let (ra, rb) = (&a[prefix..], &b[prefix..]);
-    match ra.len() as isize - rb.len() as isize {
-        0 => {
-            ra[1..] == rb[1..]
-                || (ra.len() >= 2 && ra[0] == rb[1] && ra[1] == rb[0] && ra[2..] == rb[2..])
-        }
-        1 => ra[1..] == *rb,
-        -1 => *ra == rb[1..],
-        _ => false,
-    }
-}
-
 fn function_json(f: &Function) -> Value {
     let mut doc = json!({
         "name": f.name,
@@ -847,7 +786,8 @@ fn function_text(f: &Function) -> String {
 const MIDI_SOURCE: &str = "reserved source, `resource midi = exactMIDI() as shape MIDI`: `state`, `inputs` and `outputs` by Web MIDI's names, and `sent`, the last 128 messages that went out ({output, data, timeStamp}) by the runner's clock. `\"\"` is no output: a track's `output=\"\"` and `sendMIDI(\"\", …)` reach no device and need no access, and `sent` lists them with `output: \"\"`, so an activity log shows what plays with no device connected (filter on `output` for what reached one). A message to a named output that is not connected, or before access is granted, goes nowhere: `sendMIDI` and a sequence's notes drop it, the journal (`logs`) says so, and `sent` never lists it (LLP 1125 D6, D7)";
 
 /// See `modules/registry/declarations/notifications.json` (LLP 1209.003 D1/D2).
-const NOTIFICATIONS: &str = "On the web and in standalone iOS and macOS apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
+const NOTIFICATIONS: &str = "On the web and in standalone iOS, macOS and Linux apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
+    On Linux, omit the app worker, `host.linux.updates` and `host.linux.drawing`. The desktop controls visibility without a permission prompt. \
     Grant `notifications.push` for `subscribePush()` and `unsubscribePush()`. Standalone iOS apps need an APNs provisioning profile. \
     On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
     With the same grant, open web pages can read receipts and clicks through `resource alert = pushEvents() as shape PushEvent`.";

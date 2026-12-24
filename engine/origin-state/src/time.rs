@@ -47,24 +47,44 @@ pub fn agent_seed(value: Option<String>) -> Result<f64, String> {
 /// POSIX message and date locales as BCP 47 (LLP 1101.003 D6).
 /// Each category takes the first non-empty of `LC_ALL`, its variable, and
 /// `LANG`. An absent date locale leaves `formatLocale` following `locale`.
-pub fn posix_locales(env: impl Fn(&str) -> Option<String>) -> (String, String) {
+pub fn posix_locales(
+    localized: bool,
+    env: impl Fn(&str) -> Option<String>,
+) -> (String, String, Vec<String>) {
     let category = |name| {
         ["LC_ALL", name, "LANG"]
             .into_iter()
             .find_map(|key| env(key).filter(|s| !s.is_empty()))
-            .map(|value| posix_locale(&value))
+    };
+    let messages = category("LC_MESSAGES");
+    let locale = messages.as_deref().and_then(posix_language);
+    let languages = if localized && (messages.is_none() || locale.is_some()) {
+        env("LANGUAGE")
+            .map(|list| list.split(':').filter_map(posix_language).collect())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
     };
     (
-        category("LC_MESSAGES").unwrap_or_else(|| "en-US".into()),
-        category("LC_TIME").unwrap_or_default(),
+        locale.unwrap_or_else(|| "en-US".into()),
+        category("LC_TIME")
+            .as_deref()
+            .map(posix_locale)
+            .unwrap_or_default(),
+        languages,
     )
 }
 
 fn posix_locale(value: &str) -> String {
+    posix_language(value).unwrap_or_else(|| "en-US".into())
+}
+
+// C and POSIX request default messages. Neither is an English preference.
+fn posix_language(value: &str) -> Option<String> {
     let (head, modifier) = value.split_once('@').unwrap_or((value, ""));
-    let tag = head.split('.').next().unwrap_or("");
-    if tag.is_empty() || matches!(tag, "C" | "POSIX") {
-        return "en-US".into();
+    let tag = head.split('.').next()?;
+    if matches!(tag, "" | "C" | "POSIX") {
+        return None;
     }
     let mut parts = tag.split(['_', '-']);
     let language = parts.next().unwrap_or("").to_ascii_lowercase();
@@ -80,12 +100,13 @@ fn posix_locale(value: &str) -> String {
         "cyrillic" => Some("Cyrl"),
         _ => None,
     };
-    [Some(language), script.map(str::to_string), region]
+    let tag = [Some(language), script.map(str::to_string), region]
         .into_iter()
         .flatten()
         .chain(parts.map(str::to_string))
         .collect::<Vec<_>>()
-        .join("-")
+        .join("-");
+    Some(tag)
 }
 
 /// What the host said about the date. Zero until it says: the bake, and a
@@ -151,6 +172,15 @@ impl WallPoll {
             .get_or_insert_default()
             .time_zone
             .clone_from(&self.sample.zone);
+        launch
+    }
+
+    /// A local collection opens with the same language order as a standalone session.
+    pub fn posix_launch(&self, localized: bool, env: impl Fn(&str) -> Option<String>) -> Launch {
+        let mut launch = self.launch();
+        let place = launch.place.get_or_insert_default();
+        (place.locale, place.format_locale, place.preferred_languages) =
+            posix_locales(localized, env);
         launch
     }
 
@@ -313,6 +343,8 @@ impl WallTime {
 pub struct Place {
     /// BCP 47, the device's first preferred language.
     pub locale: String,
+    /// Ordered language preferences for catalog lookup. Empty uses `locale`.
+    pub preferred_languages: Vec<String>,
     /// IANA, the device's current zone.
     pub time_zone: String,
     /// A whole number below 2^32 ([`SEED_LIMIT`]) from the platform's
@@ -327,6 +359,7 @@ impl Default for Place {
     fn default() -> Self {
         Self {
             locale: "en-US".into(),
+            preferred_languages: Vec::new(),
             time_zone: "UTC".into(),
             seed: 0.0,
             format_locale: String::new(),
@@ -343,6 +376,7 @@ impl Place {
         let seed = exact_num::parse_f64(fields.next()?).ok()?;
         let place = Place {
             locale: locale.into(),
+            preferred_languages: Vec::new(),
             time_zone: time_zone.into(),
             seed,
             format_locale: fields.next().unwrap_or("").into(),
@@ -391,7 +425,7 @@ impl Place {
 
 /// The same host sample supplies the display locale for `t` and the fields of `exactTime`.
 pub fn reads_wall_clock(plan: &exact_plan::Plan) -> bool {
-    !plan.texts.is_empty()
+    plan.locale.is_some()
         || plan
             .resources
             .iter()
@@ -438,7 +472,19 @@ mod tests {
         assert_eq!(poll.deadline(None), Some(13_500.));
         let launch = poll.launch();
         assert_eq!(launch.time, Some(sample.time));
-        assert_eq!(launch.place.unwrap().time_zone, sample.zone);
+        let place = launch.place.unwrap();
+        assert_eq!(place.time_zone, sample.zone);
+        assert!(place.preferred_languages.is_empty());
+        let env = |key: &str| match key {
+            "LANGUAGE" => Some("de_DE.UTF-8::ja_JP".into()),
+            "LANG" => Some("de_CH".into()),
+            _ => None,
+        };
+        let place = poll.posix_launch(true, env).place.unwrap();
+        assert_eq!(place.preferred_languages, ["de-DE", "ja-JP"]);
+        assert_eq!(place.format_locale, "de-CH");
+        assert_eq!(place.time_zone, sample.zone);
+        assert!(posix_locales(false, env).2.is_empty());
         sample.time.epoch_at_zero -= 30_000.;
         assert!(poll.changed(13_500., |_| Ok(sample.clone())).unwrap());
         assert_eq!(poll.launch().time, Some(sample.time));
@@ -469,6 +515,23 @@ mod tests {
     }
 
     #[test]
+    fn posix_message_defaults_are_not_language_preferences() {
+        for (messages, list, expected) in [
+            ("de_DE", "fr_FR:C:de_DE", &["fr-FR", "de-DE"][..]),
+            ("de_DE", "POSIX:C.UTF-8", &[]),
+            ("C", "fr_FR", &[]),
+            ("POSIX", "fr_FR", &[]),
+        ] {
+            let (_, _, actual) = posix_locales(true, |key| match key {
+                "LC_MESSAGES" => Some(messages.into()),
+                "LANGUAGE" => Some(list.into()),
+                _ => None,
+            });
+            assert_eq!(actual, expected, "{messages} / {list}");
+        }
+    }
+
+    #[test]
     fn locale_environment_precedence_and_posix_normalization() {
         for (all, messages, lang, expected) in [
             ("fr_CA.UTF-8", "de_DE.UTF-8", "en_US.UTF-8", "fr-CA"),
@@ -480,7 +543,7 @@ mod tests {
             ("", "", "", "en-US"),
         ] {
             assert_eq!(
-                posix_locales(|key| Some(
+                posix_locales(false, |key| Some(
                     match key {
                         "LC_ALL" => all,
                         "LC_MESSAGES" => messages,

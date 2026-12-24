@@ -1370,3 +1370,29 @@ fn resource_gate_respects_file_scope_aliases_and_isolation() {
     let e = contract::compile_path(&root).unwrap_err();
     assert_eq!(e.id, "contract-use-missing", "{e}");
 }
+
+#[test]
+fn narrow_weekdays_extend_only_the_plans_that_use_them() {
+    let dir = Dir::new("weekday-data");
+    dir.write("strings/en.json", r#"{"hello":"Hello"}"#);
+    dir.write("strings/ja.json", r#"{"hello":"こんにちは"}"#);
+    let data = |style| {
+        let root = dir.write(
+            "app.contract",
+            &format!(
+                r#"component App:
+  view:
+    text formatDate("2026-09-03", 0, "{style}")
+"#
+            ),
+        );
+        let plan = contract::compile_path(&root).unwrap();
+        plan.format_data("ja").unwrap().0.to_owned()
+    };
+    let medium = data("medium");
+    assert_eq!(data("weekday"), medium);
+    assert_eq!(
+        data("weekday-narrow"),
+        format!("{medium}\u{1e}日\u{1f}月\u{1f}火\u{1f}水\u{1f}木\u{1f}金\u{1f}土")
+    );
+}

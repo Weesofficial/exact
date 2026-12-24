@@ -405,7 +405,7 @@ impl Host {
             None,
         )
         .map_err(|e| match e {
-            ReplyDecodeErr::Shape(detail) => RuntimeFault::runtime_error(detail),
+            ReplyDecodeErr::Shape(why) => RuntimeFault::runtime_error(why.to_string()),
             ReplyDecodeErr::Fault(fault) => fault,
         })
     }
@@ -421,6 +421,7 @@ fn thrown(vm: &mut Vm, e: JsValue, config: &crate::EngineConfig) -> RuntimeFault
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod immediate {
     use super::*;
+    use crate::carrier::refused_reply;
 
     // Match every request as it arrives. The enclosing promise can settle before
     // the next poll, so only delivery can wait for the pump.
@@ -476,7 +477,7 @@ mod immediate {
                     source,
                     crate::ArgsInput::ValidatedBytes(args),
                     Some(&signature),
-                    |_| Ok(Vec::new()),
+                    |why| Ok(refused_reply(signature.result.as_ref(), why)),
                     Some(&turn),
                     None,
                 )
@@ -616,6 +617,31 @@ mod tests {
         let host = job.host.clone();
         let _held = host.borrow_mut();
         assert!(job.pump().unwrap().is_some());
+    }
+
+    /// `exact test` runs every call of an app with an async local operation on this worker.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn a_wrong_reply_beside_immediate_local_replies_names_its_type() {
+        let source = "export function run(id: number): any { return `${id}`; }
+            export function __exactLocalPump() { return false; }";
+        let mut b = PlanBuilder::new(0, 0);
+        let num = b.primitive(TypeKind::Number);
+        b.source("run", &[num], num);
+        let worker = crate::IbexCarrierWorker::start_with_local_replies(
+            b.finish().unwrap().encode(),
+            compile_module("probe.ts", source).unwrap().bytes,
+            EngineConfig::default(),
+            "immediate",
+            |_| Err("no local operation is called".into()),
+        )
+        .unwrap();
+        let args = Value::list(vec![Value::Number(1.)]).to_bytes();
+        let why = Value::str("expected a number, got a string");
+        assert_eq!(
+            worker.call("run".into(), args),
+            Reply::Called(Ok(why.to_bytes()))
+        );
     }
 
     #[test]

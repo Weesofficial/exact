@@ -37,19 +37,37 @@ impl Resident {
     pub fn preflight(session: &str, app: &Path) -> Result<Option<PathBuf>> {
         let (manifest, plan, map) = Self::source_plan(session, app)?;
         check_swift(app, &manifest, &plan)?;
-        Self::preflight_plan(app, manifest, &plan, &map)
+        let (_, mut admission) = Self::admission(app, &manifest, &plan, &map)?;
+        let names = exact_core_plan::app_sources(&plan);
+        if names.is_empty() {
+            return admission.finish().map(|()| None);
+        }
+        crate::raise_open_file_limit();
+        let worker = exact_engine_carrier::built(app);
+        if let Err(error) = &worker {
+            let (id, names) = (&manifest.id, names.join(", "));
+            let message =
+                format!("open ios {id}: app sources {names} need a data carrier. {error}");
+            admission.push(message.clone().into(), message);
+        }
+        admission.finish()?;
+        Ok(worker.ok())
     }
     pub fn preflight_interactive(session: &str, app: &Path) -> Result<InteractivePreview> {
         let (manifest, plan, map) = Self::source_plan(session, app)?;
-        Self::check_interactive(&plan)?;
         let host = match check_swift(app, &manifest, &plan) {
             Ok(()) => {
-                Self::preflight_plan(app, manifest, &plan, &map)?;
+                let (draws, admission) = Self::admission(app, &manifest, &plan, &map)?;
+                admission.finish()?;
+                if draws {
+                    check_unlinked(&plan, true)?;
+                }
                 InteractiveHost::Resident
             }
-            Err(Failure::ResidentSwift { .. })
-                if cfg!(target_os = "macos") && simulator_plan(app)?.module_link =>
-            {
+            Err(error @ Failure::ResidentSwift { .. }) => {
+                check_unlinked(&plan, false)?;
+                let modules = cfg!(target_os = "macos") && simulator_plan(app)?.module_link;
+                reject_if!(!modules => error);
                 InteractiveHost::Modules
             }
             Err(error) => return Err(error),
@@ -59,18 +77,6 @@ impl Resident {
             host,
             omits_split: !plan.route_splits.is_empty(),
         })
-    }
-    /// Neither interactive host has a socket client or a network transport (LLP 1199 D3).
-    pub(super) fn check_interactive(plan: &exact_plan::Plan) -> Result<()> {
-        reject_if!(exact_core_plan::has_app_sources(plan) =>
-            Failure::environment("interactive iOS mode does not yet host app-source carriers; run `exact open ios /` for a deterministic carrier session"));
-        if let Some(fetch) = plan.fetches.iter().next() {
-            let name = plan.str(plan.source(fetch.source).name);
-            return Err(Failure::environment(format!(
-                "The interactive iOS simulator host cannot send requests for HTTP source `{name}`. Build a standalone app with `exact-apple-tool build simulator --app ./app.contract development`."
-            )));
-        }
-        Ok(())
     }
     fn source_plan(
         session: &str,
@@ -93,44 +99,30 @@ impl Resident {
         )?;
         Ok((manifest, plan, map))
     }
-    fn preflight_plan(
+    /// Whether the app draws a canvas, and what its host cannot do.
+    fn admission(
         app: &Path,
-        manifest: contract::Manifest,
+        manifest: &contract::Manifest,
         plan: &exact_plan::Plan,
         map: &contract::SourceMap,
-    ) -> Result<Option<PathBuf>> {
-        let id = manifest.id;
+    ) -> Result<(bool, Admission)> {
         haptics::Patterns::for_plan(app, &manifest.json, plan)?;
         let mut admission = Admission::default();
         let canvas = crate::selection::resident_canvas(plan, app, None)?;
-        inspect(plan, map, app, canvas, &mut admission);
-        let names = exact_core_plan::app_sources(plan);
-        let worker = if names.is_empty() {
-            None
-        } else {
-            crate::raise_open_file_limit();
-            match exact_engine_carrier::built(app) {
-                Ok(worker) => Some(worker),
-                Err(error) => {
-                    let message = format!(
-                        "open ios {id}: app sources {} need a data carrier. {error}",
-                        names.join(", ")
-                    );
-                    admission.push(message.clone().into(), message);
-                    None
-                }
-            }
-        };
-        admission.finish()?;
-        Ok(worker)
+        let (canvas, _) = inspect(plan, map, app, canvas, &mut admission);
+        Ok((!canvas.drawers.is_empty(), admission))
     }
     pub fn launch(session: &str, out: &Path, app: &Path) -> Result<Publication> {
-        Self::launch_with(session, out, app, |_| Ok(()))
+        Self::launch_with(session, out, app, false, |_| Ok(()))
+    }
+    pub fn launch_live(session: &str, out: &Path, app: &Path) -> Result<Publication> {
+        Self::launch_with(session, out, app, true, |_| Ok(()))
     }
     pub fn launch_with(
         session: &str,
         out: &Path,
         app: &Path,
+        interactive: bool,
         stage: impl FnMut(&str) -> Result<()>,
     ) -> Result<Publication> {
         Self::validate(session, app)?;
@@ -140,8 +132,33 @@ impl Resident {
             fs::remove_dir_all(source.parent().unwrap())?;
         }
         copy(app, source.parent().unwrap())?;
-        prebuilt::stamp_with(session, || Ok(output), &source, app, stage, None)
+        prebuilt::stamp_with(
+            session,
+            || Ok(output),
+            &source,
+            app,
+            interactive,
+            stage,
+            None,
+        )
     }
+}
+/// The Canvas engine and the simulator module SDK link no transport and no runtime for app.ts.
+pub(super) fn check_unlinked(plan: &exact_plan::Plan, draws: bool) -> Result<()> {
+    let app = "in an app that draws a canvas or has its own Swift";
+    let build = "From an Exact checkout, build a standalone app with `cargo run --locked -p exact-apple-tool -- build simulator --app <path/to/app.contract> development`.";
+    reject_if!(exact_core_plan::has_app_sources(plan) =>
+        Failure::environment(format!("`exact dev ios` cannot run `app.ts` {app}. {build}")));
+    return_if!(plan.fetches.is_empty() => Ok(()));
+    let name = plan.str(plan.source(plan.fetches[0].source).name);
+    // No iOS build sends requests from a canvas app.
+    let fix = match draws {
+        true => "Remove the canvas or the source.",
+        false => build,
+    };
+    Err(Failure::environment(format!(
+        "`exact dev ios` cannot send requests for HTTP source `{name}` {app}. {fix}"
+    )))
 }
 pub(super) fn copy(from: &Path, to: &Path) -> Result<()> {
     copy_dir(from, to, true)

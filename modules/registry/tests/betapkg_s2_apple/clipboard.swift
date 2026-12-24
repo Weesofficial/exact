@@ -18,7 +18,7 @@ func code(_ body: () async throws -> Void) async -> String? {
 @main
 struct Probe {
   @MainActor
-  static func main() async {
+  static func main() async throws {
     let checks = Checks()
     let session = ExactClipboardSession()
     let app = context()
@@ -64,30 +64,30 @@ struct Probe {
       ("<b>\u{301}x</b>y", "\u{301}xy"),
       ("&amp;\u{301}<b>z</b>", "&\u{301}z"),
     ]
-    let wrongPlain = plainCases.first {
-      !exactClipboardPlainText(sanitizedHtml: $0.0).unicodeScalars.elementsEqual(
-        $0.1.unicodeScalars)
+    var mismatch: String?
+    for (html, expected) in plainCases {
+      let plain = try exactClipboardPlainText(sanitizedHtml: Array(html.utf8))
+      if !plain.unicodeScalars.elementsEqual(expected.unicodeScalars) {
+        mismatch =
+          "the plain-text alternative was \(plain.debugDescription) for \(html.debugDescription)"
+        break
+      }
     }
-    checks.that(
-      wrongPlain == nil,
-      wrongPlain.map {
-        "the plain-text alternative was \(exactClipboardPlainText(sanitizedHtml: $0.0).debugDescription)"
-          + " for \($0.0.debugDescription)"
-      } ?? "")
+    checks.that(mismatch == nil, mismatch ?? "")
     // The general pasteboard's contents are not readable here and other probes on the device
     // write it; a pasteboard of this run's own name is. UIKit derives plain text from an
     // HTML-only item while the writer lives (a list item becomes a bulleted line), so reading
     // back exactly the sanitized text shows the item carries its own plain-text alternative.
     let boardName = "exact-clipboard-probe-\(getpid())"
     let own = ExactClipboardSession(pasteboardName: boardName)
-    let listed = try? await own.writeHtml(
-      context: app, args: .init(html: "<ul><li>one</li><li>two</li></ul><p>Salt &amp; Pepper</p>"))
+    let list = "<ul><li>one</li><li>two</li></ul><p>Salt &amp; Pepper</p><ruby>日<rt>ひ</rt></ruby>"
+    let listed = try? await own.writeHtml(context: app, args: .init(html: list))
     let board = UIPasteboard(name: UIPasteboard.Name(boardName), create: false)
     let itemTypes = board?.types(forItemSet: IndexSet(integer: 0))?.first ?? []
     let pasted = board?.string
     checks.that(
-      listed != nil && board?.numberOfItems == 1 && itemTypes.contains(UTType.html.identifier)
-        && pasted == "one\ntwo\nSalt & Pepper",
+      listed == list && board?.numberOfItems == 1 && itemTypes.contains(UTType.html.identifier)
+        && pasted == "one\ntwo\nSalt & Pepper\n日",
       "the HTML was written without its plain-text alternative in one item: "
         + "\(board?.numberOfItems ?? 0) items, \(itemTypes), text \(pasted.debugDescription)")
     // A numeric reference the sanitizer decodes into a combining mark right after a tag.

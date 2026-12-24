@@ -54,6 +54,8 @@ pub(crate) struct Fetch {
     pub document: String,
     pub pointer: String,
     pub refusal: Option<String>,
+    /// Where `live` is written.
+    pub live: Option<Span>,
     paging: Option<Paging>,
     /// The first kept secret a header names (`{secret:s}`), read by the template parser
     /// that checked it.
@@ -164,6 +166,7 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
         document: String::new(),
         pointer: String::new(),
         refusal: None,
+        live: None,
         paging: None,
         secret: None,
     };
@@ -294,6 +297,14 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                     }
                 }
             }
+            key if key == SourceForm::Live.word() => {
+                if !line.words.is_empty() {
+                    bad("Write `live` alone on its line. Exact chooses when to ask again.".into());
+                } else if decl.profile != SourceProfile::Shape {
+                    bad("Use `live` only on an HTTP source that returns JSON.".into());
+                }
+                fetch.live = Some(at);
+            }
             "pointer" => match one() {
                 Some(p) if pointer_ok(&p) => fetch.pointer = p,
                 _ => bad("`pointer` takes a JSON Pointer in quotes (RFC 6901): `\"/data/items\"`, `\"\"` for the whole reply; `~` is written `~0` and `/` in a key `~1`".into()),
@@ -305,7 +316,7 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                 at,
             )),
             other => bad(format!(
-                "`{other}` is no line of a `source`: it takes `url`, `origin serving`, `method`, `header`, `body json`, `graphql`, `pointer` and `refusal`"
+                "`{other}` is no line of a `source`: it takes `url`, `origin serving`, `method`, `header`, `body json`, `graphql`, `pointer`, `refusal` and `live`"
             )),
         }
     }
@@ -348,6 +359,17 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
         (Some(m), _) => m.clone(),
         (None, _) => "GET".into(),
     };
+    let asks = match fetch.body {
+        "graphql" => exact_plan::launch_set::is_readonly_graphql_document(&fetch.document),
+        _ => matches!(fetch.method.as_str(), "GET" | "POST"),
+    };
+    if let Some(at) = fetch.live.filter(|_| !asks) {
+        errors.push(fail(
+            "source-line",
+            format!("Remove `live` from `source {name}`. Exact sends a live request again and again, so it takes a `GET`, a `POST` that only reads, or a GraphQL query."),
+            at,
+        ));
+    }
     fetch.secret = (fetch.headers.iter())
         .filter_map(|(_, value)| expressions(value).ok())
         .flatten()
@@ -584,6 +606,10 @@ impl crate::Lowerer<'_> {
                     continue;
                 }
             }
+            if let Some((why, at)) = fetch.live.and_then(|_| not_live(file, name)) {
+                errors.push(fail("source-live-use", why, at));
+                continue;
+            }
             let fits = |used: &Ty, declared: &Ty| {
                 used.unify(declared).as_ref() == Some(declared)
                     || (*declared == Ty::String && matches!(used, Ty::Enum(_)))
@@ -618,6 +644,41 @@ impl crate::Lowerer<'_> {
             Err(errors)
         }
     }
+}
+
+/// The first use of live source `name` that is not a resource with one answer.
+fn not_live(file: &contract_syntax::File, name: &str) -> Option<(String, Span)> {
+    let again = "Declare a second source without `live` for it";
+    let resources = file.components.iter().flat_map(|c| &c.resources);
+    let resource = resources.filter_map(|r| {
+        let form = match (&r.placeholder, &r.each, &r.pages) {
+            (Some(p), ..) if p.source == name => {
+                return Some((
+                    format!("`{name}` is `live`, and a placeholder is asked once. {again}."),
+                    p.span,
+                ));
+            }
+            _ if r.source != name => return None,
+            (_, Some(each), _) => ("for", each.span),
+            (_, _, Some(pages)) => ("pages", pages.span),
+            _ => return None,
+        };
+        let why = format!("`{name}` is `live`, which works on a resource with one answer. Remove `live` from `{name}`, or `{}` from `{}`.", form.0, r.name);
+        Some((why, form.1))
+    });
+    let actions = file.components.iter().flat_map(|c| &c.actions);
+    let sends = actions
+        .filter_map(|a| send_using(&a.body, name, false))
+        .map(|at| (format!("`{name}` is `live`, so it is asked again and again, and a `send` must happen once. {again}."), at));
+    let served = file.collections().iter().filter_map(|c| {
+        let from = c.served.as_ref().filter(|f| f.source == name)?;
+        let why = format!(
+            "`{name}` is `live`, and collection `{}` reads its source once. {again}.",
+            c.name
+        );
+        Some((why, from.span))
+    });
+    resource.chain(sends).chain(served).next()
 }
 
 /// RFC 6901: empty, or `/` and reference tokens in which `~` is `~0` or `~1`.

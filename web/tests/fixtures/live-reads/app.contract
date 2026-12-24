@@ -1,0 +1,61 @@
+type Room = { title: string }
+source room(id: string, token: string) -> Room:
+  url "https://rooms.example/room"
+  method "POST"
+  header "Authorization" "Bearer {token}"
+  body json
+  live
+source peek() -> Room:
+  url "https://rooms.example/peek"
+  live
+source rename(id: string, title: string) -> Room:
+  url "https://rooms.example/rename"
+  method "POST"
+  body json
+component App:
+  state id = "one"
+  state token = "first"
+  state shown = false
+  state count = 0
+  resource feed = room(id) with token as shape Room else empty(title="loading")
+  mutation saved as shape Room refreshes feed
+  mutation noted as shape Room
+  mutation queued as shape Room queue
+  derive spare = 10 / (40 - feed.title.length)
+  action rename():
+    send saved = rename(id, "mine")
+  action note():
+    send noted = rename(id, "noted")
+  action queue():
+    send queued = rename(id, "queued")
+  action again():
+    refresh feed
+  action other():
+    id = "two"
+  action renew():
+    token = "second"
+  action toggle():
+    shown = !shown
+  action add():
+    count = count + 1
+  view:
+    column:
+      text feed.title testId="title"
+      text pending(feed) ? "pending" : "still" testId="pending"
+      text failed(feed) ? "failed" : "fine" testId="failed"
+      text `${count}` testId="count"
+      text `${spare > 0}`
+      button "Rename" press=rename
+      button "Note" press=note
+      button "Queue" press=queue
+      button "Refresh" press=again
+      button "Other room" press=other
+      button "New token" press=renew
+      button "Toggle" press=toggle
+      button "Add" press=add
+      if shown:
+        Peek()
+component Peek:
+  resource glance = peek() as shape Room else empty(title="loading")
+  view:
+    text glance.title testId="peek"

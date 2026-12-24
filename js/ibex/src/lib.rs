@@ -1197,7 +1197,7 @@ impl IbexEngine {
 
         let value_bytes = match reply_res {
             Ok(bytes) => bytes,
-            Err(ReplyDecodeErr::Shape(detail)) => refuse_shape(detail)?,
+            Err(ReplyDecodeErr::Shape(why)) => refuse_shape(why.to_string())?,
             Err(ReplyDecodeErr::Fault(fault)) => {
                 let fault = match fault {
                     RuntimeFault::TurnTimeout { .. } => RuntimeFault::TurnTimeout {
@@ -1345,7 +1345,7 @@ impl IbexEngine {
         };
         let bytes = match bytes_res {
             Ok(b) => b,
-            Err(ReplyDecodeErr::Shape(d)) => return Err(reply_fault(d)),
+            Err(ReplyDecodeErr::Shape(d)) => return Err(reply_fault(d.to_string())),
             Err(ReplyDecodeErr::Fault(f)) => {
                 let f = match f {
                     RuntimeFault::TurnTimeout { .. } => RuntimeFault::TurnTimeout {

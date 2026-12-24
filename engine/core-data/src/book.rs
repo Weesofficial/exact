@@ -291,6 +291,19 @@ book! {
         facts: host_facts::HostFacts,
     ) -> Option<host_facts::HostFacts> {
         let host = self.host_facts.as_mut()?;
+        // Preferences have already selected resolvedLocale. Keep the latest list
+        // for the next host update without refreshing resources for it alone.
+        #[cfg(any(not(exact_core_product), exact_localized))]
+        if host.sample.preferred_languages != facts.preferred_languages {
+            let mut next = facts;
+            let before = core::mem::take(&mut host.sample.preferred_languages);
+            let after = core::mem::take(&mut next.preferred_languages);
+            let changed = host.sample != next;
+            host.sample.preferred_languages = before;
+            next.preferred_languages = after;
+            let old = core::mem::replace(&mut host.sample, next);
+            return changed.then_some(old);
+        }
         (host.sample != facts).then(|| core::mem::replace(&mut host.sample, facts))
     }
 
@@ -325,7 +338,11 @@ book! {
             .then(|| self.due.first().map(|(at, due)| (f64::from_bits(at), due)))
             .flatten();
         let poll = self.polls.as_ref().and_then(|p| p.due());
-        [mutation, poll]
+        #[cfg(exact_live_reads)]
+        let feed = self.feeds.due();
+        #[cfg(not(exact_live_reads))]
+        let feed = None;
+        [mutation, poll, feed]
             .into_iter()
             .flatten()
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
@@ -349,6 +366,75 @@ book! {
         if let Some(polls) = self.polls.as_mut() {
             polls.reschedule_live(index, nominal, done, cutoff);
         }
+    }
+
+    /// The request that asks feed `index` again, with the arguments its answer has.
+    #[cfg(exact_live_reads)]
+    fn feed_work(&self, plan: &Plan, index: usize) -> Option<Work> {
+        let row = &self.resources[index];
+        #[cfg(not(exact_core_no_std))]
+        let seal = self.account.as_deref().map(|a| a.seal.as_str());
+        #[cfg(exact_core_no_std)]
+        let seal: Option<&str> = None;
+        match row.request(plan, row.held.asked.clone()?, None, true, seal) {
+            Question::Ask { work, .. } => Some(work),
+            _ => None,
+        }
+    }
+
+    /// Send `work` for feed `index` without touching what the screen shows. `turn` cancels
+    /// the ask this one replaces, if any, and issues the new one.
+    #[cfg(exact_live_reads)]
+    fn ask_feed(
+        &mut self,
+        index: usize,
+        work: Work,
+        turn: &mut dyn FnMut(Option<CapabilityRecord>) -> Result<CapabilityRecord, CoreVerdict>,
+    ) -> Result<(), CoreVerdict> {
+        let next = self.next.checked_add(1).ok_or(CoreVerdict::ResourceExhausted)?;
+        let old = self.resources[index].held.active;
+        if let Some(old) = old {
+            (self.retired.reserve_for(old.ticket)).map_err(|_| CoreVerdict::ResourceExhausted)?;
+        }
+        let record = turn(old.map(|cap| cap.record))?;
+        if let Some(Capability { ticket, .. }) = old {
+            self.live.remove(&ticket);
+            self.retired.insert(ticket);
+            self.cancelled.push(ticket);
+            self.events.cancelled.push(ticket);
+        }
+        let cap = Capability { ticket: self.next, record };
+        self.next = next;
+        self.resources[index].held.active = Some(cap);
+        self.live.insert(cap.ticket, (cap, Target::Resource(index)));
+        self.push_work(cap, work);
+        self.feeds.asked(index);
+        Ok(())
+    }
+
+    #[cfg(exact_live_reads)]
+    fn feed_hearing(&self, index: usize, body: Option<&[u8]>) -> Option<feeds::Hearing> {
+        self.feeds.hearing(index, body)
+    }
+
+    #[cfg(exact_live_reads)]
+    fn feed_hides(&self, index: usize, same: bool) -> bool {
+        self.feeds.hides(index, same)
+    }
+
+    #[cfg(exact_live_reads)]
+    fn feed_heard(&mut self, index: usize, heard: feeds::Heard<'_>, now: f64) {
+        // Settling the reply can close the resource or ask it something else.
+        let held = &self.resources[index].held;
+        if held.asked.is_some() && held.active.is_none() {
+            self.feeds.heard(index, heard, now);
+        }
+    }
+
+    #[cfg(exact_live_reads)]
+    fn hide_feeds(&mut self, hidden: bool, now: f64) -> bool {
+        let rows = &self.resources;
+        self.feeds.set_hidden(hidden, |i| rows[i].held.active.is_some(), now)
     }
 
     fn set_follow(&mut self, index: usize, armed: bool, now: f64) {
@@ -830,6 +916,8 @@ book! {
                 Due::Timer(i) => (3, i as u64),
                 Due::Poll(i) => (4, i as u64),
                 Due::LiveTime => (5, 0),
+                #[cfg(exact_live_reads)]
+                Due::Feed(i) => (7, i as u64),
             };
             out.push(tag);
             out.extend_from_slice(&idx.to_le_bytes());

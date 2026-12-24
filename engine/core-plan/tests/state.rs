@@ -296,9 +296,17 @@ fn a_direct_line_height_reports_only_the_selected_value_beside_a_region() {
 
 #[test]
 fn a_row_checks_its_line_height_default_and_rolls_back_an_invalid_write() {
-    let source = r#"fn leading(s: string) -> string = `1.${s}rem`
+    for (body, argument) in [("s", "1.5"), ("`1.${s}`", "5")] {
+        check_row_default(body, argument);
+    }
+}
+
+fn check_row_default(body: &str, argument: &str) {
+    let plan = |unit| {
+        compile(&format!(
+            r#"fn leading(s: string) -> string = {body}
 component App:
-  state height = leading("5") persist
+  state height = leading("{argument}{unit}") persist
   action change:
     height = "20px"
   action bad:
@@ -307,15 +315,19 @@ component App:
     column:
       if true:
         text "First" line-height=height
-"#;
-    let invalid = compile(&source.replace("}rem", "}"));
+"#
+        ))
+    };
+    let invalid = plan("");
     let missing = exact_core_link::admit(&invalid).unwrap().missing;
     assert!(
         missing.contains_key("regions.style-binding.computed"),
         "{missing:?}"
     );
+    let error = exact_core_link::emit(&invalid).unwrap_err();
+    assert!(error.contains("regions.style-binding.computed"), "{error}");
     let mut session = exact_core_link::boot(
-        &compile(source),
+        &plan("rem"),
         1,
         Default::default(),
         exact_core_plan::StyleColumn::Web,

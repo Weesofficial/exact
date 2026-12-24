@@ -33,7 +33,7 @@ for line in cases.split(separator: "\n") {
   case .success(let clean):
     answer = "=" + clean.map { String(format: "%02x", $0) }.joined()
     if fields.count == 4 {
-      let plain = exactClipboardPlainText(sanitizedHtml: String(decoding: clean, as: UTF8.self))
+      let plain = try exactClipboardPlainText(sanitizedHtml: clean)
       answer += " =" + plain.utf8.map { String(format: "%02x", $0) }.joined()
     }
   case .failure(let refusal):

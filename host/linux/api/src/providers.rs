@@ -1,5 +1,12 @@
 //! A linked presenter accepts only its own app and provider inputs (LLP 1231.000 D29).
 use super::*;
+use exact_module_schema::local::{provider_interface, NOTIFICATIONS};
+
+pub fn reminders(plan: &Plan) -> bool {
+    plan.modules
+        .iter()
+        .any(|m| provider_interface(plan.str(m.package)) == NOTIFICATIONS)
+}
 
 pub fn describe(root: &Path, p: &Plan, dev: bool, input: [u8; 32]) -> Result<App, String> {
     describe_inner(root, p, dev, Some(Payload::Providers(input)))
@@ -16,6 +23,13 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
             .any(|v| !plan.str(v.package).starts_with("local/"))
         || app.workspace.is_some()
         || plan.modules.iter().any(|m| {
+            if provider_interface(plan.str(m.package)) == NOTIFICATIONS {
+                return !plan.str(m.package).starts_with("local/")
+                    || m.live
+                    || !m.send
+                    || plan.str(m.declared) != "scheduleLocal"
+                    || !plan.str(m.request).starts_with("schema:local:");
+            }
             m.live
                 || !(plan.str(m.package).starts_with("local/")
                     || exact_core_plan::clipboard_module(plan, m))
@@ -23,7 +37,7 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         })
     {
         return Err(
-            "Linux providers support local operations, views and standard clipboard writes without streams".into(),
+            "Use Linux providers for local operations, views, reminders or clipboard writes without streams.".into(),
         );
     }
     network(app, plan)

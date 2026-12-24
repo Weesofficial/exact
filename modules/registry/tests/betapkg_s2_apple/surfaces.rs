@@ -190,8 +190,8 @@ pub const SEEDS: &[Seed] = &[
         dir: "clipboard",
         file: "ExactClipboard.swift",
         edits: &[(
-            "      clean = String(decoding: bytes, as: UTF8.self)\n",
-            "      clean = String(decoding: bytes.isEmpty ? raw : raw, as: UTF8.self)\n",
+            "        clean = String(decoding: bytes, as: UTF8.self)\n",
+            "        clean = String(decoding: raw, as: UTF8.self)\n",
         )],
         message: "the HTML written kept its script",
     },
@@ -201,8 +201,8 @@ pub const SEEDS: &[Seed] = &[
         dir: "clipboard",
         file: "ExactClipboard.swift",
         edits: &[(
-            "        try Self.board(name).setItems([\n          [UTType.html.identifier: data, UTType.utf8PlainText.identifier: plain]\n        ])\n",
-            "        _ = plain\n        try Self.board(name).setData(data, forPasteboardType: UTType.html.identifier)\n",
+            "          try Self.board(name).setItems([\n            [UTType.html.identifier: data, UTType.utf8PlainText.identifier: plain]\n          ])\n",
+            "          _ = plain\n          try Self.board(name).setData(data, forPasteboardType: UTType.html.identifier)\n",
         )],
         message: "the HTML was written without its plain-text alternative in one item",
     },
@@ -212,44 +212,41 @@ pub const SEEDS: &[Seed] = &[
         dir: "clipboard",
         file: "ExactClipboard.swift",
         edits: &[(
-            ", \"&amp;\": \"&\",\n",
-            ",\n",
+            "return String(decoding: bytes, as: UTF8.self)",
+            "return String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: \"&\", with: \"&amp;\")",
         )],
         message: "the plain-text alternative was",
     },
-    // A scan by `Character` misses a `>` a combining mark joins, and eats the text to the next tag.
     Seed {
         tag: "clipboard-plain-text-scalars",
         probe: "clipboard",
         dir: "clipboard",
         file: "ExactClipboard.swift",
         edits: &[(
-            "    if scalars[at] == \"<\", let close = scalars[at...].firstIndex(of: \">\") {\n",
-            "    if scalars[at] == \"<\", let close = scalars[at...].indices.first(where: { scalars[$0] == \">\" && ($0 + 1 == scalars.count || scalars[$0 + 1].properties.generalCategory != .nonspacingMark) }) {\n",
+            "return String(decoding: bytes, as: UTF8.self)",
+            "let text = String(decoding: bytes, as: UTF8.self)\n    return String(text.drop(while: { $0.unicodeScalars.first?.properties.generalCategory == .nonspacingMark }))",
         )],
-        message: "the plain-text alternative was \"y\" for",
+        message: "the plain-text alternative was \"xy\" for",
     },
-    // Only a closing block tag breaks the text, so inline text runs into the block after it.
     Seed {
         tag: "clipboard-plain-text-opening-blocks",
         probe: "clipboard",
         dir: "clipboard",
         file: "ExactClipboard.swift",
         edits: &[(
-            "blocks.contains(tag.hasPrefix(\"/\") ? String(tag.dropFirst()) : tag)",
-            "tag.hasPrefix(\"/\") && blocks.contains(String(tag.dropFirst()))",
+            "switch exactClipboardSanitize(html, with: exact_clipboard_plain_text)",
+            "let source = String(decoding: html, as: UTF8.self).replacingOccurrences(of: \"<p>\", with: \"\")\n  switch exactClipboardSanitize(Array(source.utf8), with: exact_clipboard_plain_text)",
         )],
         message: "the plain-text alternative was \"onetwo\"",
     },
-    // Trailing line breaks are all trimmed, so an explicit `br` or a `pre`'s last line goes.
     Seed {
         tag: "clipboard-plain-text-explicit-breaks",
         probe: "clipboard",
         dir: "clipboard",
         file: "ExactClipboard.swift",
         edits: &[(
-            "  return String(text)\n",
-            "  var plain = String(text)\n  while plain.hasSuffix(\"\\n\") { plain.removeLast() }\n  return plain\n",
+            "return String(decoding: bytes, as: UTF8.self)",
+            "var plain = String(decoding: bytes, as: UTF8.self)\n    while plain.hasSuffix(\"\\n\") { plain.removeLast() }\n    return plain",
         )],
         message: "the plain-text alternative was \"a\"",
     },

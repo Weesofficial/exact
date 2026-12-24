@@ -269,7 +269,12 @@ fn emit_action_prop_arg(
         inner = format!("((p{ci})=>{{{inner}}})({val});");
     }
     let params: Vec<_> = rem_params.into_iter().chain(event).collect();
-    format!("({})=>{{{inner}}}", params.join(","))
+    let callback = format!("({})=>{{{inner}}}", params.join(","));
+    if let Some(test) = plan.event_field_read(ua.target, crate::events::WITHIN) {
+        format!("Object.assign({callback},{{within:{test}}})")
+    } else {
+        callback
+    }
 }
 
 /// The fill reads state in its caller. Replace the innermost use with the outlet so that

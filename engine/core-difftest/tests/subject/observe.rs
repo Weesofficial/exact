@@ -368,6 +368,7 @@ fn due_label(plan: &Plan, due: exact_core_plan::Due) -> (&'static str, exact_pla
         exact_core_plan::Due::Queue(i) => ("queue", plan.mutations[i].name),
         exact_core_plan::Due::Timer(i) => ("task", plan.action(plan.timers[i].action).name),
         exact_core_plan::Due::Poll(i) => ("poll", plan.resources[i].name),
+        exact_core_plan::Due::Feed(i) => ("feed", plan.resources[i].name),
         exact_core_plan::Due::LiveTime => unreachable!(),
     }
 }

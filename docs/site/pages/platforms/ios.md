@@ -28,16 +28,18 @@ While it runs, press `I` to pick another Simulator, `l` to show the app's logs, 
 
 Use `exact dev ios --once` to check that the app builds for the development host. It selects a Simulator and builds a temporary iOS app without booting the Simulator, installing the app or building the web preview. With `--sim <udid>`, Exact saves the selection only if the build succeeds.
 
+The app sends its own requests, so its HTTP data sources and `app.ts` work as they do in a built app. To use a server on your Mac, give its loopback address, such as `http://127.0.0.1:3000`. iOS blocks plain HTTP to other computers by default, so use HTTPS for those. An app with an `app.ts` needs the [TypeScript tools](../start.md#typescript-tools).
+
 The development host cannot do everything a built app can. `exact dev ios` stops with `dev.refused` for features the interactive Simulator host does not link, such as:
 
-- An HTTP data source: `The interactive iOS simulator host cannot send requests for HTTP source`.
-- An `app.ts`: the message says that the app's sources `need a data carrier`, or that interactive iOS mode does not yet host app-source carriers.
+- An HTTP data source or `app.ts` in an app that draws a canvas. A standalone build runs the `app.ts`, but no iOS build sends requests from such an app yet.
+- An HTTP data source or `app.ts` in an app that has its own Swift module. A standalone build runs both.
 - Swift files outside a declared module.
 - Gestures, `wakelock`, `scroll-start="end"`, collections or declared game worlds.
 
 ### Build a standalone Simulator app
 
-Use this build for an HTTP data source, `app.ts` or Swift files in `modules/apple/`. Install the [TypeScript tools](../start.md#typescript-tools) first if the app uses `app.ts`.
+Use this build for Swift files in `modules/apple/` and the other features above. Install the [TypeScript tools](../start.md#typescript-tools) first if the app uses `app.ts`.
 
 From the root of a fresh clone, prebuild the Simulator catalogue of Rust libraries. The first run can take several minutes. Cargo can download missing packages when it resolves the catalogue’s locked dependencies. For offline work, run `cargo fetch --locked` from the clone while online.
 
@@ -101,7 +103,7 @@ xcrun simctl install booted .exact/build/ios/simulator/MyApp.app
 xcrun simctl launch booted com.example.myapp
 ```
 
-Replace `MyApp.app` with the bundle name the build prints and `com.example.myapp` with the bundle identifier (`host.ios.bundleId` or, by default, `app.id`). The prebuilt Simulator host (`dev-sim`) sends requests for HTTP data sources through `URLSession`. The interactive host used by `exact dev ios` refuses them.
+Replace `MyApp.app` with the bundle name the build prints and `com.example.myapp` with the bundle identifier (`host.ios.bundleId` or, by default, `app.id`). The prebuilt Simulator host (`dev-sim`) sends requests for HTTP data sources through `URLSession`, as `exact dev ios` does.
 
 For a device preview archive (`.ipa`), start in the clone on a Mac with Xcode. Pack the device host, then switch to the app directory you [created from Hello](../start.md#create-an-app).
 

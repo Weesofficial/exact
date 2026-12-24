@@ -659,6 +659,7 @@ fn due_label(plan: &Plan, due: Due) -> (&'static str, String) {
                 .to_string(),
         ),
         Due::Poll(i) => ("poll", plan.str(plan.resources[i].name).to_string()),
+        Due::Feed(i) => ("feed", plan.str(plan.resources[i].name).to_string()),
         Due::LiveTime => ("live_time", String::new()),
     }
 }

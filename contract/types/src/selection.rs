@@ -91,7 +91,7 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         // The target as HTML's `input` and `change` leave it: its value, checked state and selection.
         "input" | "change" | "beforeinput" => Some("InputEvent"),
         "compositionend" => Some("CompositionEvent"),
-        "focusin" | "focusout" => Some("FocusEvent"),
+        "focus" | "blur" | "focusin" | "focusout" => Some("FocusEvent"),
         "resize" => Some("DOMRectReadOnly"),
         "intersect" => Some("IntersectionObserverEntry"),
         "reorderdrop" => Some("ReorderEvent"),
@@ -218,6 +218,7 @@ pub(super) fn declare(shapes: &mut Shapes) {
         vec![
             ("target".into(), Ty::String),
             ("relatedTarget".into(), Ty::Option(Box::new(Ty::String))),
+            ("within".into(), Ty::Bool),
         ],
     );
     shapes.map.insert(

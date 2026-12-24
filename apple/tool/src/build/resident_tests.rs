@@ -38,6 +38,7 @@ fn resident_preflight_admits_canvas_with_explicit_no_material_and_refuses_active
             || Err("captured Canvas reached publication".into()),
             &snapshot.join("app.contract"),
             &dir,
+            false,
             |_| Ok(()),
             None,
         );
@@ -169,4 +170,24 @@ fn resident_preflight_admits_canvas_with_explicit_no_material_and_refuses_active
     })();
     cleanup();
     result.unwrap();
+}
+
+#[test]
+fn interactive_canvas_apps_name_the_source_no_host_answers() {
+    let admit = |declaration: &str, call: &str| {
+        let plan = contract::compile(&format!(
+            "{declaration}component App:\n  resource word = {call} as shape string\n  view:\n    text word\n"
+        ))
+        .unwrap();
+        check_unlinked(&plan, true).map_err(|error| error.to_string())
+    };
+    let shelf = "source shelf() -> string:\n  url \"https://example.org/word\"\n";
+    let request = admit(shelf, "shelf()").unwrap_err();
+    assert!(request.contains("HTTP source `shelf`"), "{request}");
+    assert!(!request.contains("example.org"), "{request}");
+    assert!(!request.contains("standalone"), "{request}");
+    let call = admit("", "shout(\"tea\")").unwrap_err();
+    assert!(call.contains("app.ts") && call.contains("build simulator"));
+    let plain = contract::compile("component App:\n  view:\n    text \"Tea\"\n").unwrap();
+    check_unlinked(&plain, true).unwrap();
 }

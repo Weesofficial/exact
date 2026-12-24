@@ -15,6 +15,11 @@ fn shadow_binding(b: &BindingsRow) -> bool {
     b.kind == exact_plan::BindingKind::Style && b.id == StyleId::BoxShadow as u16
 }
 
+pub(crate) fn has_live_shadow(plan: &Plan, site: exact_plan::NodesId) -> bool {
+    let mut bindings = plan.node(site).bindings.iter();
+    bindings.any(|id| shadow_binding(&plan.binding(id)))
+}
+
 pub(crate) fn live_choice(plan: &Plan, b: &BindingsRow) -> bool {
     b.kind == exact_plan::BindingKind::Style
         && match StyleId::from_bit(b.id.into()) {
@@ -194,10 +199,7 @@ impl Site<'_> {
                     let rule = crate::projection::styles::state_paint(
                         plan, node_site, paint.id, &choice, selector, &css.text,
                     );
-                    let rules = census.control_paint.entry(node_site).or_default();
-                    if !rules.contains(&rule) {
-                        rules.push_str(&rule);
-                    }
+                    census.press_rule(node_site, &rule);
                     Ok(quote(&key))
                 })?;
                 let value = crate::bindings::value(plan, b.expr, scope, id, value, census)?;

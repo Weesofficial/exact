@@ -63,19 +63,30 @@ pub(crate) fn commit(plan: &Plan, runtime: &mut String) -> Result<(), String> {
     )
 }
 
-/// Match the longest whole subtag prefix as in Plan::resolve_locale.
-/// Sorting at publication lets the browser scan the list once.
+/// Try the longest catalog names first. A trailing hyphen on both tags
+/// lets one prefix check cover exact matches and whole subtags.
 pub(crate) fn lookup(plan: &Plan) -> String {
-    let language = choose(
+    let choice = choose(
         crate::commands::selected(plan).locale,
-        "($textsChoice||navigator.language)",
-        "navigator.language",
+        "$textsChoice?[$textsChoice]:",
+        "",
     );
     let mut tags: Vec<_> = plan.locales.iter().map(|row| plan.str(row.name)).collect();
     let base = quote(tags[0]);
     tags.sort_by_key(|tag| std::cmp::Reverse(tag.len()));
-    let tags = comma(tags.into_iter().map(quote));
-    format!("const requested={language}.toLowerCase()+'-',resolved=[{tags}].find(t=>requested.startsWith(t.toLowerCase()+'-'))??{base};")
+    format!(
+        concat!(
+            "const p=navigator.languages;let resolved={base};",
+            "for(let t of {choice}p?.length?p:[navigator.language])",
+            "if(typeof t=='string'&&t.length<=64&&/^[a-z0-9]+(-[a-z0-9]+)*$/i.test(t)){{",
+            "t=t.toLowerCase()+'-';",
+            "const k=[{tags}].find(k=>t.startsWith(k.toLowerCase()+'-'));",
+            "if(k){{resolved=k;break}}}}"
+        ),
+        choice = choice,
+        base = base,
+        tags = comma(tags.into_iter().map(quote)),
+    )
 }
 
 fn shown(plan: &Plan, census: &Census, picker: bool) -> String {
@@ -125,6 +136,10 @@ pub(crate) fn assets(plan: &Plan, assets: &mut BTreeMap<String, Vec<u8>>) {
 
 fn messages(plan: &Plan, js: &mut String) {
     let base = &plan.locales[0];
+    let escapes = plan
+        .texts
+        .iter()
+        .any(|row| plan.str(row.text).contains('\\'));
     // JSON.parse preserves every catalog key, including "__proto__".
     js.push_str(&format!(
         "const $baseTexts=JSON.parse({}),$texts={{[{}]:$baseTexts}};",
@@ -140,17 +155,25 @@ fn messages(plan: &Plan, js: &mut String) {
         crate::expr::Helper::CheckedJoin.require(plan);
         // Validation leaves only escaped literals and named variables. Bound
         // repeated substitutions before allocating the expanded message.
+        js.push_str("if(a.length){const parts=s.split(/(");
+        js.push_if(escapes, r"\\.|");
         js.push_str(concat!(
-            r"if(a.length){const parts=s.split(/(\\.|{[^}]+})/g),args=Object.create(null);",
+            "{[^}]+})/g),args=Object.create(null);",
             "for(let i=0;i<a.length;i+=2)args[a[i]]=a[i+1];",
-            r"for(let i=1;i<parts.length;i+=2){const p=parts[i];parts[i]=p[0]==='\\'?p[1]:args[p.match(/[\w-]+/)[0]]??p;}",
+            "for(let i=1;i<parts.length;i+=2){const p=parts[i];parts[i]=",
         ));
+        js.push_if(escapes, r"p[0]==='\\'?p[1]:");
+        js.push_str(r"args[p.match(/[\w-]+/)[0]]??p;}");
         js.push_str(&format!(
             "return $checkedJoin(parts,'',{});}}",
             exact_plan::strings::MAX_STRING
         ));
     }
-    js.push_str(r"return s.replace(/\\(.)/g,'$1');}");
+    js.push_str(choose(
+        escapes,
+        r"return s.replace(/\\(.)/g,'$1');}",
+        "return s;}",
+    ));
 }
 
 // A clock behind a closed gate keeps its previous answer. Wait until at
@@ -268,19 +291,23 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
         } else {
             (format!("s{slot}"), format!("turn(()=>write({slot},l));"))
         };
+        // A catalog is always an object. A null entry marks its pending
+        // fetch until it completes or a failure makes the tag retryable.
         js.push_str(&format!(
             concat!(
-                "const $loading=new Set();let $wanted;",
+                "let $wanted;",
                 "async function $textsSelect(){{if(hidden||!r.isConnected)return;",
                 "{lookup}const l=$wanted=resolved;",
-                "if(!$texts[l]){{if($loading.has(l))return;$loading.add(l);",
-                "try{{const response=await fetch('/{dir}/'+l+'.json');",
-                "if(!response.ok)throw Error('HTTP '+response.status);$texts[l]=await response.json();}}",
-                "catch(e){{console.error('Exact texts for '+l+' did not load',e);return;}}",
-                "finally{{$loading.delete(l);}}}}",
+                "if($texts[l]===null)return;if(!$texts[l]){{$texts[l]=null;",
+                "try{{const res=await fetch('/{dir}/'+l+'.json');",
+                "if(!res.ok)throw Error(res.status);$texts[l]=await res.json();}}",
+                "catch(error){{delete $texts[l];console.error('Exact texts did not load',l,error);return;}}}}",
                 "if($wanted===l&&!hidden&&r.isConnected&&{current}!==l){{{apply}}}"
             ),
-            lookup = lookup, dir = DIR, current = current, apply = apply
+            lookup = lookup,
+            dir = DIR,
+            current = current,
+            apply = apply
         ));
     } else {
         js.push_str(&format!(

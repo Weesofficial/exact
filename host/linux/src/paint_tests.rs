@@ -90,3 +90,18 @@ fn seeded_distant_text_skips_wrap_but_keeps_visible_overflow() {
     assert_eq!(collect("\n\nA", Pre, 2, -3 * height + 1, 0, 1).len(), 3);
     assert!(!collect("x", Pre, u32::MAX, i32::MIN, i32::MAX, 1).is_empty());
 }
+
+#[test]
+fn seeded_a_caption_leaves_out_text_that_is_not_displayed() {
+    let source = r#"component App:
+  view:
+    button testId="save":
+      text "a draft" display="none"
+      text "Save"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut host: crate::Host = crate::Host::boot(plan, "/", (), (), (120, 40)).unwrap();
+    host.frame().unwrap();
+    let save = host.find("save").unwrap();
+    assert_eq!(label(host.view().snapshot, save), "Save");
+}

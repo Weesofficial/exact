@@ -9,7 +9,7 @@ fn a_text_seed_links_the_gesture_readers_each_host_can_use_later() {
     };
     let app = crate::root().join("apple/development");
     let plan = contract::compile(include_str!("../../../development/app.contract")).unwrap();
-    let pack = Recipe::SIMULATOR_PACK;
+    let pack = Recipe::LIVE;
     let core = Recipe::new(ResidentKind::Core);
     let calls = Recipe::new(ResidentKind::Calls);
     let canvas = Recipe::new(ResidentKind::Canvas);

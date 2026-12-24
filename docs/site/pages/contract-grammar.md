@@ -235,6 +235,7 @@ source-line = ( "url" STRING
               | "graphql" STRING
               | "pointer" STRING
               | "refusal" ( STRING | "none" )
+              | "live"
               | "next" ( "link" | "from" STRING "query" STRING )
               | "max-pages" NUMBER ) NL ;
 ```
@@ -249,6 +250,7 @@ source-line = ( "url" STRING
 | `graphql "query …"` | Sends a GraphQL operation by `POST` with the parameters as its variables. Omit `method` and `body`. |
 | `pointer "/data"` | Reads the reply from this JSON Pointer. |
 | `refusal "error"` | Checks `error` for a refusal code after `reason`. Use `refusal none` to clear the fallback set by an `api`. |
+| `live` | [Keeps the answer up to date](contract.md#keep-a-resource-up-to-date) while a resource shows it. Exact asks again on its own. |
 | `next link` | Follows the next link in a served collection's `GET` response. |
 | `next from "/cursor" query "cursor"` | Reads the next cursor at the given JSON Pointer and sends it as a query parameter. Use a separate `pointer` for the items. |
 | `max-pages 25` | Limits a source with `next` to 25 pages. The default is 50 and the range is 1 to 1,000. |
@@ -1007,7 +1009,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | `persist`, `tool` | The root component (`type-persist-child`, `tool-root`). |
 | `routes`, `app` | Once in an app. |
 | A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. An option `match` arm or a tab panel cannot own it. |
-| A child's `mutation` | At a use that stays mounted for the session (`syntax-child-request-place`). |
+| A child's `mutation` | At a fixed use or, except in a static web build, under `if` and view `match` arms. A row, an option `match` arm, a tab panel, a route screen or a component `key=` cannot own it (`syntax-child-request-place`). |
 | A child's `task` | At a fixed use or under `if` and view `match` arms. A row, an option `match` arm, a tab panel or a route screen cannot own it. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 
@@ -1280,8 +1282,31 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `focus`, `blur` | The control itself | | | All five |
-| `focusin`, `focusout` | An element that holds the control | | `FocusEvent` | All five |
+| `focus`, `blur` | The control itself | | `FocusEvent` | All five |
+| `focusin`, `focusout` | The control or an ancestor | | `FocusEvent` | All five. On iOS, Android and Linux, listen for focus on text fields. |
+
+On the web, use `within` to close a popup only when focus leaves it. Tabbing from Edit to Delete keeps this popup open. Tabbing to Outside closes it.
+
+```contract
+component App
+  state open = true
+  action left(e: FocusEvent)
+    if !e.within
+      open = false
+  view
+    column
+      if open
+        column focusout=left
+          button "Edit"
+          button "Delete"
+      button "Outside"
+```
+
+On `focusout` and `blur`, the other element is where focus goes. On `focusin` and `focus`, it is where focus came from. Each listener gets `within = true` if that element is the listener itself or one of its descendants. This follows the document tree even for popovers and dialogs. No IDs are needed. If there is no other element, `within` is false.
+
+`target` is the focused control's ID, or `""` if it has none. On the web, `relatedTarget` is the other element's ID, or `none` if the element or its ID is missing. If you save a focus event in state, `within` keeps the answer from when the listener ran. Comparing two focus events with `==` or `!=` compares all three fields.
+
+Native hosts always supply `none` for `relatedTarget` and refuse reads of `within` at check time, including comparisons of whole events. You can compare the ID fields or check whether a saved event is `none`.
 
 ### Keys
 
@@ -1414,7 +1439,7 @@ The fields of each record, in order. A field is a `number` unless the table says
 | `WheelEvent` | `offsetX`, `offsetY`, `deltaX`, `deltaY`, `deltaMode` (0 pixels, 1 lines, 2 pages), `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `phase` (string), `momentum` (bool) |
 | `KeyboardEvent` | `key` (string), `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `code` (string), `repeat`, `isComposing` (bool) |
 | `InputEvent` | `value` (string), `checked` (bool), `selectionStart`, `selectionEnd`, `selectionDirection` (`"forward"`, `"backward"` or `"none"`), `inputType` (string), `data` (`string?`), `cancelable`, `isComposing` (bool) |
-| `FocusEvent` | `target` (string), `relatedTarget` (`string?`) |
+| `FocusEvent` | `target` (string), `relatedTarget` (`string?`), `within` (bool, [web only](#focus)) |
 | `Selection` | `text` (string), `start`, `end`, `rects` (`Geometry[]`) |
 | `Geometry` | `x`, `y`, `width`, `height`, `provisional`, `unavailable` (bool) |
 | `MarkdownSelection` | `formats` (string), `mixed` (bool), `link`, `unavailable`, `atom` (string) |

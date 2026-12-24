@@ -1462,7 +1462,7 @@ fn check_with_sites(
         sink.push(e);
     }
     // A comparison in the expanded root is judged where it was written.
-    if called.components.len() > 1 {
+    if called.components.len() > 1 || !called.components[0].injects.is_empty() {
         types.shapes.expanded_comparison = Some(Arc::default());
     }
     let independent = vnext::check_root(file, &mut types, &expanded, &mut sink);

@@ -116,15 +116,20 @@ component Clock(idle: number):
   view:
     text(n.toString())
 "#;
-    contract::compile(source).unwrap();
-    for (schedule, id) in [
-        ("after(500, tick, tolerance=idle)", "lower-timer-wait"),
-        ("every(idle, tick)", "lower-timer-literal"),
-        ("after(idle, tick)", "lower-timer-computed"),
-    ] {
-        let invalid = source.replace("after(500, tick, wait=idle)", schedule);
-        let error = contract::compile(&invalid).expect_err(schedule);
-        assert_eq!(error.id, id, "{error}");
+    // A root's inject defaults keep the same rules.
+    let (_, clock) = source.split_once("component Clock(idle: number):").unwrap();
+    let root = format!("component Clock:\n  inject:\n    idle: number = 5{clock}");
+    for source in [source, &root] {
+        contract::compile(source).unwrap();
+        for (schedule, id) in [
+            ("after(500, tick, tolerance=idle)", "lower-timer-wait"),
+            ("every(idle, tick)", "lower-timer-literal"),
+            ("after(idle, tick)", "lower-timer-computed"),
+        ] {
+            let invalid = source.replace("after(500, tick, wait=idle)", schedule);
+            let error = contract::compile(&invalid).expect_err(schedule);
+            assert_eq!(error.id, id, "{error}");
+        }
     }
 }
 

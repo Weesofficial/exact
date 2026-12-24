@@ -27,14 +27,14 @@ fn host_floor_comes_from_minos_not_the_sdk() {
 }
 
 #[test]
-fn only_the_stamped_simulator_links_live_transport_and_gestures() {
+fn only_hosts_a_person_runs_link_live_transport() {
     use prebuilt::Recipe;
     use ResidentKind::*;
     let template = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let notes = contract::compile_path(&root().join("apps/notes/app.contract")).unwrap();
     assert!(transport::should_link(true, false, &notes));
     assert!(!transport::should_link(false, false, &notes));
-    let pack = Recipe::SIMULATOR_PACK;
+    let pack = Recipe::LIVE;
     assert_ne!(pack.cache_recipe(), Recipe::new(Core).cache_recipe());
     assert!(pack.cache_recipe().contains(pack.rust_features().unwrap()));
     assert!(!transport::should_link(true, false, &template));
@@ -45,14 +45,10 @@ fn only_the_stamped_simulator_links_live_transport_and_gestures() {
         (Recipe::new(Canvas), false),
         (Recipe::new(CanvasCalls), false),
     ] {
-        assert_eq!(
-            transport::should_link(recipe.stampable, true, &template),
-            live
-        );
-        assert_eq!(
-            recipe.rust_features() == Some("exact-apple-session/gestures"),
-            live
-        );
+        assert_eq!(transport::should_link(recipe.live, true, &template), live);
+        let rust = recipe.rust_flags(true, None);
+        assert_eq!(rust.contains("exact_app_http"), live);
+        assert_eq!(rust.contains("exact_root_settings"), live);
         let flags: Vec<_> = recipe.swift_defines().collect();
         assert_eq!(flags.windows(2).any(|w| w == ["-D", "TRANSPORT"]), live);
     }

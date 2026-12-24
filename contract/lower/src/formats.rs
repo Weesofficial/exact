@@ -37,12 +37,13 @@
 //! | `weekdayLabels` | `"section"`'s weekdays, Sunday's first, with a capital |
 //! | `monthDay` | `formatDate`'s `"month-day"` (`{ month: "short", day: "numeric" }`): a template, then its month names |
 //! | `time2Digit`, `time2Digit12`, `time2Digit23` | `formatTime`'s `"2-digit"` (`{ hour: "2-digit", minute: "2-digit" }`), as `time`: a locale's own pattern and day periods, not the short time's hour padded |
+//! | `weekdaysNarrow` | Sunday first, only when `"weekday-narrow"` is used |
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 /// The record's fields, in order.
-pub const FIELDS: [&str; 38] = [
+pub const FIELDS: [&str; 39] = [
     "digits",
     "decimal",
     "group",
@@ -81,6 +82,7 @@ pub const FIELDS: [&str; 38] = [
     "time2Digit12Periods",
     "time2Digit23",
     "time2Digit23Periods",
+    "weekdaysNarrow",
 ];
 
 type Locales = BTreeMap<String, serde_json::Map<String, serde_json::Value>>;
@@ -149,9 +151,16 @@ fn join(value: &serde_json::Value, depth: usize, out: &mut String) {
 /// The record a table named `tag` formats with: its locale's, or `en`'s
 /// when CLDR lists none of its prefixes.
 pub fn record(tag: &str) -> String {
+    record_for(tag, true)
+}
+
+fn record_for(tag: &str, narrow_weekdays: bool) -> String {
     let fields = fields(lookup(tag).unwrap_or("en"));
     let mut out = String::new();
     for (i, name) in FIELDS.iter().enumerate() {
+        if *name == "weekdaysNarrow" && !narrow_weekdays {
+            break;
+        }
         if i > 0 {
             out.push('\u{1e}');
         }
@@ -164,6 +173,14 @@ pub fn record(tag: &str) -> String {
 /// otherwise than `en`, which the runner's own `en-US` forms print
 /// (LLP 1054.000.003 D6); `None` when none does.
 pub fn records<'a>(tables: impl IntoIterator<Item = &'a str>) -> Option<Vec<String>> {
+    records_for(tables, true)
+}
+
+pub(crate) fn records_for<'a>(
+    tables: impl IntoIterator<Item = &'a str>,
+    narrow_weekdays: bool,
+) -> Option<Vec<String>> {
+    let record = |tag| record_for(tag, narrow_weekdays);
     let all: Vec<String> = tables.into_iter().map(record).collect();
     all.first()?;
     let en = record("en");

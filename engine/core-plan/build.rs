@@ -17,6 +17,18 @@ fn properties() -> impl Iterator<Item = PropId> {
         .filter(move |&id| interest || id != PropId::Interestfor)
 }
 
+// Shared development engines accept catalogs. Fixed products and mobile
+// session archives select the reader with the app's locale slot.
+fn localized() -> bool {
+    env::var_os("CARGO_CFG_EXACT_LOCALIZED").is_some()
+        || (env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+            && env::var_os("CARGO_CFG_EXACT_HOST_APPKIT").is_none()
+            && !matches!(
+                env::var("CARGO_CFG_TARGET_OS").as_deref(),
+                Ok("ios" | "android")
+            ))
+}
+
 macro_rules! admission {
     (
         lowered { $($prop:ident => $rule:expr,)* }
@@ -96,7 +108,9 @@ macro_rules! admission {
             }
             let geometry = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
                 || env::var_os("CARGO_CFG_EXACT_GEOMETRY_OBSERVERS").is_some();
-            $(if (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect"))
+            let localized = localized();
+            $(if (localized || !matches!($key, "header.locale" | "table.locales" | "table.texts"))
+                && (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect"))
                 && (image_nodes || $key != "node.Image")
                 && (vectors || $key != "style.transform") {
                 emit($key, stringify!($lower));
@@ -184,7 +198,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
     println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
     println!("cargo:rustc-check-cfg=cfg(exact_localized)");
-    if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none() {
+    if localized() {
         println!("cargo:rustc-cfg=exact_localized");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
@@ -309,12 +323,15 @@ fn main() {
         StyleId::ALL.map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
-    let (_, _, _, _, field_defaults, functions) = product::selected("../../plan");
+    let (_, _, _, _, field_defaults, functions, live) = product::selected("../../plan");
     if !functions {
         tables.retain(|t| t["function_extension"] != true);
     }
     if !field_defaults {
         tables.retain(|t| t["default_extension"] != true);
+    }
+    if !live {
+        tables.retain(|t| t["live_extension"] != true);
     }
     if env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         tables.retain(|t| t["timer_extension"] != true);

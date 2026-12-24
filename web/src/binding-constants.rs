@@ -217,6 +217,5 @@ fn keeps(instruction: &Instruction) -> bool {
 fn pure(f: Stdlib) -> bool {
     use Stdlib::*;
     // The evaluator traps localized calls outside the default locale.
-    exact_core_eval::calls::pure(f)
-        && !matches!(f, EncodeRouteSegment | FormatDecimal | CalendarDiff)
+    exact_core_eval::calls::pure(f) && !matches!(f, EncodeRouteSegment | FormatDecimal)
 }

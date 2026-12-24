@@ -425,6 +425,9 @@ pub(super) fn decoder_link(p: &Plan, property_mask: u32) -> String {
     if !p.refusals.is_empty() {
         decoder.push_str(".with_refusals()");
     }
+    if p.has_live_sources() {
+        decoder.push_str(exact_plan::code_links::LIVE_READS);
+    }
     decoder
 }
 

@@ -8,7 +8,7 @@ fn release(routed: bool, selection: Selection) -> String {
         (routed, routed),
         routed,
         selection,
-        None,
+        Default::default(),
         false,
         false,
         (false, false, false),

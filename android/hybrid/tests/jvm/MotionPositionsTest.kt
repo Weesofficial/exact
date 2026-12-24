@@ -366,7 +366,7 @@ internal fun testPackedPositionsAndSimpleLeaf() {
         throwInDialog: Boolean = false,
     ): List<String> {
         val log = ArrayList<String>()
-        ExactActivity.publishAppliedScene(
+        publishAppliedScene(
             isPosOnly = isPosOnly,
             hasNativeViews = hasNativeViews,
             hasFields = true,
@@ -405,7 +405,7 @@ internal fun testPackedPositionsAndSimpleLeaf() {
     )
     val failedLog = ArrayList<String>()
     requireThrows("dialog.show() failure prevents acknowledgement") {
-        ExactActivity.publishAppliedScene(
+        publishAppliedScene(
             isPosOnly = false,
             hasNativeViews = false,
             hasFields = true,

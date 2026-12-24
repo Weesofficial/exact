@@ -18,8 +18,8 @@ const ALLOWED_PNG_CHUNKS = new Set([
 ]);
 const ALLOWED_TAGS = new Set([
   "a", "b", "blockquote", "br", "code", "div", "em", "h1", "h2", "h3", "h4", "h5", "h6", "hr",
-  "i", "li", "ol", "p", "pre", "span", "strong", "table", "tbody", "td", "th", "thead", "tr",
-  "u", "ul",
+  "i", "li", "ol", "p", "pre", "rp", "rt", "ruby", "span", "strong", "table", "tbody", "td", "th",
+  "thead", "tr", "u", "ul",
 ]);
 const DROP_BODY_TAGS = new Set([
   "script", "style", "iframe", "object", "svg", "math", "template", "noscript", "textarea",
@@ -242,13 +242,18 @@ export function sanitizeHtml(raw, maxBytes = MAX_CLIPBOARD_BYTES) {
   return out;
 }
 
-// Sanitized tags alone contain literal angle brackets. Match the Apple pasteboard's
-// plain alternative without parsing a document or decoding an escaped tag as markup.
+// Sanitized tags are balanced, and literal angle brackets occur only in tags.
 function plainText(clean) {
   let text = "";
   let atLineStart = true;
   let separator = "";
+  let annotationDepth = 0;
   for (const [run, tag] of clean.matchAll(/<\/?([a-z0-9]+)[^>]*>|[^<]+/g)) {
+    if (tag === "rt" || tag === "rp") {
+      annotationDepth += run[1] === "/" ? -1 : 1;
+      continue;
+    }
+    if (annotationDepth) continue;
     if (tag && !VOID_TAGS.has(tag)) {
       if (BLOCK_TAGS.has(tag) && !atLineStart) separator = "\n";
       continue;

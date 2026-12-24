@@ -33,8 +33,8 @@ fn realized_tab_stacks_stay_attached_and_lazy_tabs_defer_selection() {
         ),
         (
             "ignores-owner-nav",
-            "if let ownerNav = slotControllers.compactMap({ $0.children.first as? UINavigationController })",
-            "if false, let ownerNav = slotControllers.compactMap({ $0.children.first as? UINavigationController })",
+            "guard let ownerNav = slot.children.first as? UINavigationController,",
+            "guard false, let ownerNav = slot.children.first as? UINavigationController,",
             "hiding A while selecting B must switch outlet to B's existing navB before presentEntries",
         ),
         (

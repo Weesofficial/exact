@@ -223,6 +223,20 @@ fn frame_sizing_is_specific_to_web_previews() {
     }
 }
 
+fn check_focus(host: &str, source: &str) -> super::Envelope {
+    run(
+        &format!("exact check {host}"),
+        &[
+            ("app.contract", source.as_bytes()),
+            (
+                "app.json",
+                br#"{"app":{"id":"org.example.panes","name":"Panes"}}"#,
+            ),
+        ],
+    )
+    .0
+}
+
 #[test]
 fn pane_focus_requires_non_editor_events() {
     let app = r#"component App:
@@ -240,21 +254,8 @@ component Pane(paneId: string, enter: action(string)):
     column focusin=enter(paneId):
       button "Open" tabindex=0
 "#;
-    let check = |host: &str, source: &str| {
-        run(
-            &format!("exact check {host}"),
-            &[
-                ("app.contract", source.as_bytes()),
-                (
-                    "app.json",
-                    br#"{"app":{"id":"org.example.panes","name":"Panes"}}"#,
-                ),
-            ],
-        )
-        .0
-    };
     for host in ["web", "macos"] {
-        let out = check(host, app);
+        let out = check_focus(host, app);
         assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
     }
     let field = app.replace("button \"Open\" tabindex=0", "input aria-label=\"Filter\"");
@@ -263,7 +264,7 @@ component Pane(paneId: string, enter: action(string)):
         "input aria-label=\"Filter\"\n      button \"Submit\"",
     );
     for host in ["ios", "android", "linux", "windows"] {
-        let out = check(host, app);
+        let out = check_focus(host, app);
         assert!(
             out.findings.iter().any(|f| f.message.contains("focusin")
                 && f.message.contains("press")
@@ -273,9 +274,51 @@ component Pane(paneId: string, enter: action(string)):
         );
         if host != "windows" {
             for form in [&field, &mixed] {
-                let out = check(host, form);
+                let out = check_focus(host, form);
                 assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
             }
+        }
+    }
+}
+
+#[test]
+fn focus_within_requires_a_host_that_knows_both_elements() {
+    let source = r#"component App
+  state open = true
+  action left(e: FocusEvent)
+    if !e.within
+      open = false
+  view
+    column focusout=left
+      input aria-label="Search"
+"#;
+    let web = check_focus("web", source);
+    assert_eq!(web.verdict, Verdict::Pass, "{:?}", web.findings);
+    let compare = source
+        .replace("state open = true", "state last: FocusEvent? = none")
+        .replace("!e.within", "last != some(e)")
+        .replace("open = false", "last = some(e)");
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let out = check_focus(host, source);
+        let error = finding(&out, "[focus-within-target]").unwrap();
+        let range = error.range.as_ref().unwrap();
+        assert_eq!(&source[range.start..range.end], "within");
+        assert!(
+            error.message.contains("FocusEvent.within") && error.message.contains("target web")
+        );
+        if host != "windows" {
+            let out = check_focus(host, &compare);
+            assert!(finding(&out, "[focus-within-target]").is_some());
+            let presence = check_focus(host, &compare.replace("last != some(e)", "last == none"));
+            assert_eq!(
+                presence.verdict,
+                Verdict::Pass,
+                "{host} {:?}",
+                presence.findings
+            );
+            let ids = source.replace("!e.within", "e.relatedTarget == none");
+            let out = check_focus(host, &ids);
+            assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
         }
     }
 }

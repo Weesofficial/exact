@@ -624,6 +624,12 @@ pub(crate) fn prove(
         let site = runner.view_site(id).unwrap();
         let row = plan.node(site);
         let node = runner.view_node(id).unwrap();
+        if crate::list_window::pitch(plan, site).is_some_and(|w| !w.complete(runner.collection(id)))
+        {
+            return Proof::Refused(Reason::Unproved {
+                why: "virtualized list",
+            });
+        }
         let arm = row.arm;
         for binding in crate::plan::bindings(plan, &row) {
             if let Some(reason) = check_expr_reason(

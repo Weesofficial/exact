@@ -122,20 +122,20 @@ impl ResidentKind {
 
 pub(super) struct Recipe {
     pub(super) kind: ResidentKind,
-    pub(super) stampable: bool,
+    /// Sends HTTP requests, runs `app.ts` and keeps `persist` state itself. In a session, the
+    /// client answers requests and calls, and nothing outlives the launch.
+    pub(super) live: bool,
 }
 
 impl Recipe {
     pub(super) fn new(kind: ResidentKind) -> Self {
-        Self {
-            kind,
-            stampable: false,
-        }
+        Self { kind, live: false }
     }
 
-    pub(super) const SIMULATOR_PACK: Self = Self {
+    /// The host a person runs (LLP 1199 D3).
+    pub(super) const LIVE: Self = Self {
         kind: ResidentKind::Core,
-        stampable: true,
+        live: true,
     };
 
     pub(super) fn archive(&self) -> &'static str {
@@ -153,7 +153,9 @@ impl Recipe {
 
     pub(super) fn rust_features(&self) -> Option<&'static str> {
         match self.kind {
-            ResidentKind::Core if self.stampable => Some("exact-apple-session/gestures"),
+            ResidentKind::Core if self.live => {
+                Some("exact-apple-session/gestures,exact-apple-session/ibex-carrier")
+            }
             ResidentKind::Calls | ResidentKind::CanvasCalls => Some("app-calls"),
             _ => None,
         }
@@ -161,7 +163,7 @@ impl Recipe {
 
     pub(super) fn cache_recipe(&self) -> String {
         let version = match self.kind {
-            ResidentKind::Core if self.stampable => "resident-simulator-pack-v1",
+            ResidentKind::Core if self.live => "resident-simulator-pack-v1",
             ResidentKind::Core => "resident-all-v1",
             ResidentKind::Calls => "resident-app-calls-v1",
             ResidentKind::Canvas => "resident-canvas-draw-v1",
@@ -194,12 +196,14 @@ impl Recipe {
             (!canvas, "exact_switch_control"),
             (!canvas, "exact_grouped_rows"),
             (!canvas, "exact_key_routes"),
-            (!canvas, "exact_wall_clock"),
+            (!canvas || app.localized, "exact_wall_clock"),
+            (!canvas || app.localized, "exact_localized"),
             (self.kind.calls(), "exact_app_calls"),
             (shared || app.markdown, "exact_apple_markdown"),
             (development && canvas, "exact_canvas_measure"),
             (development, IOS_DEVELOPMENT),
-            (app.app_http, "exact_app_http"),
+            (app.app_http || self.live, "exact_app_http"),
+            (self.live, "exact_root_settings"),
             (app.images, "exact_canvas_images"),
             (app.field_events, "exact_canvas_field_events"),
             (app.field_keys, "exact_key_routes"),
@@ -213,7 +217,7 @@ impl Recipe {
         let ordinary = !self.kind.draws();
         swift_defines([
             (true, "RESIDENT"),
-            (self.stampable, "TRANSPORT"),
+            (self.live, "TRANSPORT"),
             (true, "SCROLL"),
             (ordinary, "ACCESSIBILITY_HIDDEN"),
             (true, "REPORTS"),
@@ -515,25 +519,20 @@ pub(super) struct Prepared {
     steps: [BuildStep; 2],
 }
 
-fn step(
-    name: &str,
-    status: BuildStatus,
-    reason: impl Into<String>,
-    elapsed_ms: Option<u64>,
-) -> BuildStep {
+fn step(name: &str, status: BuildStatus, reason: impl Into<String>, started: Instant) -> BuildStep {
     BuildStep {
         name: name.into(),
         status,
         inputs: vec![],
         reason: Some(reason.into()),
-        elapsed_ms,
+        elapsed_ms: Some(started.elapsed().as_millis() as u64),
     }
 }
 
 pub(super) fn stamp(session: &str, out: &Path, source: &Path) -> Result<Publication> {
     let data_app = source.parent().ok_or("app source needs a directory")?;
     let claim = || Output::claim(out);
-    stamp_with(session, claim, source, data_app, |_| Ok(()), None)
+    stamp_with(session, claim, source, data_app, false, |_| Ok(()), None)
 }
 
 pub(super) struct Edit<'a> {
@@ -547,6 +546,7 @@ pub(super) fn stamp_with<'a>(
     output: impl FnOnce() -> Result<Output<'a>>,
     source: &Path,
     data_app: &Path,
+    interactive: bool,
     mut stage: impl FnMut(&str) -> Result<()>,
     edit: Option<Edit<'_>>,
 ) -> Result<Publication> {
@@ -597,16 +597,22 @@ pub(super) fn stamp_with<'a>(
         } else {
             "compiled the app publication"
         },
-        Some(plan_started.elapsed().as_millis() as u64),
+        plan_started,
     );
     plan_step.inputs.extend(input);
-    let recipe = Recipe::new(kind);
+    let (mut recipe, mut app_code) = (Recipe::new(kind), None);
+    if interactive && !kind.draws() {
+        recipe = Recipe::LIVE;
+        // npm packages resolve from the app's own directory, not from the private copy.
+        app_code =
+            app_bytecode::resolve(data_app, &plan, &map, true, false).map_err(Failure::check)?;
+    }
     let prepared = if kind.draws() {
         stage("compile")?;
         let host = output.path.join("canvas-host");
         fs::create_dir_all(&host)?;
         let options = Options::development(true);
-        let canvas_archive_started = Instant::now();
+        let archive_started = Instant::now();
         let canvas = super::canvas::prepare(
             data_app,
             &host,
@@ -616,8 +622,13 @@ pub(super) fn stamp_with<'a>(
             surfaces.has_undrawn,
             &plan,
         )?;
-        let canvas_archive_ms = canvas_archive_started.elapsed().as_millis() as u64;
-        let canvas_link_started = Instant::now();
+        let archive_step = step(
+            ARCHIVE,
+            BuildStatus::Rebuilt,
+            "linked the selected data crate and Canvas 2D adapter",
+            archive_started,
+        );
+        let link_started = Instant::now();
         let mut swift_selection = String::new();
         app_product_at(
             options,
@@ -631,7 +642,12 @@ pub(super) fn stamp_with<'a>(
             },
             Some(&canvas),
         )?;
-        let canvas_link_ms = canvas_link_started.elapsed().as_millis() as u64;
+        let link_step = step(
+            LINK,
+            BuildStatus::Rebuilt,
+            "linked the app-specific Canvas 2D host",
+            link_started,
+        );
         let identity = recipe.key(|path| fs::read(path))?;
         let key = digest(&fs::read(host.join("Hello.app/Hello"))?);
         let mut selection = recipe.selection(identity.sdk, swift_selection);
@@ -643,26 +659,12 @@ pub(super) fn stamp_with<'a>(
             host,
             key,
             selection,
-            steps: [
-                step(
-                    ARCHIVE,
-                    BuildStatus::Rebuilt,
-                    "linked the selected data crate and Canvas 2D adapter",
-                    Some(canvas_archive_ms),
-                ),
-                step(
-                    LINK,
-                    BuildStatus::Rebuilt,
-                    "linked the app-specific Canvas 2D host",
-                    Some(canvas_link_ms),
-                ),
-            ],
+            steps: [archive_step, link_step],
         }
     } else {
         prepare_for(recipe, &mut stage)?
     };
-    let mut steps = Vec::with_capacity(5);
-    steps.push(plan_step);
+    let mut steps = vec![plan_step];
     steps.extend(prepared.steps);
     stage("bundle assembly")?;
     let assembly_started = Instant::now();
@@ -701,6 +703,9 @@ pub(super) fn stamp_with<'a>(
         )?;
     }
     fs::write(bundle.join("vectors.bin"), vector_data)?;
+    if let Some(code) = app_code {
+        fs::write(bundle.join("app.ibc"), code)?;
+    }
     let sites = map.development_table(&bytes, app)?;
     // XST carries the plan digest in its header.
     let key = format!(
@@ -721,7 +726,7 @@ pub(super) fn stamp_with<'a>(
         "bundle assembly",
         BuildStatus::Rebuilt,
         "stamped the app into the resident bundle",
-        Some(assembly_started.elapsed().as_millis() as u64),
+        assembly_started,
     ));
     let signing_started = Instant::now();
     publication::sign_simulator(&bundle)?;
@@ -729,7 +734,7 @@ pub(super) fn stamp_with<'a>(
         "signing",
         BuildStatus::Rebuilt,
         "signed the assembled bundle ad hoc",
-        Some(signing_started.elapsed().as_millis() as u64),
+        signing_started,
     ));
     let executable = bundle.join("Hello");
     let product = publication::measure_product(&out, bundle, executable, identifier)?;

@@ -76,7 +76,7 @@ internal fun SceneState.inlineRanges(
     textRuns(node, accessible = false) { run, _ ->
         val start = offset
         offset += if (!utf8) run.text.length else run.text.encodeToByteArray().size
-        if (utf8 && isHiddenByCoverOrInert(run.id, node.id)) return@textRuns
+        if (utf8 && run.inert) return@textRuns
         var action = run
         while (!action.isPressable) {
             if (action.parentId == node.id) return@textRuns

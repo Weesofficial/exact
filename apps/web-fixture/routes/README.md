@@ -21,10 +21,11 @@ URL row, and reads the exact awaited dimensions. The hourly
 in Chrome through the reference host. It observes native history, request
 options and server aborts. Both carriers use the shared record comparison.
 
-The generated route-history product, 23 operations in words up to length four
-(292,561 words), runs against the emitted publication through the same
-comparison. Every one of its 279,841 length-four words runs hostless hourly, which
-checks every shorter word at its checkpoint prefix; blocking runs all 529 words of
+The generated route-history product, 24 operations in words up to length four
+(346,201 words), runs against the emitted publication through the same
+comparison. One operation goes back two entries at once, as a browser's Back
+menu can. Every one of its 331,776 length-four words runs hostless hourly, which
+checks every shorter word at its checkpoint prefix; blocking runs all 576 words of
 length two and 32 words from seed 1172011; Chrome runs 1,024 words from seed
 1172012 hourly. A disagreement is listed by its shortest history in
 `web/tests/routes-disagreements.json`; a longer history from the same entry that
@@ -34,11 +35,12 @@ reference is the runner, since the location table refuses those tables), build
 shapes and the nested-option lowering. Each consumer reads its subject's rows; a
 listed row that agrees fails, as does an unlisted disagreement.
 
-Six retained mutations change emitted documents: late reply applied, Back
+Seven retained mutations change emitted documents: late reply applied, Back
 without cancellation, raw URL entry, address changed before refusal, double
-Back, and script added to the stateless 404 document. Each must fail the same
-comparison that accepts the control. Reference and harness errors fail the
-command. An awaited disagreement that passes also fails it.
+Back, a longer return that stops one page back, and script added to the
+stateless 404 document. Each must fail the same comparison that accepts the
+control. Reference and harness errors fail the command. An awaited disagreement
+that passes also fails it.
 
 `web/tests/routes-awaited.json` retains pagehide and pageshow comparisons.
 Routed links publish canonical anchors and dispatch their destinations through

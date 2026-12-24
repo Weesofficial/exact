@@ -1308,6 +1308,7 @@ fn focus_placement_skips_display_only_pages() {
             "column tabindex=0",
             "column overflow-y=\"auto\"",
             "scroll",
+            "scroll scroll-restoration=\"manual\"",
             "button \"Keep\"",
             "link href=\"https://example.org/\":\n        text \"Home\"",
         ] {

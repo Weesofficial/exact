@@ -60,14 +60,17 @@ internal fun CanvasProbe.checkSelectMenu() {
                 }
             }
             val children = view.childCount
+            var window = 0
             fun open(): AccessibilityNodeInfo {
                 waitForIdleSync()
                 onMain { check(scene.showMenu(activity, 2, 7, false, view) { taken += it }) }
-                return row("Small")
+                return row("Small").also { window = it.windowId }
             }
             fun closed(what: String) {
                 val deadline = SystemClock.uptimeMillis() + 5000
-                while (scene.openMenu != null || view.childCount != children) {
+                // A closing menu stays the active window for a moment, and its rows refuse a click.
+                while (scene.openMenu != null || view.childCount != children ||
+                    uiAutomation.rootInActiveWindow.let { it == null || it.windowId == window }) {
                     check(SystemClock.uptimeMillis() < deadline) { "$what left the menu, dialog=$inDialog" }
                     SystemClock.sleep(20)
                 }

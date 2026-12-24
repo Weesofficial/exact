@@ -514,14 +514,19 @@ impl Collecting {
     pub fn refresh_wall_and_locale(
         &mut self,
         sample: &time::WallSample,
-        locales: Option<(String, String)>,
+        locales: Option<(String, String, Vec<String>)>,
     ) -> Verdict {
         self.turn(|engine| {
             engine.update_host_facts(|facts| {
                 facts.epoch_at_zero = sample.time.epoch_at_zero;
                 facts.utc_offset = sample.time.utc_offset;
                 facts.time_zone.clone_from(&sample.zone);
-                if let Some((language, format)) = locales {
+                if let Some((language, format, languages)) = locales {
+                    #[cfg(any(not(exact_core_product), exact_localized))]
+                    {
+                        facts.preferred_languages = languages;
+                    }
+                    facts.resolved_locale.clone_from(&language);
                     facts.locale = language;
                     facts.format_locale = format;
                 }
@@ -940,6 +945,11 @@ impl Collecting {
                     facts.epoch_at_zero = wall.epoch_at_zero;
                     facts.utc_offset = wall.utc_offset;
                     if let Some(p) = place {
+                        #[cfg(any(not(exact_core_product), exact_localized))]
+                        {
+                            facts.preferred_languages = p.preferred_languages;
+                        }
+                        facts.resolved_locale.clone_from(&p.locale);
                         facts.locale = p.locale;
                         facts.format_locale = p.format_locale;
                         facts.time_zone = p.time_zone;

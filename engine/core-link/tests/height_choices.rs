@@ -170,3 +170,39 @@ fn a_written_suffix_completes_a_calculation_in_the_host_column() {
         "{recorded:?}"
     );
 }
+
+#[test]
+fn only_returned_slots_select_line_height_writers() {
+    let links = |expr| {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state first = false
+  state second = true
+  state n = 2 persist
+  state saved = "space.md" persist
+  view:
+    text "A" line-height=({expr})
+"#
+        ))
+        .unwrap();
+        exact_core_link::emit(&plan).unwrap()
+    };
+    for expr in [
+        "(second ? first : second) ? n * n : 1",
+        r#"false ? saved : "20px""#,
+        r#"true ? "20px" : saved"#,
+    ] {
+        assert!(
+            links(expr).contains("LineHeights::PLAIN_NO_WRITERS"),
+            "{expr}"
+        );
+    }
+    for expr in [
+        r#"first ? (second ? saved : "20px") : "22px""#,
+        r#"true ? saved : "20px""#,
+        r#"false ? "20px" : saved"#,
+        r#"(first ? true : false) ? saved : "20px""#,
+    ] {
+        assert!(links(expr).contains("space.md"), "{expr}");
+    }
+}

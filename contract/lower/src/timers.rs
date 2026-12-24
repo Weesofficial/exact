@@ -58,8 +58,11 @@ impl Lowerer<'_> {
     /// Root tasks in declaration order, followed by one row per child use.
     pub(crate) fn timers(&mut self, file: &File, scope: &Scope) -> Result<(), Vec<LowerError>> {
         let tasks = &self.root.tasks;
-        // Check durations as written. Substituting a literal prop can hide
+        // Check durations as written. Substituting a literal input can hide
         // an invalid interval. Only a refused declaration needs a use lookup.
+        for t in &file.components[0].tasks {
+            check_duration(t)?;
+        }
         let own = file.components[0].tasks.len();
         if tasks.len() > own {
             for t in file.components.iter().skip(1).flat_map(|c| &c.tasks) {

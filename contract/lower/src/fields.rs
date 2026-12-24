@@ -31,7 +31,8 @@ fn typed(value: &Expr) -> bool {
     }
 }
 
-fn field(tag: &str, attrs: &[Attr]) -> bool {
+/// Whether the element is a text field that defaults to the platform's.
+pub(crate) fn field(tag: &str, attrs: &[Attr]) -> bool {
     let last = |name: &str| attrs.iter().rev().find(|a| a.name == name);
     match tag {
         "textarea" => {

@@ -64,18 +64,53 @@ export function publications(shapes, referencePublisher) {
         button \`Pick \${row}\` press=pick(row, "row")
       text picked testId="picked"
 `;
+    const below = picks.replace('      text picked', `      input aria-label="Below"
+      button "Pick below" press=pick(1, "below")
+      text picked`);
+    const restored = `component App:
+  state rows = [1, 2, 3] persist
+  action turn(first: number, last: number):
+    rows = [first, 2, last]
+  view:
+    column:
+      for row in rows key=row:
+        column:
+          input aria-label=\`Note \${row}\`
+      button "Turn" press=turn(3, 1)
+`;
     const notes = picks.replace('        button ', `        column:
           input aria-label=\`Note \${row}\`
-          input type="color" aria-label=\`Color \${row}\`
+          input type="datetime-local" value="2026-12-23T09:00" aria-label=\`Time \${row}\`
+          input type="number" aria-label=\`Count \${row}\`
+          input type="range" aria-label=\`Slider \${row}\`
+          select value="b" aria-label=\`Choice \${row}\`:
+            option "Alpha" value="a"
+            option "Beta" value="b"
+            option "Gamma" value="c"
           button `);
+    // The scripts of a hint, a press haptic, a shortcut and a filled slider start among the
+    // root's elements.
+    const helped = notes.replace('      text picked', `      button "Help" interestfor="tip" aria-keyshortcuts="Control+K" press=pick(1, "help") -exact-press-haptic="selection"
+      text "Tip" id="tip" role="tooltip" popover="hint"
+      input type="range" aria-label="Level":
+        ::slider-fill:
+          background-color="#336699"
+      text picked`);
+    const pictures = picks
+      .replace('  action pick(', '  state failed = 0\n  action fail(message: string):\n    failed = failed + 1\n  action pick(')
+      .replace('        button ', '        column:\n          image "/missing.png" error=fail alt=""\n          button ')
+      .replace('      text picked', '      text `${failed}` testId="failed"\n      text picked');
     const buttons = Object.fromEntries(Object.entries(kinds).map(([kind,source]) =>
       [kind+"-buttons",source.split("\n").filter(line=>!line.trimStart().startsWith("input ")).join("\n")]));
     const pressAndFocus = source => source.replace('button press=revise testId', 'button press=revise focus=reject testId');
     const listeners = {buttonListeners:pressAndFocus(buttons['routed-buttons']), mixedListeners:pressAndFocus(routed)};
-    for (const [kind, source] of Object.entries(shapes ?? {...kinds, ...buttons, ...listeners, gated, literalMode, picks, notes, feed, members, group, unread, viewport, ordered, retained})) {
+    for (const [kind, source] of Object.entries(shapes ?? {...kinds, ...buttons, ...listeners, gated, literalMode, picks, below, restored, notes, helped, pictures, feed, members, group, unread, viewport, ordered, retained})) {
       const app = join(work, kind);
       mkdirSync(app);
-      writeFileSync(join(app, 'app.json'), '{"name":"Early controls","app":{"name":"Early controls","id":"dev.exact.early"}}');
+      writeFileSync(join(app, 'app.json'), JSON.stringify({
+        name: 'Early controls', app: {name: 'Early controls', id: 'dev.exact.early'},
+        ...(kind === 'helped' && {web_shortcuts: {}}),
+      }));
       writeFileSync(join(app, 'app.contract'), source);
       if (kind === 'literalMode') writeFileSync(join(app, 'app.forma'),
         'forma pins\n\naxes\n  density = compact | roomy\n\ntheme\n  space = 4px\n    when density=roomy: 8px\n');

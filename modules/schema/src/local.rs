@@ -23,7 +23,9 @@ mod parse;
 mod release;
 #[cfg(test)]
 use release::release_for;
-pub use release::{check_ios_calls, inspect, protocol_routes, release, release_record, Release};
+pub use release::{
+    check_ios_calls, inspect, linux_providers, protocol_routes, release, release_record, Release,
+};
 
 /// URI scheme syntax (RFC 3986 §3.1). Each host checks which schemes it can handle.
 pub fn valid_scheme(scheme: &str) -> bool {
@@ -748,7 +750,7 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
                 matches!(target, "ios" | "macos" | "android")
             }
             (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
-            (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos"),
+            (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos" | "linux"),
             (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
             _ => false,
         };

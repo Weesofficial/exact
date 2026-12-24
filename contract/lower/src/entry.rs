@@ -549,6 +549,9 @@ fn lower_expanded<'a>(
         warnings::refusals_view(&full_ex.root.view)
     };
     let (mut plan, mut sites) = finish_lower_result(&cx, result, asset_errors, unnamed)?;
+    if let Some(sites) = &mut sites {
+        sites.connect_saved_focus(&plan);
+    }
     // Check every declaration before dropping private entries. Collection
     // envelopes also refer to actions by id outside the ordinary plan.
     if ordinary {
@@ -556,6 +559,9 @@ fn lower_expanded<'a>(
             .as_ref()
             .map_or(&checked.expanded, |p| &p.expanded);
         crate::action_bodies::prune(&mut plan, sites.as_mut(), &ex.action_instances);
+    }
+    if let Some(sites) = &mut sites {
+        crate::action_bodies::event_readers(&mut plan, sites);
     }
     let pruned = retry.and_then(|options| {
         let checked = pruned(checked, capture)?;

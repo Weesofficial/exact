@@ -186,6 +186,7 @@ pub fn never_wakes(plan: &Plan) -> bool {
             .all(|name| fetched(name) || activity(name))
     });
     plan.timers.is_empty()
+        && !plan.has_live_sources()
         && plan.mutation_failures.is_empty()
         && plan
             .mutations

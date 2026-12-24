@@ -4,9 +4,11 @@
 //! a `class=` style, or from the tag itself. [`lower_all`](crate::lower_all)
 //! returns it beside the plan; the plan's bytes never carry any of it.
 
-use contract_syntax::{Component, Expanded, Instance, Node, Span};
+use contract_syntax::{Component, Expanded, Expr, Instance, Node, Span};
+use contract_types::{Ref, Scope, Shapes, Ty};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, BindingsRow};
+use std::collections::BTreeSet;
 
 /// Source information requested by the publication.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,6 +54,21 @@ pub struct BindingSpans {
     literal_props: bool,
     pub props: std::collections::BTreeMap<(u32, u16), Span>,
     pub events: std::collections::BTreeMap<(u32, u32), Span>,
+}
+
+/// Host-dependent fields by qualified name, shared by admission and web publication.
+pub type EventFields = std::collections::BTreeMap<&'static str, EventField>;
+
+/// Reads of one event field.
+#[derive(Debug, Clone)]
+pub struct EventField {
+    /// First source location for the host diagnostic.
+    pub first: Span,
+    /// Handlers that read the field, including through a component action.
+    pub actions: std::collections::BTreeSet<exact_plan::ActionsId>,
+    /// Actions that need the field only if one of these callback slots reads it.
+    pub forwarded:
+        std::collections::BTreeMap<exact_plan::ActionsId, std::collections::BTreeSet<u32>>,
 }
 
 /// Where every row the map describes came from, in plan order.
@@ -106,8 +123,11 @@ pub struct Sites {
     pub tool_names: Box<[Span]>,
     /// Drop handlers on fully mounted tile grids.
     pub grid_reorder: std::collections::BTreeSet<Span>,
-    /// First read of the click count, for hosts that cannot supply it.
-    pub mouse_detail: Option<Span>,
+    /// Reads of host-dependent fields, keyed by qualified name.
+    pub event_fields: EventFields,
+    pub(crate) current_action: Option<exact_plan::ActionsId>,
+    pub(crate) focus_stores: BTreeSet<exact_plan::ActionsId>,
+    reads_saved_focus: bool,
     /// Suppression checkboxes, once per declaration.
     pub alert_checkboxes: std::collections::BTreeSet<Span>,
     /// First button receiving an ordered snapshot of row keys.
@@ -140,8 +160,6 @@ pub struct Sites {
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
     pub commands: Option<std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>>,
-    /// Actions that read the click count, including inlined callees.
-    pub mouse_detail_actions: Vec<exact_plan::ActionsId>,
     /// Authored writes keyed by action index (high 32 bits) and instruction offset.
     pub writes: Vec<(u64, Span)>,
 }
@@ -275,7 +293,87 @@ impl Origin {
     }
 }
 
+/// A state write or comparison can carry the event inside another value.
+pub(crate) fn carries_focus(ty: &Ty, shapes: &Shapes) -> bool {
+    fn visit<'a>(ty: &'a Ty, shapes: &'a Shapes, seen: &mut BTreeSet<&'a str>) -> bool {
+        match ty {
+            Ty::List(t) | Ty::BoundedList(t, _) | Ty::Option(t) => visit(t, shapes, seen),
+            Ty::Record(name) if name == "FocusEvent" => true,
+            Ty::Record(name) if seen.insert(name) => shapes
+                .map
+                .get(name)
+                .is_some_and(|fields| fields.iter().any(|(_, t)| visit(t, shapes, seen))),
+            Ty::TaggedEnum(name) if seen.insert(name) => shapes.tagged_enums[name]
+                .iter()
+                .any(|(_, fields)| fields.iter().any(|(_, t)| visit(t, shapes, seen))),
+            _ => false,
+        }
+    }
+    visit(ty, shapes, &mut BTreeSet::new())
+}
+
 impl Sites {
+    pub(crate) fn compare_events(&mut self, a: &Ty, b: &Ty, shapes: &Shapes, span: Span) {
+        // Comparing an option with none never inspects its payload.
+        if carries_focus(a, shapes) && carries_focus(b, shapes) {
+            self.read_event_field("FocusEvent", "within", span, None);
+        }
+    }
+
+    pub(crate) fn read_event_field(
+        &mut self,
+        shape: &str,
+        field: &str,
+        span: Span,
+        source: Option<(&Expr, &Scope)>,
+    ) {
+        let name = match (shape, field) {
+            ("MouseEvent", "detail") => "MouseEvent.detail",
+            ("FocusEvent", "within") => {
+                self.reads_saved_focus |= !matches!(source, Some((Expr::Ident(name, _), scope))
+                    if matches!(scope.lookup(name), Some((Ref::Param(_), _))));
+                "FocusEvent.within"
+            }
+            _ => return,
+        };
+        let read = self.event_fields.entry(name).or_insert_with(|| EventField {
+            first: span,
+            actions: Default::default(),
+            forwarded: Default::default(),
+        });
+        if let Some(action) = self.current_action {
+            read.actions.insert(action);
+        }
+    }
+
+    pub(crate) fn connect_saved_focus(&mut self, plan: &exact_plan::Plan) {
+        let Some(read) = self.event_fields.get_mut("FocusEvent.within") else {
+            return;
+        };
+        if self.focus_stores.is_empty() {
+            return;
+        }
+        // A parameter can also receive a saved event through an authored
+        // argument or a component callback. A direct listener alone cannot.
+        if self.reads_saved_focus
+            || plan.handlers.iter().any(|h| {
+                read.actions.contains(&h.action)
+                    && plan
+                        .action(h.action)
+                        .params
+                        .iter()
+                        .take(h.args.len as usize)
+                        .any(|p| plan.str(plan.type_(plan.param(p).ty).name) == "FocusEvent")
+            })
+            || plan
+                .component_use_actions
+                .iter()
+                .any(|a| read.actions.contains(&a.target))
+        {
+            read.actions.append(&mut self.focus_stores);
+        }
+    }
+
     pub(crate) fn record_filter(&mut self, tag: &crate::tags::Tag, span: Span) {
         use exact_kernel_style::{NodeType, PropId};
         let name = match (tag.node_type, tag.fixed_props) {
@@ -431,7 +529,10 @@ impl Sites {
                 Box::default()
             },
             grid_reorder: Default::default(),
-            mouse_detail: None,
+            event_fields: Default::default(),
+            current_action: None,
+            focus_stores: Default::default(),
+            reads_saved_focus: false,
             alert_checkboxes: Default::default(),
             list_action: None,
             list_selection: None,
@@ -447,7 +548,6 @@ impl Sites {
             frame_sizing: Default::default(),
             interest: None,
             translations: (capture == CaptureSites::Admission).then(Default::default),
-            mouse_detail_actions: Vec::new(),
             commands: matches!(
                 capture,
                 CaptureSites::Admission | CaptureSites::Publication { .. }

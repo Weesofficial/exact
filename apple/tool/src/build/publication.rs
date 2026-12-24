@@ -183,6 +183,7 @@ impl Publication {
             || Output::claim(out),
             source,
             &self.data_app,
+            false,
             |_| Ok(()),
             Some(prebuilt::Edit {
                 previous: self,

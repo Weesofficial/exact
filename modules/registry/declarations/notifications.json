@@ -177,6 +177,7 @@
       "targetRefusals": {
         "android": "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
         "ios": "Remove pushEvents() on iOS. Use it only on the web.",
+        "linux": "Linux supports scheduleLocal only. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
         "macos": "macOS supports scheduleLocal only. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web."
       }
     },
@@ -208,6 +209,7 @@
       ],
       "targetRefusals": {
         "android": "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
+        "linux": "Linux supports scheduleLocal only. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
         "macos": "macOS supports scheduleLocal only. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web."
       }
     }
@@ -272,7 +274,6 @@
     }
   },
   "targetRefusals": {
-    "linux": "This host has no provider for local notifications or remote push. Use subscribePush(), unsubscribePush() and pushEvents() on the web.",
     "tvos": "tvOS does not show interactive notification banners.",
     "windows": "This host has no provider for local notifications or remote push. Use subscribePush(), unsubscribePush() and pushEvents() on the web."
   },

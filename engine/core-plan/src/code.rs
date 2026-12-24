@@ -1137,13 +1137,25 @@ impl crate::LineHeights {
         if let Some(value) = fixed_template(p, b) {
             return Some((alloc::vec![(value, true)], true));
         }
-        if !Self::needs_writers(p, b) {
+        let Some(source) = Self::writer_use(p, b) else {
             return Some((Vec::new(), false));
-        }
+        };
         if !WRITERS {
             return None;
         }
-        heights::open(p, b).map(|(values, _)| (values, false))
+        let known = heights::open(p, b);
+        let values = match source {
+            heights::WriterUse::Required => known?.0,
+            heights::WriterUse::Conditional => {
+                // Link what the scan found, but validate a choice only when selected.
+                let (mut values, _) = known.unwrap_or_default();
+                for (_, initial) in &mut values {
+                    *initial = false;
+                }
+                values
+            }
+        };
+        Some((values, false))
     }
 }
 

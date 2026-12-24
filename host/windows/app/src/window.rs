@@ -84,7 +84,11 @@ fn run(runner: Runner, (request, package): Asked) -> Result<(), String> {
         #[cfg(feature = "standard")]
         (_, Runner::Standard | Runner::Script) => {
             let mut page = _page;
-            page.place = Some(exact_windows::system_place);
+            page.place = Some(if plan.locale.is_some() {
+                exact_windows::system_place::<true>
+            } else {
+                exact_windows::system_place::<false>
+            });
             if exact_windows_api::keeps(&app, &plan) && !claim(&app, &mut page)? {
                 return Ok(());
             }

@@ -10,7 +10,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
-import android.text.Html
 import exact.runtime.CallContext
 import java.io.File
 import java.io.FileOutputStream
@@ -21,6 +20,10 @@ object ExactClipboardSanitizer {
     /** UTF-8 HTML in and out; throws `IllegalArgumentException` with the wire code. */
     @JvmStatic
     external fun sanitizeHtml(input: ByteArray): ByteArray
+
+    /** The plain-text alternative of the UTF-8 bytes returned by [sanitizeHtml]. */
+    @JvmStatic
+    external fun plainText(clean: ByteArray): ByteArray
 
     /** PNG/APNG in, the kept chunks out; throws `IllegalArgumentException` with the wire code. */
     @JvmStatic
@@ -107,14 +110,16 @@ class ExactClipboardSession(
         admit("writeHtml", context, needsActivation = false)
         val raw = args.html.toByteArray(Charsets.UTF_8)
         if (raw.size > MAX_CLIPBOARD_BYTES) throw tooLarge("clipboard HTML")
-        val clean = try {
-            String(ExactClipboardSanitizer.sanitizeHtml(raw), Charsets.UTF_8)
+        val clean: String
+        val plain: String
+        try {
+            val bytes = ExactClipboardSanitizer.sanitizeHtml(raw)
+            clean = String(bytes, Charsets.UTF_8)
+            plain = String(ExactClipboardSanitizer.plainText(bytes), Charsets.UTF_8)
         } catch (refusal: IllegalArgumentException) {
             if (refusal.message == "PAYLOAD_TOO_LARGE") throw tooLarge("clipboard HTML")
             throw IllegalArgumentException("SANITIZE_FAILED: ${refusal.message}")
         }
-        // The plain-text alternative is the sanitized markup's text, as the clipboard reads it.
-        val plain = Html.fromHtml(clean, Html.FROM_HTML_MODE_LEGACY)
         requireManager().setPrimaryClip(ClipData.newHtmlText("exact-clipboard-html", plain, clean))
         return clean
     }

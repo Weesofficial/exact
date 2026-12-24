@@ -36,7 +36,7 @@ fn seed_wall(
             ..Default::default()
         };
         if let Some(pair) = locales {
-            (place.locale, place.format_locale) = pair;
+            (place.locale, place.format_locale, place.preferred_languages) = pair;
         }
         place
     });
@@ -48,7 +48,7 @@ pub(super) fn refresh_wall(
     engine: &mut Collecting,
     mut date: impl FnMut() -> SystemTime,
     zone: String,
-    locales: Option<(String, String)>,
+    locales: Option<(String, String, Vec<String>)>,
 ) -> Result<(), String> {
     let (date, elapsed) = bracket_wall(&mut || engine.sample_elapsed(), &mut date);
     let time = wall_time(date, elapsed)?;

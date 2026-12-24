@@ -10,6 +10,10 @@
 //! LLD formats alike, and a map in none of them fails the check.
 #![forbid(unsafe_code)]
 
+#[path = "betapkg_s1/artifact.rs"]
+mod artifact;
+
+use artifact::reported_artifact;
 use exact_module_receipts::scan_release_artifacts;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -27,6 +31,7 @@ const UNITS: &[LinkUnit] = &[
         library: "exact_pkg_clipboard",
         entry_points: &[
             "exact_clipboard_sanitize_html",
+            "exact_clipboard_plain_text",
             "exact_clipboard_sanitize_png",
         ],
     },
@@ -92,26 +97,6 @@ fn build_release_library(source: &Source<'_>, library: &str, dir: &Path) -> Buil
         artifact: reported_artifact(&mut command, library, ext).unwrap(),
         map,
     }
-}
-
-/// Runs the Cargo build `command`, which reports its products as JSON messages, and returns
-/// the `.ext` file Cargo reports for the library target `library`.
-fn reported_artifact(command: &mut Command, library: &str, ext: &str) -> Result<PathBuf, String> {
-    let out = command
-        .stderr(std::process::Stdio::inherit())
-        .output()
-        .expect("cargo");
-    if !out.status.success() {
-        return Err(format!("building {library} failed"));
-    }
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter(|row| row["reason"] == "compiler-artifact" && row["target"]["name"] == library)
-        .flat_map(|row| row["filenames"].as_array().cloned().unwrap_or_default())
-        .filter_map(|file| file.as_str().map(PathBuf::from))
-        .find(|file| file.extension().is_some_and(|e| e == ext))
-        .ok_or_else(|| format!("Cargo reported no .{ext} file for {library}"))
 }
 
 /// Every symbol `nm` reads from the artifact as built (stripped by the release profile).
@@ -386,11 +371,12 @@ fn seeded_stripped_private_fixture_symbol_is_refused() {
 
 const CLIPBOARD_JNI: &[&str] = &[
     "Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizeHtml",
+    "Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_plainText",
     "Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizePng",
 ];
 
 /// The check: the clipboard's release static library for `target`, built with no
-/// feature, defines both JNI entry points.
+/// feature, defines all clipboard JNI entry points.
 fn clipboard_jni_defined(target: &str) -> Result<(), String> {
     let dir = scratch("betapkg-s1-jni").join(target);
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());

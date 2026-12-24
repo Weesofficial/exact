@@ -60,6 +60,7 @@ pub(crate) mod img_dims;
 mod keyframes;
 pub(crate) mod leaf_updates;
 mod list_maximum;
+mod live_reads;
 mod live_replies;
 pub(crate) mod lowering;
 pub(crate) mod markup;
@@ -622,6 +623,7 @@ fn prepare_inner(
     let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(&compiled);
     let mut plan = plan::Plan::new(&compiled);
     let standalone = options.fragment.is_none() && census.embed.is_none();
+    plan.event_fields = Some(map.event_fields());
     readers.check_baked(&plan, &mut replies, map, app)?;
     plan.facts.replies = replies;
     plan.locations = Some(&locations);
@@ -746,6 +748,7 @@ fn prepare_inner(
     let control_paired_paint = census.paired_paint;
     let base_live = (drag || resource::live(&plan, snapshot.is_some())) && !literal_mode;
     grouped::admit(&plan, map, app, census, &grouped_pointer);
+    route_scroll::admit(&plan, census);
     let viewport_meta = projection::props::viewport_meta(&plan, options.fragment.is_some())
         .map_err(|(site, why)| {
             let mut diagnostic = refusal(

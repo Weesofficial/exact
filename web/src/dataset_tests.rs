@@ -1,11 +1,48 @@
 use crate::expr::Helper;
 
+impl Helper {
+    pub(crate) fn example(self) -> Option<(&'static str, &'static str)> {
+        Some(match self {
+            Helper::Equal => ("equal", r#"( [count] == [1] ? "one" : "many" )"#),
+            Helper::Slice => ("$slice", "slug.slice(0, 1)"),
+            Helper::Number => ("$num", "parseNumber(slug)"),
+            Helper::Parsed => ("$parsed", "parseNumber(Row(text=slug).text)"),
+            Helper::Fixed => ("$fixed", "count.toFixed(2)"),
+            Helper::Decimal => ("$decimal", r#"formatNumber(count, "decimal")"#),
+            Helper::Styled => ("$styled", r#"formatNumber(count, "percent")"#),
+            Helper::Range => ("$range", "range(count).length"),
+            Helper::CalendarDiff => (
+                "$calendarDiff",
+                r#"calendarDiff(slug, "2026-01-01", "days")"#,
+            ),
+            Helper::Weekday => ("$weekday", r#"formatDate(slug, 0, "weekday-narrow")"#),
+            Helper::Date => ("$date", r#"formatDate(count, 0, "iso")"#),
+            Helper::Day => ("$day", r#"formatDay(count, 0, 0, "section")"#),
+            Helper::Time => ("$time", r#"formatTime(count, 60, "short")"#),
+            Helper::EscapeHtml => ("$escapeHtml", "escapeHtml(slug)"),
+            Helper::Sort => ("$sort", "sortBy([count, 1], x => x).length"),
+            Helper::Data => ("$dataValue", "slug"),
+            Helper::SelectIds
+            | Helper::StringExtent
+            | Helper::CheckedConcat
+            | Helper::CheckedText
+            | Helper::CheckedJoin
+            | Helper::CheckedList
+            | Helper::RangeLimit
+            | Helper::InvalidLength
+            | Helper::Finite
+            | Helper::FiniteParts => return None,
+        })
+    }
+}
+
 fn calls_and_declarations(script: &str, fixture: &str) -> Vec<String> {
     let mut missing = Vec::new();
     for name in Helper::ALL
         .iter()
         .copied()
-        .filter_map(name)
+        .filter_map(Helper::example)
+        .map(|(name, _)| name)
         .chain(["urlEncode", "$dataObject"])
     {
         if !script.contains(&format!("{name}(")) {
@@ -20,68 +57,13 @@ fn calls_and_declarations(script: &str, fixture: &str) -> Vec<String> {
     missing
 }
 
-fn name(helper: Helper) -> Option<&'static str> {
-    Some(match helper {
-        Helper::Equal => "equal",
-        Helper::Slice => "$slice",
-        Helper::Number => "$num",
-        Helper::Parsed => "$parsed",
-        Helper::Fixed => "$fixed",
-        Helper::Decimal => "$decimal",
-        Helper::Styled => "$styled",
-        Helper::Range => "$range",
-        Helper::Date => "$date",
-        Helper::Day => "$day",
-        Helper::Time => "$time",
-        Helper::Sort => "$sort",
-        Helper::EscapeHtml => "$escapeHtml",
-        Helper::Data => "$dataValue",
-        Helper::SelectIds
-        | Helper::StringExtent
-        | Helper::CheckedConcat
-        | Helper::CheckedText
-        | Helper::CheckedJoin
-        | Helper::CheckedList
-        | Helper::RangeLimit
-        | Helper::InvalidLength
-        | Helper::Finite
-        | Helper::FiniteParts => return None,
-    })
-}
-
 #[test]
 fn generated_dataset_expressions_carry_their_helpers() {
     let cases = Helper::ALL
         .iter()
         .copied()
-        .filter_map(|helper| {
-            Some(match helper {
-                Helper::Equal => r#"( [count] == [1] ? "one" : "many" )"#,
-                Helper::Slice => "slug.slice(0, 1)",
-                Helper::Number => "parseNumber(slug)",
-                Helper::Parsed => "parseNumber(Row(text=slug).text)",
-                Helper::Fixed => "count.toFixed(2)",
-                Helper::Decimal => r#"formatNumber(count, "decimal")"#,
-                Helper::Styled => r#"formatNumber(count, "percent")"#,
-                Helper::Range => "range(count).length",
-                Helper::Date => r#"formatDate(count, 0, "iso")"#,
-                Helper::Day => r#"formatDay(count, 0, 0, "section")"#,
-                Helper::Time => r#"formatTime(count, 60, "short")"#,
-                Helper::EscapeHtml => "escapeHtml(slug)",
-                Helper::Sort => "sortBy([count, 1], x => x).length",
-                Helper::Data => "slug",
-                Helper::SelectIds
-                | Helper::StringExtent
-                | Helper::CheckedConcat
-                | Helper::CheckedText
-                | Helper::CheckedJoin
-                | Helper::CheckedList
-                | Helper::RangeLimit
-                | Helper::InvalidLength
-                | Helper::Finite
-                | Helper::FiniteParts => return None,
-            })
-        })
+        .filter_map(Helper::example)
+        .map(|(_, expression)| expression)
         .collect::<Vec<_>>();
     let fields = cases
         .iter()

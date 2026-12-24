@@ -634,6 +634,25 @@ content-box sizing to pressable buttons that need those defaults. Each rule
 is selected by emitted nodes and live templates. A fully authored margin
 or an authored box-sizing row needs no marker for that property.
 
+### Double taps and the motion module
+
+To read where the last tap of `gesture="tap(taps=2)"` lifted, end the
+`dblclick` action's parameters with a `TapEvent`, as in
+`action zoom(e: TapEvent)`, and write `gesture` as a literal string.
+`e.offsetX` and `e.offsetY` are in CSS pixels from the top left of the
+control, before translation, rotation and scale. See
+[gestures](../docs/site/pages/motion.md#gestures) for a photo that zooms at
+the tapped point.
+
+A standalone publisher reads the motion module from the path in
+`EXACT_WEB_MOTION_WASM`. To build that module, run this command in the
+matching checkout. Add `--features tap-position` only if a `dblclick`
+action takes a `TapEvent`.
+
+```sh
+cargo rustc --release --target wasm32-unknown-unknown -p exact-web-motion --lib --crate-type cdylib
+```
+
 ### Authored data attributes
 
 Declare each `data-*` word in the manifest's `data` list. Contract accepts
@@ -726,6 +745,10 @@ double value. Request keys remain sorted and `none` remains `null`, including
 inside records and lists. URL placeholders and argument headers use the same
 number text. The request-only native writer calls the existing number formatter;
 the general seam JSON codec retains its format.
+
+`body json` leaves out a parameter that a `header` line names and the `url`
+does not. For example, a login token that only the `Authorization` header
+names stays out of the body. GraphQL variables keep every parameter.
 
 A `graphql` source posts `{"query": <document>, "variables": <arguments>}`, the
 bytes the runner sends. In an HTTP 2xx reply, a nonempty `errors` list fails

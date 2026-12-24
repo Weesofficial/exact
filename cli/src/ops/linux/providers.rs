@@ -24,11 +24,27 @@ impl Sources {
             clipboard: exact_core_link::app_clipboard_writer(plan, &root.join("app.json"))?,
             ..Self::default()
         };
-        let release = local::inspect(root, plan, Target::Linux)?;
+        let (release, reminders) = local::linux_providers(
+            root,
+            plan,
+            exact_pkg_notifications::schema,
+            include_bytes!("../../../../host/linux/src/providers/notifications.rs"),
+        )?;
+        if let Some(schema) = reminders {
+            out.files.insert(
+                "src/reminders.json".into(),
+                serde_json::to_vec(&schema).map_err(|e| e.to_string())?,
+            );
+        }
         if !release.protocol_routes.is_empty() {
             return Err("Linux modules do not support protocol callbacks".into());
         }
-        for (index, id) in release.implementations.keys().enumerate() {
+        for (index, id) in release
+            .implementations
+            .keys()
+            .filter(|id| id.as_str() != local::NOTIFICATIONS)
+            .enumerate()
+        {
             let schema = local::load(root, id, Target::Linux)?;
             out.camera |= local::linux_access(&schema)? == local::LinuxAccess::Camera;
             let api = codegen::generate_linux(&schema)?;
@@ -50,7 +66,7 @@ impl Sources {
             }
             out.packages.push(name);
         }
-        if out.packages.is_empty() && !out.clipboard {
+        if release.implementations.is_empty() && !out.clipboard {
             return Err("no Linux packages selected".into());
         }
         out.files.insert(
@@ -83,22 +99,33 @@ impl Sources {
         let mut main = String::new();
         let mut packages = String::new();
         let mut views = String::new();
+        let reminders = self.files.contains_key("src/reminders.json");
+        if reminders {
+            packages.push_str("reminders,");
+        }
         for name in &self.packages {
             main.push_str(&format!("mod {name};\n"));
             views.push_str(&format!("{name}::api::UI,"));
             packages.push_str(&format!("{name}::package()?,\n"));
         }
         let digest: [u8; 32] = Sha256::digest(data).into();
-        main.push_str(&format!(
-            r#"fn main() -> Result<(), String> {{
-    exact_linux::desktop::run_providers(
+        let run = format!(
+            r#"exact_linux::desktop::run_providers(
         {digest:?},
         include_bytes!("release.json"),
         vec![{packages}],
         &[{views}],
-    )
-}}
-"#
+    )"#
+        );
+        let run = if reminders {
+            format!(
+                r#"exact_linux::providers::Package::with_reminders(include_bytes!("reminders.json"), |reminders| {run})"#
+            )
+        } else {
+            run
+        };
+        main.push_str(&format!(
+            "fn main() -> Result<(), String> {{\n    {run}\n}}\n"
         ));
         self.files.insert("src/main.rs".into(), main.into_bytes());
     }
@@ -246,6 +273,9 @@ pub(super) fn link(
         Transport::Sends => ("sends", "sends.lock"),
     };
     let mut features = extra.to_owned();
+    if sources.files.contains_key("src/reminders.json") {
+        features.push_str(r#"", "notifications"#);
+    }
     let mut lock = lock.to_owned();
     for (name, needed) in [("camera", sources.camera), ("clipboard", sources.clipboard)] {
         if needed {

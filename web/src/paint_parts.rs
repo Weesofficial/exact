@@ -139,7 +139,8 @@ pub(super) fn material_attribute(
 
 /// The tag a material is checked against. A layer inside a box that scrolls moves with its content.
 pub(super) fn layer_tag<'a>(plan: &Plan, site: usize, id: PropId, tag: &'a str) -> &'a str {
-    let scrolls = || crate::route_scroll::scroll_kinds(plan).contains(&site);
+    let node = || plan.node(exact_plan::NodesId(site as u32));
+    let scrolls = || crate::route_scroll::is_scroller(plan, site, &node());
     if id == PropId::BackgroundMaterial && scrolls() {
         return "scroll";
     }

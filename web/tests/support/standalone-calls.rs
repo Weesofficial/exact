@@ -79,3 +79,39 @@ fn standalone_action_checks_the_length_of_text_calls() {
     });
     compare_records(scratch.path(), &records);
 }
+
+#[test]
+#[ignore = "Chrome compares all three calendar units with the runner across the spring clock change."]
+fn standalone_action_calendar_diff() {
+    let scratch = tempfile::tempdir().unwrap();
+    let (source, ids) = crate::expr_tests::days::calendar();
+    let reads = ids.iter().map(String::as_str).collect::<Vec<_>>();
+    let to = "2026-03-09";
+    let case = Case {
+        event: Some(Event::Input(to.into())),
+        browser_event: json!({"kind":"edit", "value":to}),
+        ..press("calendar", &source, &reads)
+    };
+    let record = read_case(scratch.path(), case);
+    let mut input = json!({"zone":"America/New_York","records":[record]});
+    drive_browser(scratch.path(), &input);
+
+    // Local midnights straddle a 23-hour Sunday. The same edit must expose the lost hour.
+    let html = &mut input["records"][0]["publications"][0]["html"];
+    *html = json!(crate::events::replace_once(
+        html.as_str().unwrap(),
+        "(y-x)/86400000",
+        "(new Date(b+'T00:00')-new Date(a+'T00:00'))/86400000"
+    )
+    .unwrap());
+    let seeded = browser_command(scratch.path(), &input).output().unwrap();
+    assert!(!seeded.status.success());
+    let errors = String::from_utf8(seeded.stderr).unwrap();
+    assert!(
+        errors.lines().any(
+            |line| line.starts_with("Unexpected: calendar release turn ")
+                && line.ends_with(r#","2","1.9583333333333333"]"#)
+        ),
+        "{errors}"
+    );
+}

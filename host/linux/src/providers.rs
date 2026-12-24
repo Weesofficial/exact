@@ -2,7 +2,7 @@
 use crate::{Answer, Calls};
 pub use exact_module_door::CallContext;
 use exact_module_schema::{
-    local::{linux_access, LinuxAccess},
+    local::{linux_access, provider_interface, LinuxAccess, NOTIFICATIONS},
     ExecutionAffinity, ModuleSchema, Target,
 };
 use exact_plan::{Plan, Value};
@@ -70,6 +70,10 @@ impl Package {
     }
 }
 
+#[cfg(feature = "notifications")]
+mod notifications;
+#[cfg(all(test, feature = "notifications"))]
+mod portal_tests;
 #[cfg(test)]
 mod tests;
 
@@ -104,6 +108,12 @@ fn arguments(names: &[String], args: &[Value]) -> Result<Fields, String> {
         .iter()
         .zip(fields)
         .map(|(key, v)| {
+            #[cfg(feature = "notifications")]
+            let v = match v {
+                Value::Option(None) => return Ok((key.clone(), Json::Null)),
+                Value::Option(Some(value)) => value,
+                value => value,
+            };
             let value = match v {
                 Value::Bool(b) => Json::Bool(*b),
                 Value::Number(n) if n.is_finite() => Json::from(*n),
@@ -116,6 +126,8 @@ fn arguments(names: &[String], args: &[Value]) -> Result<Fields, String> {
 
 struct Job {
     key: u64,
+    queued: bool,
+    superseded: bool,
     context: Context,
     operation: String,
     arguments: Fields,
@@ -167,12 +179,15 @@ impl Session {
                 export.present.then_some(key),
             )
             .map_err(|e| format!("{e:?}"))?;
-        if !matches!(admission, Admission::Acquired(_)) {
+        let queued = matches!(admission, Admission::Queued(_)) && export.package == NOTIFICATIONS;
+        if !queued && !matches!(admission, Admission::Acquired(_)) {
             self.door.cancel_call(&mut self.leases, call.request_id);
             return Err("Linux provider could not acquire its lease".into());
         }
         Ok(Job {
             key,
+            queued,
+            superseded: false,
             context: Context {
                 call,
                 data_dir: export.data_dir.clone(),
@@ -253,6 +268,17 @@ struct Worker {
 }
 
 impl Worker {
+    fn dispatch(&mut self, shared: &Arc<Mutex<Session>>, job: Job) {
+        let key = job.key;
+        let dispatched = self.sender(shared.clone()).and_then(|tx| {
+            tx.try_send(job)
+                .map_err(|_| "Linux module dispatch unavailable".into())
+        });
+        if let Err(e) = dispatched {
+            complete(shared, key, Err(e));
+        }
+    }
+
     fn sender(&mut self, shared: Arc<Mutex<Session>>) -> Result<&SyncSender<Job>, String> {
         if self.retired.load(Ordering::Acquire) {
             return Err("Linux provider retired".into());
@@ -266,9 +292,23 @@ impl Worker {
                     let mut factory = Some(open);
                     let mut service = None;
                     for job in rx {
+                        // Calls to one package run in order. The preceding reply or
+                        // cancellation grants the next queued request its lease.
+                        let leased = !job.queued
+                            || shared
+                                .lock()
+                                .unwrap()
+                                .door
+                                .pending_call(job.context.call.request_id)
+                                .is_some_and(|call| call.lease.is_some());
                         // A retired call keeps its place until execution or dequeue has ended.
-                        let reply = if job.context.cancelled() || retired.load(Ordering::Acquire) {
+                        let reply = if !leased
+                            || job.context.cancelled()
+                            || retired.load(Ordering::Acquire)
+                        {
                             Err("Linux provider retired".into())
+                        } else if job.superseded {
+                            Ok(Json::Null)
                         } else {
                             catch_unwind(AssertUnwindSafe(|| {
                                 let instance =
@@ -435,6 +475,8 @@ pub struct Services {
     shared: Arc<Mutex<Session>>,
     exports: BTreeMap<String, Export>,
     workers: BTreeMap<String, Worker>,
+    #[cfg(feature = "notifications")]
+    reminders: Vec<Job>,
 }
 
 impl Services {
@@ -463,15 +505,19 @@ impl Services {
         for Package { schema, open } in packages {
             let package = &schema.package_id;
             let access = linux_access(&schema)?;
-            let slug = exact_module_schema::local::slug(package)?;
-            let data_dir = app_dir.map(|dir| Arc::<Path>::from(dir.join("modules").join(slug)));
+            let data_dir = if schema.kind == exact_module_schema::ModuleKind::AppLocal {
+                let slug = exact_module_schema::local::slug(package)?;
+                app_dir.map(|dir| Arc::<Path>::from(dir.join("modules").join(slug)))
+            } else {
+                None
+            };
             if workers.contains_key(package) {
                 return Err(format!("invalid Linux module {package}"));
             }
             for row in plan
                 .modules
                 .iter()
-                .filter(|m| plan.str(m.package) == package)
+                .filter(|m| provider_interface(plan.str(m.package)) == package)
             {
                 let source = plan.str(plan.sources[row.source.0 as usize].name);
                 if let Some((view, name)) = plan.str(row.declared).split_once('.') {
@@ -538,13 +584,18 @@ impl Services {
         }
         let mut door = ModuleDoor::new(1, 1, Target::Linux, schemas, grants, false)?;
         for id in workers.keys() {
+            let (slice, permission) = if id == NOTIFICATIONS {
+                ("local", PermissionState::Prompt)
+            } else {
+                ("core", PermissionState::Granted)
+            };
             door.bind_package(
                 id,
                 "default",
                 Binding::Real,
-                ["core".into()].into(),
+                [slice.into()].into(),
                 true,
-                PermissionState::Granted,
+                permission,
             )
             .map_err(|e| format!("{e:?}"))?;
         }
@@ -561,6 +612,8 @@ impl Services {
             shared,
             exports,
             workers,
+            #[cfg(feature = "notifications")]
+            reminders: Vec::new(),
         })
     }
 }
@@ -609,6 +662,10 @@ impl Calls for Services {
                 .get(source)
                 .ok_or("unknown Linux module operation")?;
             let fields = export.arguments(args)?;
+            #[cfg(feature = "notifications")]
+            if export.package == NOTIFICATIONS {
+                notifications::validate(&fields)?;
+            }
             self.shared
                 .lock()
                 .unwrap()
@@ -655,17 +712,31 @@ impl Calls for Services {
             }
             return;
         }
-        let dispatched = self
-            .workers
+        #[cfg(feature = "notifications")]
+        if export.package == NOTIFICATIONS {
+            // The portal may acknowledge a post before the desktop assigns it
+            // an id. Send just the last value of each id from this turn.
+            for prior in &mut self.reminders {
+                if prior.arguments["id"] == job.arguments["id"] {
+                    prior.superseded = true;
+                }
+            }
+            self.reminders.push(job);
+            return;
+        }
+        self.workers
             .get_mut(&export.package)
             .unwrap()
-            .sender(self.shared.clone())
-            .and_then(|tx| {
-                tx.try_send(job)
-                    .map_err(|_| "Linux module dispatch unavailable".into())
-            });
-        if let Err(e) = dispatched {
-            complete(&self.shared, key, Err(e));
+            .dispatch(&self.shared, job);
+    }
+
+    #[cfg(feature = "notifications")]
+    fn flush_reminders(&mut self) {
+        for job in self.reminders.drain(..) {
+            self.workers
+                .get_mut(NOTIFICATIONS)
+                .unwrap()
+                .dispatch(&self.shared, job);
         }
     }
 }

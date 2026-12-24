@@ -645,6 +645,41 @@ Its record:
 It has no machine-applicable fix: its fixes are steps to complete.
 ```
 
+<a id="lower-field-invisible"></a>
+### `lower-field-invisible`
+
+A text field shows nothing on iOS. finding, warning; emitted by lower.
+
+```text
+UIKit draws no border, background or label for a plain text field, so one that
+starts empty with no `placeholder` leaves a blank space on the screen. The
+other hosts draw a box for it. A check for iOS warns when the field has no
+background, border or shadow of its own and nothing around it shows one. A
+grouped list, a card or a bar counts. A page background does not. Add a
+`placeholder` or draw the field's box.
+
+Failing input:
+  --- app.contract
+  component App:
+    state name = ""
+    action typeName(value: string):
+      name = value
+    view:
+      column gap=12 padding=16:
+        text "Sign in" role="heading" aria-level=1
+        input value=name input=typeName aria-label="Name"
+  $ exact check ios --strict app.contract
+
+Its record:
+  warning[lower-field-invisible] finding: A text field shows nothing on iOS
+    on iOS, nothing shows where the `input` "Name" is until it has focus or text: UIKit draws no border, background or label for a plain text field. Add `placeholder="Name"`, or draw its box with a background, border or shadow
+    at        app.contract:8:7 (bytes 177..182)
+    fix       Explain `lower-field-invisible`: exact explain lower-field-invisible [a step to complete]
+    doc       diag/REFERENCE.md#lower-field-invisible
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```
+
 <a id="lower-termination-bound"></a>
 ### `lower-termination-bound`
 

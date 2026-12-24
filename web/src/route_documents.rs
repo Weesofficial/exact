@@ -622,6 +622,7 @@ pub(crate) fn project(
                         cold: page.cold,
                         rebind_controls: page.rebind_controls,
                         stamp_keys: page.stamp_keys,
+                        window_baked: page.window_baked,
                         activation: html.len() - page.activation.len()..html.len(),
                         shape_bytes: if shared.literal_regions {
                             page.shape_data.len()

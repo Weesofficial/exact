@@ -129,7 +129,7 @@ fn emit_pack(
 /// Packs an unsigned `dev-sim` (`ios-sim-host`, `PLATFORM_IOSSIMULATOR = 7`) directory
 /// with `apple/manifest.json`, `apple/dev-sim/Hello.app`, and compact `ledger.json`.
 pub fn pack_dev_sim(out: &Path, commit: &str) -> Result<PathBuf> {
-    let prepared = prebuilt::prepare_for(prebuilt::Recipe::SIMULATOR_PACK, |_| Ok(()))?;
+    let prepared = prebuilt::prepare_for(prebuilt::Recipe::LIVE, |_| Ok(()))?;
     emit_pack(
         out,
         commit,

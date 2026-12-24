@@ -97,6 +97,9 @@ pub struct HostFacts {
     pub utc_offset: f64,
     pub locale: String,
     pub format_locale: String,
+    /// Device preferences in order. Hosts with one language supply only `locale`.
+    #[cfg(any(not(exact_core_product), exact_localized))]
+    pub preferred_languages: Vec<String>,
     pub resolved_locale: String,
     pub time_zone: String,
     pub seed: f64,
@@ -118,6 +121,8 @@ impl Default for HostFacts {
             utc_offset: 0.0,
             locale: "en-US".into(),
             format_locale: String::new(),
+            #[cfg(any(not(exact_core_product), exact_localized))]
+            preferred_languages: Vec::new(),
             resolved_locale: "en-US".into(),
             time_zone: "UTC".into(),
             seed: 0.0,
@@ -194,8 +199,12 @@ fn project_time(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
     })
 }
 
-/// Select only subscriptions that change when a live window goes into the background.
+/// Select only what changes when a live window goes into the background: a subscription,
+/// or `live` sources, which stop asking there.
 pub fn reads_window_visibility(plan: &Plan) -> bool {
+    if plan.has_live_sources() {
+        return true;
+    }
     let visible = Page::default();
     let hidden = Page {
         hidden: true,

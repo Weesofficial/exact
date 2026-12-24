@@ -22,9 +22,14 @@ fn only_authored_mac_focus_rings_select_the_override() {
         assert_eq!(selected.focus_ring_override, expected, "{node}");
         let (_, swift) = emit_links(&selected);
         assert_eq!(
-            swift.contains("SceneFlag.suppressFocusRing")
-                || include_str!("../../swift/Applier.swift")
-                    .contains("SceneFlag.suppressFocusRing"),
+            [
+                swift.as_str(),
+                include_str!("../../swift/Applier.swift"),
+                include_str!("../../swift/Placement.swift"),
+                include_str!("../../swift/ViewRecycling.swift"),
+            ]
+            .iter()
+            .any(|source| source.contains("SceneFlag.suppressFocusRing")),
             expected,
             "{node}"
         );

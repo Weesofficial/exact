@@ -293,6 +293,8 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             include_str!("../swift/GroupedLines.swift"),
             include_str!("../swift/DocumentMotion.swift"),
             include_str!("../swift/Applier.swift"),
+            include_str!("../swift/Placement.swift"),
+            include_str!("../swift/ViewRecycling.swift"),
             appearance,
             key_sync,
             "extension SessionView {",
