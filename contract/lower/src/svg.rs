@@ -469,15 +469,17 @@ impl Lowerer<'_> {
                             continue;
                         }
                     };
-                    let hint = crate::style_names::renamed_token(&value, rows)
-                        .map(|(old, new)| format!("`{old}` is spelled `{new}` (LLP 1081)"))
+                    let hint = crate::keyframes::separator(&value)
+                        .or_else(|| {
+                            crate::style_names::renamed_token(&value, rows)
+                                .map(|(old, new)| format!("`{old}` is spelled `{new}` (LLP 1081)"))
+                        })
                         .or_else(|| {
                             colour
                                 .then(|| crate::edits::role_hint(&value, true))
                                 .flatten()
                                 .map(|edit| edit.clause())
-                        })
-                        .or_else(|| crate::keyframes::separator(&value));
+                        });
                     if let Some(hint) = hint {
                         ok = false;
                         errors.push(LowerError {

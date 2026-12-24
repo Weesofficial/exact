@@ -27,10 +27,10 @@ pub(crate) fn constant(e: &Expr, fns: &[FnDecl]) -> Option<String> {
     )
 }
 
-/// Why `value` cannot be written into a keyframe's CSS, when a `;`, `{` or `}`
-/// in it would end the declaration and start another.
+/// Why `value` cannot be written into a keyframe's CSS, when a `;` or `}` in it
+/// would end the declaration.
 pub(crate) fn separator(value: &str) -> Option<String> {
-    let c = value.chars().find(|c| matches!(c, ';' | '{' | '}'))?;
+    let c = value.chars().find(|c| matches!(c, ';' | '}'))?;
     Some(format!(
         "an attribute holds one value, with no `{c}`; write each property as its own attribute"
     ))
