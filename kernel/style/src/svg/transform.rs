@@ -75,7 +75,10 @@ impl TransformOrigin {
                 })
             }
             [a, b] | [a, b, _] => {
-                if wlen == 3 && exact_svg_parse::transform::parse_length(words[2])? != 0.0 {
+                // Exact draws no depth, so the third length is a zero.
+                if wlen == 3
+                    && super::length::Length::parse(words[2])?.dimension() != Dimension::Points(0.0)
+                {
                     return None;
                 }
                 let (va, aa) = part(a)?;

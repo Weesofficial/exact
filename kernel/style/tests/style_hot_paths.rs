@@ -608,6 +608,14 @@ fn bounded_css_parsers_accept_complete_values_and_reject_extra_words() {
     assert!(AnimationTimeline::parse("view(x 0% 10% 20%)").is_none());
     assert!(RotateAxis::parse("0 1 0 extra").is_none());
     assert!(TransformOrigin::parse("top left 0 0").is_none());
+    for depth in ["0", "0px", "-0in"] {
+        let origin = TransformOrigin::parse(&format!("1px 2px {depth}"));
+        assert_eq!(origin.unwrap().css(), "1px 2px", "{depth}");
+    }
+    for depth in ["0.", "0.px", "0%", "1px"] {
+        assert!(TransformOrigin::parse(&format!("1px 2px {depth}")).is_none());
+    }
+    assert!(TransformOrigin::parse("10.px 20px").is_none());
     assert!(SymbolPalette::parse("#111 #222 #333 #444").is_none());
     assert_eq!(StyleProps::default().hit_slop(&Env::default()), [0.0; 4]);
 }

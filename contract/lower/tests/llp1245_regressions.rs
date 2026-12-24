@@ -1028,3 +1028,16 @@ fn additional_safe_area_takes_signed_literal_edges_without_mixing_padding() {
         assert!(lower(invalid).is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn a_geometry_attribute_is_a_css_number() {
+    let compile = |cx: &str| {
+        lower_all_with_design(
+            &format!("component App:\n  view:\n    svg width=20 height=20:\n      circle cx=\"{cx}\" r=3\n"),
+            None,
+        )
+    };
+    compile("5").unwrap();
+    compile("5.5").unwrap();
+    assert!(compile("5.").is_err());
+}
