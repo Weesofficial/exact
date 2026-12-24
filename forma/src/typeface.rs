@@ -99,8 +99,10 @@ pub(crate) fn fold(
             "normal" => {
                 return fail("forma-kind", format!("`{text}`: a type token writes only what it names, so `normal` says nothing; leave the style or weight out, or write the weight as a number"));
             }
-            w if weight.is_none() && exact_num::is_css_number(w) => {
-                let n: f64 = w.parse().unwrap_or_default();
+            w if weight.is_none() => {
+                let Some(n) = number(w).transpose()? else {
+                    break word;
+                };
                 if !(1.0..=1000.0).contains(&n) || n.fract() != 0.0 {
                     return fail(
                         "forma-kind",
@@ -192,6 +194,20 @@ fn size(
     )
 }
 
+/// Keep a malformed decimal in its place in the shorthand so inference
+/// and folding can report it before trying a size or family name.
+fn number(word: &str) -> Option<Result<f64, FoldError>> {
+    if let Some(n) = exact_num::css_f64(word) {
+        return Some(Ok(n));
+    }
+    (word.contains('.') && exact_num::parse_f64(word).is_ok_and(f64::is_finite)).then(|| {
+        fail(
+            "forma-kind",
+            format!("`{word}`: add a digit after the decimal point or remove the point"),
+        )
+    })
+}
+
 /// `word` as px, `rem` or `em`; `None` when it is no dimension.
 fn dimension(word: &str) -> Option<Result<Length, FoldError>> {
     for (unit, make) in [
@@ -199,11 +215,11 @@ fn dimension(word: &str) -> Option<Result<Length, FoldError>> {
         ("rem", Length::Rem),
         ("em", Length::Em),
     ] {
-        if let Some(n) = word.strip_suffix(unit).and_then(exact_num::css_f64) {
-            return Some(if n > 0.0 && n.is_finite() {
-                Ok(make(n))
-            } else {
-                fail("forma-kind", format!("`{word}`: a size is positive"))
+        if let Some(n) = word.strip_suffix(unit).and_then(number) {
+            return Some(match n {
+                Ok(n) if n > 0.0 => Ok(make(n)),
+                Ok(_) => fail("forma-kind", format!("`{word}`: a size is positive")),
+                Err(e) => Err(e),
             });
         }
     }
@@ -214,8 +230,8 @@ fn leading(word: &str, names: &mut dyn Names) -> Result<String, FoldError> {
     if word == "normal" {
         return Ok(word.into());
     }
-    if let Some(n) = exact_num::css_f64(word) {
-        return if n >= 0.0 && n.is_finite() {
+    if let Some(n) = number(word).transpose()? {
+        return if n >= 0.0 {
             Ok(num(n))
         } else {
             fail(
@@ -408,9 +424,9 @@ pub(crate) fn inferred(text: &str, named: &dyn Fn(&str) -> bool) -> Option<crate
     };
     let at = words.iter().position(|w| sized(w));
     let before_ok = at.is_some_and(|i| {
-        words[..i].iter().all(|w| {
-            matches!(*w, "italic" | "oblique" | "bold" | "normal") || w.parse::<f64>().is_ok()
-        })
+        words[..i]
+            .iter()
+            .all(|w| matches!(*w, "italic" | "oblique" | "bold" | "normal") || number(w).is_some())
     });
     // What follows the size and its line height is a family: no number, no
     // colour (a shadow's offsets and colour are not a type).
