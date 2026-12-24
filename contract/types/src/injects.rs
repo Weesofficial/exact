@@ -377,7 +377,14 @@ fn check_inject_use<'a>(
     let target_c = &file.components[target];
     let target_t = &types.components[target];
     for (j, inject) in target_c.injects.iter().enumerate() {
-        let Some(provider) = provides.get(&inject.name) else {
+        let want = &target_t.props[target_c.props.len() + j];
+        let action = matches!(want, Ty::Action(_));
+        let provider = provides
+            .get(&inject.name)
+            .filter(|p| action || !file.is_preview_fallback(p.binding));
+        let Some(provider) = provider else {
+            // Defaults are checked once at their declarations. Expansion
+            // reports missing required providers across all paths to a use.
             continue;
         };
         let Provider {
@@ -386,8 +393,7 @@ fn check_inject_use<'a>(
             computed_action,
             ..
         } = provider;
-        let want = &target_t.props[target_c.props.len() + j];
-        if matches!(want, Ty::Action(_)) {
+        if action {
             super::uses::check_action_binding(
                 &binding.name,
                 &binding.expr,

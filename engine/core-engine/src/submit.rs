@@ -447,37 +447,37 @@ where
     ) -> Result<impl Iterator<Item = FocusListener>, Verdict> {
         let (direct, bubble) = focus_events(entering);
         let session = self.session.as_ref().expect("mounted focus target");
+        let listener = |slot, kind| {
+            let handler = session.handler_row(slot, kind)?;
+            let wants = handler.args.len < self.plan.action(handler.action).params.len;
+            Some((slot, kind, wants))
+        };
+        let first = listener(id, direct);
         let mut route = Vec::new();
         // Capture the original path and id before a direct handler can edit the tree.
         if self.view.sites.focus_bubbles {
             session.reader().ancestor(id, |slot| {
-                if let Some(handler) = session.handler_row(slot, bubble) {
-                    route.push((
-                        slot,
-                        handler.args.len < self.plan.action(handler.action).params.len,
-                    ));
-                }
+                route.extend(listener(slot, bubble));
                 false
             });
         }
         let mut record = None;
-        if route.iter().any(|(_, wants)| *wants) {
-            let Some(row) = session.reader().get(id) else {
-                return Err(Verdict::Dropped);
-            };
-            let Ok(name) = row.properties.owned(StringProperty::Id) else {
-                return Err(Verdict::AppRefused);
-            };
+        if first.iter().chain(&route).any(|(_, _, wants)| *wants) {
+            let row = session.reader().get(id).ok_or(Verdict::Dropped)?;
+            let name = row
+                .properties
+                .owned(StringProperty::Id)
+                .map_err(|_| Verdict::AppRefused)?;
             let target = Value::str(name.as_deref().unwrap_or(""));
-            record = Some(Value::record(vec![target, Value::Option(None)]));
+            record = Some(Value::record(vec![target, Value::NONE, Value::Bool(false)]));
         }
-        let first = session.handler(id, direct).map(|_| (id, direct, None));
         Ok(first
             .into_iter()
-            .chain(route.into_iter().map(move |(slot, wants)| {
+            .chain(route)
+            .map(move |(slot, kind, wants)| {
                 let payload = if wants { record.clone() } else { None };
-                (slot, bubble, payload)
-            })))
+                (slot, kind, payload)
+            }))
     }
 
     // A single shown event keeps password masking and worker completion tied to

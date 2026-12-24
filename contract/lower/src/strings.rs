@@ -130,7 +130,8 @@ impl<'a> Lowerer<'a> {
         let names = self.table_names();
         let slot = self.locale_slot()?;
         let formats = self.format.flatten();
-        let records = formats.and_then(|_| crate::formats::records(names.iter().copied()));
+        let records = formats
+            .and_then(|_| crate::formats::records_for(names.iter().copied(), self.narrow_weekdays));
         let direction = icu_locale::LocaleDirectionality::new_extended();
         for (i, locale) in names.into_iter().enumerate() {
             let table = &strings.tables[locale];

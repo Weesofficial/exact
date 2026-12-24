@@ -247,6 +247,16 @@ pub(super) fn sort_removals(removals: &mut [exact_scene::Removal]) {
     removals.sort_unstable_by_key(|r| (r.table, r.key));
 }
 
+/// Whether `id` is one of `rows`, the updated rows in ascending slot order.
+#[cfg(any(exact_native, exact_tier2_text))]
+pub(super) fn is_updated(core: &exact_core::CoreSession, rows: &[TextNode], id: SlotId) -> bool {
+    let compare = |row: &TextNode| {
+        core.table_work().count(|c| c.entries_compared += 1);
+        row.id.cmp(&id)
+    };
+    rows.binary_search_by(compare).is_ok()
+}
+
 impl<const SELECT: u32> Sites<SELECT> {
     pub(crate) fn check_stacking_updates(
         &self,

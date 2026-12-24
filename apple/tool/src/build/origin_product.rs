@@ -9,7 +9,11 @@ pub(super) const START: &str = "_exact_apple_origin_start";
 
 /// Both the registry reader and the nested account reader use this archive's code storage.
 pub(super) fn select_code(cargo: &mut std::process::Command, archive: OriginArchive) {
-    let code = exact_plan::code_links::archive(archive.paged_code, archive.field_defaults);
+    let mut code =
+        exact_plan::code_links::archive(archive.paged_code, archive.field_defaults).to_owned();
+    if archive.live_reads {
+        code.push_str(exact_plan::code_links::LIVE_SUFFIX);
+    }
     cargo.env("EXACT_ORIGIN_CODE", code);
 }
 
@@ -209,6 +213,9 @@ pub(super) fn command(
     if hooks.press_detail {
         directory.as_mut_os_string().push("-press-detail");
     }
+    if selected.localized {
+        directory.as_mut_os_string().push("-localized");
+    }
     let directory = directory
         .to_str()
         .ok_or("the origin output path is not UTF-8")?;
@@ -222,7 +229,10 @@ pub(super) fn command(
     }
     let mut flags = Vec::new();
     catalogue_flags(&mut flags, catalogue, false);
-    flags.extend(cfgs([(hooks.press_detail, "exact_press_detail")]));
+    flags.extend(cfgs([
+        (hooks.press_detail, "exact_press_detail"),
+        (selected.localized, "exact_localized"),
+    ]));
     push_rustflags(&mut args, &flags);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(directory), &mut args)?;

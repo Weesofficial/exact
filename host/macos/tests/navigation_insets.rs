@@ -450,14 +450,14 @@ fn route_owner_retry_keeps_the_latest_sample_or_clear_for_the_live_generation() 
 #[cfg(target_os = "macos")]
 #[test]
 fn root_order_stops_at_mounted_views() {
-    let applier = include_str!("../swift/Applier.swift");
-    let start = applier
+    let placement = include_str!("../swift/Placement.swift");
+    let start = placement
         .find("  private func orderedDirectChildren")
         .unwrap();
-    let end = applier.find("  func refreshAllAppearances").unwrap();
+    let end = placement.rfind('}').unwrap();
     run_appkit(&[
         "import AppKit\nfinal class SessionView: NSView {\n  var views: [UInt32: NSView] = [:]",
-        &applier[start..end],
+        &placement[start..end],
         "}",
         include_str!("RootOrder.swift"),
     ]);
@@ -754,12 +754,8 @@ fn wire_samples() -> [String; 5] {
 #[test]
 fn take_wire_decoders_and_retire_pool_parity() {
     let [shadow_wire, shadow_trunc, shadow_bad_magic, exgl_wire, exgl_trunc] = wire_samples();
-    let applier = include_str!("../swift/Applier.swift");
-    let pool_start = applier.find("private struct MacRetirePool").unwrap();
-    let pool_end = applier[pool_start..]
-        .find("\nprotocol MacAccessibilityLeaf")
-        .unwrap();
-    let pool_src = &applier[pool_start..pool_start + pool_end];
+    let recycling = include_str!("../swift/ViewRecycling.swift");
+    let pool_src = &recycling[recycling.find("struct MacRetirePool").unwrap()..];
 
     let harness = format!(
         r#"

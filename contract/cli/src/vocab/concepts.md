@@ -650,7 +650,7 @@ component App
 More: docs/recipes/fetch-loading-error.md
 
 ## source: one HTTP request declared in Contract (a GET, a GraphQL query), with no data module
-names: declared, http, get, rest, endpoint, url, api, graphql, json, pointer, refusal
+names: declared, http, get, rest, endpoint, url, api, graphql, json, pointer, refusal, live
 
 `source name(param: type) -> T` (or inside an `api` block) at the top of `app.contract` declares
 an HTTP read or write directly in Contract: `url` (required; `{param}` puts the argument in,
@@ -681,6 +681,9 @@ component App
   `code` and `reason`. Add `refusal "error"` to try `error` second. An `api` sets a default
   that a source can override or clear with `refusal none`. Without a matching string,
   `code` is `"error"` and `reason` is `""`.
+- `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
+  second, unseen unless the answer differs. The source only reads, and its resource has no `for`
+  or `pages`.
 - For a GraphQL error in a 2xx reply, check the first error's `extensions.code`,
   then `extensions.errorCode`. The first nonempty string supplies both `code` and
   `reason`. The same defaults apply if neither qualifies.

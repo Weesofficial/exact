@@ -10,7 +10,7 @@ component App:
   state k = 1
   state z = 0
   derive decimal = `${d(0 * k)} ${d(-0 * k)} ${d(1.0005 * k)} ${d(999.9995 * k)} ${d(1234.5 * k)} ${d(-0.0001 * k)} ${d(1469358899709795.2 * k)} ${d(1000000000000000000000 * k)}`
-  derive percent = `${p(0.256 * k)} ${p(0.125 * k)} ${p(1.005 * k)} ${p(-0.005 * k)} ${p(2.675 * k)} ${p(-0 * k)}`
+  derive percent = `${p(0.256 * k)} ${p(0.125 * k)} ${p(1.005 * k)} ${p(-0.005 * k)} ${p(2.675 * k)} ${p(-0 * k)} ${formatNumber(0.996 * k, "percent", 1)}`
   derive money = `${usd(1481.4666 * k)} ${usd(-5 * k)} ${usd(1.005 * k)} ${usd(0.995 * k)} ${usd(-0.001 * k)}`
   derive codes = `${formatNumber(1234.5 * k, "currency", "JPY")} ${formatNumber(1234.5 * k, "currency", "CHF")} ${formatNumber(-0.005 * k, "currency", "EUR")} ${formatNumber(1234.5 * k, "currency", "KRW")} ${formatNumber(7 * k, "currency", "CNY")}`
   derive special = `[${d(1 / z)}|${p(-1 / z)}|${usd(z / z)}]`
@@ -34,7 +34,7 @@ component App:
 test "styled":
   expect text "special" == "[||]"
   expect text "money" == "$1,481.47 -$5.00 $1.01 $1.00 -$0.00"
-  expect text "percent" == "26% 13% 101% -1% 268% -0%"
+  expect text "percent" == "26% 13% 101% -1% 268% -0% 99.6%"
   tap "grow"
   tap "flip"
   tap "shrink"

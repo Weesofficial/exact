@@ -92,4 +92,4 @@ name = "paged-served-host"
 path = "tests/fixtures/paged_served_host.rs"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_app_calls)', 'cfg(exact_core_product)', 'cfg(exact_canvas_draw)', 'cfg(exact_canvas_images)', 'cfg(exact_native)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_app_calls)', 'cfg(exact_core_product)', 'cfg(exact_localized)', 'cfg(exact_canvas_draw)', 'cfg(exact_canvas_images)', 'cfg(exact_native)'] }

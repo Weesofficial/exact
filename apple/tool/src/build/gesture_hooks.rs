@@ -43,7 +43,7 @@ impl super::SwiftHooks {
         own: &Selected,
         resident: Option<&Recipe>,
     ) {
-        let template = own.is_stamp_device() || resident.is_some_and(|recipe| recipe.stampable);
+        let template = own.is_stamp_device() || resident.is_some_and(|recipe| recipe.live);
         self.gestures = template || super::needs_gesture_bridge(plan);
         self.gesture_commits = template || plan_uses_gesture_commits(plan);
         self.tap_positions = template || plan.uses_tap_positions();

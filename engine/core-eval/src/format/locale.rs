@@ -81,9 +81,10 @@ enum Field {
     Time2Digit12Periods,
     Time2Digit23,
     Time2Digit23Periods,
+    WeekdaysNarrow,
 }
 
-const FIELD_COUNT: usize = Field::Time2Digit23Periods as usize + 1;
+const FIELD_COUNT: usize = Field::WeekdaysNarrow as usize + 1;
 type Digits<'a> = [&'a str; 10];
 type Symbols<'a> = (&'a str, &'a str, &'a str);
 
@@ -235,14 +236,29 @@ pub(super) fn formatting(
             }
         }
         Stdlib::FormatDate => {
-            let pair = match style(2)? {
+            let style = style(2)?;
+            if style == "iso" {
+                return super::format_date(args);
+            }
+            let wall = super::date_wall(args.first()?, num(1)?);
+            let pair = match style {
+                s @ ("weekday" | "weekday-narrow") => {
+                    let field = if s == "weekday" {
+                        F::Weekdays
+                    } else {
+                        F::WeekdaysNarrow
+                    };
+                    let name = wall.map_or("", |w| {
+                        r.item(field, (day_index(w) + 4).rem_euclid(7) as usize)
+                    });
+                    return Some(Value::str(name));
+                }
                 "medium" => (F::Medium, F::MediumNames),
                 "month-year" => (F::MonthYear, F::MonthYearNames),
                 "month-day" => (F::MonthDay, F::MonthDayNames),
-                "iso" => return super::format_date(args),
                 _ => return None,
             };
-            if let Some(w) = super::date_wall(args.first()?, num(1)?) {
+            if let Some(w) = wall {
                 write_date(&mut r, w, pair, &mut out);
             }
         }
@@ -257,9 +273,9 @@ pub(super) fn formatting(
             let (n, s) = (num(0)?, style(1)?);
             match (s, num(2)) {
                 ("compact", _) => compact(&mut r, n, &mut out),
-                ("decimal", Some(d)) => {
+                ("decimal" | "percent", Some(d)) => {
                     let d = super::digits(d, 100)? as usize;
-                    styled(&mut r, n, "decimal", "", Some(d), &mut out)?;
+                    styled(&mut r, n, s, "", Some(d), &mut out)?;
                 }
                 _ => styled(&mut r, n, s, style(2).unwrap_or(""), None, &mut out)?,
             }
@@ -290,7 +306,8 @@ fn styled(
         "percent" => {
             let pct = r.get(Field::Percent);
             let syms = take_symbols(&mut pct.split('\u{1f}').skip(2))?;
-            (pct, Some(""), 0, 0, 2, syms)
+            let d = exact_digits.unwrap_or(0);
+            (pct, Some(""), d, d, 2, syms)
         }
         "currency" => {
             let i = CURRENCIES.iter().position(|c| c.0 == code)?;

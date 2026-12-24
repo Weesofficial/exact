@@ -49,9 +49,10 @@ test "money is grouped and rounded to the cent":
 - `formatNumber(n, "currency", "<code>")` takes one of 24 currency codes as a literal (USD,
   EUR, GBP, JPY and others that `contract vocab formatNumber` lists). `formatNumber(n, "decimal")` is a
   grouped number (`1,234.5`), `formatNumber(n, "percent")` a percentage of a fraction
-  (`0.256` is `26%`). These are the en-US forms. An app
-  that calls `formatNumber` cannot add a strings table for another locale yet: `exact check`
-  refuses it. A non-finite number prints `""`.
+  (`0.256` is `26%`). Give either style a literal count from 0 to 100 for exactly that
+  many fraction digits. In en-US, `formatNumber(249 / 250, "percent", 1)` gives `99.6%`.
+  See [formatting by locale](../contract-grammar.md#formatting-by-locale) for host support.
+  A non-finite number prints `""`.
 - `formatDecimal(cents, 2)` is the exact, ungrouped form (`"1481.47"`) for a field's value.
   The web refuses it for a value that changes in the browser.
 - Amounts that change in place take `font-variant-numeric="tabular-nums"`.

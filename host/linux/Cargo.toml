@@ -94,6 +94,7 @@ exact-gpu-manifest = { path = "../../gpu/manifest", optional = true }
 exact-gpu-painter = { path = "../../gpu/painter", optional = true }
 
 [dev-dependencies]
+exact-pkg-notifications = { path = "../../modules/packages/notifications" }
 bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap"] }
 exact-trust = { path = "../../trust" }
 ring = "0.17"
@@ -165,6 +166,7 @@ copy-output = []
 text-export = ["exact-core-plan/text-export"]
 range-text = ["exact-core-plan/range-text"]
 clipboard = ["providers", "dep:exact-pkg-clipboard"]
+notifications = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]
 providers = ["desktop", "dep:qrcodegen", "exact-linux-api/providers", "dep:exact-module-door", "dep:exact-module-schema", "dep:serde_json", "exact-core-engine/app-modules"]
 facts = ["exact-linux-api/facts"]

@@ -28,31 +28,34 @@ pub fn iso_date(s: &str) -> Option<(i64, i64, i64)> {
 /// Whole days since 1970-01-01 for a calendar date in years 1 through 9999.
 pub fn iso_day(input: &str) -> Option<i64> {
     let (year, month, day) = iso_date(input)?;
-    if year == 0 {
-        return None;
-    }
-    // The inverse of `civil`, with March as the first month of a year.
+    (year != 0).then(|| day_number((year, month, day)))
+}
+
+fn day_number((year, month, day): (i64, i64, i64)) -> i64 {
+    // March starts the year, so January and February of year zero fall in era -1.
     let year = year - i64::from(month <= 2);
-    let era = year / 400;
+    let era = year.div_euclid(400);
     let yoe = year - era * 400;
     let month = if month > 2 { month - 3 } else { month + 9 };
     let doy = (153 * month + 2) / 5 + day - 1;
-    Some(era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468)
+    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
 }
 
-/// `calendarDiff(from, to, unit)` (LLP 1102 §3.4): the whole years or months
-/// from `from` to `to`, counted as an age is — a period completes when the
-/// later date's month and day (for months, its day) reach the earlier
-/// date's — and negated when `to` is earlier, as `Temporal.PlainDate.prototype
-///.until` counts with `largestUnit` years or months. `None` for a date that
-/// is not `YYYY-MM-DD`.
-pub fn calendar_diff(from: &str, to: &str, months: bool) -> Option<i64> {
+pub enum CalendarUnit {
+    Years,
+    Months,
+    Days,
+}
+
+/// Whole calendar periods between Gregorian dates, including year zero (LLP 1102 §3.4).
+pub fn calendar_diff(from: &str, to: &str, unit: CalendarUnit) -> Option<i64> {
     let (a, b) = (iso_date(from)?, iso_date(to)?);
     let (early, late, sign) = if b < a { (b, a, -1) } else { (a, b, 1) };
-    let n = if months {
-        (late.0 - early.0) * 12 + (late.1 - early.1) - i64::from(late.2 < early.2)
-    } else {
-        (late.0 - early.0) - i64::from((late.1, late.2) < (early.1, early.2))
+    let years = late.0 - early.0;
+    let n = match unit {
+        CalendarUnit::Days => day_number(late) - day_number(early),
+        CalendarUnit::Months => years * 12 + late.1 - early.1 - i64::from(late.2 < early.2),
+        CalendarUnit::Years => years - i64::from((late.1, late.2) < (early.1, early.2)),
     };
     Some(sign * n)
 }

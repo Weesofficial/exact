@@ -328,17 +328,11 @@ impl Trace {
 
     fn host_back_to(&mut self, source: u64, destination: u64) -> Result<(), String> {
         let mut router = self.current_router();
-        for tab in &mut router.tabs {
-            if tab.name == router.tab {
-                if tab.stack.last().is_some_and(|e| e.id == source) {
-                    if let Some(pos) = tab.stack.iter().position(|e| e.id == destination) {
-                        tab.stack.truncate(pos + 1);
-                        return self.set_router(&router);
-                    }
-                }
-            }
+        // A browser entry can name the visit already on top.
+        if source != destination && !router.traverse_back(source, destination, |_| true) {
+            return Err(format!("back_to {source}->{destination} refused"));
         }
-        Err(format!("back_to {source}->{destination} refused"))
+        self.set_router(&router)
     }
 
     fn traverse(&mut self, index: usize, notes: bool) -> Result<Option<u64>, String> {
@@ -736,7 +730,8 @@ impl Trace {
             }
             "back" | "forward" => {
                 arrival = if op == "back" {
-                    self.history_position.checked_sub(1)
+                    let by = step["by"].as_u64().unwrap_or(1) as usize;
+                    self.history_position.checked_sub(by)
                 } else {
                     Some(self.history_position + 1).filter(|i| *i < self.browser.len())
                 };

@@ -9,7 +9,7 @@ use crate::{verify_ibc_bytes, CachedEntry, IbexEngine};
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Kind, Reply};
 use exact_js_api::{BytecodeFormat, CallSignature, CompiledModule, EngineConfig, RuntimeFault};
 use exact_js_value::{PlanShapes, Shape};
-use exact_plan::{Plan, TypesId};
+use exact_plan::{Plan, TypesId, Value};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -71,6 +71,17 @@ fn one_shot(target: Option<(&str, Kind)>) -> Option<&str> {
     match target {
         Some((name, Kind::OneShot)) => Some(name),
         _ => None,
+    }
+}
+
+/// Send a reply of the wrong shape on as a value its declared type refuses. The engine then
+/// spends the ticket and prints the value, which says what was wrong.
+fn refused_reply(declared: Option<&Shape>, why: String) -> Vec<u8> {
+    let why = Value::from(why);
+    // Only a declared string accepts a bare string, and none accepts a present option.
+    match declared {
+        Some(Shape::String) => Value::some(why).to_bytes(),
+        _ => why.to_bytes(),
     }
 }
 
@@ -278,13 +289,12 @@ impl IbexAppCarrier {
         if replaced {
             self.retire_replacements += 1;
         }
-        // A shape failure reaches the session door as an invalid plan value so it spends the ticket.
         let outcome = self.engine.exec_rooted(
             crate::ModuleRef::Carrier(&self.bytecode),
             source_name,
             crate::ArgsInput::ValidatedBytes(args_bytes),
             Some(&source.signature),
-            |_| Ok(Vec::new()),
+            |why| Ok(refused_reply(source.signature.result.as_ref(), why)),
             None,
             target,
         )?;
@@ -406,7 +416,7 @@ mod tests {
     use super::*;
     use exact_js_api::{CallSignature, JsEngine};
     use exact_js_value::Shape;
-    use exact_plan::{builder::PlanBuilder, TypeKind, Value};
+    use exact_plan::{builder::PlanBuilder, TypeKind};
 
     #[test]
     fn carrier_bound_cache_isolates_foreign_stateless_calls() {

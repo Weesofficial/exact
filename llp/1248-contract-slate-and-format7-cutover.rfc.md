@@ -125,7 +125,7 @@ A child can have less safe-area overlap than its parent (LLP 1263.000 D1). When 
 Format-7 upgrades `plan/` in Wave 4 as a **pure container + decoder upgrade** over `main`'s existing 58-table `format.json` schema (`FORMAT_VERSION = 7`, deleting Format-6 in the same wave):
 
 1. **Unambiguous wire layout (`header_mask` precedes every conditional payload):**
-   - Fixed 24-byte prefix: `MAGIC` (4 B) + `FORMAT_VERSION = 7` (4 B) + `FORMAT_DIGEST` (8 B, single core ABI digest) + `kernel_schema_digest` (8 B).
+   - Fixed 24-byte prefix: `MAGIC` (4 B) + `FORMAT_VERSION = 7` (4 B) + `FORMAT_DIGEST` (8 B, single core ABI digest) + `kernel_schema_digest` (8 B). The core digest covers standard library signatures. Adding a calendar unit or weekday style changes it on every host, even for plans that omit the new locale data.
    - `app_id: string` (always present).
    - `header_mask: u8` — bits `0..=5` for optional header fields (`router`, `locale`, `format`, `snapshot_entry`, `surface`, `snapshot_refresh`, with absent fields explicitly decoding to canonical empty/`None` defaults), bit `6` (`0x40`, `HEADER_EXT_FEATURES`) signaling the optional `EXT_FEATURES` block, and bit `7` (`0x80`, `HEADER_COMPILER_IDENTITY`) signaling a non-zero `compiler_identity: u64`.
    - Conditional header payloads strictly in ascending `header_mask` bit order (`0 B` when absent).

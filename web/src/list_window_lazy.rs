@@ -88,7 +88,7 @@ pub(crate) fn lazy_parent(
 pub(super) fn parts(
     development: bool,
     selection: Selection,
-    staged: bool,
+    keep_baked: bool,
     mixed_items: bool,
     mixed_recycle: bool,
     retained: bool,
@@ -137,8 +137,8 @@ pub(super) fn parts(
         crate::control_emission::parts(
             include_str!("list-window-patch.js"),
             &[
-                // The first frame has yet to locate focus and selection in the new order.
-                ("keep-baked", pick(staged, "!state.rows||")),
+                // Until the first frame, the adopted rows can be anywhere in the list.
+                ("keep-baked", pick(keep_baked, "!state.rows||")),
                 ("patch-resolve", lazy("row=windowResolve(slot,row);")),
             ],
         )?
@@ -358,7 +358,7 @@ component App:
             (false, false),
             false,
             selection,
-            None,
+            Default::default(),
             false,
             false,
             (false, false, false),

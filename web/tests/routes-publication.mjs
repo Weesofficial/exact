@@ -14,7 +14,7 @@ export const listed=subject=>disagreements.filter(row=>row.subject===subject);
 // LLP 1172.011 E3: a pattern's document answers 200 for every URL it matches, even one the page then refuses.
 export const served=entry=>entry.status===404?404:200;
 export const openingAddress=(url,raw)=>url+new URL(raw,'https://routes.invalid').hash;
-export const history=(entry,steps)=>[entry,...steps.map(s=>[s.op,s.url??s.ticket??s.id??s.value].filter(v=>v!==undefined).join(' '))].join(' · ');
+export const history=(entry,steps)=>[entry,...steps.map(s=>[s.op,s.url??s.ticket??s.id??s.value??s.by].filter(v=>v!==undefined).join(' '))].join(' · ');
 
 export const seeds=Object.freeze({'late-reply-applied':'return-A-old-first','back-does-not-cancel':'back-cancel','raw-url-entry':'plus','refused-address':'refused-live','double-back':'double-back','stateless-script':'stateless'});
 export function visitSeedRefusal(error,witness,{step,stack},profile){
@@ -102,7 +102,7 @@ async function movement(page,s,server,expected,base) {
     if(s.status===0||expected.cancelled.includes(s.ticket)||expected.deliveries.filter(d=>d.ticket===s.ticket).length>1)await page.evaluate(`document.body.routeCheck.reply(${s.ticket},${JSON.stringify(replyFor(s,expected))})`);
     else {server.reply(s,expected);await page.evaluate(`document.body.routeCheck.wait(${s.ticket})`);}
   }
-  else if(s.op==='back'||s.op==='forward'){const h=await page.call('Page.getNavigationHistory'),index=h.currentIndex+(s.op==='back'?-1:1);if(index>=base&&h.entries[index])await page.call('Page.navigateToHistoryEntry',{entryId:h.entries[index].id});}
+  else if(s.op==='back'||s.op==='forward'){const h=await page.call('Page.getNavigationHistory'),index=h.currentIndex+(s.op==='back'?-(s.by??1):1);if(index>=base&&h.entries[index])await page.call('Page.navigateToHistoryEntry',{entryId:h.entries[index].id});}
   else if(s.op==='cancelPrerequisite')await page.evaluate("document.querySelector('[data-testid=cancelPrerequisite]').click()");
   else if(['increment','save','refresh','next','replace','refused'].includes(s.op)&&!s.url)await mouse(page,`[data-testid=${s.op}]`);
   else if(s.op==='edit')await page.evaluate(`(()=>{const n=[...document.querySelectorAll('[data-testid=title]')].find(n=>!n.closest('[inert]'));if(n){n.value=${JSON.stringify(s.value)};n.dispatchEvent(new InputEvent('input',{bubbles:true}));}})()`);

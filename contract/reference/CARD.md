@@ -8,7 +8,7 @@ Look up: `contract vocab <name> …`; list: `--all`.
 functions: call -> result
   xs.at(i) -> T?  (-1 is last)
   back(router) -> Router
-  calendarDiff(from, to, "years"|"months") -> number?  (whole; YYYY-MM-DD)
+  calendarDiff(from, to, "years"|"months"|"days") -> number?  (YYYY-MM-DD)
   ceil(n) -> number
   xs.concat(ys) -> T[]
   cos(rad) -> number
@@ -23,10 +23,10 @@ functions: call -> result
   first(xs) -> T?
   xs.flat() -> T[]
   floor(n) -> number
-  formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso") -> string
+  formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow") -> string
   formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
   formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
-  formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits) -> string  (1,234.5; 26%)
+  formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string  (99.6%)
   formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
   fragment(entry) -> string
   frame(id) -> Geometry  (action)
@@ -188,7 +188,7 @@ reading and writing data: Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`
         text("Loading…")
       Failed(e):
         text(e.message)
-a dated record: Read the clock on write (`performanceNow()` restarts at 0); `"iso"` is the day key, `formatDay` formats Today/Yesterday. Tests pin `epoch` and `time-zone`.
+a dated record: Log an `"iso"` day key. Use `formatDay` for Today and Yesterday. Pin `epoch` and `time-zone` in tests.
   type Time = { epochAtZero: number, utcOffset: number }
   state days = []
   resource time = exactTime() as shape Time

@@ -184,7 +184,7 @@ impl crate::BoundStyle for DynamicChoice {
                 ) && value.as_str().is_some()
                     && write.turn.read(write.site).is_none()
             }) {
-                write.journal.push(format!(
+                write.journal.push(alloc::format!(
                     "view {}: invalid {} colour, declaration cleared",
                     write.view,
                     id.name()

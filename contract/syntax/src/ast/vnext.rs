@@ -212,7 +212,7 @@ pub struct VNextSyntax {
     pub(crate) element_media: bool,
     /// Root resource selected after merging styles and expanding fragments.
     pub media_viewport: Option<String>,
-    /// Default prop expressions keyed by `(component_name, prop_name)`.
+    /// Props and injects share a namespace and a file-scoped default per name.
     pub prop_defaults: BTreeMap<(String, String), Expr>,
     /// Default shape field literals keyed by `(shape_name, field_name)`.
     pub field_defaults: FieldDefaults,
@@ -654,7 +654,14 @@ impl crate::File {
         self.vnext().map_or(&[], |v| &v.holes)
     }
 
-    /// Default expression for a component prop, when declared.
+    /// Whether `b` is the stub a verified preview provides for an omitted action.
+    pub fn is_preview_fallback(&self, b: &crate::Binding) -> bool {
+        self.vnext()
+            .and_then(|v| self.components[0].provides.get(v.preview_fallbacks.clone()))
+            .is_some_and(|stubs| stubs.contains(b))
+    }
+
+    /// Default expression for a prop or inject, when declared.
     pub fn prop_default(&self, component: &str, prop: &str) -> Option<&Expr> {
         self.vnext()?
             .prop_defaults

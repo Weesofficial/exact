@@ -117,6 +117,8 @@ pub enum SourceForm {
     Paged,
     /// The fallback member of an HTTP error body.
     Refusal,
+    /// `live` keeps the answer on screen up to date (LLP 1016.004).
+    Live,
 }
 
 impl SourceForm {
@@ -125,6 +127,7 @@ impl SourceForm {
         match self {
             Self::Paged => "next",
             Self::Refusal => "refusal",
+            Self::Live => "live",
         }
     }
 
@@ -134,6 +137,7 @@ impl SourceForm {
             Self::Refusal => {
                 "source get() -> string:\n  url \"https://example.com/item\"\n  refusal \"error\"\n"
             }
+            Self::Live => "source get() -> string:\n  url \"https://example.com/item\"\n  live\n",
             Self::Paged => {
                 "source get() -> Item[]:\n  url \"https://example.com/items\"\n  next link\n"
             }

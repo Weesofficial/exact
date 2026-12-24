@@ -306,6 +306,25 @@ test "Keep the reply selected when the request arrived":
 
 `before data` lets you inspect the loading screen. `clock data` delivers the held reply and waits for TypeScript to finish. Changing the fixture affects only future requests.
 
+## Test a live read
+
+A resource whose source is [`live`](contract.md#keep-a-resource-up-to-date) keeps asking, so it never becomes idle. A test doesn't wait for it. Virtual time stands still between steps, and a live read asks again only when a `clock` step reaches the time it is due.
+
+```contract-test
+test "Another person's message appears":
+  answer fetch "https://api.example.com/rooms" with 200 [{"id":"1","text":"Hi"}]
+  reload
+  expect text "last" == "Hi"
+  answer fetch "https://api.example.com/rooms" with 200 [{"id":"1","text":"Bye"}]
+  clock +1000
+  expect text "last" == "Bye"
+```
+
+- `clock settle` ends even though the read continues. It includes an ask that is due now, such as the one after a write.
+- `clock +1000` reaches the next ask after an answer that changed nothing. After a change, the next ask is due in 250 ms.
+- Each ask counts in `expect fetch … times` and in the batch that `expect request` reads.
+- One step can fire at most 4,096 times, which is about an hour of one live read. Split a longer wait into several steps.
+
 ## Run the tests
 
 From the app's directory, run `exact test`. It runs `app.test.contract`, or the file you name.

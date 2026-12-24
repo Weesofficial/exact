@@ -176,6 +176,8 @@ Back removes the top screen and does nothing on the first one. iOS adds the edge
 
 On Android, Back on the first screen of any tab leaves the app.
 
+On the web, Back and Forward put the page and each `scroll`, `list` or `overflow="auto"` box where the reader left it. Write `scroll-restoration="manual"` on a box that your app places itself, such as a carousel with a bound `scrollLeft`.
+
 ## Tabs
 
 `tab mail "/"` declares a tab, and the routes indented under it belong to its stack. `select(nav, "mail")` shows a tab as the person left it. Selecting the tab that already shows returns it to its first screen. With `outlet`, each tab button needs `aria-controls="panel-<tab name>"`.

@@ -922,6 +922,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
                 res
             }
+            #[cfg(exact_live_reads)]
+            Due::Feed(index) if DATA => self.ask_feed(index),
             due if DATA
                 && SELECT & SCHEDULED != 0
                 && self.state.as_ref().is_some_and(|s| s.schedule) =>

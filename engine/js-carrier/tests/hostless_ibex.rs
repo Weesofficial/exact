@@ -726,15 +726,25 @@ fn seeded_late_answer_is_delivered_to_the_replacement() {
     println!("{why}");
 }
 
-const WRONG_SHAPES: [&str; 5] = [
-    "wrong",
-    "wrong-record",
-    "nan",
-    "infinity",
-    "negative-infinity",
+const WRONG_SHAPES: [(&str, &str); 5] = [
+    ("wrong", "expected a number, got a string"),
+    ("wrong-record", "value: expected a string, got a number"),
+    ("nan", "expected a number, got the non-finite number NaN"),
+    (
+        "infinity",
+        "expected a number, got the non-finite number Infinity",
+    ),
+    (
+        "negative-infinity",
+        "expected a number, got the non-finite number -Infinity",
+    ),
 ];
 
-fn check_wrong_type(mode: BuildMode, state: &str, accept: bool) -> Result<(), String> {
+fn check_wrong_type(
+    mode: BuildMode,
+    (state, why): (&str, &str),
+    accept: bool,
+) -> Result<(), String> {
     let (source, valid) = if state == "wrong-record" {
         (
             "label",
@@ -765,6 +775,12 @@ fn check_wrong_type(mode: BuildMode, state: &str, accept: bool) -> Result<(), St
             "{state}: a wrong type was not refused: {verdict:?}, {wrong:?}"
         ));
     }
+    assert_eq!(
+        engine.call_refusal(call.capability.info().ticket),
+        Some(
+            format!("{source} answered a value that is not its declared type: \"{why}\"").as_str()
+        )
+    );
     assert_eq!(engine.screen().unwrap(), before);
     assert!(engine.turns(mark).iter().all(|turn| turn.writes.is_empty()));
     assert_eq!(engine.deliver(&call.capability, valid), Verdict::Consumed);
@@ -843,8 +859,8 @@ fn extra_fields_leave_the_declared_reply_unchanged() {
 
 #[test]
 fn seeded_wrong_type_is_admitted() {
-    for state in WRONG_SHAPES {
-        let why = check_wrong_type(MODES[0], state, true).unwrap_err();
+    for (state, refused) in WRONG_SHAPES {
+        let why = check_wrong_type(MODES[0], (state, refused), true).unwrap_err();
         assert!(
             why.starts_with(&format!("{state}: a wrong type was not refused: Accepted")),
             "{why}"

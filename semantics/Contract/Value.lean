@@ -356,6 +356,13 @@ def isoDate (s : String) : Option (Nat × Nat × Nat) :=
 def dateLt (a b : Nat × Nat × Nat) : Bool :=
   a.1 < b.1 || (a.1 == b.1 && (a.2.1 < b.2.1 || (a.2.1 == b.2.1 && a.2.2 < b.2.2)))
 
+/-- Whole days since 0000-01-01, including the leap day of year zero. -/
+def dayNumber (date : Nat × Nat × Nat) : Nat :=
+  let (y, m, d) := date
+  let leapDays := (y + 3) / 4 - (y + 99) / 100 + (y + 399) / 400
+  let months := (List.range (m - 1)).map fun i => monthDays y (i + 1)
+  y * 365 + leapDays + months.sum + d - 1
+
 /-- The whole years or months from `a` to a date `b` not before it: a period
 completes when `b`'s month and day reach `a`'s (years compare month then
 day, months the day), so Feb 29 completes a year on Mar 1 of a common year, as Temporal's
@@ -369,9 +376,13 @@ def periods (a b : Nat × Nat × Nat) (months : Bool) : Int :=
 /-- `calendarDiff(from, to, unit)`: the periods from `from` to `to`, or,
 when `to` is earlier, those from `to` to `from` negated; none when either
 is not a `YYYY-MM-DD` date. -/
-def calendarDiff (a b : String) (months : Bool) : Option Int :=
+def calendarDiff (a b unit : String) : Option Int :=
   match isoDate a, isoDate b with
-  | .some x, .some y => .some (if dateLt y x then -periods y x months else periods x y months)
+  | .some x, .some y =>
+    if unit = "days" then .some ((dayNumber y : Int) - dayNumber x)
+    else
+      let months := unit == "months"
+      .some (if dateLt y x then -periods y x months else periods x y months)
   | _, _ => .none
 
 end Str

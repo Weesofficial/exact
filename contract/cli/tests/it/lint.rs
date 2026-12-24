@@ -1096,10 +1096,8 @@ fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
     }
 }
 
-/// Prop defaults (`disabled: bool = false`) are admitted (LLP 1218.000 D1/D6),
-/// both when overridden and when omitted; `inject` defaults remain refused.
 #[test]
-fn a_prop_default_is_refused_naming_the_option_form() {
+fn a_prop_default_can_be_overridden_or_omitted() {
     let app = |props: &str, read: &str, pass: &str| {
         format!("component A\n  view\n    Toggle({pass})\ncomponent Toggle\n  props\n    {props}\n  view\n    button \"x\" disabled={read}\n")
     };
@@ -1112,12 +1110,66 @@ fn a_prop_default_is_refused_naming_the_option_form() {
     ))
     .unwrap();
     contract::compile(&app("disabled: bool", "disabled", "disabled=true")).unwrap();
-    let e = contract::compile(
-        "component A\n  provide\n    disabled = false\n  view\n    Toggle()\ncomponent Toggle\n  inject\n    disabled: bool = false\n  view\n    button \"x\" disabled=disabled\n",
-    )
-    .unwrap_err();
-    assert_eq!(e.id, "syntax-expected-newline");
-    assert!(e.message.contains("inject has no default"), "{e}");
+}
+
+#[test]
+fn inject_default_and_provider_are_checked_independently() {
+    let src = r#"component App:
+  provide:
+    compact = true
+  view:
+    Word()
+component Word:
+  inject:
+    compact: bool = false
+  view:
+    text "Word" padding=(compact ? 4 : 12)
+"#;
+    let bad = src.replace("false", "\"no\"");
+    for source in [bad.clone(), bad.replace("Word()", "text \"unused\"")] {
+        let e = contract::compile(&source).unwrap_err();
+        assert_eq!((e.id.as_str(), e.span.line), ("type-provide", 8), "{e}");
+        assert!(
+            e.message.contains("default") && e.message.contains("compact"),
+            "{e}"
+        );
+    }
+    let e = contract::compile(&src.replace("true", "\"yes\"")).unwrap_err();
+    assert_eq!((e.id.as_str(), e.span.line), ("type-provide", 3), "{e}");
+    assert!(e.message.contains("injects `bool`"), "{e}");
+    let e = contract::compile(&src.replace("false", "compact")).unwrap_err();
+    assert_eq!(e.id, "type-unknown-name");
+    assert!(e.message.contains("file-level"), "{e}");
+    let e = contract::compile(&src.replace("false", "?")).unwrap_err();
+    assert_eq!(e.id, "type-hole");
+    assert!(
+        e.message
+            .contains("inject default Word.compact): expected `bool`"),
+        "{e}"
+    );
+    let action = r#"component App:
+  state saved = false
+  action keep:
+    saved = true
+  provide:
+    save = keep
+  view:
+    Save()
+component Save:
+  inject:
+    save: action() = noop
+  view:
+    button "Save" press=save
+"#;
+    let e = contract::compile(action).unwrap_err();
+    assert_eq!((e.id.as_str(), e.span.line), ("type-provide", 11), "{e}");
+    assert!(e.message.contains("`save` takes no default"), "{e}");
+    let required = src
+        .replace("  provide:\n    compact = true\n", "")
+        .replace(" = false", "");
+    let e = contract::compile(&required).unwrap_err();
+    assert_eq!(e.id, "syntax-missing-provide");
+    assert!(e.message.contains("`compact = …`"), "{e}");
 }
 
 /// `style=`'s declarations come back as attributes that compile: a quote, a

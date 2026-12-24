@@ -6,6 +6,8 @@ use std::{
 
 #[path = "tests/support/border_cases.rs"]
 mod border_cases;
+#[path = "tests/support/height_cases.rs"]
+mod height_cases;
 #[path = "tests/support/indexed_plans.rs"]
 mod indexed_plans;
 #[path = "tests/support/selection_cases.rs"]
@@ -105,12 +107,16 @@ fn main() {
     }
     for (cases, native) in [
         (selection_cases::CASES, false),
+        (height_cases::HEIGHTS, false),
         (selection_cases::UIKIT, true),
     ] {
         for &(name, source, fragment, replacement) in cases {
             let without = source.replace(fragment, replacement);
             for (variant, source) in [("with", source), ("without", without.as_str())] {
                 let plan = selection_cases::compile(&output, name, variant, source);
+                if name == "mounted-leading" && variant == "with" {
+                    write(name, "uikit", plan.clone(), true);
+                }
                 write(name, variant, plan, native);
             }
         }

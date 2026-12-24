@@ -650,14 +650,22 @@ fn a_localized_clock_without_a_time_resource_follows_regional_changes() {
     assert!(ClockEntries::for_plan(&app.plan).wall);
     let mut engine = clock_engine(&app);
     clock::open_wall(&mut engine, "/", || (std::time::SystemTime::now(), 0.)).unwrap();
-    for (format, expected) in [("en-US-u-hc-h23", "13:00"), ("en-US-u-hc-h12", "1:00 PM")] {
+    for (tag, format, expected) in [
+        ("de", "en-US-u-hc-h23", "13:00"),
+        ("en", "en-US-u-hc-h12", "1:00 PM"),
+    ] {
         clock::refresh_wall(
             &mut engine,
             std::time::SystemTime::now,
             "UTC".into(),
-            Some(("en-US".into(), format.into())),
+            Some((
+                "fr-CA".into(),
+                format.into(),
+                vec!["fr-CA".into(), tag.into()],
+            )),
         )
         .unwrap();
+        assert_eq!(engine.slot("#locale"), Some(&Value::str(tag)));
         assert_eq!(
             engine.derive("time"),
             Some(&Value::str(expected)),

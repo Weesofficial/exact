@@ -915,6 +915,17 @@ impl PlanBuilder {
         self.plan.refusals.push(RefusalsRow { source, field });
     }
 
+    /// Keep this HTTP source's answers up to date while a resource reads them.
+    pub fn live(&mut self, source: SourcesId) {
+        #[cfg(exact_live_reads)]
+        self.plan.lives.push(crate::generated::LivesRow { source });
+        #[cfg(not(exact_live_reads))]
+        {
+            let _ = source;
+            unreachable!("this product was built without live reads");
+        }
+    }
+
     /// A source declared in Contract (LLP 1162.001): the runner answers
     /// `source` with one HTTP request. `params` are its parameters' names, in
     /// order; `headers` its request headers as written; `body` is empty,

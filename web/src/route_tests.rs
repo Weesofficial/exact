@@ -530,6 +530,7 @@ fn seeded_progressive_blur_fades_in_its_own_layer() {
     for (element, name) in [
         ("input value=\"A\" aria-label=\"A\"", "input"),
         ("scroll height=80", "scroll"),
+        ("scroll height=80 scroll-restoration=\"manual\"", "scroll"),
         ("column height=80 overflow-y=\"auto\"", "scroll"),
     ] {
         let refused = format!("{:?}", publish(&format!("{element} {blur}")).unwrap_err());

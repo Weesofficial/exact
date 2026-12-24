@@ -23,6 +23,82 @@ fn manifest(setting: Value) -> String {
 }
 
 #[test]
+fn seeded_linux_reminder_selects_the_portal_only_with_the_delivery_grant() {
+    let app = br#"use scheduleLocal as post from "@exact/notifications"
+component App:
+  action remind:
+    post(id="note", title="Review")
+  view:
+    button "Remind" press=remind
+"#;
+    let boot = linux_bootstrap(&mut Fixture::new()).to_string();
+    for (key, setting) in [
+        ("updates", json!({"mode":"nextLaunch"})),
+        ("updates", json!({"mode":"live","slots":{}})),
+        ("drawing", json!({"drawers":["chart"]})),
+    ] {
+        let manifest = json!({
+            "app":{"id":"test.app","name":"Example"},
+            "packages":["@exact/notifications"], "grants":["notifications.deliver"],
+            "host":{"linux":{(key):setting}}
+        })
+        .to_string();
+        for cmd in ["exact check linux", PLAN] {
+            let (out, _) = run(
+                cmd,
+                &[
+                    ("app.contract", app),
+                    ("app.json", manifest.as_bytes()),
+                    ("delivery.json", boot.as_bytes()),
+                ],
+            );
+            assert_ne!(out.exit_code, 0);
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|e| e.message.contains("scheduleLocal")
+                        && e.message.contains(&format!("host.linux.{key}"))),
+                "{cmd} {key} {:?}",
+                out.findings
+            );
+        }
+    }
+    let build = |source: &[u8], grant: Option<&str>| {
+        let mut manifest = json!({"app":{"id":"org.example.notes","name":"Notes"}});
+        if let Some(name) = grant {
+            manifest["packages"] = json!(["@exact/notifications"]);
+            manifest["grants"] = json!([name]);
+        }
+        let bytes = manifest.to_string();
+        run(
+            PLAN,
+            &[("app.contract", source), ("app.json", bytes.as_bytes())],
+        )
+        .0
+    };
+    let denied = build(app, Some("notifications.push"));
+    assert_ne!(denied.exit_code, 0);
+    assert!(denied
+        .findings
+        .iter()
+        .any(|e| e.message.contains("notifications.deliver")));
+    for (out, runner, portal) in [
+        (
+            build(app, Some("notifications.deliver")),
+            "exact-linux-provider",
+            true,
+        ),
+        (build(PLAIN, None), "exact-linux-desktop", false),
+    ] {
+        assert_eq!(out.exit_code, 0, "{out:?}");
+        let host = &out.result["host"];
+        assert_eq!(host["runner"], runner);
+        let deps = host["debian_depends"].as_str().unwrap();
+        assert_eq!(deps.contains("xdg-desktop-portal"), portal);
+    }
+}
+
+#[test]
 fn seeded_linux_update_plan_binds_the_installed_product() {
     let boot = linux_bootstrap(&mut Fixture::new());
     let bytes = boot.to_string();

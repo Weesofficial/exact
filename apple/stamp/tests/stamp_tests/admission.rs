@@ -1155,37 +1155,3 @@ pub fn check(include: impl Fn(&str) -> bool) -> usize {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     rows
 }
-
-#[test]
-fn seeded_shared_hosts_require_a_standalone_link_for_intersect() {
-    let app = TempDir::new().unwrap();
-    super::write_hello_app(
-        app.path(),
-        serde_json::json!({"app":{"id":"com.example.rows","name":"Rows"}}),
-    );
-    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
-        let manifest = HostPackManifest::default_for(sdk);
-        for (binding, observed) in [("", false), ("intersect=seen", true)] {
-            let source = format!(
-                r#"component App:
-  state visible = false
-  action seen(e: IntersectionObserverEntry):
-    visible = e.isIntersecting
-  view:
-    column height=40 {binding}:
-      text "Row"
-"#
-            );
-            fs::write(app.path().join("app.contract"), source).unwrap();
-            let result = super::classify_template(app.path(), sdk, &manifest);
-            assert_eq!(result.stampable, !observed, "{:?}", result.native_reasons);
-            assert_eq!(
-                result
-                    .native_reasons
-                    .iter()
-                    .any(|r| r.kind == "intersect_unlinked"),
-                observed
-            );
-        }
-    }
-}

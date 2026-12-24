@@ -61,6 +61,8 @@ struct Table {
     #[serde(default)]
     refusal_extension: bool,
     #[serde(default)]
+    live_extension: bool,
+    #[serde(default)]
     timer_extension: bool,
     #[serde(default)]
     default_extension: bool,
@@ -341,6 +343,7 @@ fn validate(schema: &Schema) {
                 + usize::from(t.paginated_extension)
                 + usize::from(t.failure_extension)
                 + usize::from(t.refusal_extension)
+                + usize::from(t.live_extension)
                 + usize::from(t.timer_extension)
                 + usize::from(t.default_extension)
                 + usize::from(t.function_extension),
@@ -509,7 +512,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_flat_code)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_page)");
-    let (flat, url, ibex_digest, page, field_defaults, functions) = product::selected(".");
+    let (flat, url, ibex_digest, page, field_defaults, functions, live) = product::selected(".");
     if flat {
         println!("cargo:rustc-cfg=exact_flat_code");
     }
@@ -537,6 +540,9 @@ fn main() {
         // Only a trailing opcode can be removed without renumbering the rest.
         let op = schema.opcodes.pop().unwrap();
         assert_eq!(op.format_extension.as_deref(), Some("functions"));
+    }
+    if !live {
+        schema.tables.retain(|t| !t.live_extension);
     }
     // Leave the row type available to shared callers even in a product with no reader.
     let unlinked = if field_defaults {

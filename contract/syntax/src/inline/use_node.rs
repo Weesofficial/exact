@@ -58,13 +58,8 @@ impl Provided {
 }
 
 pub(super) fn root_providers(ctx: &mut Ctx<'_>, subst: &mut Subst<'_, Expr>, app_root: bool) {
-    let fallbacks = ctx
-        .file
-        .vnext()
-        .filter(|_| app_root)
-        .map(|v| &v.preview_fallbacks);
-    for (i, b) in ctx.file.components[0].provides.iter().enumerate() {
-        let origin = if fallbacks.is_some_and(|r| r.contains(&i)) {
+    for b in &ctx.file.components[0].provides {
+        let origin = if app_root && ctx.file.is_preview_fallback(b) {
             Origin::Fallback
         } else {
             Origin::View
@@ -83,22 +78,40 @@ pub(super) fn bind_injects<'a>(
 ) {
     let mut missing = Vec::new();
     for (index, p) in c.injects.iter().enumerate() {
-        let Some(provider) = ctx.provides.iter().rev().find(|b| b.name == p.name) else {
-            missing.push(index);
-            bind(p.name.clone(), absent(span));
-            continue;
+        let action = p.ty.as_ref().is_some_and(is_action);
+        let provided = ctx
+            .provides
+            .iter()
+            .rev()
+            .find(|b| b.name == p.name && (action || b.origin != Origin::Fallback));
+        let value = match provided {
+            // Outside the type check, a type would make a name a computed argument.
+            Some(b) if action || !typed => b.value.clone(),
+            Some(b) => ascribe_input(p, b.value.clone(), typed),
+            None => match ctx.file.filled_default(&c.name, &p.name) {
+                Some(default) => ascribe_input(p, default, typed),
+                None => {
+                    missing.push(index);
+                    absent(span)
+                }
+            },
         };
-        let e = &provider.value;
-        let e = match &p.ty {
-            Some(ty) if typed && !is_action(ty) => {
-                Expr::Typed(Box::new(e.clone()), ty.clone(), e.span())
-            }
-            _ => e.clone(),
-        };
-        bind(p.name.clone(), e);
+        bind(p.name.clone(), value);
     }
     if !missing.is_empty() {
         refuse_missing_injects(c, span, ctx, missing);
+    }
+}
+
+/// Give `none`, empty lists and enum literals their declared type even when
+/// substitution erases the component boundary.
+fn ascribe_input(p: &Param, value: Expr, typed: bool) -> Expr {
+    match &p.ty {
+        Some(ty) if untyped_leaf(&value) || ty.contains_enum() || typed && !is_action(ty) => {
+            let span = value.span();
+            Expr::Typed(Box::new(value), ty.clone(), span)
+        }
+        _ => value,
     }
 }
 
@@ -144,6 +157,14 @@ fn refuse_missing_injects<'a>(
         return;
     }
     let them = if absent.len() == 1 { "it" } else { "them" };
+    if std::ptr::eq(c, &ctx.file.components[0]) {
+        ctx.errors[*at].message = format!(
+            "`{0}` injects {names}, and no component is above the app's root: \
+             write a default after the type, or use `{0}` in a component that provides {them}",
+            c.name
+        );
+        return;
+    }
     ctx.errors[*at].message = format!(
         "`{}` injects {names}, and no component above this use provides {them}: \
          in this component or one that uses it, write a `provide` section with \
@@ -444,20 +465,7 @@ fn prepare_use<'a>(
             child_subst.insert(p.name.clone(), absent(*span));
             continue;
         };
-        // A `none` or `[]` in it is typed by the prop's declaration,
-        // not left `?` for the child's reads to trip on.
-        let value = match &p.ty {
-            Some(ty)
-                if untyped_leaf(&value)
-                    || ty.contains_enum()
-                    || (typed_props && !is_action(ty)) =>
-            {
-                let span = value.span();
-                Expr::Typed(Box::new(value), ty.clone(), span)
-            }
-            _ => value,
-        };
-        child_subst.insert(p.name.clone(), value);
+        child_subst.insert(p.name.clone(), ascribe_input(p, value, typed_props));
     }
     bind_injects(c, *span, ctx, typed_props, |name, value| {
         child_subst.insert(name, value);

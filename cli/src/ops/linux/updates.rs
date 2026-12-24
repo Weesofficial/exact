@@ -38,6 +38,11 @@ impl Setting {
         plan: &exact_plan::Plan,
         release: Option<api::delivery::Release<'_>>,
     ) -> Result<(api::App, Package), String> {
+        if api::providers::reminders(plan) {
+            return Err(
+                "To use scheduleLocal on Linux, omit host.linux.updates from app.json.".into(),
+            );
+        }
         let root = map.compiled_app_root();
         let mut data = Vec::new();
         fs::File::open(root.join("delivery.json"))

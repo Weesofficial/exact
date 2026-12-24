@@ -1,6 +1,8 @@
 //! Only live bindings and admitted action bodies enter the activation closure.
 #[path = "events.rs"]
 pub(crate) mod events;
+mod fields;
+mod operations;
 use crate::control_emission::choose;
 use crate::diagnostic::reject_if;
 use crate::events::Template;
@@ -9,8 +11,14 @@ use crate::plan::Plan;
 use crate::projection::props::{disposition, Disposition, Printer};
 use exact_kernel_style::{NodeType, PropId, PropList};
 use exact_plan::{
-    bytecode::Instruction, BindingKind, Code, EventKind, HandlersId, NodesId, Opcode, Operand,
-    Stdlib, TypeKind, TypesId,
+    bytecode::Instruction, BindingKind, Code, EventKind, HandlersId, NodesId, Opcode, Stdlib,
+    TypeKind, TypesId,
+};
+pub(crate) use fields::{departing_field, focused_field, form};
+use operations::live_operations;
+pub(crate) use operations::{
+    reads_host, reads_host_or_url, reads_mutation, reads_request_state, reads_resource,
+    uses_resource,
 };
 use std::{
     collections::{btree_map::Entry, BTreeMap, BTreeSet},
@@ -91,100 +99,6 @@ pub(crate) fn numeric(plan: &Plan, ty: TypesId) -> bool {
             && ty
                 .elem
                 .is_some_and(|elem| plan.type_(elem).kind == TypeKind::Number)
-}
-
-fn handles_blur(plan: &Plan) -> bool {
-    plan.handlers.iter().any(|h| h.event == EventKind::Blur)
-}
-
-fn change_without_blur(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|node| {
-        let listens = |event| plan.events(&node).any(|kind| kind == event);
-        node.node_type == NodeType::TextInput as u8
-            && listens(EventKind::Change)
-            && !listens(EventKind::Blur)
-            // An admitted editor that stays mounted already stored the value
-            // at input. Its change reader can only repeat that store.
-            && (!crate::control::unconditional(plan, &node)
-                || crate::control::admission::outside(plan))
-    })
-}
-
-/// Both the document and deferred navigation select the same field delivery code.
-pub(crate) fn departing_field(plan: &Plan) -> bool {
-    handles_blur(plan) || change_without_blur(plan)
-}
-
-/// A query edit keeps its editor. An intercepted link has already moved the
-/// browser, so deliver the edit before a handler replaces that address, even
-/// when the handler reuses the current visit.
-pub(crate) fn focused_field(plan: &Plan, replace_arrival: bool) -> String {
-    let mut listeners = Vec::new();
-    if handles_blur(plan) {
-        listeners.push(if plan.multiple_handlers() {
-            let row = events::admit_for(EventKind::Blur, true).expect("blur is admitted");
-            format!(
-                "document.activeElement._events?.['{}:{:?}']",
-                row.dom, row.attachment
-            )
-        } else {
-            "document.activeElement._retireBlur".into()
-        });
-    }
-    if change_without_blur(plan) {
-        listeners.push("document.activeElement._control===2&&document.activeElement._offer".into());
-    }
-    if listeners.is_empty() {
-        return String::new();
-    }
-    let changed = "published.stack.at(-1)[0]!==routeTop()[0]";
-    let departure = if replace_arrival {
-        format!("(traversing==='link'&&routeTop()[2]!==routeAddress()||{changed})")
-    } else {
-        changed.to_owned()
-    };
-    format!("||{departure}&&({})", listeners.join("||"))
-}
-
-/// A form may stay independent when its turns use only the scalar emitter.
-pub(crate) fn form(plan: &Plan) -> bool {
-    *plan.facts.direct_form.get_or_init(|| {
-        if plan.router.is_some()
-            || !plan.handlers.iter().any(|h| {
-                h.event == EventKind::Submit
-                    && crate::lowering::extended(plan, plan.action(h.action).body)
-            })
-            || plan
-                .regions
-                .iter()
-                .any(|r| [r.subject, r.key].into_iter().any(|c| reads_state(plan, c)))
-            || crate::derive::needs_transaction(plan)
-        {
-            return false;
-        }
-        let mut active = Active::default();
-        let mut census = crate::census::Census::default();
-        for (id, node) in plan.nodes.iter().enumerate() {
-            let events = || plan.events(&node);
-            if !events().all(|event| match event {
-                EventKind::Press => crate::projection::nodes::plan_element(plan, &node)
-                    .is_ok_and(|(tag, _)| tag == "button"),
-                EventKind::Input | EventKind::Submit => node.node_type == NodeType::TextInput as u8,
-                _ => false,
-            }) || node.handlers.len > 1
-                && !(node.handlers.len == 2
-                    && events().any(|event| event == EventKind::Input)
-                    && events().any(|event| event == EventKind::Submit))
-            {
-                return false;
-            }
-            let marked = active.node(plan, NodesId(id as u32), "", None, true, &mut census);
-            if !census.refusals.is_empty() || marked && node.arm.is_some() {
-                return false;
-            }
-        }
-        true
-    })
 }
 
 /// A page that would otherwise use direct assignments needs a turn when
@@ -906,48 +820,6 @@ impl Active {
     }
 }
 
-pub(crate) fn reads_request_state(op: Opcode) -> bool {
-    reads_resource(op) || reads_mutation(op)
-}
-
-pub(crate) fn reads_mutation(op: Opcode) -> bool {
-    matches!(
-        op,
-        Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation
-    )
-}
-
-// A resource index is the instruction's sole operand, including on the three requests.
-pub(crate) fn uses_resource(op: Opcode) -> bool {
-    op.operands() == [Operand::Idx("resources")]
-}
-
-pub(crate) fn reads_resource(op: Opcode) -> bool {
-    uses_resource(op)
-        && !matches!(
-            op,
-            Opcode::Refresh | Opcode::MoreResource | Opcode::RetryResource
-        )
-}
-
-pub(crate) fn reads_host(f: Stdlib) -> bool {
-    matches!(
-        f,
-        Stdlib::PerformanceNow
-            | Stdlib::SharedFiles
-            | Stdlib::Frame
-            | Stdlib::Measure
-            | Stdlib::RangeFrame
-            | Stdlib::ElementFromPoint
-            | Stdlib::ElementsFromPoint
-            | Stdlib::QuerySelectorAll
-    )
-}
-
-pub(crate) fn reads_host_or_url(f: Stdlib) -> bool {
-    reads_host(f) || matches!(f, Stdlib::SearchParam | Stdlib::Fragment)
-}
-
 pub(crate) fn walk(plan: &Plan, pending: Vec<Code>) -> Vec<Instruction> {
     let mut result = vec![];
     visit(plan, pending, |ops, _| result.extend_from_slice(ops));
@@ -1098,59 +970,6 @@ impl Reached {
             }
         }
     }
-}
-
-// A literal selects one arm. A straight-line initializer that the emitter
-// drops has no consumer. Keep both arms at a join with an unknown input.
-fn live_operations<'a>(plan: &Plan, ops: &'a [Instruction]) -> std::borrow::Cow<'a, [Instruction]> {
-    use Opcode as O;
-    let mut ops = std::borrow::Cow::Borrowed(ops);
-    let mut at = 0;
-    while at < ops.len() {
-        let op = &ops[at];
-        match op.op {
-            O::JumpIfFalse
-                if at > 0
-                    && ops[at - 1].op == O::Bool
-                    && !ops[..at]
-                        .iter()
-                        .any(|i| i.op == O::Jump && i.args[0] as usize == op.pc) =>
-            {
-                let start = ops.partition_point(|i| i.pc < op.args[0] as usize);
-                if start > at && ops[start - 1].op == O::Jump {
-                    let end = ops.partition_point(|i| i.pc < ops[start - 1].args[0] as usize);
-                    if ops[at - 1].args[0] == 0 {
-                        ops.to_mut().drain(at - 1..start);
-                    } else {
-                        ops.to_mut().drain(start - 1..end);
-                        ops.to_mut().drain(at - 1..=at);
-                    }
-                    at -= 1;
-                    continue;
-                }
-            }
-            O::BindLocal if !ops[at + 1..].iter().any(|i| i.op == O::LoadLocal) => {
-                let mut need = 1;
-                for first in (0..at).rev() {
-                    let Some((arity, true)) = plan.stack_effect(&ops[first]) else {
-                        break;
-                    };
-                    need = need - 1 + arity;
-                    if need == 0 {
-                        ops.to_mut().drain(first..=at);
-                        at = first;
-                        break;
-                    }
-                }
-                if need == 0 {
-                    continue;
-                }
-            }
-            _ => {}
-        }
-        at += 1;
-    }
-    ops
 }
 
 fn reach(plan: &Plan) -> Reached {
@@ -1404,7 +1223,7 @@ fn can_hold_focus(plan: &Plan) -> bool {
                         )
                 }) || crate::projection::props::dialog(plan, &node)
             })
-        || !crate::route_scroll::scroll_kinds(plan).is_empty()
+        || crate::route_scroll::scrolls(plan)
 }
 
 /// A new key can replace a row even when the list itself is constant.

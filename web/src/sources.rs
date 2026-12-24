@@ -560,12 +560,19 @@ pub(crate) fn wire(
         // A resource owns at most one pending request. Check its slot directly.
         runtime.patch(
             "const wanted=[...resources.map(r=>r.active).filter(Boolean),...mutations.flatMap(m=>m.active).sort((a,b)=>a.number-b.number)];",
-            "const wanted=resources.map(r=>r.active).filter(Boolean);",
+            "const wanted=[...resources.map(r=>r.active).filter(Boolean)];",
         )?;
-        runtime.patch(
-            "!wanted.includes(entry)",
-            "resources[entry.resource]?.active!==entry",
-        )?;
+        // A live read's own ask is wanted without being the slot's active request.
+        if !crate::live_reads::enabled(plan) {
+            runtime.patch(
+                "const wanted=[...resources.map(r=>r.active).filter(Boolean)];",
+                "const wanted=resources.map(r=>r.active).filter(Boolean);",
+            )?;
+            runtime.patch(
+                "!wanted.includes(entry)",
+                "resources[entry.resource]?.active!==entry",
+            )?;
+        }
     }
     // Both the normal and recovery turns use routeGates on a scalar routed read.
     let routed_reads = crate::routes::activated(plan, development)

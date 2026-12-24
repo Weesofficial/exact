@@ -537,57 +537,56 @@ impl<const SELECT: u32> Sites<SELECT> {
         self.site(core, slot).is_some_and(|(_, site)| site.press)
     }
 
+    /// Structural edits can append parents after the delta's sorted rows.
     #[cfg(exact_tier2_text)]
-    pub(super) fn add_text_ancestors(
+    fn add_text_ancestors(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         updates: &mut Vec<TextNode>,
     ) {
+        updates.sort_unstable_by_key(|row| row.id);
         let reader = core.reader();
-        let mut extras: Vec<TextNode> = Vec::new();
+        let text = |id: &SlotId| self.site(core, *id).is_some_and(|(k, _)| k == Kind::Text);
+        let mut extras = BTreeMap::new();
         for row in updates.iter() {
             let mut cur = row.layout.and_then(|l| l.parent);
-            while let Some(pid) = cur {
-                if !self.site(core, pid).is_some_and(|(k, _)| k == Kind::Text) {
-                    break;
-                }
-                let Some(prow) = reader.get(pid) else { break };
+            while let Some(prow) = cur.filter(text).and_then(|id| reader.get(id)) {
                 cur = prow.layout.and_then(|l| l.parent);
-                if !updates.iter().any(|u| u.id == pid) && !extras.iter().any(|u| u.id == pid) {
-                    extras.push(prow);
+                if !helpers::is_updated(core, updates, prow.id) {
+                    extras.insert(prow.id, prow);
                 }
             }
         }
-        updates.extend(extras);
+        updates.extend(extras.into_values());
     }
 
+    /// A run can change its paragraph's glyphs and a caption can change its button's face.
+    /// Search only the original updates because appended ancestors can have earlier slots.
     #[cfg(exact_native)]
-    pub(super) fn add_button_parents(
+    pub(super) fn add_parents(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         numbers: &NodeNumbers,
         last: &Projection,
         updates: &mut Vec<TextNode>,
     ) {
+        debug_assert!(updates.is_sorted_by_key(|row| row.id));
+        let changed = updates.len();
+        #[cfg(exact_tier2_text)]
+        self.add_text_ancestors(core, updates);
         let reader = core.reader();
-        let mut extras: Vec<TextNode> = Vec::new();
-        for row in updates.iter() {
-            let Some(pid) = row.layout.and_then(|l| l.parent) else {
-                continue;
-            };
+        let mut extras = BTreeSet::new();
+        for (row, pid) in updates.iter().filter_map(|r| Some((r, r.layout?.parent?))) {
             if !self.site(core, pid).is_some_and(|(k, _)| k == Kind::Button)
-                || updates.iter().any(|u| u.id == pid)
-                || extras.iter().any(|u| u.id == pid)
+                || extras.contains(&pid)
+                || helpers::is_updated(core, &updates[..changed], pid)
             {
                 continue;
             }
             let order = reader.child_order(pid);
-            let has_image = (0..order.len()).any(|i| {
-                order
-                    .get(i)
-                    .and_then(|cid| self.site(core, cid))
-                    .is_some_and(|(_, s)| s.node_type == NodeType::Image as u8)
-            });
+            let has_image = (0..order.len())
+                .filter_map(|i| self.site(core, order.get(i)?))
+                .any(|(_, s)| s.node_type == NodeType::Image as u8);
             let text_face_styled = (SELECT & exact_core_plan::STYLE_MASK != 0)
                 && core.computed_style(row.id).is_some_and(|s| {
                     use exact_core::style_ir::StylePropId as P;
@@ -600,12 +599,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                 .and_then(|n| last.tables.sides.button_faces.get(&u64::from(n)))
                 .is_some_and(|(f, _)| f.text_align != 0 || f.line_break != 0);
             if has_image || text_face_styled || had_text_face {
-                if let Some(prow) = reader.get(pid) {
-                    extras.push(prow);
-                }
+                extras.insert(pid);
             }
         }
-        updates.extend(extras);
+        updates.extend(extras.into_iter().filter_map(|id| reader.get(id)));
     }
 
     /// The revision `change` makes against `last`, or `None` for a change only a walk can

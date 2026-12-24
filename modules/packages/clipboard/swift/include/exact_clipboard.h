@@ -14,6 +14,7 @@ typedef struct ExactClipboardBuffer {
 } ExactClipboardBuffer;
 
 int32_t exact_clipboard_sanitize_html(const uint8_t *input, size_t len, ExactClipboardBuffer *out);
+int32_t exact_clipboard_plain_text(const uint8_t *clean, size_t len, ExactClipboardBuffer *out);
 int32_t exact_clipboard_sanitize_png(const uint8_t *input, size_t len, ExactClipboardBuffer *out);
 void exact_clipboard_buffer_free(ExactClipboardBuffer *buffer);
 const char *exact_clipboard_status_code(int32_t status);

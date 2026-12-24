@@ -4,6 +4,8 @@ use super::*;
 #[path = "pickers.rs"]
 mod pickers;
 
+#[path = "captions.rs"]
+mod captions;
 #[path = "composition.rs"]
 mod composition;
 #[path = "ground_fills.rs"]

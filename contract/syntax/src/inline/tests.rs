@@ -142,6 +142,46 @@ component Counted
 }
 
 #[test]
+fn inject_default_fills_the_unprovided_call_and_preview() {
+    let mut file = crate::parse(
+        r#"component App:
+  view:
+    column:
+      Word()
+      CompactPane()
+component CompactPane:
+  provide:
+    compact = true
+  view:
+    Word()
+component Word:
+  inject:
+    compact: bool = false
+  view:
+    text "Word" padding=(compact ? 4 : 12)
+preview "Standalone":
+  Word()
+"#,
+    )
+    .unwrap();
+    let padding = |file: &crate::File| {
+        let view = super::inline(file).unwrap();
+        crate::Node::walk(&view)
+            .filter_map(|node| match node {
+                crate::Node::Element { attrs, .. } => attrs.iter().find(|a| a.name == "padding"),
+                _ => None,
+            })
+            .map(|a| run(&a.value, &BTreeMap::new(), &BTreeMap::new()).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(padding(&file), [V::Num(12.), V::Num(4.)]);
+    file.components[0].view = file.previews()[0].body.clone();
+    assert_eq!(padding(&file), [V::Num(12.)]);
+    file.components.drain(..2);
+    assert_eq!(padding(&file), [V::Num(12.)]);
+}
+
+#[test]
 fn an_inject_read_twice_in_one_binding_is_evaluated_once() {
     // Only the fill sees the range. The next sibling reads the wrapper's list.
     let calls = range_calls(
@@ -453,6 +493,7 @@ fn run(e: &Expr, env: &BTreeMap<String, V>, bodies: &BTreeMap<String, Expr>) -> 
     };
     Ok(match e {
         Expr::Number(n, _) => V::Num(*n),
+        Expr::Bool(b, _) => V::Num(*b as u8 as f64),
         Expr::Some(x, _) => V::Opt(Some(Box::new(run(x, env, bodies)?))),
         Expr::None(_) => V::Opt(None),
         Expr::Ident(n, _) => match env.get(n) {

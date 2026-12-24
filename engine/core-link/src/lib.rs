@@ -404,7 +404,8 @@ fn link_product<const EMIT: bool>(
         {
             selectors.push_str(".with_host_facts()");
         }
-        if has("resource.exactPage") {
+        // The window's page also tells a live read when nothing is on screen.
+        if has("resource.exactPage") || host == AdmissionHost::AppKit && p.has_live_sources() {
             selectors.push_str(".with_page()");
         }
         data = if !selectors.is_empty() {

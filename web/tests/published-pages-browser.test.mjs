@@ -264,3 +264,121 @@ component Frame:
     await page.getByRole('button', {name: 'Next'}).click();
     expect(await rows(page)).toEqual(shown(1));
   });
+
+published('a measured list is the only box, and the app places it', 'manual-list', `routes nav:
+  home "/" render=build
+  detail "/detail" render=build
+  notfound render=build
+
+component App:
+  state seen = 0
+  action follow(url: string):
+    nav = go(nav, url)
+  action see:
+    seen = seen + 1
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "home":
+        h1 "Home"
+        link "Detail" href="/detail"
+        button \`Seen \${seen}\` press=see
+        list virtualized=true height=200 estimated-item-height=30 scroll-restoration="manual" testId="own":
+          for i in range(500) key=i:
+            text \`Card \${i}\`
+      if top(nav).name == "detail":
+        h1 "Detail"
+`, '/',
+  async page => {
+    const place = () => page.getByTestId('own').evaluate(node => node.scrollTop);
+    await page.getByTestId('own').evaluate(node => { node.scrollTop = 3000; });
+    await page.getByText('Card 0', {exact: true}).waitFor({state: 'detached'});
+    await page.getByRole('link', {name: 'Detail'}).click();
+    await heading(page, 'Detail');
+    await page.goBack();
+    await page.getByText('Card 0', {exact: true}).waitFor();
+    expect(await place()).toBe(0);
+  });
+
+published('a wheel on a box that the app places leaves a waiting feed its place', 'manual-late', `routes nav:
+  home "/" render=build
+  detail "/detail" render=build
+  notfound render=build
+
+component App:
+  state ready = false
+  action follow(url: string):
+    nav = go(nav, url)
+  action fill:
+    ready = true
+  view:
+    column height="100%" navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "home":
+        row overflow-x="auto" width=300 height=60 flex-shrink=0 scroll-restoration="manual" testId="own":
+          for i in range(30) key=i:
+            text \`Card \${i}\` width=100 flex-shrink=0
+        button "Fill" press=fill
+        scroll flex=1 min-height=0 testId="feed":
+          if ready:
+            for i in range(100) key=i:
+              text \`Line \${i}\` height=20
+      if top(nav).name == "detail":
+        link "Home" href="/"
+`, '/',
+  async page => {
+    const own = page.getByTestId('own'), feed = page.getByTestId('feed');
+    const fill = () => page.getByRole('button', {name: 'Fill'}).evaluate(node => node.click());
+    await fill();
+    await page.getByText('Line 99', {exact: true}).waitFor({state: 'attached'});
+    await feed.evaluate(node => { node.scrollTop = 400; });
+    await page.reload();
+    await own.hover();
+    await page.mouse.wheel(150, 0);
+    await page.waitForFunction(() => document.querySelector('[data-testid=own]').scrollLeft === 150);
+    await fill();
+    await page.waitForFunction(() => document.querySelector('[data-testid=feed]').scrollTop === 400);
+    expect(await own.evaluate(node => node.scrollLeft)).toBe(150);
+  });
+
+published('Back puts a box where it was, unless the app places it',
+  'manual-place', `routes nav:
+  home "/" render=build
+  detail "/detail" render=build
+  notfound render=build
+
+component App:
+  state place = 100
+  action follow(url: string):
+    nav = go(nav, url)
+  action first:
+    place = 0
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "home":
+        h1 "Home"
+        link "Detail" href="/detail"
+        button "First card" press=first
+        row overflow-x="auto" width=300 testId="kept":
+          for i in range(20) key=i:
+            text \`Card \${i}\` width=100 flex-shrink=0
+        row overflow-x="auto" width=300 scrollLeft=place scroll-restoration="manual" testId="own":
+          for i in range(20) key=i:
+            text \`Card \${i}\` width=100 flex-shrink=0
+      if top(nav).name == "detail":
+        h1 "Detail"
+        link "Home" href="/"
+`, '/',
+  async page => {
+    const boxes = ['kept', 'own'].map(id => page.getByTestId(id));
+    const places = () => Promise.all(boxes.map(box => box.evaluate(node => node.scrollLeft)));
+    for (const box of boxes) await box.evaluate(node => { node.scrollLeft = 500; });
+    await page.getByRole('link', {name: 'Detail'}).click();
+    await heading(page, 'Detail');
+    await page.goBack();
+    await heading(page, 'Home');
+    await page.waitForFunction(() =>
+      document.querySelector('[data-testid=kept]').scrollLeft === 500);
+    expect(await places()).toEqual([500, 100]);
+    await page.getByRole('button', {name: 'First card'}).click();
+    await page.waitForFunction(() =>
+      document.querySelector('[data-testid=own]').scrollLeft === 0);
+  });

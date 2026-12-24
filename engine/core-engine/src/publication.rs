@@ -526,9 +526,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         core.table_work()
             .count(|c| c.bytes_copied += last.tables.extent().1);
         let reader = core.reader();
-        #[cfg(exact_tier2_text)]
-        self.add_text_ancestors(core, &mut updates);
-        self.add_button_parents(core, numbers, last, &mut updates);
+        self.add_parents(core, numbers, last, &mut updates);
         for (at, row) in next.rows.changes(updates).map_err(fault)? {
             let node = numbers.number(&reader, row.id).map_err(fault)?;
             let children = core::mem::take(&mut tables.items[at].children);
@@ -572,10 +570,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         navigation: bool,
         #[cfg(exact_native)] (scene, pushed): (&exact_scene::Snapshot, &BTreeSet<u64>),
     ) -> Result<Option<Staged>, String> {
-        #[cfg(all(exact_native, exact_tier2_text))]
-        self.add_text_ancestors(core, updates);
         #[cfg(exact_native)]
-        self.add_button_parents(core, numbers, last, updates);
+        self.add_parents(core, numbers, last, updates);
         #[cfg(exact_native)]
         if !self.keeps_bars(core, numbers, last, updates, pushed, scene) {
             return Ok(None);

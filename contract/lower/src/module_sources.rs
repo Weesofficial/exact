@@ -114,6 +114,9 @@ impl Lowerer<'_> {
                 if let Some(field) = &f.refusal {
                     self.b.refusal(id, field);
                 }
+                if f.live.is_some() {
+                    self.b.live(id);
+                }
                 self.b.fetch(
                     id,
                     &f.method,

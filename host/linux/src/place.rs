@@ -15,6 +15,7 @@ pub struct Place {
     /// An IANA zone name.
     pub zone: String,
     pub locale: String,
+    pub preferred_languages: Vec<String>,
     pub format_locale: String,
 }
 
@@ -25,10 +26,12 @@ pub type Read = fn() -> Result<Place, String>;
 pub struct Clock {
     read: Read,
     poll: WallPoll,
-    locales: (String, String),
+    locales: Locales,
 }
 
-fn sample(read: Read, origin: Instant) -> Result<(WallSample, (String, String)), String> {
+type Locales = (String, String, Vec<String>);
+
+fn sample(read: Read, origin: Instant) -> Result<(WallSample, Locales), String> {
     let place = read()?;
     let time = WallTime {
         epoch_at_zero: place.epoch - origin.elapsed().as_secs_f64() * 1000.,
@@ -39,7 +42,7 @@ fn sample(read: Read, origin: Instant) -> Result<(WallSample, (String, String)),
     let zone = place.zone;
     Ok((
         WallSample { time, zone },
-        (place.locale, place.format_locale),
+        (place.locale, place.format_locale, place.preferred_languages),
     ))
 }
 
@@ -89,5 +92,6 @@ impl Clock {
         facts.locale.clone_from(&self.locales.0);
         facts.resolved_locale.clone_from(&self.locales.0);
         facts.format_locale.clone_from(&self.locales.1);
+        facts.preferred_languages.clone_from(&self.locales.2);
     }
 }

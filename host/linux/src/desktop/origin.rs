@@ -191,7 +191,10 @@ pub(super) fn run(
     let wall = WallPoll::start(wall::read)?;
     let zero = wall.origin;
     let engine = &mut session.engine.0;
-    launching_with(wall.launch(), || engine.open(channels.entry.url()))
+    let launch = wall.posix_launch(engine.engine().plan().locale.is_some(), |key| {
+        std::env::var(key).ok()
+    });
+    launching_with(launch, || engine.open(channels.entry.url()))
         .map_err(|e| format!("could not open the collection: {e:?}"))?;
     let timed = clock(engine, zero)?;
     engine.resize(viewport(size));

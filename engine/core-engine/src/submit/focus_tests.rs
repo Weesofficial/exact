@@ -108,7 +108,7 @@ fn field_focus_bubbles_from_the_shown_target_in_order() {
       column focusin=note("I") focusout=note("O") testId="group"
         column focusin=visit("in") focusout=visit("out")
           input id="a" testId="first" aria-label="First"
-          input id="b" testId="second" aria-label="Second" focus=note("F") blur=note("B")
+          input id="b" testId="second" aria-label="Second" focus=visit("F") blur=visit("B")
           row id="row" testId="row" tabindex=0
             text "Row"
           if show
@@ -150,8 +150,8 @@ fn field_focus_bubbles_from_the_shown_target_in_order() {
     for (name, kind, listeners, suffix) in [
         ("first", Focus, mask, "ina-I"),
         ("first", Blur, mask, "outa-O"),
-        ("second", Focus, mask, "Finb-I"),
-        ("second", Blur, mask, "Boutb-O"),
+        ("second", Focus, mask, "Fb-inb-I"),
+        ("second", Blur, mask, "Bb-outb-O"),
         #[cfg(exact_mac_focus)]
         ("row", Focus, mask, "inrow-I"),
         #[cfg(exact_mac_focus)]

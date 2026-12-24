@@ -265,7 +265,7 @@ selection_flags! {
         native_chain: true from selection::native_chain(plan),
         auxiliary_areas: true from exact_core_plan::geometry_auxiliary(plan),
         opening_cover: false,
-        window_page: true from plan.resources.iter()
+        window_page: true from plan.has_live_sources() || plan.resources.iter()
             .any(|row| exact_core_plan::host_facts::reads_window(plan, row, None)),
         window_name: true from selection::reads_resource(plan, exact_plan::page::SOURCE, &["name"]),
         keep_running: true from config.window.keep_running,

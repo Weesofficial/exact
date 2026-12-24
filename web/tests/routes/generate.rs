@@ -321,6 +321,8 @@ pub fn alphabet() -> Vec<Value> {
         }
     }
     out.push(json!({"op":"open","url":"/items/a?q=%ZZ"}));
+    // The browser's Back menu can pass over an entry.
+    out.push(json!({"op":"back","by":2}));
     out
 }
 const A: &str = "/items/a";
@@ -419,6 +421,8 @@ pub(super) const fn operations_classified(mut source: &[u8]) -> bool {
                 b"launch" | b"launch_rooted" | b"counts" | b"new" | b"observed" | b"matches"
                 | b"matches_canonical" | b"matches_pattern" => !top_level,
                 b"matches_pattern_index" | b"index_named" => !top_level,
+                // The trace returns to an earlier visit with this method.
+                b"traverse_back" => !top_level,
                 _ => false,
             };
             if !known || end == name.len() {

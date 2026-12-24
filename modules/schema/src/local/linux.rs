@@ -13,6 +13,9 @@ pub fn linux_access(schema: &ModuleSchema) -> Result<LinuxAccess, String> {
     let [slice] = schema.slices.as_slice() else {
         return Err(format!("{id} requires a single local slice"));
     };
+    if id == NOTIFICATIONS && schema.kind == ModuleKind::FirstParty && slice.name == "local" {
+        return Ok(LinuxAccess::Plain);
+    }
     let access = match slice.grants.as_slice() {
         [] => return Ok(LinuxAccess::Plain),
         [GrantSpec::Capability { name }] if name == "clipboard.write" => {
@@ -64,8 +67,12 @@ impl Release {
         let mut grants = BTreeSet::new();
         for schema in schemas {
             linux_access(schema)?;
-            let digest =
-                crate::digest::target_schema_digest(schema, "default", "core", self.target)?;
+            let digest = crate::digest::target_schema_digest(
+                schema,
+                "default",
+                &schema.slices[0].name,
+                self.target,
+            )?;
             let mut exports = self
                 .surface
                 .entries

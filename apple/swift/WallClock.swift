@@ -2,7 +2,7 @@ import UIKit
 
 @MainActor
 func observeWallClock(_ screen: ScreenController) {
-  for name in [UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange] {
+  for name in wallClockNotifications {
     NotificationCenter.default.addObserver(
       screen, selector: #selector(ScreenController.wallClockChanged(_:)), name: name, object: nil)
   }

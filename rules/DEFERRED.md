@@ -244,16 +244,10 @@ than the beta still needs that reason answered.
   The waiver covers only `on failed(e)` on mutations. Answers keep `then`.
   Cancellation arms and sending the same mutation from its handler remain deferred.
 
-- **Live decimal numbers on the web** (LLP 1172.011 E1 and E10). Granted
-  on 2026-12-18 under the owner's delegation for the backlog run, pending
-  the owner's ratification. A changing value may use `formatNumber(n, "decimal")`
-  in the default `en-US` locale. Explicit fraction digits, other styles and
-  other format locales remain deferred for live calls.
-
-- **Live number styles on the web** (LLP 1172.011 E1 and E10). On
-  2026-12-20 the panel extended the live decimal waiver, pending owner
-  ratification. Live `formatNumber` calls may use currency, percent, compact
-  and decimal with explicit fraction digits in the default `en-US` locale.
+- **Live number styles on the web** (LLP 1172.011 E1 and E10). The owner
+  waiver of 2026-12-23 covers live `formatNumber` calls in the default
+  `en-US` locale with currency, compact, decimal and percent styles.
+  Decimal and percent accept a literal fraction digit count.
   Other format locales remain deferred. The contributor reports a shipping
   app that displays changing prices, percentages and compact counts. The
   app is unnamed and unverified. The Contract reference uses currency and percent

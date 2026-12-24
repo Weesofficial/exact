@@ -30,6 +30,7 @@ pub(crate) mod names;
 mod navigation_back;
 mod nested_header;
 mod parts;
+mod plain_field;
 mod roles;
 mod root_replace;
 mod routeless_header;
@@ -187,6 +188,9 @@ pub(crate) fn with_text_styles(
     container::flex_on_block(&root.view, &checked.file.styles, &mut out);
     width::text_px_width(&root.view, &styles, lowered, &mut out);
     svg::use_foreign_object(&root.view, &mut out);
+    if cx.ios_target {
+        plain_field::check(root, &checked.file.styles, &mut out);
+    }
     out.extend(
         contract_analyze::warnings(checked)
             .into_iter()

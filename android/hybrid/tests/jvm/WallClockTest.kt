@@ -178,6 +178,7 @@ object WallClockTest {
     }
 
     private fun testLocaleNormalization() {
+        requireHybridEquals("en-JP,de-DE,ja-JP", preferredLanguages("en-JP"), "display and ordered languages")
         requireHybridEquals("en-SG", ExactWallClock.normalizeLanguageTag(Locale.forLanguageTag("en-SG")), "en-SG tag")
         requireHybridEquals("en-US", ExactWallClock.normalizeLanguageTag(Locale.forLanguageTag("en-US")), "en-US tag")
         requireHybridEquals("zh-Hans-CN", ExactWallClock.normalizeLanguageTag(Locale.forLanguageTag("zh-Hans-CN")), "zh-Hans-CN tag")

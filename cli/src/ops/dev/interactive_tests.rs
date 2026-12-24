@@ -93,7 +93,7 @@ component Detail:
 }
 
 #[test]
-fn only_interactive_ios_refuses_an_http_source() {
+fn interactive_ios_admits_an_http_source() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let app = dir.join("app.contract");
@@ -117,21 +117,10 @@ component App:
     )
     .unwrap();
 
-    // A socket client can still answer the same request in a deterministic session.
-    assert!(Resident::preflight(DEV_SESSION, dir).unwrap().is_none());
-    let error = Resident::preflight_interactive(DEV_SESSION, dir)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("HTTP source `weather`"), "{error}");
-    assert!(
-        error.contains("exact-apple-tool build simulator"),
-        "{error}"
-    );
-    assert!(!error.contains("example.org"), "{error}");
-
-    let once = crate::run(&["dev", "ios", "--once"].map(String::from), dir);
-    assert_eq!(once.exit_code, 3);
-    assert_eq!(once.findings[0].message, error);
+    Resident::preflight(DEV_SESSION, dir).unwrap();
+    let host =
+        |dir: &Path| Resident::preflight_interactive(DEV_SESSION, dir).map(|preview| preview.host);
+    assert!(matches!(host(dir).unwrap(), InteractiveHost::Resident));
 
     let swift = meter();
     let entry = swift.path().join("app.contract");
@@ -139,21 +128,20 @@ component App:
     let (source, _) = weather.split_once("  view:").unwrap();
     let body = fs::read_to_string(&entry)
         .unwrap()
-        .replace("component App:\n", source);
-    fs::write(
-        entry,
-        body.replace("\"Read\"", "(pending(now) ? \"Wait\" : \"Read\")"),
-    )
-    .unwrap();
-    assert_eq!(
-        Resident::preflight_interactive(DEV_SESSION, swift.path())
-            .unwrap_err()
-            .to_string(),
-        error
+        .replace("component App:\n", source)
+        .replace("\"Read\"", "(pending(now) ? \"Wait\" : \"Read\")");
+    fs::write(&entry, &body).unwrap();
+    // The simulator module SDK links neither a transport nor a runtime for app.ts.
+    let error = host(swift.path()).unwrap_err().to_string();
+    assert!(error.contains("HTTP source `weather`"), "{error}");
+    assert!(error.contains("build simulator"), "{error}");
+    assert!(!error.contains("example.org"), "{error}");
+    fs::write(&entry, body.replace("weather() as", "shout() as")).unwrap();
+    let error = host(swift.path()).unwrap_err().to_string();
+    assert!(
+        error.contains("`app.ts`") && error.contains("its own Swift"),
+        "{error}"
     );
-
-    fs::write(app, "component App:\n  view:\n    text \"Ready\"").unwrap();
-    Resident::preflight_interactive(DEV_SESSION, dir).unwrap();
 }
 
 fn ios_error(dir: &Path) -> String {

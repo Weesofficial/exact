@@ -490,7 +490,7 @@ fn ios_does_not_suggest_literal_values_for_an_unsupported_style() {
   state query = "none"
   view:
     column:
-      input type="text" aria-label="Filter" caret-color=(tint.trim())
+      input type="text" placeholder="Filter" aria-label="Filter" caret-color=(tint.trim())
       text "Lake" filter=(query.trim())
 "##;
     let out = run("exact check ios", &[("app.contract", source.as_bytes())]).0;

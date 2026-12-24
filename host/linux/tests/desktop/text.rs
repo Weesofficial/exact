@@ -262,6 +262,9 @@ fn seeded_text_projection_sizes_the_leaf_and_keeps_run_order() {
     column testId="group":
       text "Résumé   中文  au départ" testId="one"
       text "  terminus  " testId="two" white-space="pre"
+      text testId="hidden":
+        text "nowhere " display="none"
+        text "there"
 "#,
     )
     .unwrap();
@@ -288,11 +291,15 @@ fn seeded_text_projection_sizes_the_leaf_and_keeps_run_order() {
 
     let (suffix, second) = read("two");
     assert_eq!(suffix, "  terminus  ");
+    let (shown, third) = read("hidden");
+    assert_eq!(shown, "there");
     let (both, together) = read("group");
-    assert_eq!(both, "Résumé 中文 au départ  terminus");
+    assert_eq!(both, "Résumé 中文 au départ  terminus  there");
     let mut last = second[0];
     last.end += first[0].end;
-    assert!(together == [first[0], last]);
+    let mut tail = third[0];
+    tail.end += last.end;
+    assert!(together == [first[0], last, tail]);
 }
 
 #[cfg(feature = "wayland-desktop")]

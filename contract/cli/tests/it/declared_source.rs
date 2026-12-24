@@ -255,6 +255,119 @@ fn a_declaration_formats_unchanged() {
 }
 
 #[test]
+fn live_is_one_word_on_a_source_that_only_reads() {
+    let source = APP.replace("  pointer", "  live\n  pointer");
+    assert_eq!(contract_syntax::fmt::format(&source).unwrap(), source);
+    let plan = contract::compile(&source).unwrap();
+    assert!(plan.is_live(plan.fetch_named("weather").unwrap().source));
+    let read = "source read() -> string:\n  url \"https://posts.example\"";
+    let app = "\ncomponent App:\n  resource item = read()\n  view:\n    text item\n";
+    contract::compile(&format!("{read}\n  method \"POST\"\n  live{app}")).unwrap();
+    for (declaration, fix) in [
+        ("live 1", "alone on its line"),
+        ("live \"1s\"", "alone on its line"),
+        ("live\n  live", "live"),
+        (
+            "method \"PATCH\"\n  live",
+            "Remove `live` from `source read`",
+        ),
+        (
+            "method \"DELETE\"\n  live",
+            "Remove `live` from `source read`",
+        ),
+        (
+            "graphql \"mutation { add }\"\n  live",
+            "Remove `live` from `source read`",
+        ),
+    ] {
+        let why = refused(&format!("{read}\n  {declaration}{app}"));
+        assert!(why.contains(fix), "{declaration}: {why}");
+    }
+    let api = "api demo:\n  url \"https://posts.example\"\n  live\n  source read() -> string";
+    let why = refused(&format!("{api}{app}"));
+    assert!(why.contains("Move `live` from the `api`"), "{why}");
+}
+
+/// Everything else a source can be used for asks once, so it needs a source of its own.
+#[test]
+fn live_is_refused_where_an_answer_is_asked_for_once() {
+    let app = |id: &str, declarations: &str| {
+        format!(
+            r#"type Item = {{ id: string, text: string }}
+source read({id}) -> Item:
+  url "https://posts.example/item"
+  live
+component App:
+  state ids = ["a"]
+{declarations}
+  view:
+    text "ok"
+"#
+        )
+    };
+    for (id, declarations, fix) in [
+        (
+            "id: string",
+            "  resource items = read(id) for id in ids key=id as shape Item",
+            "Remove `live` from `read`, or `for` from `items`",
+        ),
+        (
+            "",
+            "  mutation saved as shape Item\n  action save():\n    send saved = read()",
+            "a second source without `live`",
+        ),
+    ] {
+        let source = app(id, declarations);
+        contract::compile(&source.replace("  live\n", "")).unwrap();
+        let why = refused(&source);
+        assert!(why.contains(fix), "{why}");
+    }
+    let endpoint = app(
+        "id: string",
+        "  resource items = posts.read(id) for id in ids key=id as shape Item",
+    )
+    .replacen(
+        "source read",
+        "api posts:\n  url \"https://posts.example\"\n  source read",
+        1,
+    )
+    .replacen(
+        "  url \"https://posts.example/item\"\n  live",
+        "    get \"/item\"\n    live",
+        1,
+    );
+    let why = refused(&endpoint);
+    assert!(why.contains("Remove `live` from"), "{why}");
+}
+
+#[test]
+fn an_event_stream_is_not_also_live() {
+    let app = std::env::temp_dir().join(format!("exact-live-stream-{}", std::process::id()));
+    std::fs::create_dir_all(&app).unwrap();
+    let entry = app.join("app.contract");
+    let source = r#"source changes() -> string:
+  url "https://requests.example/changes"
+  live
+component App:
+  state latest = ""
+  resource event = changes()
+  action record():
+    latest = event
+  view:
+    text latest
+"#;
+    let manifest = r#"{"name":"Stream","app":{"id":"dev.exact.stream","name":"Stream"},"event_streams":{"event":{"on_event":"record"}}}"#;
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    std::fs::write(&entry, source).unwrap();
+    let compile = || contract::compile_path_mapped_with_omissions(&entry, false).map(|_| ());
+    let errors = format!("{:?}", compile().unwrap_err());
+    assert!(errors.contains("Remove `live` from `changes`"), "{errors}");
+    std::fs::write(&entry, source.replace("  live\n", "")).unwrap();
+    compile().unwrap();
+    std::fs::remove_dir_all(&app).unwrap();
+}
+
+#[test]
 fn refusal_must_name_one_http_member_at_its_declaration() {
     let source = "source read() -> string:\n  url \"https://posts.example\"";
     let api = "api demo:\n  url \"https://posts.example\"";

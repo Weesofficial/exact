@@ -200,6 +200,52 @@ component App:
 }
 
 #[test]
+fn a_page_of_the_wrong_type_is_refused_as_such_without_room_for_it() {
+    use exact_engine_api::Calls;
+    use exact_plan::{bytecode::MAX_STRING, Value};
+
+    let page = |text: &str, tags: &[&str]| {
+        let tags = tags.iter().copied().map(Value::str).collect();
+        Value::record(vec![Value::str(text), Value::list(tags)])
+    };
+    let first = page(&"x".repeat(MAX_STRING - 4), &[]);
+    for (reply, verdict) in [
+        (page("large", &[]), Verdict::CommitRefused),
+        // Too many tags as well. A refusal for the type would print them.
+        (page("", &["private", "private"]), Verdict::CommitRefused),
+        (
+            Value::list(vec![Value::str("private")]),
+            Verdict::CommitRefused,
+        ),
+        (Value::str("large"), Verdict::ReplyRefused),
+        (Value::some(Value::str("large")), Verdict::ReplyRefused),
+    ] {
+        let mut engine = boot(
+            r#"
+type Page = { text: string, tags: string[1] }
+component App:
+  resource feed = fetch(cursor) pages cursor: string next p => some("next") limit 3 as shape Page
+  action advance:
+    more feed
+  view:
+    column:
+      text `${feed.length} ${failedMore(feed)}`
+      button "More" press=advance testId="more"
+"#,
+        );
+        assert!(present(&mut engine));
+        for (page, verdict) in [(&first, Verdict::Accepted), (&reply, verdict)] {
+            let [call] = engine.take_calls().try_into().ok().expect("one call");
+            assert_eq!(
+                engine.deliver(&call.capability, Reply::Called(Ok(page.to_bytes()))),
+                verdict
+            );
+            press(&mut engine, "more");
+        }
+    }
+}
+
+#[test]
 fn page_share_support_survives_a_focus_change() {
     use exact_plan::Value;
     let mut engine = boot(
