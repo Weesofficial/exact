@@ -1,13 +1,17 @@
 routes nav:
   home "/":
-    form "/form" modal detents="fit-content large":
-      options "/form/options" modal detents="50%,large"
+    form "/form" modal sizing="form" width=640 detents="fit-content large":
+      detail "/form/detail"
+      options "/form/options" modal sizing="form" detents="50%,large"
 component App:
   state rows = range(80)
   state tall = false
   state covered = false
   state shifted = false
   state edge = false
+  state caption = false
+  action toggleCaption:
+    caption = !caption
   action toggleEdge:
     edge = !edge
   action shift:
@@ -18,6 +22,8 @@ component App:
     nav = push(nav, "/form")
   action resize:
     tall = !tall
+  action detail:
+    nav = push(nav, "/form/detail")
   action options:
     nav = push(nav, "/form/options")
   action close:
@@ -44,10 +50,20 @@ component App:
                 text "Move form"
               button press=toggleEdge testId="edge":
                 text "Toggle bottom edge"
+              button press=detail testId="push":
+                text "Details"
               button press=options testId="choose":
                 text "Options"
+              button press=toggleCaption testId="caption":
+                text "Caption"
               button press=close position="absolute" bottom=0 testId="finish":
                 text "Finish"
+            if caption:
+              text "Weekly results show the number of journeys for each day, Monday through Sunday." font-size=16 testId="days"
+        if e.name == "detail":
+          column navigationKey=`${e.id}` position="absolute" inset=0 testId="detail":
+            button press=close testId="pop":
+              text "Back"
         if e.name == "options":
           column navigationKey=`${e.id}` position="absolute" inset=0 testId="options":
             button press=close testId="done":

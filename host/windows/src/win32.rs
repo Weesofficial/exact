@@ -122,13 +122,12 @@ pub fn run_program(program: Program) -> Result<(), String> {
 
 /// Launch a loose plan. It can show one input when the `fields` feature is on.
 pub fn run_preview(bytes: &[u8], url: &str) -> Result<(), String> {
-    let plan = crate::preview::decode(bytes)?;
+    let program = Program::preview(bytes, url)?;
     #[cfg(feature = "fields")]
-    if crate::preview::has_input(&plan) {
-        let program = Program::checked(plan, url, &crate::Preview)?;
+    if crate::preview::has_input(program.app().plan()) {
         return launch(product(program, crate::Preview));
     }
-    run_program(Program::admit(plan, url)?)
+    run_program(program)
 }
 
 /// Launch the plan built into a product with the provider for this window.
@@ -509,12 +508,10 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         windows::Win32::UI::Shell::DragAcceptFiles(windows::Win32::Foundation::HWND(hwnd), true);
     }
     // A late answer must not keep the input channel connected after close.
-    let notify = cfg!(feature = "system-theme")
-        || !C::NAMES.is_empty()
-        || !app.program.app.plan().fetches.is_empty();
+    let platform_events = cfg!(feature = "system-theme");
     #[cfg(feature = "player")]
-    let notify = notify || app.calls.media().is_some();
-    let notifier = notify.then(|| std::sync::Arc::new(port.tx.clone()));
+    let platform_events = platform_events || app.calls.media().is_some();
+    let notifier = app.program.notifier(&port.tx, platform_events);
     let sender = notifier.as_ref().map(std::sync::Arc::downgrade);
     #[cfg(feature = "system-theme")]
     let _theme = theme::watch(targets.clone(), sender.clone().unwrap());

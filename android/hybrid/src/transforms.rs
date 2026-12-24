@@ -139,6 +139,24 @@ impl crate::Session {
         generation: u32,
         now_ms: u64,
     ) -> Option<String> {
+        self.press_or_href(
+            exact_scene::Target::new(revision, node, generation),
+            now_ms,
+            String::new(),
+        )
+    }
+
+    pub(crate) fn press_or_href(
+        &mut self,
+        target: exact_scene::Target,
+        now_ms: u64,
+        mouse: String,
+    ) -> Option<String> {
+        let exact_scene::Target {
+            revision,
+            node,
+            generation,
+        } = target;
         if self.sync_auth_fence_at(now_ms)
             || self.engine.seen_auth_epoch() != self.snapshot_auth_epoch
         {
@@ -148,12 +166,22 @@ impl crate::Session {
         if self.dialogs.blocks_background_node(&self.snapshot, node) {
             return None;
         }
-        let target = exact_scene::Target::new(revision, node, generation);
         match self.engine.live_external_href(target) {
             exact_core_engine::ExternalHrefOutcome::External(dest) => Some(dest),
             exact_core_engine::ExternalHrefOutcome::Blocked => None,
             exact_core_engine::ExternalHrefOutcome::NotExternal => {
-                let _ = self.press(revision, node, generation, now_ms);
+                if cfg!(exact_press_detail) && !mouse.is_empty() {
+                    self.native_event(
+                        revision,
+                        node,
+                        generation,
+                        exact_scene::NativeEvent::Activate as u32,
+                        mouse,
+                        now_ms,
+                    );
+                } else {
+                    self.press(revision, node, generation, now_ms);
+                }
                 None
             }
         }

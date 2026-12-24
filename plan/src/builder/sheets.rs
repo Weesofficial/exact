@@ -2,10 +2,15 @@ use super::*;
 
 impl PlanBuilder {
     /// Request form or page sizing for a modal sheet (LLP 1212 D3).
-    pub fn route_sheet_size(&mut self, route: RoutesId, form: bool) {
+    pub fn route_sheet_size(&mut self, route: RoutesId, form: bool, width: Option<f64>) {
         self.plan
             .route_sheet_sizes
             .push(RouteSheetSizesRow { route, form });
+        if let Some(width) = width {
+            self.plan
+                .route_form_widths
+                .push(RouteFormWidthsRow { route, width });
+        }
     }
 
     /// Omitted preferences leave the platform defaults in effect (LLP 1212 D3).

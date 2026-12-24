@@ -21,7 +21,7 @@ struct MacRouteHeight {
   }
 
   @MainActor mutating func fit(
-    _ sheet: MacRouteSheet, _ pane: AppRoutePane, _ id: ExactContentOwnerId
+    _ sheet: MacRouteSheet, _ pane: AppRoutePane, _ id: ExactContentOwnerId, _ size: inout CGSize
   ) {
     guard let (detent, last) = request, let parent = sheet.presenter, let host = sheet.host,
       let node = host.snapshot?.node(id.node), node.generation == id.generation
@@ -41,7 +41,7 @@ struct MacRouteHeight {
     let next = PixelGrid(scale: sheet.backingScaleFactor).snap(value)
     guard next != last else { return }
     request = (detent, next)
-    sheet.setContentSize(CGSize(width: pane.bounds.width, height: next))
+    size.height = next
   }
 
   var followsContent: Bool {

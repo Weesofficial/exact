@@ -796,6 +796,30 @@ pub(crate) fn style_refusals_for_product(
         .collect()
 }
 
+/// Element reveals end with three literal options in block, inline, behavior order.
+/// A keyed list seek has its own window placement.
+pub(crate) fn smooth_end_reveal(plan: &Plan) -> bool {
+    use exact_plan::{Opcode, StrId};
+    if !plan.strings.iter().any(|s| s == "smooth") {
+        return false;
+    }
+    plan.actions.iter().any(|action| {
+        let mut options = [None; 3];
+        instructions_of(plan.read_code_at(action.body).0)
+            .flatten()
+            .any(|ins| {
+                let word = || plan.str(StrId(ins.args[0] as u32));
+                let matched = ins.op == Opcode::Command
+                    && ins.args[1] == 4
+                    && word() == "scrollIntoView"
+                    && options[0] == Some("end")
+                    && options[2] == Some("smooth");
+                options = [options[1], options[2], (ins.op == Opcode::Str).then(word)];
+                matched
+            })
+    })
+}
+
 pub(crate) fn scroll_drag_start(plan: &Plan) -> bool {
     listens(plan, EventKind::Scrolldragstart)
 }

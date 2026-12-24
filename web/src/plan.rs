@@ -630,6 +630,7 @@ impl<'p> Plan<'p> {
             op if crate::active::reads_request_state(op) => (0, true),
             O::Field | O::Some | O::Unwrap | O::Map | O::Filter => (1, true),
             O::List => (id, true),
+            O::CallFn => (usize::from(self.functions.get(id)?.arity), true),
             O::NativeProps => (id * 2, true),
             O::Record => (self.types[id].fields.len as usize, true),
             op => (crate::expr::primitive_arity(op)?, true),

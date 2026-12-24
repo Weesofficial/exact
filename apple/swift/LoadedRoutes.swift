@@ -18,7 +18,7 @@ private final class LoadedRoutes {
   }
 
   let insets: ExactInsetReaders
-  var styles: [UInt32: UIModalPresentationStyle] = [:]
+  var sizes: [UInt32: (style: UIModalPresentationStyle, width: CGFloat)] = [:]
   var preferences: [UInt32: Preferences] = [:]
   var routes: [UInt32: [Stop]] = [:]
   var fitted: Set<UInt32> = []
@@ -28,10 +28,10 @@ private final class LoadedRoutes {
     let context = Unmanaged.passUnretained(self).toOpaque()
     exact_session_sheet_preferences(
       session, context,
-      { raw, route, form in
+      { raw, route, form, width in
         guard let raw else { return }
         let table = Unmanaged<LoadedRoutes>.fromOpaque(raw).takeUnretainedValue()
-        table.styles[route] = form ? .formSheet : .pageSheet
+        table.sizes[route] = (form ? .formSheet : .pageSheet, CGFloat(width))
       },
       { raw, route, edge, expands, follows, limit in
         guard let raw else { return }
@@ -104,8 +104,15 @@ private final class LoadedRoutes {
   return stops
 }
 
-@MainActor func routeSheetStyle(_ view: SessionView, _ route: UInt32) -> UIModalPresentationStyle {
-  loadedRoutes(view)?.styles[route] ?? .automatic
+@MainActor func configureRouteSheet(
+  _ view: SessionView, _ route: UInt32, _ nav: UINavigationController
+) {
+  let size = loadedRoutes(view)?.sizes[route]
+  nav.modalPresentationStyle = size?.style ?? .automatic
+  if let width = size?.width, width > 0 {
+    // UIKit caps a form's detents at the preferred height, even when it is zero.
+    nav.preferredContentSize = CGSize(width: width, height: view.bounds.height)
+  }
 }
 
 @MainActor func routeInitialDetent(_ view: SessionView, _ route: UInt32)

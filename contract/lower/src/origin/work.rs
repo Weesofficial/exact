@@ -213,3 +213,28 @@ fn seeded_admission_that_filters_the_sites_per_argument_exceeds_the_same_bound()
         );
     }
 }
+
+#[test]
+fn arithmetic_in_a_collection_round_trips_through_its_reader() {
+    let app = source(1)
+        .replace(
+            "component App:",
+            "fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7\ncomponent App:",
+        )
+        .replace(
+            "text row.title",
+            "text `${score(1, 2)} ${score(2, 3)} ${score(3, 4)}`",
+        );
+    let file = contract_syntax::parse(&app).unwrap();
+    let checked = contract_types::check(&file, tags::style).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    let LoweredPlan::Collection(plan, bytes) =
+        crate::lower_with_collection_port(&checked, &analysis, None).unwrap()
+    else {
+        panic!("expected a collection");
+    };
+    assert_eq!(
+        CollectionPlan::decode_extended(&bytes, Admission::Open).unwrap(),
+        plan
+    );
+}

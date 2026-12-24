@@ -6,7 +6,19 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Plan, String> {
         .map_err(|e| format!("rebuild with contract build --target windows: {e:?}"))
 }
 
-#[cfg(all(windows, feature = "fields"))]
+impl crate::Program {
+    /// Use the same admission for a development check and a window.
+    pub fn preview(bytes: &[u8], url: &str) -> Result<Self, String> {
+        let plan = decode(bytes)?;
+        #[cfg(feature = "fields")]
+        if has_input(&plan) {
+            return Self::checked(plan, url, &Preview);
+        }
+        Self::admit(plan, url)
+    }
+}
+
+#[cfg(feature = "fields")]
 pub(crate) fn has_input(plan: &Plan) -> bool {
     use exact_core_plan::vocab::NodeType;
     plan.nodes

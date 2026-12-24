@@ -1,9 +1,9 @@
-check = "cargo test -p exact-windows --features files,player,local-chat,script-file,text-export,embedded-pictures,web-pictures,global-shortcuts -- --test-threads=2"
-measured_ms = 2441
-budget_ms = 4900
-readings_ms = [2432, 2441, 2238, 2195, 2232]
+check = "cargo test -p exact-windows --features files,player,local-chat,script-file,text-export,embedded-pictures,web-pictures,global-shortcuts -- --test-threads=2 --skip files_tests:: --skip player_tests::"
+measured_ms = 2313
+budget_ms = 4700
+readings_ms = [2213, 1821, 1916, 2104, 2313]
 
 gate = true
 package = "exact-windows"
 paths = ["host/windows", "host/linux/src", "host/linux/Cargo.toml", "host/linux/tests/split.contract", "host/linux/tests/support/panes.rs", "apps/files", "apps/sheet", "apps/player", "apps/chat", "apps/local-chat", "apps/hello/app.contract", "apps/web-fixture/requests/scalar.contract", "apps/web-fixture/routes/links/app.contract"]
-reason = "Run a compiled plan through the shared CPU display on any build host. Verify plan admission, displayed targets, navigation, DPI changes, focus and refused frames without opening a window."
+reason = "Run a compiled plan through the shared CPU display on any build host. Verify plan admission, displayed targets, navigation, DPI changes, focus and refused frames without opening a window. The Files and Player windows have units of their own."

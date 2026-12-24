@@ -13,7 +13,7 @@ impl super::core_product::Selected {
         use exact_scene::OptionalHeaders::{Native, Standalone};
         let tier2 = self.is_tier2();
         let hatches = self.config.hatches;
-        let audio = self.config.audio;
+        let audio = self.config.playback.audio;
         let keys = self.config.shortcut_rows;
         let hints = self.config.button_hints;
         if !native && !admission && (keys || hints) {

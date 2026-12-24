@@ -1329,6 +1329,22 @@
       "fields": [
         {"name": "platform", "codec": "str"}
       ]
+    },
+    {
+      "name": "functions", "format_extension": true, "function_extension": true,
+      "_comment": "A Contract fn of arithmetic on its number parameters, compiled once. CallFn runs its body with the top arity values as its first locals.",
+      "fields": [
+        {"name": "arity", "codec": "u16"},
+        {"name": "body", "codec": "code"}
+      ]
+    },
+    {
+      "name": "route_form_widths", "format_extension": true, "component_extension": true,
+      "_comment": "LLP 1212 D3. Positive preferred widths for form sheets in route order.",
+      "fields": [
+        {"name": "route", "codec": "idx:routes"},
+        {"name": "width", "codec": "f64"}
+      ]
     }
   ],
   "_enums": "Wire ordinal is the 0-based index. An unknown ordinal is a typed decode rejection.",
@@ -1765,7 +1781,8 @@
     { "name": "PendingMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "FailedMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "FailureMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
-    { "name": "CallActionProp", "operands": ["idx:actions", "u16"], "format_extension": "component_use_actions", "_comment": "Call the action prop placeholder with the given argument count in the current turn (LLP 1243.002 D1)." }
+    { "name": "CallActionProp", "operands": ["idx:actions", "u16"], "format_extension": "component_use_actions", "_comment": "Call the action prop placeholder with the given argument count in the current turn (LLP 1243.002 D1)." },
+    { "name": "CallFn", "operands": ["idx:functions"], "format_extension": "functions" }
   ],
   "_stdlib": "The enumerated roster (LLP 1004 D2/D4): every callable an expression may name, with its parameter types and return type (`any` = one of number, string, bool, list). The compiler checks calls against this table; the runner's VM implements each entry once; entries are added by fixture, never by speculation. LLP 1038 D3: Router and Entry name reserved record shapes; list<Router>, list<Entry>, and list<string> are typed lists.",
   "stdlib": [

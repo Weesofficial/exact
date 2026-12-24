@@ -59,6 +59,15 @@ impl Plan {
         (!stops.any(|s| s == word)).then_some(declared)
     }
 
+    /// Presentations and their optional widths in route order.
+    pub fn sheet_sizes(&self) -> impl Iterator<Item = (crate::RoutesId, bool, Option<f64>)> + '_ {
+        let mut widths = self.route_form_widths.iter().peekable();
+        self.route_sheet_sizes.iter().map(move |size| {
+            let width = widths.next_if(|w| w.route == size.route).map(|w| w.width);
+            (size.route, size.form, width)
+        })
+    }
+
     pub(super) fn validate_sheet_routes(&self) -> Result<(), PlanError> {
         for (i, request) in self.route_inspectors.iter().enumerate() {
             let slot = request.route.0;
@@ -91,6 +100,17 @@ impl Plan {
                     table: "route_sheet_sizes",
                     row: i as u32,
                     field: "route",
+                });
+            }
+        }
+        let mut forms = self.route_sheet_sizes.iter().filter(|s| s.form).peekable();
+        for (i, row) in self.route_form_widths.iter().enumerate() {
+            while forms.next_if(|s| s.route.0 < row.route.0).is_some() {}
+            if row.width <= 0. || forms.next_if(|s| s.route == row.route).is_none() {
+                return Err(PlanError::BadReference {
+                    table: "route_form_widths",
+                    row: i as u32,
+                    field: "width",
                 });
             }
         }

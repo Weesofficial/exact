@@ -114,6 +114,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_text_root)',
   'cfg(exact_field_commands)',
   'cfg(exact_hrefs)',
+  'cfg(exact_press_detail)',
   'cfg(exact_back_fence)',
   'cfg(exact_native_views)',
   'cfg(exact_local_calls)',

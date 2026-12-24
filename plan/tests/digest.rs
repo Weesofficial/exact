@@ -11,9 +11,19 @@ fn table() -> serde_json::Value {
 fn opcode_diagnostics_use_the_declared_wire_names() {
     let schema = table();
     let opcodes = schema["opcodes"].as_array().unwrap();
-    assert_eq!(opcodes.len(), exact_plan::Opcode::ALL.len());
+    let functions = cfg!(exact_functions);
+    assert_eq!(exact_plan::table_id::FUNCTION_MASK != 0, functions);
+    assert_eq!(
+        opcodes.len(),
+        exact_plan::Opcode::ALL.len() + usize::from(!functions)
+    );
     for (byte, row) in opcodes.iter().enumerate() {
-        let op = exact_plan::Opcode::from_wire(byte as u8).unwrap();
+        let op = exact_plan::Opcode::from_wire(byte as u8);
+        if !functions && row["format_extension"] == "functions" {
+            assert!(op.is_none());
+            continue;
+        }
+        let op = op.unwrap();
         assert_eq!(
             format!("{op:?}"),
             row["name"].as_str().unwrap(),
@@ -41,8 +51,13 @@ fn prose_edits_at_every_depth_preserve_the_generated_digest() {
         exact_plan::FORMAT_DIGEST
     );
     for (i, t) in value["tables"].as_array().unwrap().iter().enumerate() {
+        let expected = if exact_plan::table_id::ALL_MASK & (1u128 << i) == 0 {
+            0
+        } else {
+            format_digest::table_digest(t, &value["opcodes"])
+        };
         assert_eq!(
-            format_digest::table_digest(t, &value["opcodes"]),
+            expected,
             exact_plan::table_id::table_digest(i as u8),
             "table {i} digest must ignore prose"
         );
@@ -61,6 +76,7 @@ fn format7_table_masks_partition_tables_and_optional_edits_preserve_core_digest(
             | table_id::COMPONENT_MASK
             | table_id::FRAMES_MASK
             | table_id::PAGINATED_MASK
+            | table_id::FUNCTION_MASK
             | table_id::FAILURE_MASK
             | table_id::REFUSAL_MASK
             | table_id::TIMER_MASK
@@ -153,9 +169,13 @@ fn sheet_sizing_keeps_its_wire_id_without_a_timer_decoder() {
     let page = builder.route("page", "/page", Some(home), false, false);
     builder.set_route_presentation(form, RoutePresentation::Sheet, "");
     builder.set_route_presentation(page, RoutePresentation::ModalOnCompact, "medium,large");
-    builder.route_sheet_size(form, true);
-    builder.route_sheet_size(page, false);
+    builder.route_sheet_size(form, true, Some(640.5));
+    builder.route_sheet_size(page, false, None);
     let plan = builder.finish().unwrap();
+    let mut without_page = plan.clone();
+    without_page.route_sheet_sizes.pop();
+    // A sheet without a preferred width still stores a route index and a flag.
+    assert_eq!(plan.encode().len() - without_page.encode().len(), 5);
     let id = table_id::ROUTE_SHEET_SIZES;
     assert_eq!(id, 62);
     let schema = table();
@@ -185,6 +205,17 @@ fn sheet_sizing_keeps_its_wire_id_without_a_timer_decoder() {
             })
         ));
     };
+    for (route, width) in [(form, 0.), (form, -1.), (form, f64::INFINITY), (page, 640.)] {
+        let mut invalid = plan.clone();
+        invalid.route_form_widths[0] = exact_plan::RouteFormWidthsRow { route, width };
+        assert!(matches!(
+            Plan::decode(&invalid.encode()),
+            Err(PlanError::BadReference {
+                table: "route_form_widths",
+                ..
+            })
+        ));
+    }
     let mut duplicate = plan.clone();
     duplicate.route_sheet_sizes[1].route = form;
     reject(duplicate);
@@ -256,6 +287,7 @@ fn sheet_options_require_a_distinct_stop_on_the_declared_sheet() {
 }
 
 #[test]
+#[cfg(exact_field_defaults)]
 fn field_defaults_refuse_duplicate_mistyped_and_nonfinite_rows() {
     use exact_plan::{builder::PlanBuilder, FieldsId, Plan, TypeKind};
     let mut b = PlanBuilder::new(0, 0);

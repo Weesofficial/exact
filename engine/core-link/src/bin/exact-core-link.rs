@@ -6,7 +6,7 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!(
-            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] [--app-module-development] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: --has-images --has-image-sizes --has-image-events --has-pan --has-tier2 --has-clock --has-wall-clock --has-wakelock --has-root-settings --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-backdrop-blur --has-status-bar-style --has-box-shadows --has-scene-overflow --has-rounded-clips --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement --has-clipboard-writer=<app.json> --has-hrefs --has-link-role --has-vectors --has-fonts --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-caret-color --has-accent-color --has-colour-roles --has-progress --has-dialogs --has-popovers --has-invokers --has-date-picker --has-select --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-field-sizing --has-page --has-bundle-version --has-reduced-motion --has-haptic-commands"
+            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] [--app-module-development] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: --has-images --has-image-sizes --has-image-events --has-pan --has-tier2 --has-clock --has-wall-clock --has-wakelock --has-root-settings --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-backdrop-blur --has-status-bar-style --has-box-shadows --has-scene-overflow --has-rounded-clips --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement --has-press-detail --has-clipboard-writer=<app.json> --has-hrefs --has-link-role --has-vectors --has-fonts --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-caret-color --has-accent-color --has-colour-roles --has-progress --has-dialogs --has-popovers --has-invokers --has-date-picker --has-select --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-field-sizing --has-page --has-bundle-version --has-reduced-motion --has-haptic-commands"
         );
         process::exit(2);
     }
@@ -38,6 +38,7 @@ fn main() {
                 "--has-scene-overflow" => exact_core_link::plan_uses_android_overflow(&plan),
                 "--has-rounded-clips" => exact_core_link::plan_uses_android_rounded_clips(&plan),
                 "--has-scroll-snap" => native_tables::uses_scroll_snap(&plan),
+                "--has-press-detail" => plan.takes_mouse_record(),
                 "--has-list-placement" => exact_core_plan::lists::places(&plan),
                 "--has-layout-motion" => exact_core_plan::presentation::uses_layout_motion(&plan),
                 "--has-list-reveals" => exact_core_link::plan_uses_element_scroll(&plan),

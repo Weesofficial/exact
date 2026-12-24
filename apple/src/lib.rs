@@ -450,13 +450,7 @@ impl<E: Engine> SessionState<E> {
     }
 
     #[doc(hidden)]
-    pub fn dismiss_modal(&mut self, modal_root_visit: u64, count: u32) -> bool {
-        #[cfg(not(exact_core_product))]
-        if count > 1 {
-            return (0..count).all(|_| self.post(Event::Back));
-        }
-        #[cfg(exact_core_product)]
-        let _ = count;
+    pub fn dismiss_modal(&mut self, modal_root_visit: u64, _count: u32) -> bool {
         self.post(Event::DismissModal { modal_root_visit })
     }
 

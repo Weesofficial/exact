@@ -68,6 +68,88 @@ fn presented(source: &str) -> Host {
 }
 
 #[test]
+fn a_suppression_edit_preserves_the_alert_and_its_actions() {
+    use exact_engine_api::{Engine, Event, Verdict};
+    use exact_scene::{NativeEvent, Target};
+    for reversed in [false, true] {
+        let mut host = presented(
+            r#"component App:
+  state suppress = false
+  state saved = false
+  action archive:
+    saved = suppress
+  view:
+    column:
+      text (saved ? "Always" : "Ask") testId="result"
+      dialog id="alert" role="alertdialog" aria-label="Archive?" testId="alert":
+        input type="checkbox" bind=suppress aria-label="Do not ask again" testId="box"
+        button "Archive" command="close" commandfor="alert" press=archive testId="archive"
+        button "Cancel" command="close" commandfor="alert"
+"#,
+        );
+        let alert = host.node("alert");
+        let checkbox = host.node("box");
+        let generation = host.scene.item(checkbox).unwrap().node.generation;
+        assert_eq!(host.scene.parent(checkbox), Some(alert));
+        assert_eq!(
+            host.scene.name(checkbox).as_deref(),
+            Some("Do not ask again")
+        );
+        let parts = host.scene.rows::<exact_scene::DialogPart>();
+        assert_eq!(parts.values().filter(|(p, _)| p.part == 4).count(), 2);
+        host.engine
+            .view
+            .last
+            .as_mut()
+            .unwrap()
+            .dialogs
+            .refuse_rebuild = true;
+        let target = Target::new(host.scene.header.revision, checkbox, generation);
+        let press = Event::Press {
+            node: host.node("archive"),
+        };
+        let edit = |kind| Event::Native {
+            target,
+            kind,
+            value: "true".into(),
+            request: 0,
+        };
+        let mut events = [
+            edit(NativeEvent::ControlInput),
+            edit(NativeEvent::ControlChange),
+            press,
+        ];
+        if reversed {
+            events.rotate_right(1);
+        }
+        for event in events {
+            assert_eq!(host.engine.post(event), Verdict::Queued);
+            assert_eq!(host.engine.run(), Verdict::Accepted);
+        }
+        assert!(host.apply(&Op::Present).starts_with("taken"));
+        assert_eq!(
+            host.scene.item(checkbox).unwrap().node.generation,
+            generation
+        );
+        assert_eq!(
+            host.scene
+                .row::<exact_scene::FormControl>(checkbox)
+                .unwrap()
+                .0
+                .flags,
+            1
+        );
+        #[cfg(debug_assertions)]
+        crate::work_tests::in_place_equals_rebuild(&mut host.engine);
+        let result = host.node("result");
+        assert_eq!(
+            host.scene.row::<exact_scene::Text>(result).unwrap().1,
+            if reversed { "Ask" } else { "Always" }
+        );
+    }
+}
+
+#[test]
 fn a_target_without_a_command_leaves_the_press_handler_alone() {
     let mut host = presented(
         r#"component App
@@ -153,6 +235,75 @@ fn popover_commands_publish_the_same_invocations_as_target_actions() {
             exact_scene::native_command(&format!("{action}-popover")).unwrap()
         );
     }
+}
+
+#[cfg(exact_press_detail)]
+#[test]
+fn counted_activations_leave_declarative_invocations_to_the_host() {
+    use exact_engine_api::{Engine, Event, Verdict};
+    use exact_scene::{NativeEvent, Target};
+
+    let mut host = presented(
+        r#"routes nav:
+  home "/"
+  next "/next"
+component App:
+  state count = 0
+  action record(e: MouseEvent):
+    count = count + e.detail
+  view:
+    column:
+      button "Target" popovertarget="p" testId="target"
+      button "Show" command="show-popover" commandfor="p" testId="show"
+      button "Hide" command="hide-popover" commandfor="p" testId="hide"
+      button "Toggle" command="toggle-popover" commandfor="p" testId="toggle"
+      button "Open" command="show-modal" commandfor="m" testId="open"
+      button "Close" command="close" commandfor="m" testId="close"
+      button "Record" popovertarget="p" press=record testId="record"
+      column id="p" popover="auto":
+        text "Panel"
+      dialog id="m":
+        text "Sheet"
+      text `count=${count}` testId="result"
+      link "Next" href="/next" testId="next"
+"#,
+    );
+    let activate = |host: &mut Host, name: &str, value: &str| {
+        let node = host.node(name);
+        let generation = host.scene.item(node).unwrap().node.generation;
+        let event = Event::Native {
+            target: Target::new(host.scene.header.revision, node, generation),
+            kind: NativeEvent::Activate,
+            request: 0,
+            value: value.into(),
+        };
+        assert_eq!(host.engine.post(event), Verdict::Queued);
+        assert_eq!(host.engine.run(), Verdict::Accepted, "{name} {value}");
+    };
+    for name in [
+        "target", "show", "hide", "toggle", "open", "close", "record",
+    ] {
+        let node = host.node(name);
+        assert!(host.scene.row::<Invocation>(node).is_some(), "{name}");
+        let session = host.engine.session.as_mut().unwrap();
+        if name == "close" {
+            session.open_modal("m");
+        }
+        let before = session.open_modals().unwrap().to_vec();
+        for value in ["", "0,0,0,2"] {
+            activate(&mut host, name, value);
+            let session = host.engine.session.as_ref().unwrap();
+            assert_eq!(session.open_modals().unwrap(), before, "{name} {value}");
+        }
+    }
+    host.apply(&Op::Present);
+    let result = host.node("result");
+    assert_eq!(
+        host.scene.row::<exact_scene::Text>(result).unwrap().1,
+        "count=2"
+    );
+    activate(&mut host, "next", "0,0,0,1");
+    assert_eq!(host.engine.url(), "/next");
 }
 
 #[test]

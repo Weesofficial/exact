@@ -49,6 +49,7 @@ public class View {
     }
 
     private final Context context;
+    private Object tag;
     private ViewParent parent;
     private ViewGroup.LayoutParams layoutParams;
     private int width;
@@ -80,6 +81,8 @@ public class View {
 
     public View(Context context) { this.context = context; }
 
+    public Object getTag() { return tag; }
+    public void setTag(Object value) { tag = value; }
     public Context getContext() { return context; }
     public android.content.res.Resources getResources() { return context != null ? context.getResources() : null; }
     public ViewParent getParent() { return parent; }

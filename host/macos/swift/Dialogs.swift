@@ -83,6 +83,7 @@ class MacAlertPresentation {
   let target: ExactSceneTarget
   let actions: [MacDialogActionSpec]
   final weak var window: NSWindow?
+  final var suppression = MacAlertSuppression()
   init(target: ExactSceneTarget, actions: [MacDialogActionSpec]) {
     (self.target, self.actions) = (target, actions)
   }
@@ -196,7 +197,7 @@ final class MacDialogHost {
   }
 
   func retirePresentations() {
-    retirePrompts()
+    for id in openAlerts.keys { dismissDialog(id, notifyClose: false) }
     toggles.removeAll()
     for id in Array(openPopovers.keys) { dismissDialog(id, notifyClose: false, retiring: true) }
     lastDismissal = nil
@@ -241,7 +242,9 @@ final class MacDialogHost {
         dismissDialog(id, notifyClose: false, retiring: true)
         continue
       }
-      if host?.interest.stale(id, snapshot) == true || missingPrompt(id, in: snapshot) {
+      if host?.interest.stale(id, snapshot) == true || missingPrompt(id, in: snapshot)
+        || openAlerts[id]?.suppression.sync(id, snapshot) == false
+      {
         dismissDialog(id, notifyClose: false)
         continue
       }
@@ -360,7 +363,8 @@ final class MacDialogHost {
     presentation.window = nil
     let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
     let id = presentation.target.node
-    if presentation.actions.indices.contains(index), let host {
+    if let host, presentation.suppression.commit(host), presentation.actions.indices.contains(index)
+    {
       let action = presentation.actions[index]
       _ = host.performAccessiblePress(action.node) {
         action.enabled && self.ownsAlert(presentation)
@@ -390,6 +394,7 @@ final class MacDialogHost {
       // Background probes keep the logical alert open without a modal window.
       guard !background, let window = presenter else { return }
       let alert = spec.makeAlert()
+      presentation.suppression.mount(alert, dialogId, snapshot)
       mountPrompt(alert, opening, host)
       presentation.window = alert.window
       transitions.enqueue(on: window) { [weak self, weak window] done in

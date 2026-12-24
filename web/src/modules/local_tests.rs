@@ -339,3 +339,43 @@ module:
     };
     assert_eq!(api("Id<Card>"), api("string"));
 }
+
+/// A module's view presses with an object of its own, which an action can cancel like an event.
+#[test]
+fn an_action_can_cancel_the_press_of_a_modules_view() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    fs::create_dir_all(app.join("modules/web")).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"name":"Map","app":{"id":"dev.exact.map","name":"Map"},"modules":["map-view"]}"#,
+    )
+    .unwrap();
+    fs::write(app.join("modules/web/index.js"), "export const abi = 1; export const roster = { 'map-view': {} }; export function create(tag, el) { return { el }; }").unwrap();
+    let source = "component App:\n  state n = 0\n  action tap:\n    n = n + 1\n    preventDefault()\n  view:\n    column:\n      map-view role=\"button\" tabindex=0 aria-label=\"Map\" press=tap width=300 height=200\n      text n\n";
+    let page = |source: &str, out: &str| {
+        fs::write(app.join("app.contract"), source).unwrap();
+        crate::tests::publish(&app, &tmp.path().join(out))
+    };
+    let html = page(source, "cancel");
+    let start = html.find("function $modDispatch(").unwrap();
+    let end = start + html[start..].find("function $modMountView(").unwrap();
+    let script = format!(
+        "{}let pressed=0;$modDispatch({{_modEvents:{{press(e){{e.stopPropagation();e.preventDefault();pressed++}}}}}},'press');if(!pressed)throw Error('no press');",
+        &html[start..end]
+    );
+    let run = std::process::Command::new("node")
+        .args(["-e", &script])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let plain = page(
+        &source.replace("preventDefault", "stopPropagation"),
+        "plain",
+    );
+    assert!(!plain.contains("preventDefault(){}"));
+}

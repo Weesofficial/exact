@@ -372,6 +372,7 @@ pub(super) struct AccountArchive<'a> {
     pub archive: crate::selection::OriginArchive,
     pub origin: &'a origin::Origin,
     pub button_hints: bool,
+    pub press_detail: bool,
     pub live_options: bool,
 }
 
@@ -387,7 +388,11 @@ pub(super) fn build_archive(
     let root = root();
     let library = format!("exact_apple_{}", unit.replace('-', "_"));
     let package = format!("exact-apple-{unit}");
-    let suffix = if development { "-development" } else { "" };
+    let suffix: String = selected([
+        (development, "-development"),
+        (account.is_some_and(|a| a.press_detail), "-press-detail"),
+    ])
+    .collect();
     // The account archive publishes the scene. Its array IDs must match Scene.swift.
     let catalogue = account.map_or("rust", |a| a.catalogue);
     let name = format!("{catalogue}-{unit}{suffix}");
@@ -406,6 +411,7 @@ pub(super) fn build_archive(
         catalogue_flags(&mut flags, catalogue, app.account_images);
         flags.extend(cfgs([
             (account.button_hints, "exact_advisory"),
+            (account.press_detail, "exact_press_detail"),
             (account.live_options, "exact_live_options"),
         ]));
         let clipboard = app.account_clipboard;

@@ -14,6 +14,7 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
     let mut comp_mask: u128 = 0;
     let mut frames_mask: u128 = 0;
     let mut default_mask = 0u128;
+    let mut function_mask = 0u128;
     let mut timer_mask: u128 = 0;
     let mut failure_mask: u128 = 0;
     let mut refusal_mask: u128 = 0;
@@ -60,6 +61,8 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
             comp_mask |= bit;
         } else if t.default_extension {
             default_mask |= bit;
+        } else if t.function_extension {
+            function_mask |= bit;
         } else if t.timer_extension {
             timer_mask |= bit;
         } else if t.failure_extension {
@@ -82,6 +85,7 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
         | frames_mask
         | paginated_mask
         | failure_mask
+        | function_mask
         | timer_mask
         | refusal_mask
         | default_mask;
@@ -90,6 +94,7 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
         "    /// Record field literals.\n    pub const DEFAULT_MASK: u128 = {default_mask:#034x};"
     );
     let _ = writeln!(w, "    /// HTTP refusal field selection.\n    pub const REFUSAL_MASK: u128 = {refusal_mask:#034x};");
+    let _ = writeln!(w, "    /// Shared arithmetic function bodies.\n    pub const FUNCTION_MASK: u128 = {function_mask:#034x};");
     let _ = writeln!(w, "    /// Mask admitting delays evaluated at arm time.\n    pub const TIMER_MASK: u128 = {timer_mask:#034x};");
     let _ = writeln!(w, "    /// Mask admitting mutation failure handlers.\n    pub const FAILURE_MASK: u128 = {failure_mask:#034x};");
     let _ = writeln!(
@@ -1066,6 +1071,7 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
         "        if (ADMITTED & table_id::REFUSAL_MASK) != 0 {{ self.validate_refusals()?; }}"
     );
     let _ = writeln!(w, "        if (ADMITTED & table_id::DEFAULT_MASK) != 0 {{ self.validate_field_defaults()?; }}");
+    let _ = writeln!(w, "        #[cfg(exact_functions)] if (ADMITTED & table_id::FUNCTION_MASK) != 0 {{ self.validate_functions_in(code)?; }}");
     let _ = writeln!(w, "        if (ADMITTED & table_id::FAILURE_MASK) != 0 {{ self.validate_mutation_failures()?; }}");
     let _ = writeln!(
         w,

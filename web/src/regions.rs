@@ -496,7 +496,15 @@ fn inline(value: &Value) -> String {
 
 pub(crate) fn fixed_reads(plan: &Plan, runner: &DevStyleSnapshot) -> Result<String, String> {
     let ops = active::reached(plan);
-    if !(ops.tab || ops.record || ops.stack || ops.depth) {
+    // A component can key a sheet by visit without reading the stack itself.
+    let sheet = crate::routes::split::has_form_width(plan)
+        && !crate::routes::split::top_only(plan)
+        && plan.view_nodes().any(|(site, node)| {
+            emitted_node(plan, &node) && crate::routes::split::owns_modal_presentation(plan, site)
+        });
+    let record = ops.record || sheet && crate::routes::expanded(plan);
+    let stack = ops.stack || sheet && !record;
+    if !(ops.tab || record || stack || ops.depth) {
         return if ops.top {
             fixed_entry(runner, None)
         } else {
@@ -508,17 +516,17 @@ pub(crate) fn fixed_reads(plan: &Plan, runner: &DevStyleSnapshot) -> Result<Stri
     if ops.depth {
         js.push_str(&format!("const visitCount={};", tab.stack.len()));
     }
-    if ops.record {
+    if record {
         js.push_str(&format!("const nav={};", inline(tab.router)));
-        if ops.stack || ops.top {
+        if stack || ops.top {
             js.push_str(&format!("nav.stack=nav[1][{}][1];", tab.index));
         }
-    } else if ops.stack || ops.tab {
+    } else if stack || ops.tab {
         let mut fields = Vec::new();
         if ops.tab {
             fields.push(format!("0:{}", inline(tab.name)));
         }
-        if ops.stack || ops.top {
+        if stack || ops.top {
             fields.push(format!("stack:{}", inline(&Value::List(tab.stack.clone()))));
         }
         js.push_str(&format!("const nav={{{}}};", fields.join(",")));

@@ -8,7 +8,7 @@ use ExtendedLayout from "./extended-layout.contract"
 use DocumentScreen, DocumentLayers from "./dialog.contract"
 use PopoverScreen, PopoverPanel, AdaptivePanel from "./popover.contract"
 use ExtendScreen from "./extend.contract"
-use EdgeArt, IgnoreEdges, PaddingScreen, AdditionalScreen, GeometryScreen, KeyboardList, KeyboardResize, KeyboardEdges, edgeNames, KeyboardTracking, Composer, Ancestors, AncestorSheet, FittedPanes, Camera, Segments, Strip, Carousel, VerticalBar, BottomToolbar, InlineTitle, LargeTitle, PushedTitle, HeaderSearch, More, StatusBar, FullScreen, FullScreenCover, NestedSheets, OuterSheet, InnerSheet, PageScreen, PageSheet, FittedScreen, FittedSheet, FormScreen, FormSheet, DetentScreen, DetentSheet from "./safe-areas.contract"
+use EdgeArt, IgnoreEdges, PaddingScreen, AdditionalScreen, GeometryScreen, KeyboardList, KeyboardResize, KeyboardEdges, edgeNames, KeyboardTracking, Composer, Ancestors, AncestorSheet, FittedPanes, Camera, Segments, Strip, Carousel, VerticalBar, BottomToolbar, InlineTitle, LargeTitle, PushedTitle, HeaderSearch, More, StatusBar, FullScreen, FullScreenCover, NestedSheets, OuterSheet, InnerSheet, PageScreen, PageSheet, FittedScreen, FittedSheet, FormScreen, FormSheet, ResultsSheet, DetentScreen, DetentSheet from "./safe-areas.contract"
 use ScrollPolicies, MovingEdge, Margins from "./scroll-policies.contract"
 use ArrangementScreen from "./arrangement.contract"
 use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
@@ -48,6 +48,7 @@ routes nav:
       fitted-cover "/safe-areas/sheet-fitted/sheet" modal detents="fit-content"
     sheet-form "/safe-areas/sheet-form":
       form-cover "/safe-areas/sheet-form/sheet" modal sizing="form"
+      results "/safe-areas/sheet-form/results" modal sizing="form" width=640 detents="fit-content large"
     edge-art "/safe-areas/edge-art"
     extend "/safe-areas/extend"
     ignore "/safe-areas/ignore"
@@ -262,6 +263,8 @@ component DuoLab:
     nav = push(nav, path("fitted-cover"))
   action openFormScreen:
     nav = push(nav, path("sheet-form"))
+  action presentResults:
+    nav = push(nav, path("results"))
   action presentForm:
     nav = push(nav, path("form-cover"))
   action openDocument:
@@ -661,7 +664,9 @@ component DuoLab:
               if entry.name == "fitted-cover":
                 FittedSheet(routeKey=`${entry.id}`, viewportHeight=viewport.height, close=back)
               if entry.name == "sheet-form":
-                FormScreen(routeKey=`${entry.id}`, open=presentForm)
+                FormScreen(routeKey=`${entry.id}`, open=presentForm, results=presentResults)
+              if entry.name == "results":
+                ResultsSheet(routeKey=`${entry.id}`, close=back)
               if entry.name == "form-cover":
                 FormSheet(routeKey=`${entry.id}`, close=back)
               if entry.name == "edge-art":

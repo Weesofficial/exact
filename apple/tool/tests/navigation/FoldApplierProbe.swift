@@ -92,7 +92,7 @@ final class SceneRevision {
   var children: [UInt32] = []
   var entries: [ExactSceneEntry] = []
   var labels: [UInt32: String] = [:]
-  var presented: [UInt32] { Array(labels.keys) }
+  var presented: [UInt32] { Array(labels.keys) + paints.map(\.node) }
   var glyphNodes: [UInt32] = []
   var removals: [ExactSceneRemoval] = []
   var texts: [ExactSceneText] = []
@@ -136,9 +136,9 @@ final class Snapshot {
     let source = nameSource[id] ?? id
     return labels[source] ?? text(source)
   }
-  func scrollExtent(_ id: UInt32) -> CGSize {
+  func scrollExtent(_ id: UInt32, inset: CGFloat) -> CGSize {
     let bottom = children(id).compactMap { nodes[$0]?.frame.maxY }.max() ?? 0
-    return CGSize(width: nodes[id]?.frame.width ?? 0, height: bottom)
+    return CGSize(width: nodes[id]?.frame.width ?? 0, height: bottom - inset)
   }
   func font(_ id: UInt32) -> Float? { nil }
   func role(_ id: UInt32) -> SceneRole {
@@ -209,7 +209,14 @@ final class PlatformControl: UIButton {
   }
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 }
-final class PlatformScroll: UIScrollView {}
+typealias SceneScroll = PlatformScroll
+final class PlatformScroll: UIScrollView {
+  var portBorder: CGFloat = 0
+  var material: UIVisualEffectView?
+}
+@MainActor func materialMountTargetHook(_: SessionView, _ view: UIView) -> UIView {
+  (view as? PlatformScroll)?.material?.contentView ?? view
+}
 final class SceneProgressView: UIProgressView {}
 final class SceneActivityIndicator: UIActivityIndicatorView {}
 typealias RowRecyclePlan = [(old: UInt32, new: UInt32)]
@@ -299,7 +306,9 @@ final class SessionView: UIView {
     snapshot?.glyphNodes.contains(id) == true ? GlyphLabel.self : nil
   }
   func updateHover(_ view: UIView, _ node: ExactSceneNode) {}
+  var border: CGFloat = 0
   func style(_ id: UInt32) {
+    (views[id] as? PlatformScroll)?.portBorder = border
     guard id == 10, let node = snapshot?.node(id) else { return }
     let layer =
       layers[10]
@@ -577,6 +586,44 @@ struct FoldApplierProbeMain {
     check(
       list.views[lastID] === last && last.convert(CGPoint.zero, to: list).y == before.y - 8,
       "the column left the last row behind")
+    // A paint-only change leaves the scene frames and the viewless wrapper intact.
+    let port = SessionView(frame: window.bounds)
+    port.snapshot = Snapshot()
+    let mount = SceneRevision()
+    mount.children = [1, 2, 3]
+    mount.nodes = [
+      .init(
+        node: 1, flags: SceneFlag.scrolls, children_offset: 1, children_count: 1,
+        width: 120, height: 80),
+      .init(
+        node: 2, tier: .nothing, children_offset: 2, children_count: 1, x: 12, y: 10,
+        width: 96, height: 320),
+      .init(node: 3, y: 20, width: 96, height: 300),
+    ]
+    _ = try! port.apply(mount)
+    let scroll = port.views[1] as! PlatformScroll
+    scroll.contentOffset.y = 50
+    for b: CGFloat in [6, 2, 0] {
+      if b == 2 {
+        let effect = UIVisualEffectView(effect: UIBlurEffect(style: .regular))
+        scroll.addSubview(effect)
+        scroll.material = effect
+      }
+      let change = SceneRevision()
+      change.header.whole = 0
+      change.children = [1]
+      change.paints = [.init(node: 1)]
+      port.border = b
+      _ = try! port.apply(change)
+      check(scroll.frame == mount.nodes[0].frame.insetBy(dx: b, dy: b), "border missed the port")
+      if let effect = scroll.material {
+        check(port.views[3]?.superview === effect.contentView, "row missed the material")
+      }
+      check(port.views[3]?.frame.origin == CGPoint(x: 12 - b, y: 30 - b), "border missed a row")
+      check(
+        scroll.contentSize.height == 330 - b && scroll.contentOffset.y == 50,
+        "border missed the retained document")
+    }
     print("FOLD_APPLIER_PASSED")
     exit(0)
   }

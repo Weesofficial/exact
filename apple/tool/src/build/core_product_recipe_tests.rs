@@ -653,9 +653,9 @@ fn grouped_reorder_links_focus_and_row_lookup_only_for_a_bound_list() {
 #[test]
 fn field_defaults_select_a_per_app_reader_outside_the_shared_catalogue() {
     for simulator in [false, true] {
-        assert!(archive_recipes(simulator)
+        assert!(archive_recipes(simulator).iter().all(|args| args
             .iter()
-            .all(|args| args.iter().any(|s| s.contains("exact_no_field_defaults"))));
+            .any(|s| s.contains("exact_no_field_defaults") && s.contains("exact_no_functions"))));
     }
     let plan = contract::compile_path(&crate::root().join("apps/notes/app.contract")).unwrap();
     for development in [false, true] {

@@ -17,11 +17,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-/**
- * HWUI RenderNode-backed scene canvas with native OverScroller physics, API 35+ adaptive
- * refresh rate velocity hints, quiet-interval scroll filtering, hardware BitmapShader
- * rounded imagery, and native AccessibilityNodeProvider.
- */
+/** HWUI scene canvas with native scrolling, adaptive refresh hints and virtual accessibility nodes. */
 class ExactCanvasView(
     context: Context,
     internal val scene: SceneState,
@@ -106,14 +102,6 @@ class ExactCanvasView(
         },
         onTransformsChanged = { ax.onVisibilityGeometryChanged() },
     )
-    private val ax: CanvasAccessibility = CanvasAccessibility(
-        this,
-        scene,
-        gestures,
-        onPress,
-        onScrollAction = ::applyScrollStep,
-    )
-
     internal val primitives = CanvasPrimitives(density, measurer, vectors, themeState)
 
     private val scroller = OverScroller(context)
@@ -147,6 +135,13 @@ class ExactCanvasView(
     private val ripple = PressRipple(rippleLayer, density)
     private var rippleNodeId = 0
     private var rippleNodeGen = 0
+    private val ax: CanvasAccessibility = CanvasAccessibility(
+        this,
+        scene,
+        gestures,
+        if (PRESS_DETAIL) rippleLayer.accessiblePress(onPress) else onPress,
+        onScrollAction = ::applyScrollStep,
+    )
 
     init {
         if (GESTURE_TRANSFORMS || EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_ENABLED) {
@@ -837,8 +832,7 @@ class ExactCanvasView(
             if (node.renderDirty || rn.width != rw || rn.height != rh || !rn.hasDisplayList()) {
                 rn.setPosition(0, 0, rw, rh)
                 val rec = rn.beginRecording(rw, rh)
-                // Allow one nested RenderNode tier inside tall multi-child containers (e.g. stress branches)
-                // so a single leaf mutation re-records only its enclosing group instead of all 64+ leaves.
+                // One nested RenderNode limits re-recording to the group containing the changed leaf.
                 val nestChildren = cacheDepth == 0 && node.children.size >= 4 && hPx >= 180f * density
                 drawNodeBody(rec, node, wPx, hPx, childrenCanCache = nestChildren, childCacheDepth = cacheDepth + 1)
                 rn.endRecording()
@@ -1135,6 +1129,7 @@ class ExactCanvasView(
     override fun onTouchEvent(event: MotionEvent): Boolean = handleTouch(event, null)
 
     private fun processTouch(event: MotionEvent, handoffHit: CanvasHitResult?): Boolean {
+        if (PRESS_DETAIL) rippleLayer.observeTouch(event)
         val action = event.actionMasked
         if (LAYOUT_PANS && action != MotionEvent.ACTION_MOVE) downHit?.discardPans()
         if (action == MotionEvent.ACTION_DOWN) {
@@ -1334,7 +1329,14 @@ class ExactCanvasView(
                         video.tap()
                     } else {
                         ripple.release()
-                        onPress(downTargetRev, downTargetId, downTargetGen)
+                        if (PRESS_DETAIL && event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) &&
+                            !(DATE_PICKERS && scene.isPicker(downTargetId))
+                        ) {
+                            val detail = rippleLayer.releaseCount(event, downTargetId, downTargetGen)
+                            onGestureCommit(downTargetRev, downTargetId, downTargetGen, ACTIVATE, "0,0,0,$detail")
+                        } else {
+                            onPress(downTargetRev, downTargetId, downTargetGen)
+                        }
                     }
                 } else if (downTargetId != 0 && rippleNodeId == downTargetId) {
                     clearPressRipple()
@@ -1446,6 +1448,7 @@ class ExactCanvasView(
         cancelActiveInteractionForPredictiveBack()
         if (ExactPredictiveBack.ENABLED) cancelPredictiveBackImmediate(clearGestureFence = true)
         clearPressRipple()
+        if (PRESS_DETAIL) rippleLayer.tag = null
         ax.detach()
         super.onDetachedFromWindow()
         symbols.clear()

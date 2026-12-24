@@ -3,15 +3,19 @@
 
 #[cfg(windows)]
 fn main() -> Result<(), String> {
-    let mut args = std::env::args_os().skip(1);
-    let path = args
-        .next()
-        .filter(|_| args.len() <= 1)
-        .ok_or("usage: exact-windows <app.plan> [url]")?;
-    let url = args.next().unwrap_or_else(|| "/".into());
-    let url = url.to_str().ok_or("expected a Unicode URL")?;
-    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {path:?}: {e}"))?;
-    exact_windows::run_preview(&bytes, url).map_err(|e| format!("{path:?}: {e}"))
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let (path, url) = match args.as_slice() {
+        [path] if path != "--check" => (path, Some("/")),
+        [flag, path] if flag == "--check" => (path, None),
+        [path, url] => (path, Some(url.to_str().ok_or("expected a Unicode URL")?)),
+        _ => return Err("usage: exact-windows <app.plan> [url] or --check <app.plan>".into()),
+    };
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {path:?}: {e}"))?;
+    match url {
+        Some(url) => exact_windows::run_preview(&bytes, url),
+        None => exact_windows::Program::preview(&bytes, "/").map(drop),
+    }
+    .map_err(|e| format!("{path:?}: {e}"))
 }
 
 #[cfg(not(windows))]

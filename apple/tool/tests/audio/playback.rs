@@ -7,8 +7,9 @@ fn foreground_audio_loops_pauses_and_releases_on_retirement() {
         .unwrap();
     let files = include_str!("../../../image-pipeline/ExactAppFiles.swift");
     let probe = include_str!("../AudioPlayback.swift");
+    let policy = exact_apple_tool::admit::Playback::default().swift();
     check_simulator_probe(
-        &format!("{view}\n{files}\n{probe}"),
+        &format!("{policy}{view}\n{files}\n{probe}"),
         "audio playback passed",
     );
 }
@@ -42,4 +43,31 @@ fn foreground_audio_symbols_are_absent_from_hello() {
         }
         assert!(!symbols.contains("SceneVideoView"));
     }
+}
+
+#[test]
+fn only_audible_players_continue_and_a_system_pause_survives_foregrounding() {
+    let policy = exact_apple_tool::admit::Playback {
+        audio: true,
+        video_policy: true,
+        background: true,
+        exclusive: true,
+    }
+    .swift();
+    let files = include_str!("../../../image-pipeline/ExactAppFiles.swift");
+    let audio = include_str!("../../../video/Audio.swift")
+        .split_once("extension SessionView {")
+        .unwrap()
+        .0;
+    let video = include_str!("../../../video/VideoView.swift")
+        .split_once("extension SessionView {")
+        .unwrap()
+        .0;
+    let controls = include_str!("../../../video/PlaybackControls.swift");
+    let clip = include_bytes!("../../../../host/macos/tests/mail/clip.mp4");
+    let probe =
+        include_str!("../BackgroundPlayback.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
+    let host = format!("{policy}{files}\n{audio}\n{video}\n{controls}")
+        .replace(".setActive(true)", ".recordActivation()");
+    check_simulator_probe(&format!("{host}\n{probe}"), "background playback passed");
 }

@@ -6,7 +6,7 @@ use std::{collections::HashMap, path::PathBuf};
 
 #[cfg(test)]
 #[path = "../tests/player/app.rs"]
-mod tests;
+mod player_tests;
 
 const MAX_TRACKS: usize = 32;
 const MAX_BYTES: u64 = 64 << 20;

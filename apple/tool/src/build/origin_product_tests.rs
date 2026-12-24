@@ -33,6 +33,43 @@ fn origin_archives_have_distinct_directories_under_a_shared_target() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn origin_archive_matches_the_swift_press_reader() {
+    let out = tempfile::tempdir().unwrap();
+    for press_detail in [false, true] {
+        let hooks = swift_hooks::SwiftHooks {
+            press_detail,
+            ..Default::default()
+        };
+        let mut swift = String::new();
+        hooks.emit(&mut swift);
+        let selected = crate::selection::OriginArchive {
+            collection: OriginCollection::Flat,
+            paged_code: false,
+            field_defaults: false,
+        };
+        let catalogue = if press_detail { "rust-native" } else { "rust" };
+        let (_, args) = origin_product::command(
+            out.path(),
+            catalogue::target(true),
+            (catalogue, "shown"),
+            (false, selected, &hooks),
+        )
+        .unwrap();
+        let reads = swift.contains("tapCount");
+        assert_eq!(reads, press_detail);
+        for flag in [
+            "exact_press_detail",
+            "exact_native",
+            "exact_typography",
+            "-press-detail",
+        ] {
+            assert_eq!(args.iter().any(|arg| arg.contains(flag)), reads, "{args:?}");
+        }
+    }
+}
+
 #[test]
 fn scroll_reports_use_the_origin_session_for_every_callback() {
     let (mut header, mut swift) = (String::new(), String::new());
@@ -710,7 +747,7 @@ fn origin_product_links_once_and_ordinary_products_keep_their_bytes() -> Result<
         catalogue::target(RELEASE.simulator),
         "rust",
         "shown",
-        (false, selected, false),
+        (false, selected, &Default::default()),
     )?;
     assert!(archive.is_file());
     let seed = SeedDirectory::new("wrong-archive")?;

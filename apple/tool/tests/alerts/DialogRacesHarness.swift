@@ -95,6 +95,7 @@ final class SessionView: UIView {
   var views: [UInt32: UIView] = [:]
   var departingLayers = Set<CALayer>()
   var events: [(UInt32, SceneNativeEvent)] = []
+  var lastClose: ExactSceneTarget?
   lazy var dialogues = DialogHost(self)
   func worked(_ kind: String, _ id: UInt32) {}
   func refuse(_ msg: String) {}
@@ -102,6 +103,7 @@ final class SessionView: UIView {
     _ input: NativeTarget, _ kind: SceneNativeEvent, request: UInt64 = 0, value: String = "",
     reportError: Bool = true
   ) -> Bool {
+    if kind == .close { lastClose = input.target }
     events.append((input.target.node, kind))
     return true
   }
@@ -1413,6 +1415,46 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       )
       s.all.removeAll { $0 == 74 || $0 == 75 }
       d.refresh(replaced: [], animated: false)
+    }
+
+    if shouldRun("posted_close") {
+      let cases: [(rebound: Bool, secondClose: AlertClose?)] = [
+        (false, nil), (true, nil), (false, .immediate), (false, .afterPostedTurn),
+      ]
+      for (rebound, secondClose) in cases {
+        let id: UInt32 = 76
+        await presentTriple([id])
+        rootVC.dismiss(animated: false)
+        let closed = await waitUntil { rootVC.presentedViewController == nil }
+        d.close(id, timing: .afterPostedTurn)
+        let revision = s.header.revision
+        s.header.revision += 1
+        if rebound {
+          s.nodes[id]!.generation += 1
+          d.refresh(replaced: [id], animated: false)
+        }
+        d.show(id, animated: false)
+        check(closed && d.presentedChain() == [id], "sheet did not reopen")
+        if let secondClose {
+          UIView.performWithoutAnimation { d.close(id, timing: secondClose) }
+        }
+        await drain()
+        if secondClose != nil {
+          check(
+            host.events.count == 1 && host.lastClose?.revision == s.header.revision,
+            "reopening then closing in one turn delivered a stale Close")
+        } else if !rebound {
+          check(host.events.isEmpty, "delayed close reached reopened sheet")
+        } else {
+          check(
+            host.events.count == 1 && host.lastClose?.node == id
+              && host.lastClose?.generation == 1 && host.lastClose?.revision == revision,
+            "reusing a node lost the original Close target")
+        }
+        d.dispose()
+        s.all.removeAll()
+        await clearRoot()
+      }
     }
 
     _ = window

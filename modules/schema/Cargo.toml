@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 exact-grants = { path = "../../grants" }
 exact-plan = { path = "../../plan" }
+exact-schema = { path = "../../kernel/schema" }
 contract-syntax = { path = "../../contract/syntax" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

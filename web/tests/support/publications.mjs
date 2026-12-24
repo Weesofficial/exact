@@ -1,5 +1,6 @@
 import { test, expect } from 'bun:test';
 import { countMagentaPixels } from '../routes/covering-descendants.mjs';
+import { registerRoutedForms } from './routed-forms.mjs';
 import { duoGuest } from './duo-guest.mjs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -39,6 +40,7 @@ async function storageChange(page, change) {
 }
 
 export function registerPublications(build, visit, read, cli) {
+  registerRoutedForms(build, visit);
   function traceBoot(out) {
     return readFileSync(join(out, 'index.html'), 'utf8')
       .replace('api=_boot(1,iu)', 'window.booted=true;$&');

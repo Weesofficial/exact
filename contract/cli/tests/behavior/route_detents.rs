@@ -229,3 +229,42 @@ fn refuses_invalid_fields_on_both_targets() {
         }
     }
 }
+
+#[test]
+fn form_width_is_a_positive_literal_on_supported_hosts() {
+    let path = entry();
+    let source = SOURCE.replace(
+        "modal-on-compact:",
+        r#"modal-on-compact width=640.5 sizing="form":"#,
+    );
+    let (plan, map) = contract::compile_path_source_mapped(&path, &source).unwrap();
+    assert!(plan.route_splits.is_empty());
+    let mut session = CompileSession::new();
+    session.set_contract_overlay(&path, source.as_str());
+    for &host in contract::MODULE_TARGETS {
+        let checked = session.check_target(&path, Some(host), &mut Default::default());
+        let built = contract::check_plan_target(&plan, host, Some(&map), &path);
+        let saved = contract::check_plan_target(&plan, host, None, &path);
+        if matches!(host, "ios" | "macos" | "web") {
+            checked.unwrap();
+            built.unwrap();
+            saved.unwrap();
+        } else {
+            let errors = built.unwrap_err();
+            let error = &errors[0];
+            assert_eq!(error.span.line, 4);
+            assert_eq!(checked.err().unwrap()[0].span, error.span);
+            assert_eq!(saved.unwrap_err()[0].message, error.message);
+            assert!(error.message.contains(host) && error.message.contains("Omit `width`"));
+        }
+    }
+    for bad in ["0", "-1", r#""640""#, "true", "desired"] {
+        assert!(
+            contract::compile(&source.replace("640.5", bad)).is_err(),
+            "{bad}"
+        );
+    }
+    for sizing in ["", r#"sizing="page""#] {
+        assert!(contract::compile(&source.replace(r#"sizing="form""#, sizing)).is_err());
+    }
+}

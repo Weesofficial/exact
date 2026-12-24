@@ -433,6 +433,20 @@ extension FrameObserver {
   @MainActor func moveWalkScroll(
     _ step: [String: String], _ scroll: UIScrollView?, _ h: SessionView
   ) {
+    if let width = step["window-width"].flatMap(Double.init), let window = h.window {
+      if #available(iOS 17.0, *) {
+        window.traitOverrides.horizontalSizeClass = width < 600 ? .compact : .regular
+      }
+      let height = step["window-height"].flatMap(Double.init) ?? window.bounds.height
+      window.frame.size = CGSize(width: width, height: height)
+      window.layoutIfNeeded()
+    }
+    if let y = step["sheet-offset"].flatMap(Double.init),
+      let sheet = h.modals.navigation.values.first,
+      let port = sheet.topViewController?.contentScrollView(for: .top)
+    {
+      port.contentOffset.y = y - port.adjustedContentInset.top
+    }
     if let change = step["guide-list"], let list = guideList(h) {
       exerciseList(change, list)
     }

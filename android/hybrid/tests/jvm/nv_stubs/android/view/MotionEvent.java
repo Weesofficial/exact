@@ -116,6 +116,8 @@ public final class MotionEvent {
     }
     public long getDownTime() { return downTime; }
     public long getEventTime() { return eventTime; }
+    public int getDeviceId() { return 1; }
+    public int getToolType(int index) { return 1; }
     public int getSource() { return source; }
     public void setSource(int src) { this.source = src; }
     public boolean isFromSource(int sourceClass) { return (source & sourceClass) == sourceClass; }

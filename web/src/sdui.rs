@@ -81,6 +81,10 @@ pub fn brotli_size(source: &str) -> usize {
 }
 
 #[cfg(test)]
+#[path = "sdui/chart_tests.rs"]
+mod chart_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::path::Path;
@@ -210,7 +214,7 @@ console.log("OK");
         run(script);
     }
 
-    const DOCUMENT: &str = r#"
+    pub(super) const DOCUMENT: &str = r#"
 function makeMockDoc() {
   function mk(tag, ns = null) {
     return {
@@ -243,7 +247,7 @@ assert.throws(() => createSafeSvg(doc, "path", { fill: "url(#raw-author-id)" }),
 if (svgDefId(7, "area") === svgDefId(8, "area")) throw new Error("SubArenaId defs collision");
 if (svgLocalRef(7, "area") !== "url(#x3a-7-area)") throw new Error("Unexpected namespaced ref");
 
-// Mount area chart and verify native HTML axes + O(log P) scrubbing with zero engine wakes.
+// Mount area chart and verify native HTML axes + scrubbing with zero engine wakes.
 const host = doc.createElement("div");
 const pts = Array.from({ length: 30 }, (_, i) => ({ x: i + 1, y: 400000 * (1 - (i + 1) / 30) }));
 const mounted = mountChart(doc, host, { arenaId: 42, mark: 2, points: pts, width: 320, height: 160 });

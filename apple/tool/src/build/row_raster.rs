@@ -237,7 +237,9 @@ impl SwiftHooks {
             }
             sources.swift(true, "swift/GestureBridge");
         }
+        // Raster rows dispatch a node id without the touch that ended on the button.
         self.row_raster = self.row_recycle
+            && !self.press_detail
             && enabled(
                 app_dir,
                 "EXACT_APPLE_ROW_RASTER",

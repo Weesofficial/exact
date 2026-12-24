@@ -306,8 +306,14 @@ component Choice(id: string, choose: action):
                 .unwrap();
             assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("two")));
         }
-        live.dispatch(one, EventKind::Press, None).unwrap();
-        assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("one0/0/0")));
+        // A key activation must not inherit a click, even at the viewport origin.
+        let mut key_opens_chat = |payload| {
+            live.dispatch(one, EventKind::Press, payload).unwrap();
+            live.slot_by_name("chosen") == Some(&Value::str("one0/0/0"))
+        };
+        assert!(key_opens_chat(None));
+        let seeded_click = mouse_record(0, 0., 0., 1.);
+        assert!(!key_opens_chat(Some(seeded_click)));
     }
 }
 

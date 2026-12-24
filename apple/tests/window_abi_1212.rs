@@ -467,6 +467,19 @@ component NotFound
             -1
         );
 
+        // A delayed dismissal of an earlier multi-page sheet must leave this visit alone.
+        let dismiss = |visit| {
+            assert!(exact_apple_session::exact_session_dismiss_modal(
+                session, visit, 2
+            ));
+            assert!(exact_apple_session::exact_session_run(session));
+            let mut len = 0;
+            let url = exact_session_url(session, &mut len);
+            core::slice::from_raw_parts(url, len).to_vec()
+        };
+        assert_eq!(dismiss(u64::MAX), b"/edit");
+        assert_eq!(dismiss(modal.visit), b"/");
+
         exact_snapshot_free(snap);
         exact_session_free(session);
         exact_app_destroy(app);

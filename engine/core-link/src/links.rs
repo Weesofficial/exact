@@ -30,7 +30,8 @@ pub const DYNAMIC: Links = Links {
         true,
     )
     .with_refusals()
-    .with_field_defaults(),
+    .with_field_defaults()
+    .with_functions(),
     product: None,
     clipboard: Some(exact_core_plan::admit_clipboard::<true>),
     opcodes: exact_core_eval::supports,

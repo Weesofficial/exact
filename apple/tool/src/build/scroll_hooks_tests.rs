@@ -542,3 +542,50 @@ component App:
         assert_eq!(crate::selection::colour_scopes(&plan), expected, "{source}");
     }
 }
+
+#[test]
+fn only_smooth_element_reveals_at_the_end_link_the_display_link() {
+    let smooth = r#"block="end", behavior="smooth""#;
+    for (container, options, enabled) in [
+        ("list", smooth, true),
+        (
+            "scroll",
+            r#"block="end", inline="center", behavior="smooth""#,
+            true,
+        ),
+        ("column", smooth, false),
+        ("scroll", r#"block="center", behavior="smooth""#, false),
+        ("list", r#"block="end", behavior="instant""#, false),
+        ("list", r#"behavior="smooth""#, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  action reveal:
+    scrollIntoView("last", {options})
+  view:
+    {container} height=120:
+      button id="last" press=reveal:
+        text "Reveal"
+"#
+        ))
+        .unwrap();
+        let mut links = String::new();
+        SwiftHooks {
+            scroll: crate::selection::native(&plan, "Scroll"),
+            row_recycle: crate::selection::reports(&plan),
+            owner: crate::build::swift_hooks::owner_policy(&plan),
+            ..Default::default()
+        }
+        .emit(&mut links);
+        assert_eq!(
+            links.contains("typealias PlatformScroll = EndRevealScroll"),
+            enabled,
+            "{container} {options}"
+        );
+        assert_eq!(
+            links.contains("extension SessionView: UIScrollViewDelegate"),
+            enabled && container == "scroll",
+            "{container} {options}"
+        );
+    }
+}

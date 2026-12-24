@@ -405,6 +405,28 @@ final class Observe: XCTestCase {
   }
 
   @MainActor
+  func testPressDetail() {
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.hold-press-core.release")
+    app.launch()
+    defer { app.terminate() }
+    let button = app.buttons["Talk"]
+    let status = app.staticTexts["counts"]
+    button.press(forDuration: 0.67)
+    XCTAssertEqual(status.label, "Counts 1 opens 0")
+    app.typeKey("s", modifierFlags: [.command, .shift])
+    XCTAssertEqual(status.label, "Counts 10 opens 1")
+  }
+
+  @MainActor
+  func testDoubleTapDetail() {
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.hold-press-core.release")
+    app.launch()
+    defer { app.terminate() }
+    app.buttons["Talk"].doubleTap()
+    XCTAssertEqual(app.staticTexts["counts"].label, "Counts 12 opens 0")
+  }
+
+  @MainActor
   func testDoubleTapInScaledBox() {
     let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.hold-press-core.release")
     app.launch()

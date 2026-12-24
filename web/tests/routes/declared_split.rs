@@ -558,6 +558,28 @@ fn published_pushing_list_requires_a_declared_split() {
 }
 
 #[test]
+fn cold_form_uses_the_visited_routes_width_and_first_detent() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = CONTRACT.replace(
+        r#"sheet "/sheet""#,
+        r#"extra "/extra" modal sizing="form" width=640 render=build
+    sheet "/sheet" modal sizing="form" width=640 detents="fit-content""#,
+    );
+    app_at(temp.path(), &source);
+    for dev in [false, true] {
+        let html = fs::read_to_string(publish(temp.path(), dev).join("sheet/index.html")).unwrap();
+        let sheet = pane(&html, "sheet");
+        assert!(sheet.contains(r#"data-sheet-width="640""#), "{sheet}");
+        assert!(
+            sheet.contains(r#"navigationdetent="fit-content""#),
+            "{sheet}"
+        );
+        assert!(!pane(&html, "list").contains("data-sheet-width"));
+        assert_eq!(html.matches("--sheet-width:640px").count(), 1);
+    }
+}
+
+#[test]
 fn sheet_local_insets_require_both_a_detent_and_a_reader() {
     let temp = tempfile::tempdir().unwrap();
     for detent in [false, true] {

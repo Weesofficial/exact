@@ -145,3 +145,30 @@ fn seeded_tx_scalar_leaf_elision_and_cost_soundness() {
         "LoadDerive / list-equality / structural region must still retain kept()"
     );
 }
+
+#[test]
+fn shared_arithmetic_counts_toward_the_scalar_leaf_limit() {
+    let source = r#"type Row = { x: number }
+fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7
+component App:
+  state rows = [Row(x=1)]
+  view:
+    column:
+      for row in rows key=row.x:
+        text `${score(row.x, 1)}`
+        text `${score(row.x, 1) + score(row.x, 2) + score(row.x, 3)}`
+"#;
+    let compiled = contract::compile(source).unwrap();
+    assert_eq!(compiled.functions.len(), 1);
+    let plan = Plan::new(&compiled);
+    let leaves: Vec<_> = plan
+        .bindings
+        .iter()
+        .filter(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_kernel_style::PropId::Text as u16
+        })
+        .map(|b| is_proven_o1_scalar_leaf(&plan, b.expr))
+        .collect();
+    assert_eq!(leaves, [true, false]);
+}

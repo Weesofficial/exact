@@ -1942,12 +1942,33 @@ action and its bound arguments before checking whether the action needs
 this record. Two uses of one row can have different signatures. Fill an
 unsupplied record with false modifiers, zero client coordinates and a
 zero click count for keyboard or assistive activation without a pointer.
-On web and AppKit, `detail` is the platform click count. Refuse reads at
-check time on hosts that cannot distinguish these activations. An AppKit
-mouse activation carries finite client x and y, the four integral
-modifier bits and a positive integer click count, in that order. Check
-the payload before action delivery. Bind the fields in declaration order
-and retain the original input for replay.
+On web and AppKit, `detail` is the platform click count. On iOS a
+`UIControl` reads `tapCount` from the ending touch of its `touchUpInside`
+event. The Android canvas counts accepted releases on the same mounted
+target from the same pointer source within the platform double-tap time
+and distance. An interrupted sequence breaks the count. A release after
+a hold can still be a click. A shortcut without a pointer supplies zero.
+
+Check each press that reads `detail`, including through a component action
+prop. Refuse the read on native alert buttons on both mobile hosts and
+on native navigation bar, toolbar, tab bar and menu items on iOS. Their
+callbacks carry no touch. On iOS, interactive glass backgrounds and
+segmented radio groups also forward the action without its touch. Use
+an ordinary button on the page when the action needs a count. Products
+that link the iOS press reader keep live list rows so the button gets
+the ending touch even in a device release build.
+
+A native pointer activation carries finite client x and y, the four
+integral modifier bits and a positive integer click count, in that order.
+UIKit and Android leave the coordinates and modifiers at their defaults.
+Check the payload before action delivery. Bind the fields in declaration
+order and retain the original input for replay. Only link the mobile
+count reader when a press can take the record.
+
+The host applies a displayed dialog or popover invocation. If its button
+has no press handler, accept the activation with or without a count.
+Dispatching a second press could refuse the popover or change the modal
+stack before the host acts.
 
 On a desktop display, queue a completed primary click as `MousePress`
 (LLP 1231 D11). Require finite layout coordinates and a mask in

@@ -190,7 +190,7 @@ fn def_timers(
 ///
 /// The callback runs inside the caller's existing `turn(...)` started by the child's event
 /// handler (so nested turns are never opened) and receives any remaining parameters from
-/// the child (`p<k>, ...`).
+/// the child (`p<k>, ...`), then the event when a callback acts on it.
 fn emit_action_prop_arg(
     plan: &Plan,
     act_id: exact_plan::ComponentUseActionsId,
@@ -208,6 +208,16 @@ fn emit_action_prop_arg(
     let rem_params: Vec<String> = (0..remaining)
         .map(|i| format!("p{}", curried_count + i))
         .collect();
+    // The handler that calls the prop refuses an event that cannot be acted on.
+    let event = |action| crate::commands::callback_event(plan, action, None).unwrap_or_default();
+    let acts = event(ua.target);
+    // A key handler leaves the event to a prop that acts on it for some use. The callback of
+    // another use stops the key, as the handler does by itself.
+    let prop = plan
+        .def_frame(plan.component_use(use_id).def)
+        .map(|frame| exact_plan::ActionsId(frame.action_props.start + index as u32));
+    let stops = acts.is_none() && prop.and_then(event).is_some();
+    let event = acts.clone().or_else(|| stops.then(|| "e".to_owned()));
     let mut curried_vals = Vec::with_capacity(curried_count);
     // The caller evaluates every argument before it checks one.
     let mut checks = String::new();
@@ -236,11 +246,12 @@ fn emit_action_prop_arg(
             for ci in 0..curried_count {
                 passed.push(format!("p{ci}"));
             }
-            passed.extend(rem_params.iter().cloned());
+            passed.extend(rem_params.iter().cloned().chain(acts));
             format!("$f[{caller_action_idx}]({});", passed.join(","))
         } else {
             let mut action_scope = scope.clone();
             action_scope.ordered = true;
+            action_scope.callback_event = acts.is_some();
             census.action_expression(plan, ua.target, &action_scope, &site)
         };
     for (index, param) in target.params.iter().enumerate().skip(curried_count) {
@@ -251,10 +262,14 @@ fn emit_action_prop_arg(
         }
     }
     let mut inner = checks + &call_body;
+    if stops {
+        inner.insert_str(0, "e?.stopPropagation();");
+    }
     for (ci, val) in curried_vals.into_iter().enumerate().rev() {
         inner = format!("((p{ci})=>{{{inner}}})({val});");
     }
-    format!("({})=>{{{inner}}}", rem_params.join(","))
+    let params: Vec<_> = rem_params.into_iter().chain(event).collect();
+    format!("({})=>{{{inner}}}", params.join(","))
 }
 
 /// The fill reads state in its caller. Replace the innermost use with the outlet so that
@@ -479,7 +494,7 @@ pub(crate) mod tests {
     }
 
     #[track_caller]
-    fn component_page(manifest: &str, source: &str) -> String {
+    pub(super) fn component_page(manifest: &str, source: &str) -> String {
         let (dir, result) = build_app(manifest, source, false);
         assert_eq!(result.exit_code, 0, "{result:?}");
         std::fs::read_to_string(dir.path().join("out/index.html")).unwrap()

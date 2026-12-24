@@ -1005,44 +1005,27 @@ pub fn compile_applier_probe(
     fs::write(&applier_path, &applier_src).unwrap();
     let extents = scroll_methods();
     let hooks = exact_apple_tool::build::emit_fold_hooks(true);
-    fs::write(&links_path, format!("{hooks}\n{extents}\n")).unwrap();
+    let style = include_str!("../../../swift/Style.swift");
+    let border = &style[style.find("  @MainActor func scrollBorder(").unwrap()..];
+    let (border, _) = border.split_once("\n#endif").unwrap();
+    fs::write(&links_path, format!("{hooks}\n{extents}\n{border}\n")).unwrap();
 
     let compile = |applier: &Path, probe: &Path, out: &Path| {
-        let files = [applier, fold_path, &links_path, &no_test_ids, probe];
-        let mut args = vec![
-            "--sdk".to_owned(),
-            "iphonesimulator".to_owned(),
-            "swiftc".to_owned(),
-            "-parse-as-library".to_owned(),
-            "-sdk".to_owned(),
-            sdk.to_owned(),
-            "-target".to_owned(),
-            triple.to_owned(),
-            "-swift-version".to_owned(),
-            "5".to_owned(),
-            "-D".to_owned(),
-            "SCROLL".to_owned(),
-            "-D".to_owned(),
-            "TYPOGRAPHY".to_owned(),
-            "-Xcc".to_owned(),
-            "-DNATIVE_HINTS".to_owned(),
-            "-I".to_owned(),
-            tmp.to_str().unwrap().to_owned(),
-            "-I".to_owned(),
-            root.join("apple/include").to_str().unwrap().to_owned(),
-            "-import-objc-header".to_owned(),
-            tmp.join("ProbeBridge.h").to_str().unwrap().to_owned(),
-        ];
-        let clock = probe_path.with_file_name("FoldClock.swift");
-        args.push(clock.to_str().unwrap().to_owned());
-        for file in files {
-            args.push(file.to_str().unwrap().to_owned());
-        }
-        args.push(tmp.join("stubs.o").to_str().unwrap().to_owned());
-        args.push("-o".to_owned());
-        args.push(out.to_str().unwrap().to_owned());
         let res = std::process::Command::new("xcrun")
-            .args(&args)
+            .args(["--sdk", "iphonesimulator", "swiftc", "-parse-as-library"])
+            .args(["-sdk", sdk, "-target", triple, "-swift-version", "5"])
+            .args(["-DSCROLL", "-DTYPOGRAPHY", "-Xcc", "-DNATIVE_HINTS"])
+            .arg("-I")
+            .arg(tmp)
+            .arg("-I")
+            .arg(root.join("apple/include"))
+            .arg("-import-objc-header")
+            .arg(tmp.join("ProbeBridge.h"))
+            .arg(probe_path.with_file_name("FoldClock.swift"))
+            .args([applier, fold_path, &links_path, &no_test_ids, probe])
+            .arg(tmp.join("stubs.o"))
+            .arg("-o")
+            .arg(out)
             .output()
             .expect("run swiftc");
         assert!(
@@ -1057,6 +1040,24 @@ pub fn compile_applier_probe(
 
     let mut seeds = Vec::new();
     for (name, old, new, expected) in [
+        (
+            "border_change",
+            "if border != retainedBorder(id, whole: whole)",
+            "if false",
+            "border missed the port",
+        ),
+        (
+            "border_child",
+            "drawn.offsetBy(dx: -border, dy: -border)",
+            "drawn.offsetBy(dx: 0, dy: 0)",
+            "border missed a row",
+        ),
+        (
+            "material_border",
+            "let border = scrollBorder(parent)",
+            "let border = scrollBorder(resolved)",
+            "border missed a row",
+        ),
         (
             "leaf_rows_only",
             "sameChildren, let view = views[n.node]",

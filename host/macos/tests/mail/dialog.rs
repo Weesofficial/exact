@@ -27,7 +27,7 @@ fn route_heights() {
 }
 
 #[test]
-#[ignore = "edits a bound name in a native AppKit alert"]
+#[ignore = "edits a name and confirms an archive preference in native AppKit alerts"]
 fn rename_alert() {
     for worker in [false, true] {
         exercise_list_fixture(
