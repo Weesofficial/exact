@@ -696,21 +696,18 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     #endif
   }
   private func retireModals(keeping: Set<UInt32>, liveVisits: Set<UInt64>, animated: Bool) {
+    var reusing = false
     for (group, nav) in modals.navigation where !keeping.contains(group) {
       clearModalInteractiveState(group, nav)
+      if transfersPage(from: nav, liveVisits) { reusing = true }
     }
     modals.retire(
-      keeping: keeping, animated: animated && !reusesRetiringModalController(keeping, liveVisits),
+      keeping: keeping, animated: animated && !reusing,
       onSettled: { [weak self] in self?.reconcileAfterModalRetirement() })
   }
-  private func reusesRetiringModalController(
-    _ desiredGroups: Set<UInt32>, _ liveVisits: Set<UInt64>
-  ) -> Bool {
-    modals.order.contains { group in
-      guard !desiredGroups.contains(group), let nav = modals.navigation[group] else { return false }
-      return controllers.contains { visit, page in
-        liveVisits.contains(visit) && nav.viewControllers.contains { $0 === page }
-      }
+  private func transfersPage(from nav: UINavigationController, _ liveVisits: Set<UInt64>) -> Bool {
+    controllers.contains { visit, page in
+      liveVisits.contains(visit) && nav.viewControllers.contains { $0 === page }
     }
   }
   private func modalGroup(for controller: UIPresentationController) -> UInt32? {
@@ -919,17 +916,19 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     if !modals.order.isEmpty {
       let desiredModalGroups = Set(modalGroups.map(\.group))
       let liveVisits = Set(snapshot.entries.map(\.visit))
-      if !reusesRetiringModalController(desiredModalGroups, liveVisits) {
-        for group in modals.order where !desiredModalGroups.contains(group) {
-          guard let nav = modals.navigation[group], nav.presentingViewController != nil,
-            nav.isBeingDismissed
-              || shouldAnimateTransition(
-                animate,
-                in: nav.viewIfLoaded?.window != nil ? nav.viewIfLoaded : activeTransitionView
-              )
-          else { continue }
-          retained.formUnion(nav.viewControllers.lazy.compactMap { $0.viewIfLoaded?.layer })
-        }
+      for group in modals.order where !desiredModalGroups.contains(group) {
+        guard let nav = modals.navigation[group], nav.presentingViewController != nil,
+          !transfersPage(from: nav, liveVisits),
+          nav.isBeingDismissed
+            // UIKit can still display a sheet after a nonanimated Close.
+            || (snapshot.header.whole == 0 && nav.sheetPresentationController != nil
+              && nav.viewIfLoaded?.window != nil && nav.viewIfLoaded?.isHidden == false)
+            || shouldAnimateTransition(
+              animate,
+              in: nav.viewIfLoaded?.window != nil ? nav.viewIfLoaded : activeTransitionView
+            )
+        else { continue }
+        retained.formUnion(nav.viewControllers.lazy.compactMap { $0.viewIfLoaded?.layer })
       }
     }
     departingLayers = retained

@@ -132,6 +132,9 @@ impl Asm {
     }
 
     emit_wrapped! {
+        /// Call a shared arithmetic function with its arguments on the stack.
+        #[cfg(exact_functions)]
+        call_fn(crate::FunctionsId, CallFn);
         /// Push a string.
         str(StrId, Str);
         /// Push a slot's value.

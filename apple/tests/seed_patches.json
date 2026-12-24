@@ -706,8 +706,8 @@
         "stops-scroll-at-view"
       ],
       "infrastructure": false,
-      "find": "        var size = snapshot.scrollExtent(id)\n",
-      "replace": "        if seeded(\"keeps-scroll-extent\") { continue }\n        func extent(_ ids: [UInt32], _ at: CGPoint) -> CGSize {\n          ids.compactMap(snapshot.node).reduce(.zero) { size, n in\n            let f = n.frame.offsetBy(dx: at.x, dy: at.y)\n            let inner =\n              n.flags & SceneFlag.scrolls != 0 || views[n.node] != nil\n              ? .zero : extent(snapshot.children(n.node), f.origin)\n            return CGSize(\n              width: max(size.width, f.maxX, inner.width),\n              height: max(size.height, f.maxY, inner.height))\n          }\n        }\n        var size = seeded(\"stops-scroll-at-view\")\n          ? extent(snapshot.children(id), .zero) : snapshot.scrollExtent(id)\n"
+      "find": "        var size = snapshot.scrollExtent(id, inset: portBorder(scroll))\n",
+      "replace": "        if seeded(\"keeps-scroll-extent\") { continue }\n        func extent(_ ids: [UInt32], _ at: CGPoint) -> CGSize {\n          ids.compactMap(snapshot.node).reduce(.zero) { size, n in\n            let f = n.frame.offsetBy(dx: at.x, dy: at.y)\n            let inner =\n              n.flags & SceneFlag.scrolls != 0 || views[n.node] != nil\n              ? .zero : extent(snapshot.children(n.node), f.origin)\n            return CGSize(\n              width: max(size.width, f.maxX, inner.width),\n              height: max(size.height, f.maxY, inner.height))\n          }\n        }\n        var size = seeded(\"stops-scroll-at-view\")\n          ? extent(snapshot.children(id), .zero) : snapshot.scrollExtent(id, inset: portBorder(scroll))\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -1145,8 +1145,8 @@
         "alert-loses-action"
       ],
       "infrastructure": false,
-      "find": "          }\n          _ = deliver(captured, close)\n        }\n",
-      "replace": "          }\n          if host.seeded(\"alert-loses-action\") {\n            close(.immediate)\n          } else {\n            _ = deliver(captured, close)\n          }\n        }\n"
+      "find": "          }\n          _ = deliver(action, close)\n        }\n",
+      "replace": "          }\n          if host.seeded(\"alert-loses-action\") {\n            close(.immediate)\n          } else {\n            _ = deliver(action, close)\n          }\n        }\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1243,8 +1243,8 @@
         "dialog-reuses-current-generation"
       ],
       "infrastructure": false,
-      "find": "    guard let host else { return }\n    if timing == .afterPostedTurn {\n      if barrierSeq > 0 { pendingPostedCloses.append(barrierSeq) }\n      // The posted turn frees queue room before Close delivers the dismissed dialog's target.\n      DispatchQueue.main.async { [weak self, weak host] in\n        for (_, target) in targets { host?.nativeInput(target, .close) }\n        if let self, barrierSeq > 0 {\n          if let index = self.pendingPostedCloses.firstIndex(of: barrierSeq) {\n            self.pendingPostedCloses.remove(at: index)\n          }\n          self.flushRetirements()\n        }\n      }\n    } else {\n      let barrier = closeBarrierSeq()\n      for (seq, target) in targets {\n        if barrier > seq {\n          deferredRetirements.append((seq, target))\n        } else {\n          host.nativeInput(target, .close)\n        }\n      }\n    }\n",
-      "replace": "    guard let host else { return }\n    let captured = targets.map { seq, target in\n      (\n        seq,\n        host.seeded(\"dialog-reuses-current-generation\")\n          ? host.snapshot?.nativeTarget(target.target.node) ?? target : target\n      )\n    }\n    if timing == .afterPostedTurn && !host.seeded(\"alert-drops-full-close\") {\n      if barrierSeq > 0 { pendingPostedCloses.append(barrierSeq) }\n      // The posted turn frees queue room before Close delivers the dismissed dialog's target.\n      DispatchQueue.main.async { [weak self, weak host] in\n        for (_, target) in captured { host?.nativeInput(target, .close) }\n        if let self, barrierSeq > 0 {\n          if let index = self.pendingPostedCloses.firstIndex(of: barrierSeq) {\n            self.pendingPostedCloses.remove(at: index)\n          }\n          self.flushRetirements()\n        }\n      }\n    } else {\n      let barrier = closeBarrierSeq()\n      for (seq, target) in captured {\n        if barrier > seq {\n          deferredRetirements.append((seq, target))\n        } else {\n          host.nativeInput(target, .close)\n        }\n      }\n    }\n"
+      "find": "    guard let host else { return }\n    if timing == .afterPostedTurn {\n",
+      "replace": "    guard let host else { return }\n    let targets = targets.map { seq, target in\n      (\n        seq,\n        host.seeded(\"dialog-reuses-current-generation\")\n          ? host.snapshot?.nativeTarget(target.target.node) ?? target : target\n      )\n    }\n    if timing == .afterPostedTurn && !host.seeded(\"alert-drops-full-close\") {\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1252,8 +1252,8 @@
         "alert-loses-action"
       ],
       "infrastructure": false,
-      "find": "    guard let captured = s.nativeTarget(id) else { return false }\n    host.nativeInput(captured, .activate)\n",
-      "replace": "    guard let captured = s.nativeTarget(id) else { return false }\n    if !host.seeded(\"alert-loses-action\") { host.nativeInput(captured, .activate) }\n"
+      "find": "    guard let captured = s.nativeTarget(id) else { return false }\n    host.nativeInput(captured, .activate, value: detail == 0 ? \"\" : \"0,0,0,\\(detail)\")\n",
+      "replace": "    guard let captured = s.nativeTarget(id) else { return false }\n    if !host.seeded(\"alert-loses-action\") { host.nativeInput(captured, .activate, value: detail == 0 ? \"\" : \"0,0,0,\\(detail)\") }\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1268,8 +1268,8 @@
       "file": "Dialogs.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "      let address = captured.target\n      guard host.snapshot?.node(address.node)?.generation == address.generation,\n        host.snapshot?.inert(address.node) == false\n      else { return }\n    #endif\n    host.nativeInput(captured, .close, reportError: false)\n  }\n",
-      "replace": "      let address = captured.target\n      guard\n        reportsRefusal\n          || (host.snapshot?.node(address.node)?.generation == address.generation\n            && host.snapshot?.inert(address.node) == false)\n      else { return }\n    #endif\n    host.nativeInput(captured, .close, reportError: reportsRefusal)\n  }\n"
+      "find": "      let address = captured.target\n      guard host.snapshot?.node(address.node)?.generation == address.generation,\n        host.snapshot?.inert(address.node) == false\n      else { return }\n    #endif\n    guard let target = dialogTarget(captured, in: host) else { return }\n    host.nativeInput(target, .close, reportError: false)\n  }\n",
+      "replace": "      let address = captured.target\n      guard\n        reportsRefusal\n          || (host.snapshot?.node(address.node)?.generation == address.generation\n            && host.snapshot?.inert(address.node) == false)\n      else { return }\n    #endif\n    guard let target = dialogTarget(captured, in: host) else { return }\n    host.nativeInput(target, .close, reportError: reportsRefusal)\n  }\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1277,8 +1277,8 @@
         "dialog-repeats-retirement-post"
       ],
       "infrastructure": false,
-      "find": "    where presented[target.target.node]?.shown.target.generation != target.target.generation {\n      postRetirement(target)\n    }\n",
-      "replace": "    where presented[target.target.node]?.shown.target.generation != target.target.generation {\n      postRetirement(target)\n      if host?.seeded(\"dialog-repeats-retirement-post\") == true { postRetirement(target) }\n    }\n"
+      "find": "    where !reopened(target) {\n      postRetirement(target)\n    }\n",
+      "replace": "    where !reopened(target) {\n      postRetirement(target)\n      if host?.seeded(\"dialog-repeats-retirement-post\") == true { postRetirement(target) }\n    }\n"
     },
     {
       "file": "Dialogs.swift",
@@ -2265,8 +2265,8 @@
         "moves-scroll-clip"
       ],
       "infrastructure": false,
-      "find": "        scroll.clipsToBounds && r.x == 0 && r.y == 0\n          && CGFloat(r.width) == stripClipWidth(view, view.bounds.width)\n          && CGFloat(r.height) == view.bounds.height\n      {\n",
-      "replace": "        scroll.clipsToBounds && r.x == 0 && r.y == 0\n          && CGFloat(r.width) == stripClipWidth(view, view.bounds.width)\n          && CGFloat(r.height) == view.bounds.height && !seeded(\"moves-scroll-clip\")\n          && !seeded(\"always-masks-paint\")\n      {\n"
+      "find": "        if border > 0 || full,\n",
+      "replace": "        if border > 0 || full, !seeded(\"moves-scroll-clip\"), !seeded(\"always-masks-paint\"),\n"
     },
     {
       "file": "Style.swift",

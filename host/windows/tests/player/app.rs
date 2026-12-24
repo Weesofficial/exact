@@ -1400,7 +1400,7 @@ fn seeded_play_next_keeps_the_current_load_and_uses_track_identity() {
 }
 
 #[test]
-fn seeded_media_keys_and_auto_advance_reveal_the_playing_row() {
+fn hourly_seeded_media_keys_and_auto_advance_reveal_the_playing_row() {
     let root = tempfile::tempdir().unwrap();
     let paths: Vec<_> = (0..32)
         .map(|n| {

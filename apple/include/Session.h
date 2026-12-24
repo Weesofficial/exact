@@ -57,6 +57,7 @@ bool exact_snapshot_inert(const void *, uint32_t);
 const uint32_t *exact_snapshot_order(const void *, size_t *);
 bool exact_snapshot_has_modal(const void *);
 void exact_snapshot_scroll_extent(const void *, uint32_t, float *, float *);
+void exact_snapshot_scroll_extent_inset(const void *, uint32_t, float, float *, float *);
 const ExactSceneEntry *exact_snapshot_entries(const void *, size_t *);
 const uint8_t *exact_snapshot_error(const void *, size_t *);
 void exact_snapshot_free(void *);

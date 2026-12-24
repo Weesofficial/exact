@@ -5,6 +5,19 @@ enum AlertClose {
   case immediate, afterPostedTurn
 }
 typealias AlertDelivery = (NativeTarget, @escaping (AlertClose) -> Void) -> Bool
+
+// A replacement node cannot supply the revision for the original presentation's Close.
+@MainActor private func dialogTarget(_ held: NativeTarget, in host: SessionView) -> NativeTarget? {
+  guard let scene = host.snapshot else { return nil }
+  #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
+    guard scene.authority?.same(as: held.authority) == true else { return nil }
+  #endif
+  guard scene.node(held.target.node)?.generation == held.target.generation else { return held }
+  var current = held
+  current.target.revision = scene.header.revision
+  return current
+}
+
 final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   weak var host: SessionView?
   let storage = UIView()
@@ -47,7 +60,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   private var controllerIDs: [ObjectIdentifier: UInt32] = [:]
   private var dismissEpochs: [ObjectIdentifier: DismissEntry] = [:]
   private var deferredCloseTargets: [ObjectIdentifier: (epoch: UInt64, target: NativeTarget)] = [:]
-  private var pendingPostedCloses: [UInt64] = []
+  private var pendingPostedCloses: [UInt64: [NativeTarget]] = [:]
   private var pendingShows: [UInt32: PendingShow] = [:], pendingShowOrder: [UInt32] = []
   private var drainingPendingShows = false
   private func removePendingShow(_ id: UInt32) {
@@ -84,7 +97,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     }
   }
   private func closeBarrierSeq() -> UInt64 {
-    max(dismissBarrierSeq(), pendingPostedCloses.max() ?? 0)
+    max(dismissBarrierSeq(), pendingPostedCloses.keys.max() ?? 0)
   }
   @discardableResult private func removeController(_ id: UInt32) -> UIViewController? {
     guard let old = controllers.removeValue(forKey: id) else { return nil }
@@ -509,15 +522,14 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         let handler: (AlertDelivery) -> Void = { [weak self, weak alert] deliver in
           guard let self, let host = self.host else { return }
           let current = host.snapshot
-          var valid =
+          let valid =
             alert != nil && self.controllers[part.owner] === alert
             && current?.node(target.node).map {
               $0.generation == target.generation && $0.flags & SceneFlag.disabled == 0
             } == true && current?.inert(target.node) == false
-          #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
-            valid = valid && current?.authority?.same(as: captured.authority) == true
-          #endif
-          guard valid || self.allowsRetiredAlertHandler() else { return }
+          guard valid || self.allowsRetiredAlertHandler(),
+            let action = dialogTarget(captured, in: host)
+          else { return }
           #if DEVELOPMENT || ACCEPTANCE
             self.handlerPresentations.append(alert?.presentingViewController != nil)
           #endif
@@ -525,7 +537,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
             guard let self, let alert, self.controllers[part.owner] === alert else { return }
             self.close(part.owner, timing: timing)
           }
-          _ = deliver(captured, close)
+          _ = deliver(action, close)
         }
         handlers[part.node] = handler
         let action = UIAlertAction(title: s.name(part.node), style: style) { [weak self] _ in
@@ -768,9 +780,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         setController(id, make(id))
         actionShapes[id] = shape
       }
-      if let held = presented[id]?.shown, let target = s.nativeTarget(id),
-        target.target.generation == held.target.generation
-      {
+      if let held = presented[id]?.shown, let target = dialogTarget(held, in: host) {
         presented[id]?.shown = target
       }
       if let root = host.views[id], let parent = parent(id), root.superview !== parent {
@@ -927,6 +937,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       if pending?.1 == id { pendingCascaded = nil }
       nextSeq += 1
       presented[id] = (nextSeq, presentedTarget)
+      // This presentation can close again before the previous Close reaches the main queue.
+      for seq in pendingPostedCloses.keys {
+        pendingPostedCloses[seq]?.removeAll(where: reopened)
+      }
       dialogMenuChanged(self)
       reportStack()
       if !fromQueue && !pendingShowOrder.isEmpty { retryPendingShows() }
@@ -1117,34 +1131,40 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     }
   }
 
+  private func reopened(_ target: NativeTarget) -> Bool {
+    presented[target.target.node]?.shown.target.generation == target.target.generation
+  }
   private func postClosedTargets(
     _ targets: [(UInt64, NativeTarget)], timing: AlertClose, barrierSeq: UInt64 = 0
   ) {
     guard let host else { return }
     if timing == .afterPostedTurn {
-      if barrierSeq > 0 { pendingPostedCloses.append(barrierSeq) }
+      pendingPostedCloses[barrierSeq] = targets.map(\.1)
       // The posted turn frees queue room before Close delivers the dismissed dialog's target.
-      DispatchQueue.main.async { [weak self, weak host] in
-        for (_, target) in targets { host?.nativeInput(target, .close) }
-        if let self, barrierSeq > 0 {
-          if let index = self.pendingPostedCloses.firstIndex(of: barrierSeq) {
-            self.pendingPostedCloses.remove(at: index)
-          }
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        defer {
+          self.pendingPostedCloses[barrierSeq] = nil
           self.flushRetirements()
+        }
+        guard let host = self.host else { return }
+        for held in self.pendingPostedCloses[barrierSeq] ?? [] {
+          guard let target = dialogTarget(held, in: host) else { continue }
+          host.nativeInput(target, .close)
         }
       }
     } else {
       let barrier = closeBarrierSeq()
-      for (seq, target) in targets {
+      for (seq, target) in targets where !reopened(target) {
         if barrier > seq {
           deferredRetirements.append((seq, target))
-        } else {
-          host.nativeInput(target, .close)
+        } else if let current = dialogTarget(target, in: host) {
+          host.nativeInput(current, .close)
         }
       }
     }
   }
-  @discardableResult func activate(_ id: UInt32) -> Bool {
+  @discardableResult func activate(_ id: UInt32, detail: UInt32 = 0) -> Bool {
     guard let host = host, let s = host.snapshot else { return false }
     let part: ExactSceneDialogPart? = s.row(id, .dialogpart)
     let invocation: ExactSceneInvocation? = s.row(id, .invocation)
@@ -1155,7 +1175,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     // Ordinary sheet buttons keep their captured press and its user activation.
     guard let i = invocation else { return false }
     guard let captured = s.nativeTarget(id) else { return false }
-    host.nativeInput(captured, .activate)
+    host.nativeInput(captured, .activate, value: detail == 0 ? "" : "0,0,0,\(detail)")
     switch i.command {
     case 1, 4: show(i.target, invoker: id)
     case 2, 5:
@@ -1205,7 +1225,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         host.snapshot?.inert(address.node) == false
       else { return }
     #endif
-    host.nativeInput(captured, .close, reportError: false)
+    guard let target = dialogTarget(captured, in: host) else { return }
+    host.nativeInput(target, .close, reportError: false)
   }
   private func flushRetirements(above minSeq: UInt64 = 0) {
     guard pending == nil, !deferredRetirements.isEmpty else { return }
@@ -1213,7 +1234,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     let ready = floor == 0 ? deferredRetirements : deferredRetirements.filter { $0.0 > floor }
     deferredRetirements.removeAll { floor == 0 || $0.0 > floor }
     for (_, target) in ready.sorted(by: { $0.0 > $1.0 })
-    where presented[target.target.node]?.shown.target.generation != target.target.generation {
+    where !reopened(target) {
       postRetirement(target)
     }
   }

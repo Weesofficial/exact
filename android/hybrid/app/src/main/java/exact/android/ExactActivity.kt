@@ -626,6 +626,11 @@ open class ExactActivity : HapticActivity() {
         owner.execute {
             val h = sessionHandle
             if (h != 0L) {
+                if (PRESS_DETAIL && pointerPress(wireKind, payload)) {
+                    externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs(), payload)
+                    drainOwner()
+                    return@execute
+                }
                 val ok = Native.nativeEvent(h, rev, node, gen, wireKind, payload, nowMs())
                 if (wireKind == 17 && !ok) postOwnerResult { targetCanvas.rejectReorderHold() }
                 if (settled != null && (ok || wireKind == HEIGHT_HANDLE)) {

@@ -232,11 +232,15 @@ fn a_kind_or_role_uikit_does_not_present_is_refused_by_name() {
 }
 
 fn measure_scroll_extent(r: &Revision) -> (f32, f32) {
+    inset_scroll_extent(r, 0.)
+}
+
+fn inset_scroll_extent(r: &Revision, inset: f32) -> (f32, f32) {
     unsafe {
         let raw = exact_snapshot_create();
         assert!(exact_snapshot_apply(raw, (r as *const Revision).cast()));
         let (mut w, mut h) = (-1.0f32, -1.0f32);
-        exact_snapshot_scroll_extent(raw, 1, &mut w, &mut h);
+        exact_snapshot_scroll_extent_inset(raw, 1, inset, &mut w, &mut h);
         exact_snapshot_free(raw);
         (w, h)
     }
@@ -320,7 +324,17 @@ fn inferred_scroll_extent_stops_at_clipped_content() {
         .sides
         .clips
         .insert(2, (ClipRect::new(2, 0., 0., 302.5, 140.), String::new()));
-    assert_eq!(extent(tables), (317.5, 180.));
+    assert_eq!(extent(tables.clone()), (317.5, 180.));
+    for (height, expected) in [(0., (305.5, 174.)), (300., (305.5, 288.))] {
+        let row = exact_scene::ScrollExtent::new(1, 317.5, height, 0, 0);
+        tables.sides.scroll_extents.insert(1, (row, String::new()));
+        let rev = Producer::new(1, 1)
+            .unwrap()
+            .walked(tables.clone())
+            .unwrap()
+            .unwrap();
+        assert_eq!(inset_scroll_extent(&rev, 6.), expected);
+    }
 }
 
 #[test]
@@ -381,6 +395,8 @@ fn scroll_extent_accounts_for_negative_and_rtl_origins() {
             },
         ],
     );
+    assert_eq!(inset_scroll_extent(&build(false, vec![]), 6.), (0., 0.));
+    assert_eq!(inset_scroll_extent(&rtl_rev, 6.), (350., 50.));
     let (w, h) = measure_scroll_extent(&rtl_rev);
     assert!(
         (w - 350.0).abs() < 0.01 && (h - 50.0).abs() < 0.01,
@@ -402,6 +418,7 @@ fn scroll_extent_accounts_for_negative_and_rtl_origins() {
             ..Default::default()
         }],
     );
+    assert_eq!(inset_scroll_extent(&rev_y, 6.), (200., 300.));
     let (w, h) = measure_scroll_extent(&rev_y);
     assert!(
         (w - 200.0).abs() < 0.01 && (h - 300.0).abs() < 0.01,
@@ -422,6 +439,7 @@ fn scroll_extent_accounts_for_negative_and_rtl_origins() {
             ..Default::default()
         }],
     );
+    assert_eq!(inset_scroll_extent(&pos_rev, 6.), (194., 344.));
     let (w, h) = measure_scroll_extent(&pos_rev);
     assert!(
         (w - 200.0).abs() < 0.01 && (h - 350.0).abs() < 0.01,
@@ -443,6 +461,7 @@ fn scroll_extent_accounts_for_negative_and_rtl_origins() {
             ..Default::default()
         }],
     );
+    assert_eq!(inset_scroll_extent(&all_neg, 6.), (306., 126.));
     let (w, h) = measure_scroll_extent(&all_neg);
     assert!(
         (w - 300.0).abs() < 0.01 && (h - 120.0).abs() < 0.01,

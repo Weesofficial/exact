@@ -308,7 +308,10 @@ fn main() {
         StyleId::ALL.map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
-    let (_, _, _, _, field_defaults) = product::selected("../../plan");
+    let (_, _, _, _, field_defaults, functions) = product::selected("../../plan");
+    if !functions {
+        tables.retain(|t| t["function_extension"] != true);
+    }
     if !field_defaults {
         tables.retain(|t| t["default_extension"] != true);
     }

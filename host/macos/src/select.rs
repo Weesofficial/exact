@@ -132,7 +132,7 @@ macro_rules! selection_flags {
 
             pub(crate) fn capabilities(&self) -> std::collections::BTreeSet<&'static str> {
                 let CoreArchivePlan {
-                    target: _, deployment_target: _, catalogue: _, piece: _,
+                    target: _, deployment_target: _, catalogue: _, piece: _, playback: _,
                     mac_store, mac_store_package, mac_store_sources, data_actor, $($core,)*
                 } = &self.archive_plan;
                 let mut flags = std::collections::BTreeSet::new();
@@ -195,7 +195,6 @@ selection_flags! {
         delivery_check: false,
         wakelock: false from exact_core_plan::wakelock_required(plan),
         orientationlock: false,
-        audio: false,
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
         leading_titles: false,
@@ -206,6 +205,7 @@ selection_flags! {
         arrangement: false,
         hatches: false,
         key_routes: false,
+        press_detail: false,
         file_picker: false,
         file_cancel: false,
         slider_text: false,
@@ -310,6 +310,7 @@ selection_flags! {
         retain_focus: true [hint] from selection::native_property(plan, &[PropId::RetainFocus]),
         dialogs: true [shown] => "macosHasDialogs",
         prompt_fields: true,
+        alert_checkboxes: true,
         dialog_commands: true from exact_core_link::dialog_commands_required(plan),
         dialog_sheets: true,
         toggle_events: true => "macosHasToggleEvents" from handles(plan, &[Toggle]),
@@ -513,6 +514,7 @@ pub(crate) fn select_with_modules(
         || s.archive_plan.interest;
     s.dialog_sheets = s.dialogs && selection::dialog_sheet(plan);
     s.prompt_fields = s.dialogs && s.field && selection::prompt_fields(plan);
+    s.alert_checkboxes = s.dialogs && s.form_controls && exact_core_plan::alert_checkboxes(plan);
     (s.layout_transitions, s.transitions, s.transform) = selection::appkit::motion(plan);
     s.native_chain |= s.auxiliary_areas;
     (s.window_content_insets, s.screen_insets) = if s.auxiliary_areas {

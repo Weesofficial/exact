@@ -30,8 +30,9 @@ component App:
   state liveMsg = "Live banner"
   state emptyAlert = ""
   state presses = 0
-  action increment:
-    presses = presses + 1
+  action increment(e: MouseEvent):
+    if e.detail > 0:
+      presses = presses + 1
   action onField(v: string):
     fieldText = v
   action onVisibleField(v: string):

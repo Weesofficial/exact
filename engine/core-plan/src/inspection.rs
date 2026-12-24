@@ -147,7 +147,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let mut opcodes = [0; Opcode::ALL.len()];
     let mut calls = [0; Stdlib::ALL.len()];
     let mut code_counts = KeyTable::<usize>::new();
-    p.each_code(&mut |body| {
+    p.each_step_body(&mut |body| {
         if !keep_codes && pool.is_some() {
             let bytes = code_at(body);
             if code::Scan::scalar(&bytes).is_some() {

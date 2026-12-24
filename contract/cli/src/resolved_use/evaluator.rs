@@ -51,6 +51,17 @@ fn evaluate(
 ) -> Result<Value, Trap> {
     let plan = node.views.plan;
     let bytes = plan.code(code);
+    let steps = constant_steps(bytes)?;
+    let mut scope = ConstantScope {
+        node,
+        frames,
+        fuel,
+        depth,
+    };
+    run_at_depth(&steps, plan, &mut scope, depth)
+}
+
+fn constant_steps(bytes: &[u8]) -> Result<Vec<Step>, Trap> {
     if !exact_plan::bytecode::instructions(bytes).all(|i| {
         i.is_ok_and(|i| match i.op {
             Opcode::Str
@@ -70,6 +81,7 @@ fn evaluate(
             | Opcode::Mul
             | Opcode::Div
             | Opcode::Rem
+            | Opcode::CallFn
             | Opcode::Neg
             | Opcode::Eq
             | Opcode::Ne
@@ -94,14 +106,7 @@ fn evaluate(
     }) {
         return Err(Trap::Malformed { pc: 0 });
     }
-    let steps = exact_core_eval::lower(bytes).map_err(|_| Trap::Malformed { pc: 0 })?;
-    let mut scope = ConstantScope {
-        node,
-        frames,
-        fuel,
-        depth,
-    };
-    run_at_depth(&steps, plan, &mut scope, depth)
+    exact_core_eval::lower(bytes).map_err(|_| Trap::Malformed { pc: 0 })
 }
 
 struct ConstantScope<'a, 'p> {
@@ -169,50 +174,7 @@ impl Scope for ConstantScope<'_, '_> {
     fn executable(&self, id: u32) -> Option<Rc<[Step]>> {
         let derive = self.node.views.plan.derives.get(id as usize)?;
         let bytes = self.node.views.plan.code(derive.body);
-        if !exact_plan::bytecode::instructions(bytes).all(|i| {
-            i.is_ok_and(|i| match i.op {
-                Opcode::Str
-                | Opcode::Number
-                | Opcode::Bool
-                | Opcode::Unit
-                | Opcode::List
-                | Opcode::None
-                | Opcode::Some
-                | Opcode::Concat
-                | Opcode::LoadDerive
-                | Opcode::LoadItem
-                | Opcode::LoadBound
-                | Opcode::Return
-                | Opcode::Add
-                | Opcode::Sub
-                | Opcode::Mul
-                | Opcode::Div
-                | Opcode::Rem
-                | Opcode::Neg
-                | Opcode::Eq
-                | Opcode::Ne
-                | Opcode::Lt
-                | Opcode::Le
-                | Opcode::Gt
-                | Opcode::Ge
-                | Opcode::Not
-                | Opcode::Record
-                | Opcode::Field
-                | Opcode::Jump
-                | Opcode::JumpIfFalse
-                | Opcode::JumpIfNone
-                | Opcode::Unwrap
-                | Opcode::Pop
-                | Opcode::BindLocal
-                | Opcode::LoadLocal
-                | Opcode::DropLocal => true,
-                Opcode::Call => i.args[0] == Stdlib::ToString as u64,
-                _ => false,
-            })
-        }) {
-            return None;
-        }
-        exact_core_eval::lower(bytes).ok().map(Rc::from)
+        constant_steps(bytes).ok().map(Rc::from)
     }
 
     fn cut(&self, region: Option<u32>) -> Option<u16> {

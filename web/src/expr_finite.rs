@@ -82,9 +82,15 @@ impl Entry {
             O::LoadDerive => payload(plan, plan.derives[id].ty),
             O::Record => Some(StyleType::Record(TypesId(id as u32))),
             O::LoadItem | O::LoadBound => subject_type(plan, scope, op.args[0]),
-            O::Number | O::LoadIndex | O::Add | O::Sub | O::Mul | O::Div | O::Rem | O::Neg => {
-                Some(StyleType::Number)
-            }
+            O::Number
+            | O::LoadIndex
+            | O::CallFn
+            | O::Add
+            | O::Sub
+            | O::Mul
+            | O::Div
+            | O::Rem
+            | O::Neg => Some(StyleType::Number),
             O::Str | O::Concat => Some(StyleType::Text),
             O::Call if id == Stdlib::Stack as usize || id == Stdlib::Top as usize => {
                 plan.route_entry_type().map(StyleType::Record)

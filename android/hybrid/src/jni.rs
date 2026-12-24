@@ -886,12 +886,13 @@ session_jni!(Java_exact_android_HrefNative_pressOrExternalHref(
     node: JInt,
     generation: JInt,
     now_ms: JLong,
+    mouse: JString,
 ) -> JString, fallback(ptr::null_mut()) {
-    match session.press_or_external_href(
-        revision as u64,
-        node as u32,
-        generation as u32,
+    let mouse = if cfg!(exact_press_detail) { read_jstring(env, mouse) } else { String::new() };
+    match session.press_or_href(
+        exact_scene::Target::new(revision as u64, node as u32, generation as u32),
         now_ms.max(0) as u64,
+        mouse,
     ) {
         Some(url) => new_jstring(env, &url),
         None => ptr::null_mut(),

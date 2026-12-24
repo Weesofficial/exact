@@ -926,13 +926,7 @@ impl<'a> NodeContext<'a> {
             action_scope.gesture = matches!(h.event, EventKind::Press | EventKind::Submit)
                 && !crate::control::gesture_values::slots(plan).is_empty();
             let (mut body, captures_row) =
-                if let Some((_def_id, action_idx)) = plan.component_action_prop(h.action) {
-                    let count = plan.action(h.action).params.len;
-                    let pass = comma((0..count).map(|i| format!("p{i}")));
-                    (format!("$f[{action_idx}]({pass});"), false)
-                } else {
-                    crate::commands::handler_body(plan, census, &action_scope, &h, node_id, &site)
-                };
+                crate::commands::handler_body(plan, census, &action_scope, id, node_id, &site);
             let in_window = match h.event {
                 EventKind::Reachstart => window.is_some(),
                 EventKind::Intersect => crate::list_window::owns_intersection(plan, &node),

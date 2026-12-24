@@ -321,6 +321,17 @@ fn exports_the_link_when_cargo_uses_an_external_target() {
     let row = contract::compile("type Row = { pin: bool = false }\ncomponent App:\n  state row = Row()\n  view:\n    text (row.pin ? \"yes\" : \"no\")\n").unwrap();
     fs::write(&plan, row.encode()).unwrap();
     assert_eq!(code(&stage()), "paged+defaults");
+    let shared = contract::compile(
+        r#"fn score(x: number) -> number = x * 31 + x * 17 - x % 7
+component App:
+  state n = 1
+  view:
+    text `${score(n)} ${score(n+1)} ${score(n+2)}`
+"#,
+    )
+    .unwrap();
+    fs::write(&plan, shared.encode()).unwrap();
+    assert_eq!(code(&stage()), "paged+functions");
     use sha2::{Digest, Sha256};
     let snapshot = Path::new(
         command

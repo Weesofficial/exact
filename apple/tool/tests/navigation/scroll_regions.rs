@@ -124,8 +124,8 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
     assert_ne!(seed_app_margin, margin_method);
 
     let seed_fractional_clipped = extents.replacen(
-        "guard scroll.maximumZoomScale == 1, let owner = snapshot.node(id), width <= owner.frame.width",
-        "guard scroll.maximumZoomScale == 1, rowWidth == 0, let owner = snapshot.node(id), width <= owner.frame.width",
+        "guard scroll.maximumZoomScale == 1, let owner = snapshot.node(id),",
+        "guard scroll.maximumZoomScale == 1, rowWidth == 0, let owner = snapshot.node(id),",
         1,
     );
     assert_ne!(seed_fractional_clipped, extents);
@@ -144,7 +144,54 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
     );
     assert_ne!(seed_late_plain, viewport_src);
 
-    let variants: [(&str, &str, &str, &str, &str, &str, bool, &str); 7] = [
+    let origin = extents.replace("inset: portBorder(scroll)", "inset: 0");
+    let outer = extents.replace(
+        "owner.frame.width - 2 * portBorder(scroll)",
+        "owner.frame.width",
+    );
+    let growth = extents.replace("let edges = 2 * portBorder(scroll)", "let edges = 0.0");
+    let overlap = viewport_src.replace("overlap.bottom - border", "overlap.bottom");
+    let keyboard = viewport_src.replace("terms.reach.bottom - border", "terms.reach.bottom");
+    let strip = viewport_src.replace("if scrollBorder(self) > 0 { return rect }", "");
+    let border = |name, viewport, extent, failure| {
+        (
+            name,
+            fold_src.as_str(),
+            viewport,
+            extent,
+            refit,
+            margin_method,
+            false,
+            failure,
+        )
+    };
+    let variants: [(&str, &str, &str, &str, &str, &str, bool, &str); 13] = [
+        border(
+            "origin",
+            viewport_src.as_str(),
+            origin.as_str(),
+            "bordered extent",
+        ),
+        border("outer_width", &viewport_src, &outer, "bordered extent"),
+        border("growth", &viewport_src, &growth, "bordered pre-growth"),
+        border(
+            "safe_border",
+            &overlap,
+            extents,
+            "bordered safe padding counted twice",
+        ),
+        border(
+            "keyboard_border",
+            &keyboard,
+            extents,
+            "bordered keyboard clearance counted twice",
+        ),
+        border(
+            "strip_border",
+            &strip,
+            extents,
+            "bordered strip mounted with stale sides",
+        ),
         (
             "clean",
             &fold_src,

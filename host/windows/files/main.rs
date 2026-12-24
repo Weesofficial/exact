@@ -13,7 +13,7 @@ use std::{
 
 #[cfg(test)]
 #[path = "../tests/files/folder.rs"]
-mod tests;
+mod files_tests;
 
 const PAGE: usize = 128;
 const TEXT_BYTES: usize = 12 * 1024;

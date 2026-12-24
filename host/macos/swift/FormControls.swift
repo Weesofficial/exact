@@ -1,19 +1,28 @@
 import AppKit
 
-func postMacControlValue(
+@discardableResult func postMacControlValue(
   host: SessionView?, nodeId: UInt32, value: String, emitChange: Bool = true
-) {
+) -> Bool {
   guard let host, let session = host.session, let snapshot = host.snapshot,
     let node = snapshot.node(nodeId)
-  else { return }
+  else { return false }
   let target = ExactSceneTarget(
     revision: snapshot.header.revision, node: nodeId, generation: node.generation)
-  _ = postAppNativeEvent(session, target, SceneNativeEvent.controlinput.rawValue, value, snapshot)
-  if emitChange {
-    _ = postAppNativeEvent(
+  let input = postAppNativeEvent(
+    session, target, SceneNativeEvent.controlinput.rawValue, value, snapshot)
+  let change =
+    !emitChange
+    || postAppNativeEvent(
       session, target, SceneNativeEvent.controlchange.rawValue, value, snapshot)
-  }
   host.take()
+  return input && change
+}
+
+extension Snapshot {
+  func formChecked(_ id: UInt32, flags: UInt32) -> Bool {
+    let authored: ExactSceneAuthored? = row(id, .authored)
+    return flags & 1 != 0 || (authored?.state ?? 0) & macFormCheckedMask != 0
+  }
 }
 
 @MainActor protocol MacFormControl: NSView {
@@ -88,8 +97,7 @@ class MacFormView: NSView, MacFormControl {
     if let range = self as? SceneRangeView {
       return range.updateBounds(flags & 4 != 0 ? row : nil)
     }
-    let authored: ExactSceneAuthored? = snapshot.row(id, .authored)
-    let checked = flags & 1 != 0 || (authored?.state ?? 0) & macFormCheckedMask != 0
+    let checked = snapshot.formChecked(id, flags: flags)
     if let box = self as? SceneCheckboxView {
       box.updateState(checked, mixed: flags & 2 != 0)
     } else if let view = self as? SceneSwitchView {

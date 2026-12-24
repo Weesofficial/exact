@@ -3,6 +3,12 @@ component App:
   state holds = 0
   state swipes = 0
   state result = "Ready"
+  state clicks = ""
+  state opens = 0
+  action talk(e: MouseEvent):
+    clicks = clicks + e.detail.toString()
+    if e.detail == 0:
+      opens = opens + 1
   action readTotals:
     result = `Taps ${taps}, holds ${holds}, swipes ${swipes}`
   action locate(e: TapEvent):
@@ -24,5 +30,7 @@ component App:
       column gesture="swipe(right, knee=64, commit=110)" swiperight=swipe:
         button "Swipe right" press=tap
       button "Read totals" press=readTotals
+      button "Talk" press=talk aria-keyshortcuts="Meta+Shift+S"
+      text `Counts ${clicks} opens ${opens}` testId="counts"
       column width=200 height=80 scale=1.5 translate="40px 20px" align-items="center" justify-content="center" gesture="tap(taps=2)" dblclick=locate:
         text "Photo" testId="center"

@@ -41,7 +41,8 @@ pub const COLUMNS: ColumnLink = ColumnLink {
         line: unset_line,
         ..link(exact_num::push_js)
     },
-    kind: if support::WAKE_ROWS
+    kind: if support::VIDEO_POLICY
+        || support::WAKE_ROWS
         || support::ORIENTATION_ROWS
         || (support::WHEEL_ROWS && cfg!(exact_host_appkit))
     {

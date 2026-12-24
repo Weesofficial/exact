@@ -11,5 +11,6 @@ internal fun SceneState.clearPickers(hardReset: Boolean) {}
 internal fun SceneState.removePicker(id: Int) {}
 internal fun SceneState.readPicker(node: SceneNode, buf: ByteBuffer) {}
 internal fun SceneState.dismissPicker() {}
+internal fun SceneState.isPicker(id: Int) = false
 internal fun SceneState.showPicker(activity: Activity, id: Int, generation: Int, dark: Boolean, commit: (String) -> Unit) = false
 internal fun SceneState.reconcilePicker() {}

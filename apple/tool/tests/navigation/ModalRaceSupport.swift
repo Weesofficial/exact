@@ -72,6 +72,9 @@ final class InteractiveModalDelegate: NSObject, UIViewControllerTransitioningDel
 }
 
 final class GuardedPresenterVC: UIViewController {
+  var willDismiss: ((Bool) -> Void)?
+  var deferNextDismissal = false
+  var deferredCompletion: (() -> Void)?
   var dismissCalledDuringPresent = 0
   override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
     let chain = sequence(first: self as UIViewController, next: \.presentedViewController)
@@ -79,6 +82,12 @@ final class GuardedPresenterVC: UIViewController {
       dismissCalledDuringPresent += 1
       return
     }
+    if deferNextDismissal {
+      deferNextDismissal = false
+      deferredCompletion = completion
+      return
+    }
+    willDismiss?(flag)
     super.dismiss(animated: flag, completion: completion)
   }
 }

@@ -135,6 +135,47 @@ component App:
 }
 
 #[test]
+fn alert_checkbox_has_a_targeted_plain_dialog_remedy() {
+    let app = r#"component App:
+  state suppress = false
+  action archive:
+    suppress = false
+  view:
+    dialog id="ask" role="alertdialog" aria-label="Archive?":
+      input type="checkbox" bind=suppress aria-label="Do not ask again"
+      button "Archive" press=archive command="close" commandfor="ask"
+      button "Cancel" command="close" commandfor="ask"
+"#;
+    let manifest = br#"{"name":"Archive","app":{"id":"org.example.archive","name":"Archive"}}"#;
+    for host in ["macos", "web", "ios", "android", "windows", "linux"] {
+        let check = |source: &str| {
+            let files: Files = &[("app.json", manifest), ("app.contract", source.as_bytes())];
+            run(&format!("exact check {host}"), files).0
+        };
+        let out = check(app);
+        if matches!(host, "macos" | "web") {
+            assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
+        } else {
+            let error = finding(&out, "[lower-alertdialog]").unwrap();
+            assert_eq!(error.range.as_ref().unwrap().line, 7);
+            assert!(error.message.contains("checkbox") && error.message.contains("plain `dialog`"));
+            let mut plain = app.replace(" role=\"alertdialog\"", "");
+            if host == "ios" {
+                assert!(error.message.contains("`switch`"));
+                plain = plain.replace(" bind=", " switch bind=");
+            }
+            let repaired = check(&plain);
+            assert_eq!(
+                repaired.verdict,
+                Verdict::Pass,
+                "{host} {:?}",
+                repaired.findings
+            );
+        }
+    }
+}
+
+#[test]
 fn frame_sizing_is_specific_to_web_previews() {
     let source = r#"component App:
   state count = 0
@@ -177,7 +218,7 @@ fn frame_sizing_is_specific_to_web_previews() {
             .any(|e| e.message.contains("::backdrop")));
         assert_eq!(
             finding(&out, "[mouse-detail-target]").is_some(),
-            host != "macos"
+            host == "linux"
         );
     }
 }
@@ -255,22 +296,189 @@ fn press_detail_requires_a_host_that_counts_clicks() {
         ),
         ("app.contract", app),
     ];
-    for cmd in ["exact check web", "exact check macos"] {
+    for cmd in [
+        "exact check web",
+        "exact check macos",
+        "exact check ios",
+        "exact check android",
+    ] {
         let (out, _) = run(cmd, files);
         assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
     }
-    for cmd in ["exact check ios", "exact check android"] {
-        let (out, _) = run(cmd, files);
-        assert_eq!(
-            finding_sites(&out, "[mouse-detail-target]"),
-            [("app.contract", 4)]
+    let (linux, _) = run("exact check linux", files);
+    assert_eq!(linux.verdict, Verdict::Findings);
+    assert!(linux
+        .findings
+        .iter()
+        .any(|f| f.message.contains("mouse-detail-target")));
+}
+
+#[test]
+fn press_detail_requires_a_pointer_event_on_mobile() {
+    let alert = r#"dialog id="prompt" role="alertdialog" aria-label="Prompt":
+            button "Confirm" press=pick commandfor="prompt" command="close""#;
+    let menu = r#"button "Open" popovertarget="options"
+          column id="options" popover="auto" role="menu":
+            button "Item" press=pick popovertarget="options" popovertargetaction="hide""#;
+    let header = "header:\n            button \"Header\" press=pick";
+    let toolbar = r#"row role="toolbar" toolbarPlacement="bottom":
+            button "Toolbar" press=pick"#;
+    let glass = r#"button "Glass" appearance="none" backgroundMaterial="glass" press=pick"#;
+    let radio = r#"row role="radiogroup" aria-label="Mode":
+            for item in ["A", "B"] key=item:
+              button role="radio" aria-checked=(item == "A") press=pick:
+                text item"#;
+    let check = |host, bar, content| {
+        let app = format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state count = 0
+  action pick(e: MouseEvent):
+    count = e.detail
+  action coordinate(e: MouseEvent):
+    count = e.clientX
+  view:
+    main navigationKey=`${{top(nav).id}}` navigationBack="":
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${{entry.id}}` navigationBar="{bar}":
+          {content}
+          button "Talk" press=pick
+"#
         );
-        let point = std::str::from_utf8(app)
-            .unwrap()
-            .replace("e.detail", "e.clientX");
-        let (out, _) = run(cmd, &[("app.contract", point.as_bytes())]);
-        assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
+        run(
+            &format!("exact check {host}"),
+            &[("app.contract", app.as_bytes())],
+        )
+        .0
+    };
+    for (host, content, kind) in [
+        ("ios", alert, "alert action"),
+        ("android", alert, "alert action"),
+        ("ios", menu, "menu action"),
+        ("ios", header, "navigation item"),
+        ("ios", toolbar, "toolbar item"),
+        ("ios", glass, "interactive glass button"),
+        ("ios", radio, "segmented radio button"),
+    ] {
+        let out = check(host, "auto", content);
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("mouse-detail-target")
+                    && f.message.contains(kind)
+                    && f.message.contains("ordinary button")),
+            "{host} {content}: {:?}",
+            out.findings
+        );
     }
+    for (bar, content) in [
+        ("none", header),
+        ("auto", &format!("{glass} glassInteractive=false")),
+        (
+            "auto",
+            &radio.replace("row role", r#"row appearance="none" role"#),
+        ),
+        ("auto", &alert.replace("press=pick", "press=coordinate")),
+    ] {
+        let out = check("ios", bar, content);
+        assert_eq!(out.verdict, Verdict::Pass, "{content}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn press_detail_requires_a_touch_on_a_native_tab_bar() {
+    let tabs = r#"routes nav:
+  tab home "/"
+  tab saved "/saved"
+component App:
+  state clicks = 0
+  action pick(name: string, e: MouseEvent):
+    clicks = e.detail
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="":
+      for t in nav.tabs key=t.name:
+        column role="tabpanel" id=`panel-${t.name}`:
+          for e in t.stack key=e.id:
+            column navigationKey=`${e.id}`:
+              text e.name
+      row role="tablist":
+        button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home"):
+          image "symbol:star"
+          text "Home"
+        button role="tab" aria-controls="panel-saved" aria-selected=(nav.tab == "saved") press=pick("saved"):
+          image "symbol:heart"
+          text "Saved"
+"#;
+    let check = |app: &str| run("exact check ios", &[("app.contract", app.as_bytes())]).0;
+    let native = check(tabs);
+    assert!(
+        native
+            .findings
+            .iter()
+            .any(|f| f.message.contains("mouse-detail-target")
+                && f.message.contains("tab bar item")
+                && f.message.contains("ordinary button")),
+        "{:?}",
+        native.findings
+    );
+    let coordinates = tabs.replace("e.detail", "e.clientX");
+    let text_tabs = r#"      row role="tablist":
+        button "One" role="tab" aria-selected=true press=read
+        button "Two" role="tab" aria-selected=false press=read
+"#;
+    for app in [
+        tabs.replace("row role", r#"row appearance="none" role"#),
+        tabs.replace("row role", r#"row aria-orientation="vertical" role"#),
+        coordinates.replace(
+            "  view:",
+            "  action read(e: MouseEvent):\n    clicks = e.detail\n  view:",
+        ) + text_tabs,
+        coordinates,
+    ] {
+        let out = check(&app);
+        assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    }
+}
+
+#[test]
+fn press_detail_follows_a_forwarded_event_at_each_header() {
+    let source = r#"routes nav:
+  home "/"
+component App:
+  state count = 0
+  action pick(e: MouseEvent):
+    count = e.detail
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="":
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}` navigationBar="auto":
+          header:
+            Control(send=pick)
+        column navigationKey=`${entry.name}` navigationBar="none":
+          header:
+            Control(send=pick)
+
+component Control(send: action(MouseEvent)):
+  action forward(e: MouseEvent):
+    send(e)
+  view:
+    button "Select" press=forward
+"#;
+    let check = |app: &str| run("exact check ios", &[("app.contract", app.as_bytes())]).0;
+    let inline = check(&source.replace("\"auto\"", "\"none\""));
+    assert_eq!(inline.verdict, Verdict::Pass, "{:?}", inline.findings);
+    let native = check(source);
+    assert!(
+        native
+            .findings
+            .iter()
+            .any(|f| f.message.contains("mouse-detail-target")
+                && f.message.contains("navigation item")),
+        "{:?}",
+        native.findings
+    );
 }
 
 #[test]

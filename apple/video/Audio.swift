@@ -9,7 +9,8 @@ final class SceneAudioView: UIView {
   private var paused = true
   private var looping = false
   private var ended = false
-  private var foreground = false
+  private enum Phase { case suspended, foreground, background }
+  private var phase = Phase.suspended
   private var rate: Float = 1
 
   override func didMoveToWindow() {
@@ -42,13 +43,39 @@ final class SceneAudioView: UIView {
   }
 
   @objc private func suspend(_ notification: Notification? = nil) {
-    foreground = false
+    if MediaPlayback.background,
+      notification?.name == UIScene.didEnterBackgroundNotification
+        || notification?.name == UIApplication.didEnterBackgroundNotification,
+      let player, !paused, !player.isMuted, player.volume > 0
+    {
+      phase = .background
+      return
+    }
+    phase = .suspended
     player?.pause()
   }
 
   @objc private func resume(_ notification: Notification? = nil) {
-    foreground = true
-    if !paused && !ended { player?.rate = rate }
+    let suspended = phase == .suspended
+    phase = .foreground
+    if suspended && !paused && !ended { play() }
+  }
+
+  private func play() {
+    guard let player else { return }
+    activateIfAudible(player)
+    player.rate = rate
+  }
+
+  private func activateIfAudible(_ player: AVPlayer) {
+    guard MediaPlayback.background, !player.isMuted, player.volume > 0 else { return }
+    let session = AVAudioSession.sharedInstance()
+    do {
+      try session.setCategory(.playback, options: MediaPlayback.mix ? [.mixWithOthers] : [])
+      try session.setActive(true)
+    } catch {
+      NSLog("Could not configure audio playback: %@", error.localizedDescription)
+    }
   }
 
   func configure(
@@ -68,16 +95,24 @@ final class SceneAudioView: UIView {
     looping = flags & 2 != 0
     self.rate = rate
     let muted = flags & 4 != 0
+    let wasSilent = player.isMuted || player.volume == 0
     if player.isMuted != muted { player.isMuted = muted }
     if player.volume != volume { player.volume = volume }
     if !paused && ended && wasPaused {
       ended = false
       player.seek(to: .zero)
     }
-    if paused || !foreground {
+    // Defer a new Play to the foreground. Leave a system pause on the continuing item alone.
+    if phase == .background && (changed || paused || (player.rate != 0 && (muted || volume == 0))) {
+      phase = .suspended
+    }
+    if paused || phase == .suspended {
       if player.rate != 0 { player.pause() }
-    } else if !ended && (changed || wasPaused || previousRate != rate) {
-      player.rate = rate
+    } else if !ended && phase == .foreground && (changed || wasPaused) {
+      play()
+    } else if player.rate != 0 {
+      if wasSilent { activateIfAudible(player) }
+      if previousRate != rate { player.rate = rate }
     }
   }
 
@@ -94,7 +129,11 @@ final class SceneAudioView: UIView {
         self.ended = !self.looping
         if self.looping {
           player.seek(to: .zero)
-          if self.foreground && !self.paused { player.rate = self.rate }
+          if self.phase != .suspended && !self.paused
+            && (self.phase == .foreground || (!player.isMuted && player.volume > 0))
+          {
+            player.rate = self.rate
+          }
         }
       }
     }

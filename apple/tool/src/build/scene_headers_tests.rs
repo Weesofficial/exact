@@ -132,7 +132,7 @@ fn audio_changes_only_the_audio_bit_of_each_native_schema_version() {
         let mode = if tier2 { Own::Tier2 } else { Own::Core };
         let mut own = Selected::of(&BuildAction::LinkOwn(mode));
         let [plain, audio] = [false, true].map(|enabled| {
-            own.config.audio = enabled;
+            own.config.playback.audio = enabled;
             own.config.button_hints = true;
             let (header, swift) = own.scene_headers(admission, vectors, true, true, images);
             assert!(header.contains("drag_start"), "{flags:?}");

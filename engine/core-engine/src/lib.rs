@@ -735,7 +735,7 @@ where
                     reason: Reason::UnknownRoute,
                     detail: url.into(),
                     fix: "open / for a plan without routes",
-                })
+                });
             }
         };
         if self.session.is_some() {
@@ -1035,12 +1035,19 @@ where
                 #[cfg(exact_native)]
                 Event::Native {
                     target,
-                    kind: exact_scene::NativeEvent::Submit,
+                    kind,
+                    ref value,
                     ..
-                } => Some(ContentOwnerId {
-                    node: target.node,
-                    generation: target.generation,
-                }),
+                } if kind == exact_scene::NativeEvent::Submit
+                    || cfg!(exact_press_detail)
+                        && kind == exact_scene::NativeEvent::Activate
+                        && !value.is_empty() =>
+                {
+                    Some(ContentOwnerId {
+                        node: target.node,
+                        generation: target.generation,
+                    })
+                }
                 _ => None,
             }
         } else {

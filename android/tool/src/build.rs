@@ -362,10 +362,12 @@ pub(crate) fn staged_hello_command(
         .map_err(|e| format!("decode the staged Android plan: {e}"))?;
     let mut command = hello_link_command(cargo, workspace, &cache, clang, &cached)?;
     // Hello uses paged code and generates its registry inside the Cargo build.
-    command.env(
-        "EXACT_ORIGIN_CODE",
-        exact_plan::code_links::archive(true, !plan.declared_defaults().is_empty()),
-    );
+    let mut code =
+        exact_plan::code_links::archive(true, !plan.declared_defaults().is_empty()).to_owned();
+    if !plan.functions.is_empty() {
+        code.push_str(exact_plan::code_links::FUNCTION_SUFFIX);
+    }
+    command.env("EXACT_ORIGIN_CODE", code);
     Ok(command)
 }
 

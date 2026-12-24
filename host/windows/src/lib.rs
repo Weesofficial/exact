@@ -102,6 +102,8 @@ mod reads;
 mod sources;
 pub use reads::Host;
 pub use sources::Sources;
+#[cfg(all(test, feature = "web-pictures"))]
+mod tests;
 mod viewport;
 #[cfg(feature = "web-pictures")]
 mod web_pictures;
@@ -288,10 +290,10 @@ fn require_grant(manifest: &serde_json::Value, grant: &str) -> Result<(), String
     Ok(())
 }
 
-/// Only checked plans can reach CreateWindowExW. The loose-plan runner has
-/// no application functions, network, picture loader or native editor.
+/// Only checked plans can reach CreateWindowExW.
 pub struct Program {
     app: Arc<ExactApp>,
+    needs_wake: bool,
     admitted: Admitted<true, { u32::MAX }>,
     #[cfg(all(windows, feature = "before-unload"))]
     guarded: bool,
@@ -306,6 +308,11 @@ pub struct Program {
 }
 
 impl Program {
+    #[cfg(any(windows, all(test, feature = "web-pictures")))]
+    fn notifier<T: Clone>(&self, tx: &T, platform_events: bool) -> Option<Arc<T>> {
+        (platform_events || self.needs_wake).then(|| Arc::new(tx.clone()))
+    }
+
     pub fn decode(bytes: &[u8], url: &str) -> Result<Self, String> {
         Self::admit(preview::decode(bytes)?, url)
     }
@@ -353,9 +360,9 @@ impl Program {
                 _ => reads::admit(&plan)?,
             }
         }
-        let bare = !C::DATA && C::NAMES.is_empty() && offline;
+        let needs_wake = C::DATA || !C::NAMES.is_empty() || !offline;
         let mut links = LINKS;
-        if !bare {
+        if needs_wake {
             #[cfg(feature = "artwork")]
             let window = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
             #[cfg(not(feature = "artwork"))]
@@ -572,6 +579,7 @@ impl Program {
         };
         Ok(Self {
             app,
+            needs_wake,
             admitted,
             #[cfg(all(windows, feature = "before-unload"))]
             guarded,
@@ -798,8 +806,7 @@ impl<C: Sources> Display<C> {
         };
         #[cfg(not(all(windows, feature = "directwrite")))]
         let platform = display::font::platform(program.app.plan())?;
-        let host = if !C::DATA && C::NAMES.is_empty() && reads::offline(program.app.plan(), &calls)
-        {
+        let host = if !program.needs_wake {
             Host::boot_window_measured(
                 (&program.app, &program.admitted),
                 (id, &program.url),

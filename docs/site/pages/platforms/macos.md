@@ -328,6 +328,203 @@ component App:
 
 In a real app, call `WordStore.signIn()` after successful authentication. On sign-out, call `signOut()` on that store, clear any private state in the UI and close the old account’s windows before the next login. Finishing a stream alone can leave its last value on screen.
 
+### Open a persistent store while windows load
+
+On macOS and iOS 26 or later, a window can show **Loading** while a login opens its file. This variation replaces `WordStore` in `WordKit`. The application delegate retains the signed-in account. Use an app-assigned UUID that stays the same across logins to the same account.
+
+```swift
+import Foundation
+import Observation
+internal import GRDB
+internal import SQLiteData
+#if os(macOS)
+  import AppKit
+#else
+  import UIKit
+#endif
+
+@MainActor @Observable
+public final class Account {
+  private static let tag = NSObject()
+  private static let key = UnsafeRawPointer(Unmanaged.passUnretained(tag).toOpaque())
+  private static var owner: AnyObject? {
+    #if os(macOS)
+      NSApp.delegate
+    #else
+      UIApplication.shared.delegate
+    #endif
+  }
+  public static var current: Account? {
+    guard let owner else { return nil }
+    return objc_getAssociatedObject(owner, key) as? Account
+  }
+
+  private let id: UUID
+  private var attempt: Int64 = 0
+  private var result: Result<DatabaseQueue, Error>?
+  private var task: Task<Void, Never>?
+  private var stops: [UUID: () -> Void] = [:]
+
+  private init(id: UUID) { self.id = id }
+
+  public static func signIn(_ id: UUID) throws -> Account {
+    guard let owner, current == nil else { throw CancellationError() }
+    let account = Account(id: id)
+    objc_setAssociatedObject(owner, key, account, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    account.start()
+    return account
+  }
+
+  private func start() {
+    result = nil
+    attempt += 1
+    task = Task.detached { [weak self, id] in
+      let opened = Result { try Self.migrate(id) }
+      await self?.complete(opened)
+    }
+  }
+
+  private nonisolated static func migrate(_ id: UUID) throws -> DatabaseQueue {
+    let support = try FileManager.default.url(
+      for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+    let folder = support.appendingPathComponent("org.example.words", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let db = try DatabaseQueue(path: folder.appendingPathComponent("words-\(id).sqlite").path)
+    var migrations = DatabaseMigrator()
+    migrations.registerMigration("words") { db in
+      try db.execute(sql: "CREATE TABLE words(id INTEGER PRIMARY KEY, text TEXT NOT NULL)")
+    }
+    try migrations.migrate(db)
+    return db
+  }
+
+  private func complete(_ opened: Result<DatabaseQueue, Error>) {
+    guard !Task.isCancelled else { return }
+    result = opened
+  }
+
+  public func retry(_ failedAttempt: Int64) -> Bool {
+    guard case .failure? = result, attempt == failedAttempt, Self.current === self
+    else { return false }
+    start()
+    return true
+  }
+
+  private func open() async throws -> DatabaseQueue {
+    for await value in Observations({ self.result }) {
+      try Task.checkCancellation()
+      guard Self.current === self else { throw CancellationError() }
+      if let value { return try value.get() }
+    }
+    throw CancellationError()
+  }
+
+  public func insert(_ word: String) async throws {
+    let db = try await open()
+    try await db.write { db in
+      try db.execute(sql: "INSERT INTO words(text) VALUES (?)", arguments: [word])
+    }
+  }
+
+  public func signOut() {
+    guard let owner = Self.owner, Self.current === self else { return }
+    task?.cancel()
+    for stop in stops.values { stop() }
+    stops.removeAll()
+    result = .failure(CancellationError())
+    objc_setAssociatedObject(owner, Self.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+}
+```
+
+The Mac launch part can return immediately. In `WordsLaunch.launch()`, replace the two lines with these, using the authenticated account ID in place of the sample ID.
+
+```swift
+let account = try Account.signIn(UUID(uuidString: "00000000-0000-4000-8000-000000000001")!)
+return { account.signOut() }
+```
+
+Import Foundation in that file. On iOS call `Account.signIn(id)` once from the app's sign-in flow before mounting the signed-in screen. A window that closes cancels its own wait in `open()`. Only sign-out cancels the shared task. A migration already inside SQLite can finish, but its cancelled task cannot install the result. Close the account's windows and clear their private state on sign-out.
+
+### Observe an existing fetch
+
+In the same file, use your model's fixed [SQLiteData request](https://github.com/pointfreeco/sqlite-data/blob/1.13.0/Sources/SQLiteData/Documentation.docc/Articles/Fetching.md). This one reads a page and its total in one transaction. Creating the wrapper can run the first read synchronously. Use Swift 6.2 or later and mark the factory `@concurrent` to keep that read off the main actor. If the window already has the model, use it in place of `await Model(db)`.
+
+```swift
+private struct Words: FetchKeyRequest {
+  struct Value: Sendable {
+    var rows: [String] = []
+    var total: Int64 = 0
+  }
+
+  func fetch(_ db: Database) throws -> Value {
+    try Value(
+      rows: String.fetchAll(db, sql: "SELECT text FROM words ORDER BY id LIMIT 50"),
+      total: Int64.fetchOne(db, sql: "SELECT count(*) FROM words") ?? 0)
+  }
+}
+
+@MainActor @Observable
+private final class Model {
+  @ObservationIgnored @Fetch var words: Words.Value
+
+  init(_ db: DatabaseQueue) async {
+    _words = await Self.fetch(db)
+  }
+
+  @concurrent private static func fetch(_ db: DatabaseQueue) async -> Fetch<Words.Value> {
+    Fetch(wrappedValue: Words.Value(), Words(), database: db)
+  }
+
+  var snapshot: (Words.Value, Bool, Bool) {
+    (words, $words.isLoading, $words.loadError != nil)
+  }
+}
+
+extension Account {
+  public func observe<Page: Sendable>(
+    _ output: AsyncStream<Page>.Continuation,
+    makePage: @escaping @MainActor ([String], Int64, Bool, Bool, Int64) -> Page
+  ) {
+    guard Self.current === self else { return output.finish() }
+    let id = UUID()
+    stops[id] = { output.finish() }
+    let reader = Task { [account = self] in
+      for await number in Observations({ account.attempt }) {
+        output.yield(makePage([], 0, true, false, 0))
+        do {
+          let db = try await account.open()
+          let model = await Model(db)
+          try Task.checkCancellation()
+          for await (value, loading, failed) in Observations({ model.snapshot }) {
+            output.yield(makePage(value.rows, value.total, loading, failed, 0))
+          }
+          return
+        } catch {
+          guard !Task.isCancelled else { return }
+          output.yield(makePage([], 0, false, false, number))
+        }
+      }
+    }
+    output.onTermination = { [weak self] _ in
+      reader.cancel()
+      Task { @MainActor in self?.stops[id] = nil }
+    }
+  }
+}
+```
+
+[Observations](https://developer.apple.com/documentation/observation/observations) reads the initial snapshot and tracks every input read inside the closure. SQLiteData handles observation for `@Fetch`, so mark the wrapper `@ObservationIgnored`. Read [both projected properties](https://github.com/pointfreeco/sqlite-data/blob/1.13.0/Sources/SQLiteData/Fetch.swift) even when rows are unchanged.
+
+A read error can leave the previous rows visible. A positive `failedAttempt` identifies a failed open. Both windows can request a retry of that number, but only the first request starts a migration.
+
+Connect the [Words provider](../../../@main/modules/AUTHORING.md#stream-a-swift-fetch-model) and rebuild. On Mac, keep the routes, the `fresh` action and the **Open** button from the first example. Check the following in a test build.
+
+1. Suspend the opening task before it opens the file. Open two windows, check **Loading** in each and close one.
+2. Resume the task and throw a test error from the migration. The remaining window and a newly opened one should both offer **Retry**.
+3. Retry from both and count one fresh open. Press **Add oak** in one window and check both totals.
+4. Fail the next read without changing the page and check **Read failed**. Close each window and check that its reader ends.
+
 ## Keep a rename visible until the live query catches up
 
 In this variation of [Words](#share-a-swift-store-across-mac-windows), edit the first word in a fresh database. Seed row 1 and a single revision counter in the migration after creating `words`.

@@ -13,6 +13,11 @@ pub const fn header(paged: bool) -> &'static str {
 /// This decoder selection also links the optional table into the product's plan type.
 pub const FIELD_DEFAULTS: &str = ".with_field_defaults()";
 
+/// Shared arithmetic in a generated registry or an archive built before its registry.
+pub const FUNCTIONS: &str = ".with_functions()";
+/// Archive marker for the arithmetic table and opcode.
+pub const FUNCTION_SUFFIX: &str = "+functions";
+
 /// Archives select their reader before the product links are available.
 pub const fn archive(paged: bool, defaults: bool) -> &'static str {
     match (paged, defaults) {

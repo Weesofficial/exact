@@ -330,7 +330,8 @@ fn selected_release(
     }
     let background_audio = if target == Target::Ios {
         check_ios_location(&manifest, recording)?;
-        ios_background_audio(&manifest, packages.iter().copied())?
+        // `inspect` has the plan and refuses a request that nothing plays for.
+        ios_background_audio(&manifest, [], true)?
     } else {
         false
     };
@@ -376,6 +377,12 @@ fn recorded_providers(plan: &exact_plan::Plan, target: Target) -> impl Iterator<
     provider_ids(plan).filter(move |id| target.is_apple() || *id == MAPS_PROVIDER || app_owned(id))
 }
 
+/// Admission decides which of these elements can play in the background.
+fn plays_media(plan: &exact_plan::Plan) -> bool {
+    let media = exact_schema::NodeType::Video as u8;
+    plan.nodes.iter().any(|node| node.node_type == media)
+}
+
 /// No release record and no file for apps without a recorded provider.
 pub fn release(
     app: &Path,
@@ -398,7 +405,7 @@ pub fn release_record(
         if target == Target::Ios {
             let manifest = read_manifest(app)?;
             check_ios_location(&manifest, false)?;
-            ios_background_audio(&manifest, [])?;
+            ios_background_audio(&manifest, [], plays_media(plan))?;
         }
         return Ok(None);
     }
@@ -425,5 +432,8 @@ fn inspect_selected(
         .as_str()
         .or_else(|| manifest["id"].as_str())
         .ok_or("local modules need an app.id for a release")?;
+    if target == Target::Ios {
+        ios_background_audio(&manifest, packages.iter().copied(), plays_media(plan))?;
+    }
     selected_release(app, target, id, &packages, providers)
 }

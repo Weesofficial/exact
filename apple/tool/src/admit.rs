@@ -255,28 +255,57 @@ pub(crate) fn fresh_entry(
         .map_err(|error| format!("/start_url {error}"))
 }
 
-pub(crate) fn audio(
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Playback {
+    pub audio: bool,
+    pub video_policy: bool,
+    pub background: bool,
+    pub exclusive: bool,
+}
+
+pub(crate) fn playback(
     plan: &Plan,
     manifest: &serde_json::Value,
     standalone: bool,
-) -> Result<bool, &'static str> {
-    let background = modules::requests_background_audio(manifest);
-    if background && !standalone {
-        return Err("Remove audio from host.ios.backgroundModes or build a standalone UIKit app with a local/ audio provider.");
+) -> Result<Playback, (&'static str, &'static str)> {
+    use exact_apple_stamp::classify::{unlinked_audio, unlinked_video_policy};
+    let mode = modules::requests_background_audio(manifest);
+    if mode && !standalone {
+        return Err((
+            "host.ios.backgroundModes",
+            "Remove audio from host.ios.backgroundModes or build a standalone UIKit app.",
+        ));
     }
-    let_or_return!(Some((_, unlinked)) = exact_apple_stamp::classify::unlinked_audio(plan) =>
-        Ok(false));
-    reject_if!(!standalone => unlinked);
-    if background {
-        return Err("Remove host.ios.backgroundModes. UIKit audio plays only in the foreground.");
+    let audio = unlinked_audio(plan);
+    let policy = unlinked_video_policy(plan);
+    let_or_return!(Some(reason) = policy.or(audio) => Ok(Playback::default()));
+    reject_if!(!standalone => reason);
+    if audio.is_some()
+        && plan.nodes.iter().any(|n| {
+            exact_core_plan::native_tables::is_audio(plan, &n)
+                && !exact_core_plan::native_tables::foreground_audio(plan, &n)
+        })
+    {
+        return Err(("node.Audio", "Use audio without controls or handlers. Bind src, paused, autoplay, loop, muted, volume or playbackRate."));
     }
-    if plan.nodes.iter().any(|n| {
-        exact_core_plan::native_tables::is_audio(plan, &n)
-            && !exact_core_plan::native_tables::foreground_audio(plan, &n)
-    }) {
-        return Err("Use foreground audio without controls or handlers. Bind src, paused, autoplay, loop, muted, volume or playbackRate.");
+    let continues = policy.is_some()
+        && plan.nodes.iter().enumerate().any(|(i, node)| {
+            last_prop(plan, &node, PropId::AudiovisualBackgroundPlaybackPolicy).is_some_and(|b| {
+                !all_closed_words(plan, &b, |word| matches!(word, "automatic" | "pauses"))
+                    && !inactive_site(plan, NodesId(i as u32))
+            })
+        });
+    let session = manifest["audio_session"].as_str();
+    let background = continues || (audio.is_some() && mode);
+    if background && !(mode && matches!(session, Some("playback" | "playback-mix"))) {
+        return Err((reason.0, "For background audio or audiovisualBackgroundPlaybackPolicy set to continuesIfPossible, set audio_session to playback or playback-mix and include audio in host.ios.backgroundModes."));
     }
-    Ok(true)
+    Ok(Playback {
+        audio: audio.is_some(),
+        video_policy: policy.is_some(),
+        background,
+        exclusive: mode && session == Some("playback"),
+    })
 }
 
 /// Checks whether `plan` is admitted for native iOS without spawning Cargo or Swift.
@@ -454,19 +483,22 @@ pub fn check_ios_plan(
         requests.uses.clear();
     }
     let background = modules::requests_background_audio(&manifest.json);
-    let mode_error = match audio(plan, &manifest.json, standalone) {
-        Err(message) if background => Some(message.to_owned()),
-        Err(message) => {
+    let mode_error = match playback(plan, &manifest.json, standalone) {
+        Err((_, message)) if background => Some(message.to_owned()),
+        Err((key, message)) => {
             refusals.push(app_error(
-                Some("node.Audio".into()),
+                Some(key.into()),
                 message.into(),
                 Some(message.into()),
             ));
             None
         }
-        Ok(_) if background => {
-            modules::ios_background_audio(&manifest.json, modules::provider_ids(plan)).err()
-        }
+        Ok(elements) if background => modules::ios_background_audio(
+            &manifest.json,
+            modules::provider_ids(plan),
+            elements.audio || elements.video_policy,
+        )
+        .err(),
         Ok(_) => None,
     };
     if let Some(message) = mode_error {

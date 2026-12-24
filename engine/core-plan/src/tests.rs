@@ -19,7 +19,7 @@ mod paint_tests;
 
 /// The dynamic loader's links, for this crate's own tests.
 pub(crate) const DYNAMIC: Links = Links {
-    decoder: Decoder::with_timer_delays(u32::MAX, true, true),
+    decoder: Decoder::with_timer_delays(u32::MAX, true, true).with_functions(),
     product: None,
     clipboard: Some(admit_clipboard::<true>),
     opcodes: exact_core_eval::supports,
@@ -573,6 +573,7 @@ component App:
     positive.insert("opcode.Call".into());
     positive.insert("table.mutation_failures".into());
     positive.insert("table.page_targets".into());
+    positive.insert("table.functions".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()

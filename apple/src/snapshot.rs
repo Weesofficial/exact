@@ -352,6 +352,19 @@ pub unsafe extern "C" fn exact_snapshot_scroll_extent(
     width: *mut f32,
     height: *mut f32,
 ) {
+    exact_snapshot_scroll_extent_inset(raw, scroll, 0., width, height);
+}
+
+/// # Safety
+/// Consumer and outputs are live. The port starts `inset` points inside the scene box.
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_scroll_extent_inset(
+    raw: *const c_void,
+    scroll: u32,
+    inset: f32,
+    width: *mut f32,
+    height: *mut f32,
+) {
     fn walk(scene: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32, f32, f32) {
         let mut min_x = 0.0f32;
         let mut min_y = 0.0f32;
@@ -397,15 +410,16 @@ pub unsafe extern "C" fn exact_snapshot_scroll_extent(
         let (w, h) = scene
             .row::<exact_scene::ScrollExtent>(scroll)
             .map_or((0., 0.), |(e, _)| (e.width, e.height));
+        // Published extents include both borders. For inferred axes, move
+        // the origin before taking the union so a child can cross that edge.
+        let inner = |span: f32| (span - 2. * inset).max(0.);
         if w > 0. && h > 0. {
-            return (w, h);
+            return (inner(w), inner(h));
         }
-        // The solver unions overflow with the port. A nonoverflowing
-        // axis still needs its actual span under adjusted insets.
-        let (x0, y0, x1, y1) = walk(scene, &item.children, 0.0, 0.0);
+        let (x0, y0, x1, y1) = walk(scene, &item.children, -inset, -inset);
         (
-            if w > 0. { w } else { x1 - x0 },
-            if h > 0. { h } else { y1 - y0 },
+            if w > 0. { inner(w) } else { x1 - x0 },
+            if h > 0. { inner(h) } else { y1 - y0 },
         )
     });
     *width = w;

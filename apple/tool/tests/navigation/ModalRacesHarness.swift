@@ -184,6 +184,21 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       }
     }
 
+    func presentStack(_ entries: [ExactSceneEntry]) async {
+      var stack = [home]
+      for entry in entries {
+        stack.append(entry)
+        install(stack, animate: false)
+        let ready = await waitUntil {
+          guard let nav = host.modals.navigation[entry.modal_group] else { return false }
+          return nav.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil
+            && !nav.isBeingPresented
+        }
+        check(ready, "modal stack did not present group \(entry.modal_group)")
+        await drain()
+      }
+    }
+
     install([home], animate: false)
     _ = await waitUntil { host.navigation[100]?.viewIfLoaded?.window != nil }
 
@@ -294,13 +309,114 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             && !nav.isBeingPresented
         }
         await drain()
-        install([home], animate: false)
-        _ = await waitUntil {
-          nav.presentingViewController == nil && host.modals.navigation[2] == nil
+        let page = nav.topViewController
+        snap.entries = [home]
+        host.retainDepartingLayers([2], replacing: [], with: snap, animated: false)
+        let retained = page?.viewIfLoaded.map { host.departingLayers.contains($0.layer) }
+        check(retained == true, "visible sheet lost its body before synchronous Close")
+        var liveAtDismiss = false
+        rootVC.willDismiss = { animated in
+          liveAtDismiss = !animated && page != nil && nav.topViewController === page
         }
+        install([home], animate: false)
+        host.departingLayers.removeAll()
+        let closed = await waitUntil {
+          nav.presentingViewController == nil && host.modals.navigation[2] == nil
+            && nav.viewControllers.isEmpty
+        }
+        rootVC.willDismiss = nil
+        check(liveAtDismiss, "visible sheet cleared its stack before synchronous Close")
+        check(closed, "dismissed sheet retained its stack")
       } else {
         check(false, "gating: failed to present synchronous modal")
       }
+      await drain()
+
+      // A delayed completion from the first attempt can follow a successful retry.
+      await presentStack([sheet])
+      rootVC.deferNextDismissal = true
+      var settlements = 0
+      host.modals.retire(keeping: []) { settlements += 1 }
+      let retried = await waitUntil { settlements == 1 && rootVC.presentedViewController == nil }
+      check(retried && rootVC.deferredCompletion != nil, "missing dismissal retry")
+      rootVC.deferredCompletion?()
+      rootVC.deferredCompletion = nil
+      check(settlements == 1, "a delayed callback settled the same dismissal twice")
+
+      // Successful full-screen dismissals can finish without a transition coordinator.
+      final class CoverPresenter: UINavigationController {
+        var hideCoordinator = false
+        var continued = false
+        override var transitionCoordinator: UIViewControllerTransitionCoordinator? {
+          hideCoordinator ? nil : super.transitionCoordinator
+        }
+        override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
+          continued = completion != nil
+          super.dismiss(animated: flag, completion: completion)
+        }
+      }
+      let chain = ModalChain()
+      let stack = (0..<3).map { index in
+        let nav = CoverPresenter(rootViewController: UIViewController())
+        nav.modalPresentationStyle = index == 0 ? .pageSheet : .fullScreen
+        return nav
+      }
+      var presenter: UIViewController = rootVC
+      for nav in stack {
+        presenter.present(nav, animated: false)
+        let ready = await waitUntil {
+          nav.viewIfLoaded?.window != nil && !nav.isBeingPresented
+            && nav.transitionCoordinator == nil
+        }
+        check(ready, "cover did not present")
+        presenter = nav
+      }
+      for nav in stack { nav.hideCoordinator = true }
+      chain.navigation[2] = stack[0]
+      chain.order = [2]
+      chain.retire(keeping: [], animated: true)
+      let uncovered = await waitUntil(timeoutMs: 5000) { rootVC.presentedViewController == nil }
+      check(
+        uncovered && stack[0].continued && stack[1].continued,
+        "full-screen dismissal did not continue from each completion")
+
+      // Moving the lower sheet into the main stack must leave the upper one intact during Close.
+      let upper = ExactSceneEntry(
+        visit: 3, node: 30, outlet: 100, order: 2,
+        presentation: ScenePresentation.sheet.rawValue, route: 3, modal_group: 3)
+      await presentStack([sheet, upper])
+      if let lowerNav = host.modals.navigation[2], let upperNav = host.modals.navigation[3],
+        let lowerPage = lowerNav.topViewController, let upperPage = upperNav.topViewController
+      {
+        var detail = sheet
+        detail.presentation = ScenePresentation.push.rawValue
+        detail.modal_group = 0
+        snap.entries = [home, detail]
+        host.retainDepartingLayers([3], replacing: [], with: snap, animated: false)
+        check(!host.departingLayers.contains(lowerPage.view.layer), "transferred page retained")
+        check(
+          host.departingLayers.contains(upperPage.view.layer),
+          "upper sheet lost its body during transfer")
+        var intact = false
+        rootVC.willDismiss = { animated in
+          intact =
+            !animated && lowerNav.topViewController === lowerPage
+            && upperNav.topViewController === upperPage
+        }
+        install([home, detail], animate: false)
+        rootVC.willDismiss = nil
+        host.departingLayers.removeAll()
+        check(intact, "upper sheet cleared its stack during transfer")
+        let closed = await waitUntil {
+          rootVC.presentedViewController == nil && lowerNav.viewControllers.isEmpty
+            && upperNav.viewControllers.isEmpty
+            && host.navigation[100]?.topViewController === lowerPage
+        }
+        check(closed, "lower page transfer failed to settle")
+      } else {
+        check(false, "missing stacked sheets for controller transfer")
+      }
+      install([home], animate: false)
       await drain()
 
       // Full-screen modal presentation detaches rootVC.view (and host) from UIWindow;
@@ -336,19 +452,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       let stackM2 = ExactSceneEntry(
         visit: 140, node: 140, outlet: 100, order: 2,
         presentation: ScenePresentation.fullscreen.rawValue, route: 14, modal_group: 140)
-      install([home, stackM1], animate: false)
-      _ = await waitUntil(timeoutMs: 2500) {
-        host.modals.navigation[130]?.viewIfLoaded?.window != nil
-          && host.modals.navigation[130]?.transitionCoordinator == nil
-          && host.modals.navigation[130]?.isBeingPresented == false
-      }
-      await drain()
-      install([home, stackM1, stackM2], animate: false)
-      _ = await waitUntil(timeoutMs: 2500) {
-        host.modals.navigation[140]?.viewIfLoaded?.window != nil
-          && host.modals.navigation[140]?.transitionCoordinator == nil
-      }
-      await drain()
+      await presentStack([stackM1, stackM2])
       if let navM1 = host.modals.navigation[130], let navM2 = host.modals.navigation[140] {
         check(
           navM1.viewIfLoaded?.window == nil && navM2.viewIfLoaded?.window != nil,
@@ -632,14 +736,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         rootVC.dismissCalledDuringPresent == 0,
         "compact-to-regular resize called dismiss() while modalNav.isBeingPresented == true"
       )
-      check(
-        modalNav.viewControllers == [visit2VC],
-        "compact-to-regular resize mid-presentation left empty presenting sheet (count=\(modalNav.viewControllers.count))"
-      )
-      check(
-        mainNav.viewControllers == [homeVC],
-        "compact-to-regular resize mid-presentation ripped visit 2 into mainNav before dismissal settled"
-      )
+      // A shared navigation item would crash UIKit at the next layout pass.
+      guard modalNav.viewControllers == [visit2VC], mainNav.viewControllers == [homeVC],
+        visit2VC.parent === modalNav
+      else {
+        failures.append("compact-to-regular resize transferred visit 2 before dismissal settled")
+        writeReport(failures: failures)
+        exit(1)
+      }
 
       let settled = await waitUntil(timeoutMs: 3000) {
         modalNav.presentingViewController == nil && modalNav.viewControllers.isEmpty
@@ -1015,22 +1119,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       // 1. Single-step non-contiguous retire [m1, m2, m3] -> [m2, m4]:
       //    nav3 must be skipped because its ancestor nav1 is retiring; nav1 must start
       //    dismissing immediately and nav4 must never mount on doomed nav2.
-      install([home, m1], animate: false)
-      _ = await waitUntil {
-        host.modals.navigation[181]?.viewIfLoaded?.window != nil
-          && host.modals.navigation[181]?.isBeingPresented == false
-      }
-      install([home, m1, m2], animate: false)
-      _ = await waitUntil {
-        host.modals.navigation[182]?.viewIfLoaded?.window != nil
-          && host.modals.navigation[182]?.isBeingPresented == false
-      }
-      install([home, m1, m2, m3], animate: false)
-      _ = await waitUntil {
-        host.modals.navigation[183]?.viewIfLoaded?.window != nil
-          && host.modals.navigation[183]?.isBeingPresented == false
-      }
-      await drain()
+      await presentStack([m1, m2, m3])
       guard let nav1 = host.modals.navigation[181], let nav2 = host.modals.navigation[182],
         let nav3 = host.modals.navigation[183]
       else {
@@ -1079,22 +1168,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       // 2. Two-step: retire m3 first (nav3 dismissing), then retire m1 and request [m2, m4]
       //    so nav1 defers behind nav3. When nav3 finishes, nav1 MUST remain in modals.retiring
       //    and m4 must NOT mount on doomed nav2 before nav1 dismisses!
-      install([home, m1], animate: false)
-      _ = await waitUntil {
-        host.modals.navigation[181]?.viewIfLoaded?.window != nil
-          && host.modals.navigation[181]?.isBeingPresented == false
-      }
-      install([home, m1, m2], animate: false)
-      _ = await waitUntil {
-        host.modals.navigation[182]?.viewIfLoaded?.window != nil
-          && host.modals.navigation[182]?.isBeingPresented == false
-      }
-      install([home, m1, m2, m3], animate: false)
-      _ = await waitUntil {
-        host.modals.navigation[183]?.viewIfLoaded?.window != nil
-          && host.modals.navigation[183]?.isBeingPresented == false
-      }
-      await drain()
+      await presentStack([m1, m2, m3])
       guard let nav1b = host.modals.navigation[181], let nav2b = host.modals.navigation[182],
         let nav3b = host.modals.navigation[183]
       else {
@@ -1208,20 +1282,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         visit: 140, node: 140, outlet: 100, order: 2,
         presentation: ScenePresentation.fullscreen.rawValue, route: 14, modal_group: 140)
       for animateRetire in [true, false] {
-        install([home, stackM1], animate: false)
-        _ = await waitUntil(timeoutMs: 2500) {
-          host.modals.navigation[130]?.viewIfLoaded?.window != nil
-            && host.modals.navigation[130]?.transitionCoordinator == nil
-            && host.modals.navigation[130]?.isBeingPresented == false
-        }
-        await drain()
-        install([home, stackM1, stackM2], animate: false)
-        _ = await waitUntil(timeoutMs: 2500) {
-          host.modals.navigation[140]?.viewIfLoaded?.window != nil
-            && host.modals.navigation[140]?.transitionCoordinator == nil
-            && host.modals.navigation[140]?.isBeingPresented == false
-        }
-        await drain()
+        await presentStack([stackM1, stackM2])
         guard let navM1 = host.modals.navigation[130], let navM2 = host.modals.navigation[140],
           let lowerRoot = navM1.topViewController
         else {

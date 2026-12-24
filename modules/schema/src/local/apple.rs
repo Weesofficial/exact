@@ -92,10 +92,11 @@ pub fn requests_background_audio(manifest: &Value) -> bool {
 }
 
 /// Standard Swift providers also use the local/ prefix. Only an app-owned
-/// package can supply the player for the app's background audio request.
+/// package or an element of the app can play for its background audio request.
 pub fn ios_background_audio<'a>(
     manifest: &Value,
     providers: impl IntoIterator<Item = &'a str>,
+    elements: bool,
 ) -> Result<bool, String> {
     if !requests_background_audio(manifest) {
         return Ok(false);
@@ -107,8 +108,8 @@ pub fn ios_background_audio<'a>(
         location_keys(manifest)?;
         return Err(format!("Remove {other} from host.ios.backgroundModes. Only audio can be set here. Declare scheduled work in background_tasks."));
     }
-    if !providers.into_iter().any(app_owned) {
-        return Err("Remove audio from host.ios.backgroundModes or link a local/ package that plays audio. The UIKit audio element plays only in the foreground.".into());
+    if !elements && !providers.into_iter().any(app_owned) {
+        return Err("Remove audio from host.ios.backgroundModes, link a local/ package that plays audio, or use audio or a video with audiovisualBackgroundPlaybackPolicy.".into());
     }
     Ok(true)
 }

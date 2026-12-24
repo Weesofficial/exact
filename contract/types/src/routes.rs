@@ -1310,6 +1310,25 @@ pub fn check_reserved_paths(file: &File) -> Result<(), TypeError> {
 }
 
 fn calls<'a>(file: &'a File, function: &str) -> Vec<&'a Expr> {
+    let mut roots = Vec::new();
+    roots.extend(file.fns.iter().map(|f| &f.body));
+    for row in file.routes.iter().flat_map(|r| &r.rows) {
+        roots.extend(row.fields.iter().map(|f| &f.value));
+    }
+    roots
+        .into_iter()
+        .flat_map(Expr::walk)
+        .chain(component_expressions(
+            file.components.iter().chain(&file.members),
+        ))
+        .filter(|e| matches!(e, Expr::Call(name, _, _) if name == function))
+        .collect()
+}
+
+/// Expressions in the given components, including operands of nested calls.
+pub fn component_expressions<'a>(
+    components: impl Iterator<Item = &'a Component>,
+) -> impl Iterator<Item = &'a Expr> {
     use contract_syntax::{Node, Stmt};
     fn statements<'a>(body: &'a [Stmt], roots: &mut Vec<&'a Expr>) {
         for stmt in body {
@@ -1361,11 +1380,7 @@ fn calls<'a>(file: &'a File, function: &str) -> Vec<&'a Expr> {
         }
     }
     let mut roots = Vec::new();
-    roots.extend(file.fns.iter().map(|f| &f.body));
-    for row in file.routes.iter().flat_map(|r| &r.rows) {
-        roots.extend(row.fields.iter().map(|f| &f.value));
-    }
-    for c in file.components.iter().chain(file.members.iter()) {
+    for c in components {
         roots.extend(c.bindings().map(|b| &b.expr));
         for r in &c.resources {
             roots.extend(&r.args);
@@ -1404,11 +1419,7 @@ fn calls<'a>(file: &'a File, function: &str) -> Vec<&'a Expr> {
             roots.extend(node.exprs());
         }
     }
-    roots
-        .into_iter()
-        .flat_map(Expr::walk)
-        .filter(|e| matches!(e, Expr::Call(name, _, _) if name == function))
-        .collect()
+    roots.into_iter().flat_map(Expr::walk)
 }
 
 #[cfg(test)]

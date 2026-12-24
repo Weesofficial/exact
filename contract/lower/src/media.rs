@@ -181,10 +181,39 @@ const METADATA: [(&str, PropId); 4] = [
     ("artwork", PropId::MediaArtwork),
 ];
 
+pub(crate) const VIDEO_POLICY: &str = "audiovisualBackgroundPlaybackPolicy";
+
+pub(crate) fn check_video_policy(tag: &str, a: &Attr) -> Result<(), LowerError> {
+    if tag != "video" {
+        return err(
+            "lower-attr-tag",
+            format!("Use {VIDEO_POLICY} only on video"),
+            a.span,
+        );
+    }
+    let mut choices = Vec::new();
+    crate::values::string_leaves(&a.value, &mut choices);
+    for (word, at) in choices {
+        if !matches!(word, "automatic" | "pauses" | "continuesIfPossible") {
+            let accepted =
+                crate::vocab::accepts(PropId::AudiovisualBackgroundPlaybackPolicy).unwrap();
+            return err(
+                "lower-attr-value",
+                format!("Set {VIDEO_POLICY} to {accepted}."),
+                at,
+            );
+        }
+    }
+    Ok(())
+}
+
 /// @ref LLP 1098 D1, D2 — the media session belongs to HTML's media
 /// element: `metadata=` only on `audio` and `video`, and an action or an
 /// offset only on one that claims the session with it.
 pub(crate) fn check_session(tag: &str, attrs: &[Attr]) -> Result<(), LowerError> {
+    if let Some(a) = attrs.iter().find(|a| a.name == VIDEO_POLICY) {
+        check_video_policy(tag, a)?;
+    }
     let media = matches!(tag, "audio" | "video");
     let claims = attrs.iter().any(|a| a.name == "metadata");
     if let Some(a) = attrs

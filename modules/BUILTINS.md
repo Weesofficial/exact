@@ -474,13 +474,49 @@ component App:
 and Android keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The video jumps there each time the value changes.
 
+The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
+`disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
+`playbackVisibilityThreshold` on `video`. `exact check` refuses them for
+iOS, macOS and Android, except that iOS and macOS accept the literal
+`disablepictureinpicture=true`.
+
 The `audio` element plays sound on the web and in standalone iOS apps.
-On iOS, playback pauses when the app enters the background. The only
-playback attributes are `src`, `paused`, `autoplay`, `loop`, `muted`,
-`volume` and `playbackRate`. Omit event handlers and either omit
-`controls` or set it to the literal `false`. `exact check ios` refuses
-`audio` if `host.ios.backgroundModes` lists `audio` or if the app cannot
-use [`wakelock`](#keep-the-screen-on).
+On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume` and
+`playbackRate`. Omit event handlers and either omit `controls` or set it
+to the literal `false`.
+
+### Keep listening in the background on iOS
+
+By default, leaving the app pauses playback. To keep audio playing in
+a standalone iOS app, include these settings in `app.json`. Choose
+`playback-mix` instead of `playback` to mix with other apps.
+
+```json
+{
+  "audio_session": "playback",
+  "host": { "ios": { "backgroundModes": ["audio"] } }
+}
+```
+
+These settings cover every `audio` element. On each `video` that should
+keep playing, also set `audiovisualBackgroundPlaybackPolicy`. Bind it
+to a switch to let the listener choose.
+
+```contract
+component App:
+  state background = true
+  action changeBackground(on: bool):
+    background = on
+  view:
+    column:
+      video "assets/clip.mp4" controls=true paused=false audiovisualBackgroundPlaybackPolicy=(background ? "continuesIfPossible" : "pauses")
+      input type="checkbox" switch checked=background change=changeBackground aria-label="Background playback"
+```
+
+Only `continuesIfPossible` requests background playback. Muted and
+zero-volume players pause. Both `automatic` and `pauses` keep the default.
+These settings do not guarantee lock screen controls. On the web the
+attribute has no effect. Omit it on Android and desktop hosts.
 
 ## Show a live activity
 

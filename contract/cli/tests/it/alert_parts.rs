@@ -119,6 +119,60 @@ fn an_alert_is_grouped_into_its_message_and_its_actions() {
 }
 
 #[test]
+fn suppression_stays_directly_before_the_actions() {
+    let check = r#"  input type="checkbox" bind=busy aria-label="Do not ask again" testId="box""#;
+    let nested = format!("  {check}");
+    assert_eq!(
+        parts(&dialog(LABELLED, &[check, SAVE, OK])),
+        "box actions(save,ok)"
+    );
+    for rows in [
+        vec![check, check, SAVE, OK],
+        vec![SAVE, check, OK],
+        vec!["  for i in range(2) key=i", &nested, SAVE, OK],
+        vec!["  if busy", &nested, SAVE, OK],
+        vec!["  column", &nested, SAVE, OK],
+        vec![r#"  input type="checkbox" bind=busy"#, SAVE, OK],
+        vec![r#"  input type="checkbox" aria-label="Save""#, SAVE, OK],
+        vec![
+            r#"  input type="checkbox" switch bind=busy aria-label="Save""#,
+            SAVE,
+            OK,
+        ],
+        vec![check, SAVE],
+    ] {
+        let error = contract::compile(&app(&dialog(LABELLED, &rows))).unwrap_err();
+        assert_eq!(error.id, "lower-alertdialog", "{error}");
+    }
+}
+
+#[test]
+fn every_alert_checkbox_requires_a_capable_host() {
+    let path = std::path::Path::new("app.contract");
+    let check = r#"  input type="checkbox" bind=busy aria-label="Suppress""#;
+    let first = dialog(LABELLED, &[check, SAVE, OK]);
+    let second = first.replace(r#""c""#, r#""d""#);
+    let src = app(&format!("{first}\n{second}"));
+    let (plan, map) = contract::compile_path_source_mapped(path, &src).unwrap();
+    let saved = exact_plan::Plan::decode(&plan.encode()).unwrap();
+    let plain = contract::compile(&src.replace(" role=\"alertdialog\"", "")).unwrap();
+    for target in ["macos", "web", "ios", "android", "linux", "windows"] {
+        let mapped = contract::check_plan_target(&plan, target, Some(&map), path);
+        let unmapped = contract::check_plan_target(&saved, target, None, path);
+        contract::check_plan_target(&plain, target, None, path).unwrap();
+        if matches!(target, "macos" | "web") {
+            mapped.unwrap();
+            unmapped.unwrap();
+        } else {
+            let errors = mapped.unwrap_err();
+            let lines: Vec<_> = errors.iter().map(|e| e.span.line).collect();
+            assert_eq!(lines, [13, 19], "{target}");
+            assert_eq!(unmapped.unwrap_err()[0].message, errors[0].message);
+        }
+    }
+}
+
+#[test]
 fn control_flow_of_one_part_moves_into_it_whole() {
     let sometimes =
         "  if busy\n    text \"Busy\" testId=\"b\"\n  else\n    text \"Idle\" testId=\"i\"";

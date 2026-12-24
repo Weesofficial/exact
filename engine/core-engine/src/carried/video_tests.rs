@@ -84,3 +84,34 @@ fn playback_values_keep_htmls_defaults_and_the_players_limits() {
     let unusable = [Volume, PlaybackRate, CurrentTime].map(|id| (id, number(f64::NAN)));
     assert_eq!(read(&unusable), [1., 1., -1.]);
 }
+
+#[test]
+fn switching_background_playback_changes_only_the_policy_bit() {
+    use exact_core::scene_delta::{columns::Kind, Operand};
+    use exact_core_plan::vocab::PropId::AudiovisualBackgroundPlaybackPolicy;
+    let mut core = exact_core::CoreSession::new(1);
+    core.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+    let node = core.turn(|turn| turn.create_text("")).unwrap();
+    for (word, bit) in [
+        ("automatic", 0),
+        ("continuesIfPossible", 64),
+        ("pauses", 0),
+        ("unknown", 0),
+    ] {
+        core.turn(|turn| {
+            turn.set_column(
+                exact_core_plan::COLUMNS.store,
+                node,
+                AudiovisualBackgroundPlaybackPolicy as u16,
+                Kind::Str,
+                Some(Operand::Text(word)),
+            )
+        })
+        .unwrap();
+        let properties = core.reader().get(node).unwrap().properties;
+        assert_eq!(
+            super::video_flags(properties.carried().as_deref().unwrap(), "clip.mp4"),
+            17 | bit
+        );
+    }
+}

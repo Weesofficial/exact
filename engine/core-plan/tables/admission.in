@@ -34,6 +34,8 @@ admission! {
         // Screen requests stay refused unless the target links their respective consumers.
         Wakelock,
         Orientationlock,
+        // Only the selected UIKit player has a background policy reader.
+        AudiovisualBackgroundPlaybackPolicy,
         Decorations,
         AtomFaces,
         KeepMounted,

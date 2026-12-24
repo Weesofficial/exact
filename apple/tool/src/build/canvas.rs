@@ -17,6 +17,7 @@ pub(super) struct Configuration {
     pub(super) markdown: bool,
     pub(super) app_http: bool,
     pub(super) button_hints: bool,
+    pub(super) press_detail: bool,
     pub(super) field_events: bool,
     pub(super) secure_field: bool,
     pub(super) field_change: bool,
@@ -63,7 +64,7 @@ impl Configuration {
         args
     }
 
-    fn for_plan(plan: &exact_plan::Plan) -> Self {
+    fn for_plan(plan: &exact_plan::Plan, resident: bool) -> Self {
         use exact_plan::EventKind::{Blur, Change, Focus, Hover};
         let field_handles = |event| crate::selection::field_handles(plan, event);
         let field_change = field_handles(Change);
@@ -71,7 +72,9 @@ impl Configuration {
         let field_keys = crate::selection::window_keys(plan);
         let hover = crate::selection::listens(plan, Hover);
         let image_load = super::images::plan_uses_image_load(plan);
-        let field_events = field_change
+        let press_detail = resident || plan.takes_mouse_record();
+        let field_events = press_detail
+            || field_change
             || field_submit
             || field_keys
             || crate::selection::separator_keys(plan)
@@ -84,6 +87,7 @@ impl Configuration {
             || field_handles(Focus);
         Self {
             images: crate::selection::native(plan, "Image"),
+            press_detail,
             field_events,
             secure_field: crate::selection::secure_field_text(plan),
             field_change,
@@ -140,7 +144,7 @@ pub(super) fn prepare(
         development,
         ..
     } = options;
-    let configuration = Configuration::for_plan(plan);
+    let configuration = Configuration::for_plan(plan, matches!(host, Host::Resident(_)));
     let (manifest, features) = write_shim(app, out, host, has_undrawn)?;
     let target = catalogue::target(simulator);
     let flags = configuration.rust_flags(host, development);
@@ -293,7 +297,7 @@ impl Options {
         let kind = ResidentKind::for_plan(&plan.encode(), true)?;
         let (manifest, _) = write_shim(app, out, Host::Resident(kind), false)?;
         let flags =
-            Configuration::for_plan(plan).rust_flags(Host::Resident(kind), self.development);
+            Configuration::for_plan(plan, true).rust_flags(Host::Resident(kind), self.development);
         let workspace = root();
         let mut args = cargo_args(&["build"], target, target_dir, &manifest, &flags)?;
         let mut command = catalogue::device_cargo(&workspace, target_dir, &mut args)?;
@@ -312,7 +316,7 @@ fn typecheck_caltrain(app: &Path, compiler: &Path) -> Result<()> {
         .map_err(|error| Failure::Internal(format!("Caltrain fixture: {error}")))?;
     let (canvas, _) = resident::admit(&plan, &map, app, app, Some(compiler))?;
     let kind = ResidentKind::for_plan(&plan.encode(), !canvas.drawers.is_empty())?;
-    let configuration = Configuration::for_plan(&plan);
+    let configuration = Configuration::for_plan(&plan, true);
     reject_if!(!kind.draws() || !configuration.clock =>
         "Caltrain type-check requires its Canvas field and deadline selection".into());
     let (manifest, _) = write_shim(app, compiler, Host::Resident(kind), canvas.has_undrawn)?;

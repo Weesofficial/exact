@@ -907,10 +907,19 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
             r#"extension MacDialogHost {
   func promptPresentation(_ spec: MacDialogSpec, _ target: ExactSceneTarget, in scene: Snapshot, visible: Bool) -> MacAlertPresentation? { nil }
   func hostsPrompt(_ node: UInt32) -> Bool { false }
-  func retirePrompts() {}
   func missingPrompt(_ id: UInt32, in scene: Snapshot) -> Bool { false }
   func finishPrompt(_ presentation: MacAlertPresentation) -> Bool { true }
   func mountPrompt(_ alert: NSAlert, _ opening: MacDialogOpening, _ host: SessionView) {}
+}
+"#
+        },
+        if selected.alert_checkboxes {
+            include_str!("../swift/AlertSuppression.swift")
+        } else {
+            r#"struct MacAlertSuppression {
+  mutating func mount(_ alert: NSAlert, _ dialog: UInt32, _ scene: Snapshot) {}
+  mutating func sync(_ dialog: UInt32, _ scene: Snapshot) -> Bool { true }
+  func commit(_ host: SessionView) -> Bool { true }
 }
 "#
         },

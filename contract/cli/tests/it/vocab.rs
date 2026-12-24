@@ -457,6 +457,8 @@ fn link_transfer_reports_a_record_and_its_public_fields() {
 /// case here, and a restriction the compiler drops fails this test.
 #[test]
 fn contextual_attributes_are_refused_elsewhere() {
+    let policy = "audiovisualBackgroundPlaybackPolicy";
+    let pauses = format!(r#"{policy}="pauses""#);
     let cases = [
         (
             "keyboardgeometrychange",
@@ -500,6 +502,7 @@ fn contextual_attributes_are_refused_elsewhere() {
         ),
         ("dragstart", "view", "dragstart=done"),
         ("dragend", "view", "dragend=done"),
+        (policy, "view", pauses.as_str()),
         (
             "metadata",
             "view",

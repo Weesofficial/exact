@@ -1,0 +1,8 @@
+check = "cargo test -p exact-windows --features files,player,local-chat,script-file,text-export,embedded-pictures,web-pictures,global-shortcuts --bin exact-player -- --test-threads=2 --skip hourly_"
+measured_ms = 2990
+budget_ms = 6000
+readings_ms = [2880, 2684, 2869, 2897, 2990]
+
+gate = true
+paths = ["host/windows", "host/linux/src", "host/linux/Cargo.toml", "apps/files", "apps/player", "apps/local-chat"]
+reason = "Drive the Player window: open, play, reorder, save and export a playlist. windows-hourly runs the test named hourly_, which plays through 32 tracks."

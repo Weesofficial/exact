@@ -134,7 +134,7 @@ fn seeded_return_to_the_same_photo_group_restores_pixels() {
 }
 
 #[test]
-fn seeded_large_local_photo_keeps_the_camera_orientation_and_the_embedded_limit() {
+fn hourly_seeded_large_local_photo_keeps_the_camera_orientation_and_the_embedded_limit() {
     use image::{codecs::jpeg::JpegEncoder, ExtendedColorType, ImageEncoder};
     let mut jpeg = Vec::new();
     let mut encoder = JpegEncoder::new(&mut jpeg);
@@ -214,7 +214,7 @@ fn seeded_expanded_photo_blends_neighbouring_columns() {
 }
 
 #[test]
-fn seeded_expanded_photo_keeps_the_snapshot_and_returns_to_the_right_view() {
+fn hourly_seeded_expanded_photo_keeps_the_snapshot_and_returns_to_the_right_view() {
     let names = [
         "1.png", "2.png", "3.png", "4.png", "5.png", "5.txt", "6.png",
     ]
@@ -668,7 +668,7 @@ fn seeded_newest_uses_the_displayed_times_until_refresh() {
 }
 
 #[test]
-fn seeded_largest_keeps_name_pages_and_copies_in_display_order() {
+fn hourly_seeded_largest_keeps_name_pages_and_copies_in_display_order() {
     let names: Vec<_> = (0..130).map(|n| format!("File {n:03}")).collect();
     let (root, mut app, receive, wait) = listing(&names);
     for (i, size) in [(127, 11), (3, 8), (5, 8), (128, 10), (129, 120)] {
@@ -1404,7 +1404,7 @@ fn seeded_filter_edit_cancels_the_crossing_selection_but_keeps_the_new_page_usab
 }
 
 #[test]
-fn seeded_wide_previews_keep_controls_near_the_reader_and_leave_room_for_pictures() {
+fn hourly_seeded_wide_previews_keep_controls_near_the_reader_and_leave_room_for_pictures() {
     let (root, mut app, _, wait) = listing(&["Trip.md".into(), "Walk.png".into()]);
     fs::write(root.path().join("Trip.md"), "# Travel").unwrap();
     fs::write(root.path().join("Walk.png"), sample(160, 120)).unwrap();
