@@ -1465,11 +1465,15 @@ pub(crate) fn dashes(s: &str) -> Option<Vec<f32>> {
     if s.trim() == "none" {
         return Some(vec![]);
     }
-    let mut d: Vec<f32> = s
-        .split(|c: char| c == ',' || c.is_ascii_whitespace())
-        .filter(|p| !p.is_empty())
-        .map(|p| parse_length(p).filter(|v| *v >= 0.0))
-        .collect::<Option<_>>()?;
+    let mut d = Vec::new();
+    for group in s.split(',') {
+        let mut parts = group.split_ascii_whitespace().peekable();
+        // A comma stands between two lengths.
+        parts.peek()?;
+        for part in parts {
+            d.push(parse_length(part).filter(|v| *v >= 0.0)?);
+        }
+    }
     if d.iter().all(|v| *v == 0.0) {
         return Some(Vec::new());
     } else if d.len() % 2 == 1 {
