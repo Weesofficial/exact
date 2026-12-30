@@ -882,17 +882,37 @@ done
 #[cfg(all(feature = "queries", feature = "providers"))]
 #[test]
 fn a_module_and_the_query_worker_each_answer_their_own_calls() {
+    use exact_engine_carrier::{Given, Need};
+    struct Token;
+    impl exact_engine_carrier::SourceHost for Token {
+        fn give(&mut self, need: Need) -> Given {
+            assert_eq!(need, Need::Read(vec!["token".into()]));
+            Given::Secrets([("token".into(), "one".into())].into())
+        }
+    }
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("app.queries");
     query_worker(&file, "from the worker");
+    // The worker asks for its secret before it answers.
+    let script = fs::read_to_string(&file).unwrap();
+    let asks = r#"    echo "exact-carrier needs [$key,{\"read\":[\"token\"]}]"
+    read -r given
+    echo "$given" > "$0.given"
+    echo '"#;
+    fs::write(&file, script.replace("    echo '", asks)).unwrap();
     let mut calls = Driver::new();
-    let supervisor = calls.services.run_queries(file).unwrap();
+    let supervisor = calls
+        .services
+        .run_queries(file.clone(), Box::new(Token))
+        .unwrap();
     calls.release.send(()).unwrap();
     calls.send(1, "from the module");
     assert_eq!(calls.reply(1), Ok(Value::str("from the module")));
     let answer = Answer::to(2, calls.mail.clone());
     calls.services.call("note", &[], answer);
     assert_eq!(calls.reply(2), Ok(Value::str("from the worker")));
+    let given = fs::read_to_string(file.with_extension("queries.given")).unwrap();
+    assert_eq!(given, "given {\"secrets\":{\"token\":\"one\"}}\n");
     drop(calls);
     supervisor.join().unwrap();
 }

@@ -80,6 +80,7 @@ impl Surroundings {
             dark: self.dark,
             reduced: self.reduced_motion,
             pointers: 0,
+            screen: 0,
             page: [0.; 2],
         };
         let previous = engine.viewport_sample().preferences;

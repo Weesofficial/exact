@@ -12,6 +12,8 @@ pub struct VideoFacts {
     pub time: Option<f64>,
     /// `startTime` and `endTime` in seconds, or the whole file.
     pub part: [f64; 2],
+    /// An HLS stream starts at the sharpest rendition that fits the box.
+    pub best: bool,
 }
 
 impl VideoFacts {
@@ -40,6 +42,7 @@ impl VideoFacts {
                 true => [start, end],
                 false => [0., f64::INFINITY],
             },
+            best: carried::column_text(set, PropId::VideoStart).is_some(),
         })
     }
 }

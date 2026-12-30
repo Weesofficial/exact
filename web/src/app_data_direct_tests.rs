@@ -426,12 +426,12 @@ component App:
     fs::create_dir_all(app5.join("modules/one/web")).unwrap();
     fs::write(
         app5.join("modules/one/web/index.mjs"),
-        "export async function ping() { return 1; }\n",
+        "export async function ping() { return 1; }\nexport async function* ticks() { yield 1; }\n",
     )
     .unwrap();
     fs::write(
         app5.join("modules/one/module.contract"),
-        "module:\n  async ping() -> number\n",
+        "module:\n  async ping() -> number\n  stream ticks: number latest-value\n",
     )
     .unwrap();
     let local_manifest =

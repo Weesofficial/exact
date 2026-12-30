@@ -139,44 +139,53 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     fs::write(&no_kb_app, &app_src).unwrap();
     fs::write(&no_kb_fold, fold_src).unwrap();
     fs::write(&no_kb_harness_path, &no_kb_harness).unwrap();
-    let no_kb_out = Command::new("xcrun")
-        .args([
-            "swiftc",
-            "-parse-as-library",
-            "-Osize",
-            "-whole-module-optimization",
-            "-sdk",
-            &sdk,
-            "-target",
-            &triple,
-            "-swift-version",
-            "5",
-            "-D",
-            "REFERENCE",
-            no_kb_app.to_str().unwrap(),
-            no_kb_fold.to_str().unwrap(),
-            fold_sdk.to_str().unwrap(),
-            no_kb_harness_path.to_str().unwrap(),
-            "-o",
-            no_kb_bin.to_str().unwrap(),
-        ])
-        .output()
-        .expect("compile non-KeyboardHost App.swift harness");
-    assert!(
-        no_kb_out.status.success(),
-        "swiftc without KeyboardHost.swift failed:\n{}",
-        String::from_utf8_lossy(&no_kb_out.stderr)
+    let mut minimal = Command::new("xcrun");
+    minimal.args([
+        "swiftc",
+        "-parse-as-library",
+        "-Osize",
+        "-whole-module-optimization",
+        "-sdk",
+        &sdk,
+        "-target",
+        &triple,
+        "-swift-version",
+        "5",
+        "-D",
+        "REFERENCE",
+        no_kb_app.to_str().unwrap(),
+        no_kb_fold.to_str().unwrap(),
+        fold_sdk.to_str().unwrap(),
+        no_kb_harness_path.to_str().unwrap(),
+        "-o",
+        no_kb_bin.to_str().unwrap(),
+    ]);
+    let symbols = |command: &mut Command| {
+        let out = command.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let nm = Command::new("xcrun")
+            .arg("nm")
+            .arg(&no_kb_bin)
+            .output()
+            .unwrap();
+        assert!(nm.status.success());
+        String::from_utf8(nm.stdout).unwrap()
+    };
+    assert!(!symbols(&mut minimal).contains("KeyboardHost"));
+
+    // A fold reader links keyboard resizing without fields or a settled-height subscription.
+    let links = tmp.path().join("FoldLinks.swift");
+    fs::write(&links, KEYBOARD_LINKS_SWIFT).unwrap();
+    let fold_only = symbols(
+        minimal
+            .arg(links)
+            .arg(exact_apple_tool::root().join("apple/keyboard/KeyboardHost.swift")),
     );
-    let nm_out = Command::new("xcrun")
-        .args(["nm", no_kb_bin.to_str().unwrap()])
-        .output()
-        .expect("nm on non-KeyboardHost binary");
-    assert!(nm_out.status.success());
-    let nm_text = String::from_utf8_lossy(&nm_out.stdout);
-    assert!(
-        !nm_text.contains("KeyboardHost"),
-        "P9: binary compiled without KeyboardHost.swift must contain zero KeyboardHost symbols"
-    );
+    assert!(fold_only.contains("KeyboardHost") && !fold_only.contains("CAKeyframeAnimation"));
 
     let bin = compile_full(tmp.path(), &kb_src, "ios_keyboard_resize");
 
@@ -191,6 +200,54 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         "first-open keyboardWillChangeFrameNotification must shrink",
     );
     for (name, from, to, failure) in [
+        (
+            "composer_leaves_early",
+            "alignComposer(rows, in: window, startsHidden: startsHidden, endsHidden: minY == nil)",
+            "_ = rows",
+            "missed keyboard edge",
+        ),
+        (
+            "composer_still_moves",
+            "composer?.layer.removeAnimation(forKey: \"keyboardEdge\")",
+            "",
+            "interrupted composer still moves",
+        ),
+        (
+            "composer_finishes_on_reversal",
+            "resize.stopAnimation(true)",
+            "resize.stopAnimation(false)\n    resize.finishAnimation(at: .end)",
+            "keyboard jumped on reversal",
+        ),
+        (
+            "composer_moves_panel",
+            "for (row, before) in rows.dropLast() {",
+            "for (row, before) in rows.dropLast().reversed() {",
+            "composer moved the whole page",
+        ),
+        (
+            "composer_skips_inset_on_open",
+            "startsHidden ? window.bounds.maxY : frame.maxY",
+            "frame.maxY",
+            "composer missed the inherited spring",
+        ),
+        (
+            "composer_skips_inset_on_close",
+            "endsHidden ? window.bounds.maxY : session.convert",
+            "session.convert",
+            "composer missed the inherited spring",
+        ),
+        (
+            "composer_uses_page_spring",
+            "raised(keyboardRate)",
+            "raised(pageRate)",
+            "composer missed the inherited spring",
+        ),
+        (
+            "composer_fixed_height",
+            "guard abs(edge) < 1",
+            "guard before.height == after.height, abs(edge) < 1",
+            "missed keyboard edge",
+        ),
         (
             "swipe_stale_top",
             "y: guide.minY, width: bounds.width",
@@ -778,6 +835,12 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     }
 
     let sim = Simulator::fresh_named("keyboard-resize").expect("owned simulator");
+    let fold = sim.run_probe(&no_kb_bin).expect("run fold-only probe");
+    assert!(
+        fold.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fold.stderr)
+    );
     let res = sim.run_probe(&bin).expect("run keyboard probe");
     let stdout = String::from_utf8_lossy(&res.stdout);
     let stderr = String::from_utf8_lossy(&res.stderr);

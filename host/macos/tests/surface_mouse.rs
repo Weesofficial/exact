@@ -94,3 +94,71 @@ fn a_surface_hears_the_mouse_the_wheel_and_a_pinch() {
     assert!(compiler.arg("-o").arg(&binary).status().unwrap().success());
     assert!(Command::new(binary).status().unwrap().success());
 }
+
+#[test]
+fn mac_editor_interprets_surface_keys_and_cancels_its_mark_on_blur() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("composition");
+    let editor = include_str!("../../../apple/surface/swift/MouseEditor.swift");
+    let mut source = String::from("import AppKit\n");
+    let mut runs = String::from("MainActor.assumeIsolated {\n  _ = NSApplication.shared\n");
+    for (name, from, to) in [
+        ("WritingSurface", "", ""),
+        ("DuplicateKey", "== true, !command", "== true, command"),
+        (
+            "StaleMark",
+            "NSWindow.didResignKeyNotification",
+            "NSWindow.didBecomeKeyNotification",
+        ),
+        (
+            "LostShortcut",
+            "hasMarkedText() || event.modifierFlags.intersection([.control, .command]).isEmpty",
+            "true",
+        ),
+        ("LostConversion", "hasMarkedText() || ", ""),
+        ("WrongRange", "withinDraft(range) ?? selection", "selection"),
+        (
+            "OffscreenCaret",
+            "convert(caret, to: nil)",
+            "convert(cursor, to: nil)",
+        ),
+        (
+            "WholeMark",
+            "hasMarkedText() ? mark :",
+            "hasMarkedText() ? NSRange(0..<draft.length) :",
+        ),
+        (
+            "WrongDelete",
+            "erase(forward: true)",
+            "erase(forward: false)",
+        ),
+        (
+            "StaleCommit",
+            "if active { write(text(value), replacing: replacementRange) }",
+            "write(text(value), replacing: replacementRange)",
+        ),
+    ] {
+        assert!(editor.contains(from), "{from}");
+        source += &editor.replacen(from, to, 1).replace("WritingSurface", name);
+        let right = name == "WritingSurface";
+        runs += &format!("  precondition(hearsText({name}()) == {right}, \"{name}\")\n");
+    }
+    let main = dir.path().join("main.swift");
+    fs::write(&main, source + &runs + "}\n").unwrap();
+    let compile = Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-swift-version",
+            "5",
+            "../../apple/surface/swift/SurfaceDraft.swift",
+            "../../apple/world/tests/swift/SurfaceEdits.swift",
+            "tests/SurfaceText.swift",
+        ])
+        .arg(main)
+        .arg("-o")
+        .arg(&binary)
+        .status()
+        .unwrap();
+    assert!(compile.success());
+    assert!(Command::new(binary).status().unwrap().success());
+}

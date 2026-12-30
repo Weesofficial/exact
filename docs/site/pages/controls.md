@@ -20,7 +20,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Time (`input type="time"`) | Yes | Yes | Yes | Yes | Yes | Refused |
 | Date and time (`input type="datetime-local"`) | Yes | Yes | Yes | Yes | Refused | Refused |
 | Colour (`input type="color"`) | Yes | Yes | Yes | Refused | Yes | Refused |
-| File (`input type="file"`) | With `pickFiles` | Yes | Yes | Yes | Yes | Refused |
+| File (`input type="file"`) | With `pickFiles` | Yes | Yes | Yes | Yes | Yes |
 | Progress bar (`progress value=…`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Interval bar (`progress start=… end=…`) | Refused | Yes | Yes | Yes | Refused | Refused |
 | Spinner (`progress`) | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -32,7 +32,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 - **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSStepper`, `NSDatePicker` (date, time or both), `NSColorWell`, `NSOpenPanel` (files and folders), `PHPickerViewController` (photos and videos), a drawn bar (progress), and `NSProgressIndicator` (spinner).
 - **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker (a `ListPopupWindow` when an option has a second line), a `DatePickerDialog` for a date, a `TimePickerDialog` for a time, both in turn for a date with a time, the system’s document picker for a file, and a canvas for buttons, switches, checkboxes, sliders, progress bars and spinners. [What Android shows](platforms/android.md#what-android-shows) names what to use instead of a radio button or a colour input, both of which Android refuses.
 - **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A colour button opens a `GtkColorDialog`. A file button opens a `GtkFileDialog`.
-- **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring.
+- **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring. Press a [file button](platforms/windows.md#what-windows-shows) to open the system file dialog.
 
 On iOS, macOS, Android and Linux, you can open the file picker from your own button. Keep the filters and handlers on the input. Give it an accessible name even when `display="none"` keeps it out of the focus order.
 
@@ -54,7 +54,7 @@ component App:
 
 For a file input, call `showPicker` within five seconds of a press, key down or menu choice. Each can open one picker. A disabled or inert input opens nothing. When you choose files, `input` and then `change` receive them. On Cancel, only `cancel` runs. On iOS, macOS and Linux, focus returns to the button if it’s still visible and enabled. For the other pickers, call `showPicker` directly in the press handler. On Linux, a key down does not count, so use a press or a menu choice. Enter or Space on the focused button counts as a press, and so does a shortcut in the button's `aria-keyshortcuts`.
 
-On the web, Linux, iOS, macOS and Android, you can [set `accept` from state](contract-grammar.md#records-and-lists). On the web, Linux, iOS and macOS, use `webkitdirectory=true` to choose a folder.
+On every host you can [set `accept` from state](contract-grammar.md#records-and-lists). On the web, Linux, iOS and macOS, use `webkitdirectory=true` to choose a folder.
 
 On iOS and macOS, a literal `accept="image/*"` opens the files, not the photos. The photo picker needs a condition in `accept` that returns the literal, as [the rules for `accept`](contract-grammar.md#records-and-lists) say. Android refuses a condition there and shows photos for the literal, so an app for both phones has two inputs:
 

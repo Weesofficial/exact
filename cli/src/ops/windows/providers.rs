@@ -13,11 +13,26 @@ use std::{
 /// The program's name in a build's report.
 pub(super) const PROGRAM: &str = "exact-windows-provider";
 
-/// Names the C compiler that the interpreter of app.ts needs.
-const CLANG: &str = "CC_x86_64_pc_windows_msvc";
+struct Msvc {
+    clang: &'static str,
+    component: &'static str,
+}
+
+fn msvc(arch: &str) -> Msvc {
+    match arch {
+        "aarch64" => Msvc {
+            clang: "CC_aarch64_pc_windows_msvc",
+            component: "Microsoft.VisualStudio.Component.VC.Tools.ARM64",
+        },
+        _ => Msvc {
+            clang: "CC_x86_64_pc_windows_msvc",
+            component: "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+        },
+    }
+}
 
 /// Where the C++ compiler and the linker come from.
-pub(in crate::ops) const CPP: &str = "\"Desktop development with C++\" from https://visualstudio.microsoft.com/visual-cpp-build-tools/";
+pub(in crate::ops) const CPP: &str = "\"Desktop development with C++\" (on Arm, include the ARM64 build tools) from https://visualstudio.microsoft.com/visual-cpp-build-tools/";
 
 const PACKAGE: &str = r#"
 pub mod api;
@@ -264,7 +279,9 @@ fn drawn(plan: &Plan) -> Result<(), String> {
 /// Cargo, once everything that compiles a program of this kind is here.
 pub(super) fn cargo(runner: api::Runner) -> Result<PathBuf, String> {
     let cargo = crate::ops::release::windows::cargo_path();
-    let mut missing = Vec::new();
+    let clang_env = msvc(std::env::consts::ARCH).clang;
+    let set_clang = format!("LLVM's clang-cl for app.ts, with {clang_env}=clang-cl set");
+    let mut missing: Vec<&str> = Vec::new();
     if cargo.is_none() {
         missing.push("Rust from https://rustup.rs");
     }
@@ -272,12 +289,12 @@ pub(super) fn cargo(runner: api::Runner) -> Result<PathBuf, String> {
         missing.push(CPP);
     }
     let clang = || {
-        let compiler = std::env::var_os(CLANG)?;
+        let compiler = std::env::var_os(clang_env)?;
         let asked = Command::new(compiler).arg("--version").output().ok()?;
         asked.status.success().then_some(())
     };
     if runner >= api::Runner::Script && clang().is_none() {
-        missing.push("LLVM's clang-cl for app.ts, with CC_x86_64_pc_windows_msvc=clang-cl set");
+        missing.push(&set_clang);
     }
     let cargo = cargo
         .filter(|_| missing.is_empty())
@@ -307,10 +324,7 @@ pub(in crate::ops) fn linker() -> bool {
     let query = Path::new(&programs).join("Microsoft Visual Studio/Installer/vswhere.exe");
     let found = Command::new(query)
         .args(["-products", "*", "-property", "installationPath"])
-        .args([
-            "-requires",
-            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-        ])
+        .args(["-requires", msvc(std::env::consts::ARCH).component])
         .output();
     found.is_ok_and(|found| found.status.success() && !found.stdout.is_empty())
 }

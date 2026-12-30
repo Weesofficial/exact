@@ -1184,7 +1184,7 @@ On iOS, macOS, Android and Linux, call `showPicker("docs")` from a button to ope
 
 On a file input, `accept=".zip"` or `accept="application/zip"` filters that picker without registering the app to open ZIP files. Separate extensions, MIME types and the wildcards `image/*`, `audio/*` and `video/*` with commas. Omit `accept`, leave it empty or write `*/*` for any file. The compiler checks a literal list. iOS and macOS skip types they cannot resolve and list them once in the development log. If none resolve, the picker offers every file. When Android knows no MIME type for an extension, its picker offers every file. If an Android provider returns even one file outside the filter, `error` receives `"copy-failed"` and the app gets no files. Check the contents before importing.
 
-On the web, Linux, Android, iOS and macOS, `accept` also takes a string expression. For example, `accept=kinds` reads the current value of `kinds` each time the picker opens. The host ignores an entry it cannot read and names it in the development log. A list that only joins literals, such as `accept=("." + "zip")`, counts as a literal on every host.
+On every host, `accept` also takes a string expression. For example, `accept=kinds` reads the current value of `kinds` each time the picker opens. The host ignores an entry it cannot read and names it in the development log. A list that only joins literals, such as `accept=("." + "zip")`, counts as a literal on every host.
 
 On Android, this button switches the next selection between pictures and CSV files. The list shows the first 100 files in selection order with their sizes in bytes.
 
@@ -1213,7 +1213,9 @@ The folder picker applies the `accept` list it opened with. No match gives an em
 
 On Linux, iOS and macOS the host matches files by name and skips symbolic links and unreadable entries. Choosing the root folder `/` fails with `"copy-failed"`. Linux also skips names that are not UTF-8 and logs unreadable entries and names. The copies in one Linux window hold at most 512 MiB.
 
-On Android, use `multiple` to choose individual files. Windows has no file input.
+On Android and Windows, use `multiple` to choose individual files.
+
+On Windows, press the [file button](platforms/windows.md#what-windows-shows) to open the system dialog. It combines the extensions and media types in `accept` into one filter and also offers **All files**. The button shows the name or count of the files you chose. Closing the dialog without choosing a file runs only `cancel`.
 
 On macOS, a file input is a button with the title from `aria-label`, or "Choose File" without one. It opens the file panel as a sheet on its own window, so two windows can pick files at the same time. The app gets copies, which last until the window closes. The macOS view of an Origin app refuses the input.
 
@@ -1225,9 +1227,9 @@ A file input passes a list of `Picked` records to its `change` action. To add a 
 
 A phone passes on a photo as its camera saved it: at full size, and from an iPhone often as HEIC, which Android and most browsers do not show. Before you send it to other people, make a smaller JPEG: on a phone in a [module](../../@main/modules/AUTHORING.md#hash-a-picked-file) that opens the file, and on the web with a `canvas` in [`pickFiles`](../../@main/web/DATA.md).
 
-On Android, iOS, Linux and macOS, add `error=failedImport` to handle a failed copy. If any chosen file cannot be copied, the action runs once with `"copy-failed"`. The app receives none of the files. The button keeps its title, and `input`, `change` and `cancel` stay silent. Keep the previous draft in place by updating it only in `change`, as in the example below.
+On Android, iOS, Linux, macOS and Windows, add `error=failedImport` to handle a failed copy. If any chosen file cannot be copied, the action runs once with `"copy-failed"`. The app receives none of the files. The button keeps its title, and `input`, `change` and `cancel` stay silent. Keep the previous draft in place by updating it only in `change`, as in the example below.
 
-Without an `error` action, iOS posts an accessibility announcement, and Android, Linux and macOS show a message. On Linux, waiting for another import to finish shows a message without calling `error`. `exact check` refuses `error` on a file input for the other hosts, whether you name one in the command or under `host` in `app.json`. The web takes `error` only on a folder input.
+Without an `error` action, iOS posts an accessibility announcement, and Android, Linux, macOS and Windows show a message. On Linux and Windows, waiting for another import to finish shows a message without calling `error`. `exact check` refuses `error` on a file input for the other hosts, whether you name one in the command or under `host` in `app.json`. The web takes `error` only on a folder input.
 
 ```contract
 component App:
@@ -1507,22 +1509,24 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | Tags | Meaning | Hosts |
 | --- | --- | --- |
 | `image` | A picture or a `symbol:` icon. `placeholder` and `fadeDuration` [show something while it loads](styles.md#show-something-while-a-picture-loads). | All five. Linux swaps pictures without a fade. On iOS, macOS and Android, `placeholder` and `fadeDuration` need the default renderer. On Linux, `placeholder` does. |
-| `video` | A video. `poster` names a picture that shows until the video plays, as in `video "assets/clip.mp4" poster="assets/cover.jpg"`. | Web, iOS, macOS, Android. On iOS and macOS, `poster` needs a standalone app. |
+| `video` | A video. `poster` names a picture that shows until the video plays, as in `video "assets/clip.mp4" poster="assets/cover.jpg"`. | Web, iOS, macOS, Android and [Linux](platforms/linux.md#play-a-video). On iOS and macOS, `poster` needs a standalone app. Linux has no `poster`. |
 | `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs one for each system. | Web, iOS, macOS and Android. On Linux and Windows, write one `src`. |
 | `audio` | A sound with playback events. An empty `src` is no file: nothing plays and no `error` runs until `src` names one. [Line up text with a sound](#line-up-text-with-a-sound). | Web, Android and standalone iOS and macOS apps. On native hosts, omit `controls`. They accept `preload` and do not act on it. For background audio on Android and iOS, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
 | `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. The web and Android draw [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`, and standalone iOS and macOS apps draw a still one. The web, macOS, Android, Linux, Windows and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Windows requires that declaration. |
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) take a local HTML file or a `data:text/html` URL. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
 
-On Android and in standalone iOS and macOS apps, use `-exact-video-start="best"` to request the sharpest HLS rendition that fits the video’s box and `object-fit` at the start of a clip.
+On Android and Linux and in standalone iOS and macOS apps, use `-exact-video-start="best"` to request the sharpest HLS rendition that fits the video’s box and `object-fit` at the start of a clip.
 
 ```text
 video clip.url -exact-video-start="best" autoplay=true muted=true playsinline=true width="100%" height="100%" object-fit="contain"
 ```
 
-The player can still switch down on a slow connection. Omit the attribute to let the player choose the start. Web, Linux and Windows refuse the attribute.
+The player can still switch down on a slow connection. Omit the attribute to let the player choose the start. `exact check web` and `exact check windows` refuse it. On the web, a browser that plays HLS itself chooses the rendition and gives a page no way to set it. Safari and Chrome play HLS, and Firefox does not.
 
 On Android, use an HTTPS `.m3u8` master with up to eight renditions on the same server. Each needs a `RESOLUTION`. For example, with 180p, 360p and 540p versions of a landscape clip, a 640 × 360 pixel box starts at 360p. The player can switch above or below that size later. On a metered connection Android keeps the ordinary start. On an unmetered connection the app reads the master before playback. If the order changes, it serves the master once on loopback. The player still fetches the media from the original server.
+
+On Linux, use an https `.m3u8` address. The player reads the master once and starts at the largest `RESOLUTION` that fits the box in screen pixels, or at the smallest if none fits. Separate audio groups, encrypted streams and media on other servers work too. The size of the box affects the first choice only, and a metered connection keeps the ordinary start. [Play a video](platforms/linux.md#play-a-stream) on Linux lists what the app needs.
 
 In standalone iOS and macOS apps, the player also uses the inline picture size as a preferred limit during playback. Use this preference with a simple `.m3u8` playlist for an unencrypted recording. Before playback, the app reads the master and up to eight media playlists on the same server to check for encryption. That can add a round trip before the first frame. Files, live or protected streams, separate audio groups, and expensive or constrained connections keep the ordinary start. External playback uses the original URL.
 
@@ -1863,7 +1867,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `input`, `change` | A range `input` | `value: number` | `InputEvent` | All five |
 | `change`, `input` | A checkbox or switch | `checked: bool` | `InputEvent` | Web, iOS, macOS, Android, Linux, Windows. |
 | `input`, `change` | A radio `input` | `value: string` | `InputEvent` | Windows |
-| `change`, `input` | A file `input` | `files: Picked[]` | `InputEvent` | iOS, macOS, Linux. The web needs [a module that picks files](../../@main/web/DATA.md) and refuses the `InputEvent` record. |
+| `change`, `input` | A file `input` | `files: Picked[]` | `InputEvent` | iOS, macOS, Android, Linux and Windows. The web needs [a module that picks files](../../@main/web/DATA.md) and refuses the `InputEvent` record. |
 | `cancel` | A file `input` | | | The same as `change` on a file `input` |
 | `submit` | A single-line `input` (not `textarea`) | | | All five |
 | `beforeinput` | A plain text `input` or `textarea` | | `InputEvent` | Web |
@@ -2084,7 +2088,7 @@ These events end a drag that resizes or moves an element:
 
 On iOS and macOS, a button’s `press` or a row’s `delete` in a list keyed by strings can call `action archive(e: ListActionEvent)`. Pass no arguments at the call site. The action receives the row key in `e.keys`.
 
-On iOS and macOS the button can also stand in the [menu of a list](interactions.md#long-and-grouped-lists). Give the list `bind=selected contextPopover="actions"`, and write the button in a `column id="actions" role="menu" popover="auto"` outside the list. On iOS give the button `popovertarget="actions" popovertargetaction="hide"`. A long press on iOS or a context click on macOS captures all selected keys on a selected row and one key on any other row. On macOS, with `-exact-menu="edit"` or `aria-keyshortcuts` on the button, the command acts on the selection of the focused list.
+On iOS and macOS the button can also stand in the [menu of a list](interactions.md#long-and-grouped-lists). Give the list `bind=selected contextPopover="actions"`, and write the button in a `column id="actions" role="menu" popover="auto"` outside the list. On iOS give the button `popovertarget="actions" popovertargetaction="hide"`. A long press on iOS or a context click on macOS captures all selected keys on a selected row and one key on any other row. On macOS, a button with `-exact-menu="edit"` or `aria-keyshortcuts` acts on the selection of the focused list. On iPad and macOS, use `aria-keyshortcuts="Meta+C"` for Copy or `aria-keyshortcuts="Meta+X"` for Cut. Leave off `-exact-menu` for these system commands.
 
 On macOS and standalone iOS without Canvas, put `dropAccept="files"` and a `drop` action on a view to receive regular files from Finder or Files. Use [a list of extensions and MIME types](interactions.md#drag-and-drop) to restrict the selection. An app with an `origin` collection cannot receive them. During a drag, `event.types` contains `"Files"`. On drop, `event.files` has a [`Picked`](#records-and-lists) record for each file, in order. Its `path` names a temporary copy, such as `app:/tmp/picked/…/0`. A local module needs `fs.read app:/tmp` to read them, and the session removes the copies when it closes.
 
@@ -2148,7 +2152,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | An optional `ImageLoadEvent` on an `image`. An `iframe` passes no record. | On an `image`, web, iOS, macOS, Android, Linux and Windows. On an `iframe`, Android, web previews, local iOS and macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
-| `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a Finder drop target | `message: string` | All five and Windows on an `image`. Web, Android and standalone iOS and macOS on a `video` or `audio`. Linux on a `video`. Web, iOS, macOS, Android, Linux and Windows on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Android, iOS, Linux and macOS on a [file `input`](#records-and-lists), and the web on one with `webkitdirectory`. macOS on a [Finder drop target](#drag-drop-and-reorder). |
+| `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a Finder drop target | `message: string` | All five and Windows on an `image`. Web, Android and standalone iOS and macOS on a `video` or `audio`. Linux on a `video`. Web, iOS, macOS, Android, Linux and Windows on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Android, iOS, Linux, macOS and Windows on a [file `input`](#records-and-lists), and the web on one with `webkitdirectory`. macOS on a [Finder drop target](#drag-drop-and-reorder). |
 | `play`, `pause`, `ended` | `video`, `audio` | | Web, Android and standalone iOS and macOS. Linux on a `video`. |
 | `waiting` | `video`, `audio` | | Web. Standalone iOS and macOS on an `audio`. |
 | `playing` | `video`, `audio` | `currentTime: number` (optional), the second from which it runs | Web, Android and standalone iOS and macOS. Linux on a `video`. |

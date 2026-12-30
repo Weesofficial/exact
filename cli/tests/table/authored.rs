@@ -45,22 +45,14 @@ fn file_pickers_admit_an_error_action_on_a_file_input() {
         let files: Files = &[("app.contract", source), ("app.json", manifest)];
         run(&format!("exact check {host}"), files).0
     };
-    for host in ["android", "ios", "linux", "macos"] {
+    for host in ["android", "ios", "linux", "macos", "windows"] {
         let out = check(host);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
-    let out = check("windows");
-    assert!(
-        out.findings
-            .iter()
-            .any(|f| f.message == "Windows does not operate `file` controls yet."),
-        "{:?}",
-        out.findings
-    );
 }
 
 #[test]
-fn a_host_without_folders_or_a_computed_accept_names_what_works() {
+fn file_inputs_read_computed_filters_and_name_the_alternative_to_folders() {
     let check = |host: &str, attribute: &str| {
         let source = format!(
             r#"component App:
@@ -77,25 +69,19 @@ fn a_host_without_folders_or_a_computed_accept_names_what_works() {
         let files: Files = &[("app.contract", source.as_bytes())];
         run(&format!("exact check {host}"), files).0
     };
-    for host in ["android", "ios", "macos"] {
-        let out = check(host, "webkitdirectory=false");
-        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-    }
     for host in ["linux", "ios", "macos", "android", "windows"] {
-        for (attribute, message) in [
-            (
-                "webkitdirectory=true",
-                "cannot choose a folder in a file input. On Android",
-            ),
-            (
-                "accept=kinds",
-                "cannot read a computed `accept` in a file input. Remove the file input",
-            ),
+        for attribute in [
+            "webkitdirectory=false",
+            "accept=kinds",
+            "webkitdirectory=true",
         ] {
             let out = check(host, attribute);
-            if host == "windows" || (host == "android" && attribute == "webkitdirectory=true") {
+            if matches!(host, "android" | "windows") && attribute == "webkitdirectory=true" {
                 assert!(
-                    out.findings.iter().any(|f| f.message.contains(message)),
+                    out.findings
+                        .iter()
+                        .any(|f| f.message.contains("cannot choose a folder")
+                            && f.message.contains("multiple")),
                     "{host}: {:?}",
                     out.findings
                 );
@@ -929,6 +915,29 @@ fn seeded_linux_drawing_uses_the_declared_roles_without_compiling_them() {
         assert_ne!(refused.exit_code, 0);
         let findings = format!("{:?}", refused.findings);
         assert!(findings.contains("has no context menus"), "{findings}");
+        for (field, kind) in [
+            ("orientationType", "string"),
+            ("orientationAngle", "number"),
+        ] {
+            let turned = source
+                .replace(
+                    "component App:\n",
+                    &format!("type Turn = {{ {field}: {kind} }}\ncomponent App:\n  resource at = exactViewport() as shape Turn\n"),
+                )
+                .replace(
+                    "text \"Tracking ends when you close this session.\"",
+                    &format!("text `${{at.{field}}}`"),
+                );
+            let mut reads = files.clone();
+            reads[0].1 = turned.as_bytes();
+            let (refused, _) = run(command, &reads);
+            assert_ne!(refused.exit_code, 0);
+            let findings = format!("{:?}", refused.findings);
+            assert!(
+                findings.contains("`orientationType` or `orientationAngle`"),
+                "{findings}"
+            );
+        }
         let sky = source.replace(
             "canvas surface=deck(train) width=120 height=80",
             "canvas surface=deck(train) width=120 height=80\n      canvas surface=sky(delay, train) width=120 height=80:\n        scroll width=120 height=80:\n          text \"Weather\"",

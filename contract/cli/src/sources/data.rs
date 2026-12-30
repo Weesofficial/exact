@@ -4,7 +4,10 @@
 //! The TypeScript walk matches the bake's `usedPackages`
 //! (`js/bake/src/typescript.mjs`).
 
-use super::{uses::contract_only, Loader, Package};
+use super::{
+    uses::{contract_only, streams},
+    Loader, Package,
+};
 #[cfg(feature = "ts-imports")]
 use crate::resolve::lexical;
 use crate::resolve::{resolve_view_in, resolve_within_in, Origin, Resolved};
@@ -91,7 +94,7 @@ impl Loader<'_, '_> {
         if let Some(error) = target.and_then(|host| refused_on(host, &names)) {
             return Err(vec![error]);
         }
-        self.load_packages(names)
+        self.load_packages(names, target)
     }
 
     /// LLP 1172.014 E7. Resolve these roots before name allocation so
@@ -117,7 +120,7 @@ impl Loader<'_, '_> {
                 )
             })
             .collect();
-        self.load_packages(roots)
+        self.load_packages(roots, None)
     }
 
     pub(super) fn load_implicit_packages(&mut self) -> Result<(), Vec<crate::CompileError>> {
@@ -250,7 +253,7 @@ impl Loader<'_, '_> {
                 )])
             } else {
                 let step = crate::module_targets::PackageStep::view(&name);
-                self.load_package(resolved, &name, None, step)
+                self.load_package(resolved, &name, None, step, None)
             };
             self.kept(depth, linked)?;
         }
@@ -267,6 +270,7 @@ impl Loader<'_, '_> {
     fn load_packages(
         &mut self,
         names: BTreeMap<(PathBuf, String), ImportedNames>,
+        target: Option<&str>,
     ) -> Result<(), Vec<crate::CompileError>> {
         let app_root = self.app_root;
         for ((directory, name), imported) in names {
@@ -329,7 +333,7 @@ impl Loader<'_, '_> {
                 .map(|within| crate::module_targets::portable_path(&within))
                 .unwrap_or_default();
             let step = crate::module_targets::PackageStep::data(&name, within);
-            let linked = self.load_package(resolved, &name, Some(&imported), step);
+            let linked = self.load_package(resolved, &name, Some(&imported), step, target);
             self.kept(depth, linked)?;
         }
         Ok(())
@@ -341,6 +345,7 @@ impl Loader<'_, '_> {
         name: &str,
         imported: Option<&ImportedNames>,
         step: crate::module_targets::PackageStep,
+        target: Option<&str>,
     ) -> Result<(), Vec<crate::CompileError>> {
         let span = Span::at(1, 0, 0, 0);
         match &resolved.origin {
@@ -435,15 +440,28 @@ impl Loader<'_, '_> {
                 )]);
             }
         }
+        // Without a target the build of each host decides.
+        let reads = matches!(target, None | Some("linux" | "windows"));
+        let contract_only =
+            |m: &contract_syntax::ModuleDecl| contract_only(m).filter(|_| !(reads && streams(m)));
         let members = imported.into_iter().flat_map(|bindings| &bindings.members);
         if let Some(member) = names.iter().chain(members).find(|n| {
             file.modules
                 .iter()
                 .any(|m| m.declared == **n && contract_only(m).is_some())
         }) {
+            let stream = file
+                .modules
+                .iter()
+                .any(|m| m.declared == *member && streams(m));
+            let more = if stream {
+                ", and read this stream only on Linux and Windows"
+            } else {
+                ""
+            };
             return Err(vec![locate(member, super::name_error(
                 "contract-module-kind",
-                format!("Use `{member}` from `{name}` as a Contract resource. TypeScript can call only `async` operations."),
+                format!("Use `{member}` from `{name}` as a Contract resource. TypeScript can call only `async` operations{more}."),
                 span,
             ))]);
         }
@@ -662,8 +680,13 @@ fn secret_refusal(
         let message = secrets::unapplied_policy(store, &kept)?;
         return Some(refuse("contract-module-target-unsupported", message, site));
     }
-    let message =
-        format!("{host} cannot load `exact:secrets`. Remove the import from this target's entry.");
+    let message = if host == "web" {
+        "The web cannot load `exact:secrets`, because every script of a page can read what the page \
+         stores. Remove the import. Let your server keep the login in an HttpOnly cookie."
+            .into()
+    } else {
+        format!("{host} cannot load `exact:secrets`. Remove the import from this target's entry.")
+    };
     Some(refuse("contract-module-target-unsupported", message, site))
 }
 

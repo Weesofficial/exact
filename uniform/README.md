@@ -34,6 +34,7 @@ what it asks of UIKit beside it and what it asks of AppKit in `host/macos/swift/
 `android/hybrid/uniform.sh` builds it. The engine's side is `android/hybrid/src/flight/uniform.rs`,
 and the host's is `uniform/Uniform.kt`, which gives it pictures and draws its tiles on the page's canvas.
 `uniform/UniformScreen.kt` shows whole frames beneath that canvas, and says when it has to draw the page.
+`uniform/FieldPictures.kt` gives those frames the text fields in scrollers, as pictures.
 
 `linux/` is the part of a Linux app with the setting that reads scenes and draws tiles (D18). The
 app's program links it, by the feature `uniform` of `host/linux`. The host's side is

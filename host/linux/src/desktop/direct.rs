@@ -99,6 +99,7 @@ pub(super) fn run(
             system,
             ..Default::default()
         },
+        turns: None,
         entry: options.entry,
         #[cfg(feature = "commands")]
         commands: false,

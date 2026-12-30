@@ -63,7 +63,11 @@ class ExactAppSurface(activity: Activity, name: String, listener: Listener, priv
     fun setRenderScale(scale: Float) = note("scale $scale")
 
     val events = ArrayList<String>()
-    fun pointer(action: Int, slot: Int, x: Float, y: Float) { events.add("$action/$slot $x,$y") }
+    val samples = mutableListOf<List<Int>>()
+    fun pointer(action: Int, slot: Int, x: Float, y: Float, tool: Int, buttons: Int, meta: Int) {
+        events.add("$action/$slot $x,$y")
+        samples.add(listOf(action, slot, tool, buttons, meta))
+    }
     fun pinch(action: Int, x: Float, y: Float, scale: Float) { events.add("pinch $action $x $scale") }
     fun wheel(x: Float, y: Float, dx: Float, dy: Float, meta: Int) { events.add("wheel $x $dx,$dy $meta") }
     var isFull = false

@@ -171,7 +171,7 @@ fn build_ios_plan_classifies_in_process_without_download_or_checkout() {
     assert_eq!(env["result"]["module_link"], false);
     let mode = match Target::parse(TARGET).unwrap() {
         Target::LinuxX64 | Target::MacArm64 => serde_json::json!("local-stamp"),
-        Target::LinuxArm64 | Target::WindowsX64 => serde_json::Value::Null,
+        Target::LinuxArm64 | Target::WindowsX64 | Target::WindowsArm64 => serde_json::Value::Null,
     };
     assert_eq!(env["result"].get("build_mode"), Some(&mode));
     assert_eq!(env["result"]["host"]["host_id"], "dev-device");

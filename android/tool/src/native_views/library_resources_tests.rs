@@ -301,13 +301,23 @@ fn seeded_a_service_and_the_app_name_the_files_of_a_library() {
     assert!(verify(&tree, true, false, None, read).is_err());
     let config = root.join("app.json");
     let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-    json["host"]["android"]["carAppService"] =
-        serde_json::json!({"name": "exact.local.one.Car", "category": "POI", "minCarApiLevel": 1});
-    fs::write(&config, json.to_string()).unwrap();
-    let manifest = crate::hybrid_verify::app_manifest(&root).unwrap();
-    assert!(verify(&tree, true, true, Some(&manifest), read).is_err());
-    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
-    assert!(error.contains("declares it too"), "{error}");
+    for (key, declaration) in [
+        (
+            "mediaBrowserService",
+            serde_json::json!({"name":"exact.local.one.Radio"}),
+        ),
+        (
+            "carAppService",
+            serde_json::json!({"name": "exact.local.one.Car", "category": "POI", "minCarApiLevel": 1}),
+        ),
+    ] {
+        json["host"]["android"] = serde_json::json!({(key): declaration});
+        fs::write(&config, json.to_string()).unwrap();
+        let manifest = crate::hybrid_verify::app_manifest(&root).unwrap();
+        assert!(verify(&tree, true, true, Some(&manifest), read).is_err());
+        let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
+        assert!(error.contains("declares it too"), "{error}");
+    }
 }
 
 #[test]

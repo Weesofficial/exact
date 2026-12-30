@@ -771,6 +771,23 @@ fn a_refused_component_names_its_attribute_and_a_tile_has_a_name_and_an_icon() {
 }
 
 #[test]
+fn an_unknown_generated_service_has_no_permission_exception() {
+    let mut libraries = Libraries::default();
+    libraries.declare(exact_module_schema::android::Component {
+        element: "service".into(),
+        name: "example.Other".into(),
+        attributes: [("exported".into(), "true".into())].into(),
+        metadata: Default::default(),
+        properties: Default::default(),
+        filters: vec![r#"<intent-filter><action android:name="android.media.browse.MediaBrowserService"/><action android:name="example.Other"/></intent-filter>"#.into()],
+    });
+    assert!(libraries
+        .check("example.app")
+        .unwrap_err()
+        .contains("example.Other"));
+}
+
+#[test]
 fn seeded_the_app_approves_an_xml_file_that_a_library_names() {
     let file = r#"<meta-data android:name="sdk.settings" android:resource="@xml/sdk_settings"/>"#;
     let mode = r#"<meta-data android:name="sdk.mode" android:value="quiet"/>"#;

@@ -110,6 +110,84 @@ fn each_visible_row_is_an_element_that_keeps_its_place() {
         let right = name == "Devices";
         runs += &format!("  precondition(hearDevices{name}() == {right}, \"{name}\")\n");
     }
+    add("Edits", include_str!("swift/SurfaceEdits.swift"));
+    add("Compose", include_str!("swift/TouchEditorTests.swift"));
+    let editor = [
+        include_str!("../../surface/swift/SurfaceDraft.swift"),
+        include_str!("../../surface/swift/TouchEditor.swift"),
+    ]
+    .join("\n");
+    for (name, from, to, failure) in [
+        ("Editor", "", "", ""),
+        (
+            "EndAfterCut",
+            "selection = NSRange(location: range.location, length: 0)",
+            "selection = NSRange(location: draft.length, length: 0)",
+            "middle caret",
+        ),
+        ("NoBlur", "delegate?.textDidChange(self)", "", "window blur"),
+        (
+            "NoMove",
+            "delegate?.selectionDidChange(self)",
+            "",
+            "caret change",
+        ),
+        (
+            "AnyScene",
+            "if let scene = window?.windowScene, notification.object as AnyObject? === scene",
+            "if window != nil",
+            "old scene",
+        ),
+        (
+            "NoScene",
+            "selector: #selector(deactivating(_:)), name: UIScene.willDeactivateNotification",
+            "selector: #selector(deactivating(_:)), name: UIScene.didActivateNotification",
+            "scene blur",
+        ),
+        (
+            "NoCancel",
+            "if !editing { cancelDraft() }",
+            "",
+            "mode cancellation",
+        ),
+        (
+            "LostFocus",
+            "removeGestureRecognizer(tap)",
+            "_ = resignFirstResponder()",
+            "key focus",
+        ),
+        (
+            "SwallowedReturn",
+            "if draft.length > 0 { return false }",
+            "if draft.length > 0 || key.keyCode == .keyboardReturnOrEnter { return false }",
+            "physical command",
+        ),
+        (
+            "CandidateKey",
+            "if draft.length > 0 { return false }",
+            "",
+            "candidate selection",
+        ),
+        (
+            "DeadKey",
+            "UIKeyboardHIDUsage.keyboardNonUSBackslash.rawValue,",
+            "",
+            "dead key 100",
+        ),
+    ] {
+        assert!(editor.contains(from), "{from}");
+        let seeded = editor
+            .replacen(from, to, 1)
+            .replace("EditingSurface", &format!("{name}Base"))
+            .replace("WritingSurface", name);
+        add(name, &seeded);
+        let test = if failure.is_empty() {
+            "isEmpty".to_owned()
+        } else {
+            format!("contains(\"{failure}\")")
+        };
+        runs += &format!("  precondition(hearEdits({name}()).{test}, \"{name}\")\n");
+    }
     let read = "@_cdecl(\"exact_world_read\") func heard(_: OpaquePointer, _: Bool) {}\n";
     add("main", &format!("{runs}}}\n{read}"));
     assert!(compiler.args(["-o", "rows"]).status().unwrap().success());

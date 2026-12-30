@@ -257,7 +257,7 @@ def prepare(out, unsigned, profiles, identity, required, device, extensions):
                     and json.loads(record.read_bytes()).get("signed") is True, "--out")
     except (OSError, ValueError, AttributeError, RuntimeError):
         raise Refusal("--out")
-    targets = {"": required, **extensions}
+    targets = {"": required, **{path: ext["entitlements"] for path, ext in extensions.items()}}
     ids = {path: needs[APP].removeprefix(PREFIX) for path, needs in targets.items()}
     remedy = ("Supply one --provisioning-profile per bundle. Check the application-identifier "
               "for " + ", ".join(ids.values()) + ".")
@@ -299,6 +299,7 @@ def prepare(out, unsigned, profiles, identity, required, device, extensions):
         except Refusal as error:
             raise Refusal(str(error), f"Bundle {ids[path]}. {error.fix}")
         bundles[path] = dict(profile=base64.b64encode(raw).decode(), identifier=ids[path],
+                             executable=extensions[path]["executable"] if path else None,
                              entitlements=entitlements, health_allowed=[
                                  key for key in (HEALTH, HEALTH_BACKGROUND)
                                  if profile["Entitlements"].get(key) is True])
@@ -321,7 +322,7 @@ def sign(bundle, frameworks, snapshot):
             require(actual == identifier, APP,
                     f"Expected {identifier} in {path or 'the app'}, found {actual}. Rebuild the bundles.")
             if path:
-                require(info.get("CFBundleExecutable") == Path(path).stem, "CFBundleExecutable",
+                require(info.get("CFBundleExecutable") == plan["executable"], "CFBundleExecutable",
                         f"Rebuild {identifier} with its declared executable.")
         except (OSError, ValueError, AttributeError, plistlib.InvalidFileException, expat.ExpatError):
             raise Refusal("Info.plist", f"Rebuild {identifier} with a valid Info.plist.")

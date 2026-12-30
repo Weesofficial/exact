@@ -92,6 +92,11 @@ fn seeded_windows_android_builder_requires_a_native_host_and_recipe() {
 
 #[test]
 fn seeded_windows_pack_requires_verified_exe_entries() {
+    windows_pack("x86_64-pc-windows-msvc", 0x8664, 0xaa64);
+    windows_pack("aarch64-pc-windows-msvc", 0xaa64, 0x8664);
+}
+
+fn windows_pack(target: &str, machine: u16, other: u16) {
     let tmp = tempfile::tempdir().unwrap();
     let stage = tmp.path().join("stage");
     fs::create_dir_all(stage.join("bin")).unwrap();
@@ -99,12 +104,13 @@ fn seeded_windows_pack_requires_verified_exe_entries() {
         directory: stage.clone(),
         origin: tmp.path().join("origin"),
         commit: "b".repeat(40),
-        target: "x86_64-pc-windows-msvc".into(),
+        target: target.into(),
     };
     let mut pe = [0u8; 1024];
     pe[..2].copy_from_slice(b"MZ");
     pe[60] = 64;
-    pe[64..70].copy_from_slice(b"PE\0\0\x64\x86");
+    pe[64..68].copy_from_slice(b"PE\0\0");
+    pe[68..70].copy_from_slice(&machine.to_le_bytes());
     pe[70..72].copy_from_slice(&1u16.to_le_bytes()); // One section.
     pe[84..86].copy_from_slice(&112u16.to_le_bytes()); // PE32+ header without data directories.
     pe[86] = 2; // IMAGE_FILE_EXECUTABLE_IMAGE
@@ -145,7 +151,7 @@ fn seeded_windows_pack_requires_verified_exe_entries() {
         if component == Component::ManagedRust {
             for command in [
                 file.with_file_name("cargo.exe"),
-                stage.join("rust/lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe"),
+                stage.join(format!("rust/lib/rustlib/{target}/bin/rust-lld.exe")),
             ] {
                 fs::create_dir_all(command.parent().unwrap()).unwrap();
                 fs::write(&command, dll).unwrap();
@@ -158,6 +164,14 @@ fn seeded_windows_pack_requires_verified_exe_entries() {
             let plan = stage.join("lib/wasm32-unknown-unknown/libexact_plan.rlib");
             fs::create_dir_all(plan.parent().unwrap()).unwrap();
             fs::write(plan, b"target library").unwrap();
+        }
+        if matches!(component, Component::Core | Component::Javascript) {
+            let runtime = file.with_file_name("runtime.dll");
+            let mut wrong = dll;
+            wrong[68..70].copy_from_slice(&other.to_le_bytes());
+            fs::write(&runtime, wrong).unwrap();
+            assert_eq!(pack().unwrap_err().code, "toolchain.payload-invalid");
+            fs::write(runtime, dll).unwrap();
         }
         let packed = pack().expect("Windows pack");
         let archive = fs::read(request.origin.join(format!("{}.tar.gz", packed.hash))).unwrap();
@@ -187,7 +201,7 @@ fn seeded_windows_pack_requires_verified_exe_entries() {
             fs::write(&file, invalid).unwrap();
             assert_eq!(pack().unwrap_err().code, "toolchain.payload-invalid");
         }
-        for (at, word) in [(68, 0xaa64u16), (86, 0), (88, 0x10b), (104, 0), (196, 1)] {
+        for (at, word) in [(68, other), (86, 0), (88, 0x10b), (104, 0), (196, 1)] {
             let mut wrong = pe;
             wrong[at..at + 2].copy_from_slice(&word.to_le_bytes());
             fs::write(&file, wrong).unwrap();

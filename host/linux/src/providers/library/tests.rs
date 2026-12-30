@@ -118,6 +118,8 @@ fn context(folder: Option<&Path>) -> Context {
         },
         folders: folder.map(|dir| {
             Arc::new(super::super::Folders {
+                #[cfg(feature = "providers")]
+                decoder: Default::default(),
                 app: dir.into(),
                 package: dir.into(),
             })
@@ -177,6 +179,48 @@ fn a_library_of_another_build_is_refused() {
     };
     assert!(unsafe { Module::open(&other, BUILD) }.is_none());
     assert!(unsafe { Module::open(std::ptr::null(), BUILD) }.is_none());
+}
+
+#[cfg(feature = "providers")]
+#[test]
+fn a_decoder_answers_with_a_picture_of_the_right_size_or_a_reason() {
+    /// The file has the five numbers of the answer, or nothing for another format.
+    unsafe extern "C" fn decode(
+        bytes: *const u8,
+        length: usize,
+        _: u32,
+        _: u32,
+        owner: *mut c_void,
+        give: interface::Pixels,
+        refuse: unsafe extern "C" fn(*mut c_void, Text),
+    ) -> bool {
+        match *unsafe { std::slice::from_raw_parts(bytes, length) } {
+            [] => {}
+            [w, h, width, height, short] => {
+                let rgba = vec![9; usize::from(width) * usize::from(height) * 4 - short as usize];
+                let (w, h) = (u32::from(w) * 100, h.into());
+                let size = (width.into(), height.into());
+                unsafe { give(owner, w, h, size.0, size.1, rgba.as_ptr(), rgba.len()) };
+            }
+            [_] => return false,
+            _ => unsafe { refuse(owner, Text::new("the rows end early")) },
+        }
+        true
+    }
+    let ask = |file: &[u8]| picture(decode, file, (2, 2));
+    let (raster, natural) = ask(&[1, 80, 2, 3, 0]).unwrap().unwrap();
+    assert_eq!((raster.width, raster.height, natural), (2, 3, (100, 80)));
+    assert_eq!(raster.rgba, [9; 24]);
+    assert!(ask(&[]).is_none());
+    let reason = |file: &[u8]| ask(file).unwrap().err().unwrap();
+    assert_eq!(reason(b"torn"), "the rows end early");
+    assert!(reason(&[0]).contains("panicked"));
+    for wrong in [[1, 80, 2, 3, 1], [1, 80, 101, 3, 0], [1, 80, 2, 81, 0]] {
+        assert!(reason(&wrong).contains("wrong size"), "{wrong:?}");
+    }
+    for wrong in [[0, 80, 2, 3, 0], [90, 80, 2, 3, 0], [1, 80, 0, 3, 0]] {
+        assert!(ask(&wrong).unwrap().is_err(), "{wrong:?}");
+    }
 }
 
 const PROVIDER: &str = "use super::api::{Context, Operations, ReadArgs};

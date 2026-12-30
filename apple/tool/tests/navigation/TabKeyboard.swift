@@ -77,6 +77,26 @@ struct TabKeyboardMain {
       }
       let page = nav.topViewController!.view!
       if inner {
+        // A scene rounds its boxes independently of UIKit.
+        mount.frame.size.height -= 0.2
+        session.layoutTabBarHost()
+        for top in [floor - 300, nil] as [CGFloat?] {
+          UIView.animate(withDuration: 0.2) {
+            settle(top)
+            expect(nav.view.frame.height, session.bounds.height, "before the mount the page is")
+            mount.frame = session.bounds
+            session.layoutTabBarHost()
+            expect(bottom(of: tabs.view), rest.maxY, "after the mount the tabs end at")
+          }
+        }
+        // A drag lays out the session at the guide without starting an animation.
+        for top in [floor - 300, floor - 260, floor - 220, nil] as [CGFloat?] {
+          settle(top)
+          expect(bottom(of: tabs.view), rest.maxY, "during a drag the tabs end at")
+          expect(bottom(of: nav.view), top ?? rest.maxY, "during a drag the page ends at")
+          mount.frame = session.bounds
+          session.layoutTabBarHost()
+        }
         // Tabs inside another view keep the size that the scene gives that view.
         for keyboard in [floor - 300, toolbar, nil] {
           settle(keyboard)
@@ -103,6 +123,10 @@ struct TabKeyboardMain {
         session.views = [10: mount, 12: route, 20: box]
         session.placements = [10: session, 2: box, 20: mount]
         session.syncTabBarHost()
+        // An unclipped painted root can be shorter than its outlet.
+        mount.frame.size.height = floor - 330 - rest.minY
+        settle(floor - 300)
+        expect(bottom(of: tabs.view), rest.maxY, "inside a painted root the tabs end at")
         mount.frame.size.height = floor - 300 - rest.minY
         settle(floor - 300)
         expect(bottom(of: tabs.view), rest.maxY, "inside a painted root the tabs end at")
@@ -197,7 +221,11 @@ struct TabKeyboardMain {
       slot.addChild(hidden)
       slot.view.addSubview(hidden.view)
       hidden.view.frame = slot.view.bounds
+      var moves = 0
+      let tabWatch = tabs.view.layer.observe(\.bounds) { _, _ in moves += 1 }
       UIView.animate(withDuration: 0.2) { settle(floor - 300) }
+      tabWatch.invalidate()
+      expect(CGFloat(moves), 0, "times the keyboard resized the tabs")
       func animations(_ view: UIView) -> CGFloat { CGFloat(view.layer.animationKeys()?.count ?? 0) }
       expect(min(animations(nav.view), 1), 1, "animations that move the shown page")
       expect(animations(hidden.view), 0, "animations that move a hidden tab")

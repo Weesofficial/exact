@@ -815,6 +815,7 @@ mod android {
     pub(crate) struct Window {
         cx: Rc<Context>,
         id: SurfaceId,
+        visible: bool,
         surface: Ptr,
     }
 
@@ -846,11 +847,24 @@ mod android {
             let attached = Window {
                 cx: cx.clone(),
                 surface,
+                visible: true,
                 id,
             };
             attached.bind(surface)?;
             self.window = Some(attached);
             self.table.attach(id);
+            Ok(())
+        }
+
+        /// A hidden window stays attached but receives no buffers until shown again.
+        pub fn set_android_visible(&mut self, shown: bool) -> Result<(), String> {
+            if self.lost {
+                return Err("OpenGL ES device lost; fix: open another".into());
+            }
+            let window = self.window.as_mut().ok_or_else(|| {
+                "OpenGL ES has no window. Attach one before changing visibility.".to_owned()
+            })?;
+            window.visible = shown;
             Ok(())
         }
 
@@ -881,6 +895,9 @@ mod android {
 
         pub fn present(&self, size: Size) -> Result<Presentation, String> {
             let cx = &self.cx;
+            if !self.visible {
+                return Ok(Presentation::PresentSkipped);
+            }
             // A second device may have taken the thread since the last swap.
             // SAFETY: EGL_DRAW asks for the current thread's draw surface.
             if unsafe { (cx.egl.eglGetCurrentSurface)(0x3059) } != self.surface {

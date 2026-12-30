@@ -11,6 +11,7 @@ publish = false
 crate-type = ["rlib"]
 
 [features]
+editor = ["surface", "exact-gpu-surface/edits", "exact-gpu-surface/text-cursor"]
 capture = ["surface", "exact-game-surface/capture"]
 default = ["rendered"]
 # `RenderedWorld`, for a world that runs a game session.
@@ -38,7 +39,7 @@ dispatch2 = "0.3.1"
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CALayer", "CAMetalLayer"] }
 
 [dev-dependencies]
-exact-apple-world = { path = ".", features = ["fixture", "capture"] }
+exact-apple-world = { path = ".", features = ["fixture", "capture", "editor"] }
 exact-game-2d = { path = "../../game/2d" }
 exact-game-audio = { path = "../../game/audio" }
 exact-game-audio-player = { path = "../../game/player" }

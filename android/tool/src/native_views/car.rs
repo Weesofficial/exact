@@ -1,6 +1,6 @@
-//! The Car App Library service that `host.android.carAppService` declares.
+//! Android Auto services share one discovery descriptor.
 
-use super::{libraries::Libraries, write, Result};
+use super::{catalog, libraries::Libraries, write, Result};
 use contract::CarAppService;
 use exact_module_schema::{android::Component, BundleContribution};
 use std::path::Path;
@@ -9,6 +9,7 @@ const APPLICATION: &str = "com.google.android.gms.car.application";
 const LEVEL: &str = "androidx.car.app.minCarApiLevel";
 const MAP: &str = "androidx.car.app.MAP_TEMPLATES";
 const NAVIGATION: &str = "androidx.car.app.NAVIGATION_TEMPLATES";
+const CATEGORIES: [&str; 5] = ["POI", "NAVIGATION", "WEATHER", "IOT", "MEDIA"];
 const ACTION: &str = "androidx.car.app.CarAppService";
 /// The host's class that the app's service extends.
 pub(super) const BASE: &str = "dev.exact.car.PoiCarAppService";
@@ -32,28 +33,38 @@ pub(super) fn check(car: &CarAppService, libraries: &mut Libraries) {
             car.name
         ));
     }
+}
+
+pub(super) fn check_descriptor(libraries: &mut Libraries) {
     if libraries.names(APPLICATION) {
         libraries.refusals.push(format!(
-            "host.android.carAppService writes {APPLICATION}, and a library of the app declares it too. Mark the element in android/AndroidManifest.xml with tools:node=\"remove\", or remove carAppService from app.json."
+            "Exact generates {APPLICATION} for carAppService or mediaBrowserService, and a library of the app declares it too. Mark the library element in android/AndroidManifest.xml with tools:node=\"remove\"."
         ));
     }
+}
+
+fn filter(category: &str) -> String {
+    format!(
+        r#"<intent-filter><action android:name="{ACTION}"/><category android:name="androidx.car.app.category.{}"/></intent-filter>"#,
+        category
+    )
+}
+
+pub(super) fn is_car(component: &Component) -> bool {
+    matches!(component.filters.as_slice(), [value] if CATEGORIES.iter().any(|category| *value == filter(category)))
 }
 
 /// Write the base class and declare the service.
 pub(super) fn stage(car: &CarAppService, dir: &Path, libraries: &mut Libraries) -> Result<()> {
     check(car, libraries);
     write(dir, "PoiCarAppService.kt", SOURCE)?;
-    let filter = format!(
-        r#"<intent-filter><action android:name="{ACTION}"/><category android:name="androidx.car.app.category.{}"/></intent-filter>"#,
-        car.category
-    );
     libraries.declare(Component {
         element: "service".into(),
         name: car.name.clone(),
         attributes: [("exported".into(), "true".into())].into(),
         metadata: Default::default(),
         properties: Default::default(),
-        filters: vec![filter],
+        filters: vec![filter(&car.category)],
     });
     Ok(())
 }
@@ -67,18 +78,39 @@ pub(super) fn permission(category: &str) -> Option<String> {
     }
 }
 
-/// Write the descriptor into the app's small resources and return the rows that name it and the
-/// lowest car API level.
-pub(super) fn metadata(car: &CarAppService, resources: &Path) -> Result<BundleContribution> {
+fn capabilities(screens: bool, media: bool) -> impl Iterator<Item = &'static str> {
+    [screens.then_some("template"), media.then_some("media")]
+        .into_iter()
+        .flatten()
+}
+
+pub(super) fn metadata(
+    car: Option<&CarAppService>,
+    media: bool,
+    resources: &Path,
+) -> Result<BundleContribution> {
     let folder = resources.join("xml");
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    let descriptor = r#"<automotiveApp><uses name="template"/></automotiveApp>"#;
-    write(&folder, "automotive_app_desc.xml", descriptor)?;
+    let uses: String = capabilities(car.is_some(), media)
+        .map(|name| format!(r#"<uses name="{name}"/>"#))
+        .collect();
+    write(
+        &folder,
+        "automotive_app_desc.xml",
+        format!("<automotiveApp>{uses}</automotiveApp>"),
+    )?;
+    let level = car
+        .map(|car| {
+            format!(
+                r#"<meta-data android:name="{LEVEL}" android:value="{}"/>"#,
+                car.min_api_level
+            )
+        })
+        .unwrap_or_default();
     Ok(BundleContribution::AndroidManifestFragment {
         path: "app.json".into(),
         xml: format!(
-            r#"<manifest><application><meta-data android:name="{APPLICATION}" android:resource="@xml/automotive_app_desc"/><meta-data android:name="{LEVEL}" android:value="{}"/></application></manifest>"#,
-            car.min_api_level
+            r#"<manifest><application><meta-data android:name="{APPLICATION}" android:resource="@xml/automotive_app_desc"/>{level}</application></manifest>"#
         ),
     })
 }
@@ -97,8 +129,11 @@ pub(crate) fn verify(
     const META: &str = "          E: meta-data ";
     const PERMISSION: &str = "      E: uses-permission ";
     const NAME: &str = "name(0x01010003)";
-    const ERROR: &str = "The APK disagrees with host.android.carAppService. Rebuild the APK.";
+    const ERROR: &str = "Check host.android.carAppService and host.android.mediaBrowserService against the APK. Rebuild the APK.";
     let expected = manifest.and_then(contract::Manifest::car_app_service);
+    let browser = manifest.and_then(catalog::name);
+    let event = format!(":{NAME}=\"{}\"", catalog::ACTION);
+    let mut media = None;
     let mut service = None;
     let mut resource = None;
     let mut level = None;
@@ -126,13 +161,29 @@ pub(crate) fn verify(
         };
         let name = value(element, NAME).and_then(quoted).unwrap_or_default();
         match element {
+            SERVICE if block.contains(&event) => {
+                if name.is_empty()
+                    || media.is_some()
+                    || block.lines().count() != 6
+                    || !block.contains("              E: intent-filter ")
+                    || value(SERVICE, "exported(0x01010010)") != Some("true")
+                    || value("                  E: action ", NAME).and_then(quoted)
+                        != Some(catalog::ACTION)
+                {
+                    return Err(
+                        "The APK disagrees with host.android.mediaBrowserService. Rebuild the APK."
+                            .into(),
+                    );
+                }
+                media = Some(name.to_owned());
+            }
             SERVICE
                 if value("                  E: action ", NAME).and_then(quoted) == Some(ACTION) =>
             {
                 let category = value("                  E: category ", NAME)
                     .and_then(quoted)
                     .and_then(|s| s.strip_prefix("androidx.car.app.category."))
-                    .filter(|s| matches!(*s, "POI" | "NAVIGATION" | "WEATHER" | "IOT" | "MEDIA"))
+                    .filter(|s| CATEGORIES.contains(s))
                     .ok_or(ERROR)?;
                 if name.is_empty()
                     || service.is_some()
@@ -165,40 +216,59 @@ pub(crate) fn verify(
             _ => {}
         }
     }
-    // Without a service, the descriptor is one that a library of the app brings.
-    if expected.is_none() && service.is_none() && level.is_none() && permissions.is_empty() {
+    if manifest.is_some() && browser != media.as_deref() {
+        return Err(
+            "The APK disagrees with host.android.mediaBrowserService. Rebuild the APK.".into(),
+        );
+    }
+    if manifest.is_some() && expected.is_some() != service.is_some() {
+        return Err(ERROR.into());
+    }
+    if let Some((name, category)) = &service {
+        let level = level.ok_or(ERROR)?;
+        if !(1..=8).contains(&level)
+            || !permissions.into_iter().eq(permission(category))
+            || expected.is_some_and(|car| {
+                car.name != *name || car.category != *category || car.min_api_level != level
+            })
+        {
+            return Err(ERROR.into());
+        }
+    } else if level.is_some() || !permissions.is_empty() {
+        return Err(ERROR.into());
+    }
+    if service.is_none() && media.is_none() {
         return match resource {
             Some(_) if library_resources => Ok(()),
             None if !file => Ok(()),
             _ => Err(ERROR.into()),
         };
     }
-    let (name, category) = service.ok_or(ERROR)?;
-    let level = level.ok_or(ERROR)?;
     let id = resource.ok_or(ERROR)?;
-    if !file
-        || manifest.is_some() && expected.is_none()
-        || !(1..=8).contains(&level)
-        || !permissions.into_iter().eq(permission(&category))
-        || expected.is_some_and(|car| {
-            car.name != name || car.category != category || car.min_api_level != level
-        })
-    {
+    if !file {
         return Err(ERROR.into());
     }
     let (table, xml) = read()?;
-    let descriptor = match xml.lines().collect::<Vec<_>>().as_slice() {
-        [root, uses, name] => {
-            root.starts_with("E: automotiveApp ")
-                && uses.starts_with("    E: uses ")
-                && name.strip_prefix("      A: name=").and_then(quoted) == Some("template")
-        }
-        _ => false,
-    };
-    if !descriptor || !crate::hybrid_verify::xml_file(&table, &id, FILE) {
-        return Err(format!(
-            "The carAppService descriptor must name only the template in {FILE}. Rebuild the APK."
-        ));
+    let mut lines = xml.lines();
+    let root = lines
+        .next()
+        .is_some_and(|line| line.starts_with("E: automotiveApp "));
+    let uses = capabilities(service.is_some(), media.is_some()).all(|name| {
+        lines
+            .next()
+            .is_some_and(|line| line.starts_with("    E: uses "))
+            && lines
+                .next()
+                .and_then(|line| line.strip_prefix("      A: name="))
+                .and_then(quoted)
+                == Some(name)
+    });
+    if !root
+        || !uses
+        || lines.next().is_some()
+        || !crate::hybrid_verify::xml_file(&table, &id, FILE)
+    {
+        return Err(format!("The capabilities in {FILE} must match carAppService and mediaBrowserService. Rebuild the APK."));
     }
     Ok(())
 }

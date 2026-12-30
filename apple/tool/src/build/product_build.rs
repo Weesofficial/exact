@@ -396,6 +396,10 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         own.config.event_facts = reloadable || plan.reads_event_facts();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
+        hooks.surface_editor = hooks.surfaces && given.editor;
+        hooks.canvas_keyboard |= hooks.surface_editor;
+        sources.swift(hooks.surface_editor, "surface/swift/SurfaceDraft");
+        sources.swift(hooks.surface_editor, "surface/swift/TouchEditor");
         hooks.surface_colours = reloadable || plan.has_surface_colors();
         hooks.shaders = has_shader(&plan);
         hooks.surface_events =

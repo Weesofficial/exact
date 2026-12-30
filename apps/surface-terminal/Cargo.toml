@@ -10,3 +10,6 @@ publish = false
 [dependencies]
 exact-gpu-cells = { path = "../../gpu/cells" }
 exact-gpu-surface = { path = "../../gpu/surface" }
+
+[dev-dependencies]
+exact-gpu-surface = { path = "../../gpu/surface", features = ["text-cursor"] }

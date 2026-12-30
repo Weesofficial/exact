@@ -63,7 +63,7 @@ pub use images::{
 };
 pub use local::{Binding, Row};
 pub use remote::{
-    asks_by_post, invalid_socket_url, loopback_client, names_client, picture_headers, read_url,
+    asks_by_post, invalid_socket_url, loopback_client, names_client, read_url, reads_with_headers,
     request_headers, socket_url, web_link, HEADERS_REPAIR, LOOPBACK_CLIENT_HEADER,
 };
 use remote::{network, window_sources};
@@ -206,8 +206,8 @@ use window::{command_control, interactions, Interactions};
 pub use presenter::{
     clock, context_menus, context_part, field_groups, menus, module_commands, reads_formats,
     unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
-    DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, READER, READER_REPAIR, TRAY,
-    TRAY_REPAIR,
+    DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR,
+    READER, READER_REPAIR, TRAY, TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;

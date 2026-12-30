@@ -324,7 +324,7 @@ component App:
 
 /// The application in `root`, whose words a worker beside it answers.
 #[cfg(feature = "queries")]
-fn pack_live(root: &Path) -> (Vec<u8>, Vec<u8>) {
+fn pack_live(root: &Path, grants: &str) -> (Vec<u8>, Vec<u8>) {
     let source = NOTE
         .replace(
             "derive words = \"Two teas\"",
@@ -345,6 +345,7 @@ fn pack_live(root: &Path) -> (Vec<u8>, Vec<u8>) {
     let (release, _) = linux_providers(root, &plan, b"", |_| None).unwrap();
     let mut app = linked.describe(root, &plan, false).unwrap();
     assert!(api::encode(&app, &plan).is_err());
+    api::live::pin(&mut app, None, grants.into());
     api::live::seal(&mut app, &plan, &worker).unwrap();
     let release = serde_json::to_vec(&release).unwrap();
     (api::encode(&app, &plan).unwrap(), release)
@@ -354,7 +355,7 @@ fn pack_live(root: &Path) -> (Vec<u8>, Vec<u8>) {
 #[test]
 fn an_app_beside_the_clipboard_refuses_the_query_worker_of_another_build() {
     let root = tempfile::tempdir().unwrap();
-    let (bundle, release) = pack_live(root.path());
+    let (bundle, release) = pack_live(root.path(), "");
     let worker = root.path().join(api::live::FILE);
     let mut other = std::fs::read(&worker).unwrap();
     other.push(b'\n');
@@ -364,6 +365,23 @@ fn an_app_beside_the_clipboard_refuses_the_query_worker_of_another_build() {
         present_providers(app).unwrap_err(),
         "Linux query worker and plan do not match"
     );
+}
+
+#[cfg(all(
+    feature = "queries",
+    not(any(feature = "query-secrets", feature = "query-files"))
+))]
+#[test]
+fn a_program_without_a_store_refuses_the_app_whose_queries_need_one() {
+    for (grants, repair) in [
+        ("secret.keep token", api::live::SECRETS_REPAIR),
+        ("fs.read app:/data", api::live::FILES_REPAIR),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let (bundle, release) = pack_live(root.path(), grants);
+        let app = embedded(&bundle, &release, root.path());
+        assert_eq!(present_providers(app).unwrap_err(), repair);
+    }
 }
 
 #[cfg(all(feature = "queries", feature = "web-links", feature = "commands"))]
@@ -391,7 +409,7 @@ fn seeded_a_press_copies_the_answer_of_a_live_query_and_opens_the_browser() {
     }
     let data = std::path::PathBuf::from(std::env::var_os("XDG_DATA_HOME").unwrap());
     let root = tempfile::tempdir().unwrap();
-    let (bundle, release) = pack_live(root.path());
+    let (bundle, release) = pack_live(root.path(), "");
     let seen = Rc::new(Cell::new(None));
     let found = seen.clone();
     gtk4::init().unwrap();

@@ -24,6 +24,26 @@
 //! # }
 //! # }
 //! ```
+//!
+//! On Android, keep the window attached while the view is hidden if its surface is still live.
+//! With a frame that presents to that surface, the render thread can draw once and show the
+//! same texture later. The second frame only needs the same `Present` command.
+//!
+//! ```no_run
+//! # #[cfg(target_os = "android")]
+//! # fn resume(device: &mut exact_gpu_gles::GlesDevice, frame: &exact_gpu_device::Frame,
+//! #           present: &exact_gpu_device::Frame) -> Result<(), String> {
+//! use exact_gpu_device::{Device, SubmissionId};
+//! device.set_android_visible(false)?;
+//! device.submit(SubmissionId(1), frame);
+//! device.set_android_visible(true)?;
+//! device.submit(SubmissionId(2), present);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! Detach before returning a destroyed window to Android. A replacement window can reuse the
+//! textures. After device loss, use `GlesDevice::open_at` and rebuild them for the new generation.
 #![cfg(any(target_os = "android", target_os = "linux"))]
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn)]
 
@@ -72,6 +92,12 @@ pub struct GlesDevice {
 impl GlesDevice {
     /// Opens the driver, or names what it does not have.
     pub fn open() -> Result<Self, String> {
+        Self::open_at(1)
+    }
+
+    /// Opens a fresh context at the generation requested by the frame thread.
+    /// Attach the window and register the shader bundles again before drawing.
+    pub fn open_at(generation: u32) -> Result<Self, String> {
         let cx = ffi::Context::open()?;
         // ES gives a driver no numbers, only a name.
         let adapter = AdapterIdentity {
@@ -84,7 +110,8 @@ impl GlesDevice {
             framebuffers: Framebuffers::new(),
             flight: VecDeque::new(),
             cx,
-            table: ResourceTable::new(1, Capabilities::BASE_INSTANCE).with_adapter(adapter),
+            table: ResourceTable::new(generation, Capabilities::BASE_INSTANCE)
+                .with_adapter(adapter),
             shaders: BTreeMap::new(),
             replies: vec![],
             #[cfg(target_os = "android")]

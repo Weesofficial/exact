@@ -67,13 +67,23 @@ export async function size(): Promise<number> {
                 "app.contract",
                 "component App:\n  mutation size as shape number\n  action go:\n    send size = size()\n  view:\n    button \"Go\" press=go\n",
             ),
-            (MODULE, "module:\n  async shrink(image: bytes) -> bytes\n"),
+            (
+                MODULE,
+                "module:\n  async shrink(image: bytes) -> bytes\n  stream frames: bytes lossless(2)\n",
+            ),
             ("modules/meter/rust/lib.rs", "// The build compiles it."),
             ("app.ts", script),
         ];
         compiled(r#""id":"org.exact.one"}"#, &files)
     };
     assert!(build(CALL).unwrap().is_some());
+    const READ: &str = r#"import { frames } from "local/meter";
+export async function size(): Promise<number> {
+  for await (const frame of frames()) return frame.length;
+  return 0;
+}
+"#;
+    assert!(build(READ).unwrap().is_some());
     let sends = CALL
         .replacen("\n", "\nimport { fetch } from \"exact:http\";\nexport const grants = \"net.fetch https://a.test\";\n", 1)
         .replace(".length", ".length + fetch(\"https://a.test\").length");
@@ -616,8 +626,25 @@ fn release_programs_shorten_source_paths_and_keep_the_renderer_flags() {
 }
 
 #[test]
+fn windows_build_tools_match_the_processor() {
+    let arm = super::msvc("aarch64");
+    assert_eq!(arm.clang, "CC_aarch64_pc_windows_msvc");
+    assert_eq!(
+        arm.component,
+        "Microsoft.VisualStudio.Component.VC.Tools.ARM64"
+    );
+    let x64 = super::msvc("x86_64");
+    assert_eq!(x64.clang, "CC_x86_64_pc_windows_msvc");
+    assert_eq!(
+        x64.component,
+        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
+    );
+}
+
+#[test]
 fn plain_windows_tests_name_the_build_prerequisites() {
-    let tools = super::missing_tools(&["Rust"]);
+    let tools = super::missing_tools(&["Rust", super::CPP]);
+    assert!(tools.contains("ARM64"), "{tools}");
     let source = super::missing_source(std::path::Path::new("windows-sdk"));
     assert!(
         tools.contains("Windows tests") && source.contains("Windows tests"),

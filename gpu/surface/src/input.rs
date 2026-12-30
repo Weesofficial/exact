@@ -6,7 +6,7 @@ pub enum Input<'a> {
     Wheel(Wheel),
     Pinch(Pinch),
     Key(Key<'a>),
-    /// A software keyboard edits at the drawer's cursor.
+    /// An input method edits at the drawer's cursor.
     Edit(&'a Edit),
     /// Whether the surface's window takes input now. Before a loss, a held pointer is cancelled
     /// and every held key is released.
@@ -37,7 +37,7 @@ pub enum Edit {
 /// The device behind a contact. Contact zero can belong to any of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerKind {
-    /// The host did not identify the device. Android never does.
+    /// The host did not identify the device.
     Unknown,
     /// Also a trackpad.
     Mouse,

@@ -7,6 +7,9 @@ use exact_module_schema::{FieldDecl, ModuleSchema, OperationDecl, TypeRef};
 use exact_plan::Value;
 use std::sync::Arc;
 
+/// The longest array, whose text is the longest that a plan value can have.
+const MOST: usize = 48 << 20;
+
 /// One operation, in the types of `module.contract`.
 pub(super) struct Typed {
     pub schema: Arc<ModuleSchema>,
@@ -34,19 +37,35 @@ impl Typed {
 
     /// The `reply` of a module as the engine takes it, with its arrays beside it.
     pub fn reply(&self, reply: &[u8]) -> Result<Vec<u8>, String> {
-        let mut arrays = Vec::new();
-        let place = &mut |text: &str| {
-            let bytes = STANDARD.decode(text);
-            arrays.push(bytes.map_err(|_| "a module answered with invalid bytes")?);
-            Ok(Value::str(&format!("@{}", arrays.len() - 1)))
-        };
         // A plan value has no longer text than that of a 48 MiB array.
         let value = plan(reply).map_err(|error| match reply.len() * 3 / 4 >> 20 {
             size @ 48.. => format!("the module answered with {size} MiB, and an array of a call can have at most 48 MiB"),
             _ => error,
         })?;
-        let value = self.turn(&self.operation()?.result, &value, place)?;
-        Ok(frame(&arrays, &value.to_bytes()))
+        self.framed(&value, |value| value)
+    }
+
+    /// One `value` of a stream, in the list that the engine takes.
+    pub fn sent(&self, value: &Value) -> Result<Vec<u8>, String> {
+        self.framed(value, |value| Value::list(vec![value]))
+    }
+
+    fn framed(&self, value: &Value, wrap: fn(Value) -> Value) -> Result<Vec<u8>, String> {
+        let mut arrays = Vec::new();
+        let place = &mut |text: &str| {
+            let bytes = STANDARD.decode(text);
+            let bytes = bytes.map_err(|_| "a module answered with invalid bytes")?;
+            if bytes.len() > MOST {
+                return Err(format!(
+                    "the module sent {} bytes, and an array of a stream can have at most 48 MiB",
+                    bytes.len()
+                ));
+            }
+            arrays.push(bytes);
+            Ok(Value::str(&format!("@{}", arrays.len() - 1)))
+        };
+        let value = self.turn(&self.operation()?.result, value, place)?;
+        Ok(frame(&arrays, &wrap(value).to_bytes()))
     }
 
     fn operation(&self) -> Result<&OperationDecl, String> {

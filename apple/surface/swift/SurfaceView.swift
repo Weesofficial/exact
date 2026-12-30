@@ -5,7 +5,7 @@ import Foundation
 /// `TouchInput.swift` and `MouseInput.swift` pass each platform's devices, and `TouchReader.swift`
 /// and `MouseReader.swift` what VoiceOver reads.
 @MainActor
-final class SurfaceView: SessionView.SurfaceBase {
+class SurfaceView: SessionView.SurfaceBase {
   private weak var host: SessionView?
   private var node: UInt32 = 0
   private var buffer = [UInt8](repeating: 0, count: 65_536)
@@ -18,6 +18,10 @@ final class SurfaceView: SessionView.SurfaceBase {
   private var picture: SessionView.ShaderPicture?
   override var isShader: Bool { SessionView.ShaderPicture.matches(surfaceName) }
   override var pictureScale: CGFloat { picture?.scale ?? 1 }
+  var wantsText: Bool {
+    guard !isShader, let row = host?.snapshot?.node(node) else { return false }
+    return row.flags & (SceneFlag.fieldEditable | SceneFlag.disabled) == SceneFlag.fieldEditable
+  }
   let input = SurfaceInput()
   let reader = SurfaceReader()
   /// Each has a device and a thread of its own.

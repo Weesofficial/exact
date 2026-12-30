@@ -1,5 +1,8 @@
 //! The videos of a GTK window (LLP 1042). An element keeps its player while it is mounted.
 mod player;
+mod stream;
+#[cfg(test)]
+mod stream_tests;
 #[cfg(test)]
 mod tests;
 use super::{Action, Control};
@@ -8,12 +11,13 @@ use exact_plan::EventKind;
 use exact_scene::{Paint, Snapshot};
 use futures_channel::mpsc::unbounded;
 use futures_util::{future::ready, Stream, StreamExt};
-use gtk4::{gdk, glib, graphene, prelude::*, subclass::prelude::*, Overflow, Widget};
+use gtk4::{gdk, gio, glib, graphene, prelude::*, subclass::prelude::*, Overflow, Widget};
 use player::{Player, Said};
 use std::{
     cell::{Cell, RefCell},
     sync::{mpsc::Sender, Arc, Mutex},
 };
+use stream::Room;
 
 /// What the app asks of a video.
 pub(super) struct Packet {
@@ -158,9 +162,30 @@ impl View {
     }
 
     fn open(&self, c: &Control, packet: &Packet) -> Player {
-        let file = std::env::current_exe().unwrap_or_default();
-        let file = file.with_file_name(&packet.facts.source);
-        let uri = glib::filename_to_uri(file, None).map_or(String::new(), Into::into);
+        let source = &packet.facts.source;
+        let uri = match exact_linux_api::read_url(source) {
+            true => source.clone(),
+            false => {
+                let file = std::env::current_exe().unwrap_or_default();
+                let file = file.with_file_name(source);
+                glib::filename_to_uri(file, None).map_or(String::new(), Into::into)
+            }
+        };
+        // A person can pay for each byte of a metered connection.
+        let best = packet.facts.best && !gio::NetworkMonitor::default().is_network_metered();
+        let room = best.then(|| {
+            let [top, right, bottom, left] = packet.edges;
+            let pixels = |length: i32, edges: f32| {
+                ((length as f32 - edges).max(0.) * self.scale_factor() as f32).round() as u32
+            };
+            Room {
+                size: (
+                    pixels(c.rect.w, left + right),
+                    pixels(c.rect.h, top + bottom),
+                ),
+                cover: packet.fit == 3,
+            }
+        });
         let (show, mut pictures) = newest();
         let app = self.imp().app.borrow().clone().unwrap();
         let (key, source) = (
@@ -168,7 +193,7 @@ impl View {
             packet.facts.source.clone(),
         );
         let ticks = packet.ticks;
-        let player = Player::open(uri, packet.facts.clone(), move |said| match said {
+        let player = Player::open(uri, room, packet.facts.clone(), move |said| match said {
             Said::Picture(picture) => {
                 let ((w, h), format) = (picture.size, gdk::MemoryFormat::R8g8b8x8);
                 let shown = gdk::MemoryTexture::new(w, h, format, &picture.rgbx, picture.stride);

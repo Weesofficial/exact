@@ -30,7 +30,7 @@ const HELPER: [(bool, &str); 11] = [
     (false, "if(f?.isConnected&&document.activeElement!==f)try{f.focus({preventScroll:true});}catch{}}"),
 ];
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Selection {
     browser: bool,
     dialog: bool,
@@ -424,6 +424,23 @@ pub(crate) fn saves_file(plan: &Plan) -> bool {
 /// command moved, and the frame leaves it there.
 pub(crate) fn scrolls_placed(plan: &Plan) -> bool {
     selected(plan).scrolls && crate::route_scroll::places(plan)
+}
+
+impl Selection {
+    /// What the lowering of a command records.
+    fn lowered(&self) -> [&Cell<bool>; 3] {
+        [&self.own_reveal_end, &self.field_command, &self.block_moves]
+    }
+
+    pub(crate) fn take_lowered(&self) -> [bool; 3] {
+        self.lowered().map(Cell::take)
+    }
+
+    pub(crate) fn include_lowered(&self, other: [bool; 3]) {
+        for (cell, other) in self.lowered().into_iter().zip(other) {
+            cell.set(cell.get() || other);
+        }
+    }
 }
 
 pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {

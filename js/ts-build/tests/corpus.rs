@@ -865,7 +865,7 @@ export async function load(): Promise<number> {
     assert_ne!(actor, source);
     std::fs::write(&entry, actor).unwrap();
     let error = exact_js_ts_build::native_product(&req, &Default::default(), true).unwrap_err();
-    assert!(error.message.contains("dataActor") && error.message.contains("exact:secrets"));
+    assert!(error.message.contains("host cannot load `exact:secrets`"));
     let plain = "export async function load() { return 1 }";
     let compile = |source: &str| {
         std::fs::write(&entry, source).unwrap();

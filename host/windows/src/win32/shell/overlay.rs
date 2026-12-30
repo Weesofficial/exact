@@ -68,6 +68,8 @@ pub(super) unsafe fn handle(hwnd: HWND, message: u32, w: usize, l: isize) -> Opt
         WM_DISPLAYCHANGE => {
             // Every later message about the window's place tries again.
             let _ = cover(hwnd);
+            // The app also hears how its display is turned.
+            return None;
         }
         // GDI writes no alpha, so a field would be as clear as the page behind it. As a
         // layer with an alpha of its own it is opaque.

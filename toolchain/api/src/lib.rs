@@ -23,14 +23,20 @@ pub enum Target {
     LinuxArm64,
     MacArm64,
     WindowsX64,
+    WindowsArm64,
 }
 impl Target {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::LinuxX64,
         Self::LinuxArm64,
         Self::MacArm64,
         Self::WindowsX64,
+        Self::WindowsArm64,
     ];
+
+    pub fn windows(tag: &str) -> bool {
+        [Self::WindowsX64.tag(), Self::WindowsArm64.tag()].contains(&tag)
+    }
 
     pub const fn tag(self) -> &'static str {
         match self {
@@ -38,6 +44,7 @@ impl Target {
             Self::LinuxArm64 => "aarch64-unknown-linux-gnu",
             Self::MacArm64 => "aarch64-apple-darwin",
             Self::WindowsX64 => "x86_64-pc-windows-msvc",
+            Self::WindowsArm64 => "aarch64-pc-windows-msvc",
         }
     }
 
@@ -102,6 +109,8 @@ pub const TARGET: &str = if cfg!(all(target_os = "linux", target_arch = "x86_64"
     Target::MacArm64.tag()
 } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
     Target::WindowsX64.tag()
+} else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
+    Target::WindowsArm64.tag()
 } else {
     ""
 };

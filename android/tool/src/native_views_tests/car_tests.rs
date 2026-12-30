@@ -159,6 +159,9 @@ fn a_car_service_answers_only_car_hosts() {
     let doubles = dir.join("doubles");
     let files = [
         "Android.kt",
+        "MediaBrowser.kt",
+        "MediaBrowserService.kt",
+        "MediaSession.kt",
         "Content.kt",
         "Packages.kt",
         "Os.kt",
@@ -251,6 +254,7 @@ fn a_car_service_answers_only_car_hosts() {
             &[
                 wear.join("WearDataService.kt"),
                 wear.join("PoiCarAppService.kt"),
+                wear.join("CarHosts.kt"),
                 root.join("modules/stations/android/ChargeCarService.kt"),
                 wear.join("release.kt"),
                 watch,
@@ -329,6 +333,84 @@ fn a_car_service_answers_only_car_hosts() {
     let tree = linked_manifest(&staged, "com.example.charge");
     check_packaged_service(&staged, &tree, &root);
 
+    let file = root.join("app.json");
+    for screens in [true, false] {
+        if !screens {
+            declare(&root, "");
+        }
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        json["host"]["android"]["mediaBrowserService"] =
+            serde_json::json!({"name":"com.example.charge.Radio"});
+        fs::write(&file, json.to_string()).unwrap();
+        fs::write(
+            root.join("modules/stations/android/Radio.kt"),
+            include_str!("car/Radio.kt"),
+        )
+        .unwrap();
+        let (out, _) = stage(if screens { "both" } else { "catalog" });
+        assert!(fs::read_to_string(out.join("release.kt"))
+            .unwrap()
+            .contains("listOf<dev.exact.media.CatalogService>"));
+        let tree = linked_manifest(&out, "com.example.charge");
+        let manifest = crate::hybrid_verify::app_manifest(&root).unwrap();
+        let (table, xml) = car_resources(&out);
+        let read = || Ok((table.clone(), xml.clone()));
+        let check =
+            |tree: &str| crate::native_views::car::verify(tree, true, false, Some(&manifest), read);
+        check(&tree).unwrap();
+        crate::native_views::car::verify(&tree, true, false, None, read).unwrap();
+        for (from, to) in [
+            ("com.example.charge.Radio", "com.example.charge.Other"),
+            ("android.media.browse.MediaBrowserService", "other.action"),
+            ("exported(0x01010010)=true", "exported(0x01010010)=false"),
+        ] {
+            assert!(check(&tree.replace(from, to)).is_err(), "{from}");
+        }
+        assert!(
+            crate::native_views::car::verify(&tree, true, false, Some(&manifest), || Ok((
+                table,
+                xml.replace("media", "other")
+            )))
+            .is_err()
+        );
+    }
+    let catalog = dir.join("catalog");
+    let build_radio = |source: &str, name: &str| {
+        let radio = dir.join("Radio.kt");
+        fs::write(&radio, source).unwrap();
+        compile(
+            &[
+                catalog.join("CatalogService.kt"),
+                catalog.join("CarHosts.kt"),
+                catalog.join("release.kt"),
+                radio,
+            ],
+            &[&tools::android_jar(36, true), &stdlib],
+            &dir.join(name),
+        )
+    };
+    let radio = include_str!("car/Radio.kt");
+    build_radio(radio, "valid-radio").unwrap();
+    let direct = r#"package com.example.charge
+import android.media.browse.MediaBrowser.MediaItem
+import android.service.media.MediaBrowserService as CatalogService
+class Radio : CatalogService() {
+    override fun onGetRoot(name: String, uid: Int, hints: android.os.Bundle?) = null
+    override fun onLoadChildren(id: String, result: Result<MutableList<MediaItem>>) {}
+}"#;
+    let error = build_radio(direct, "bare-radio").unwrap_err();
+    assert!(
+        error.contains("release.kt") && error.contains("CatalogService") && error.contains("Radio"),
+        "{error}"
+    );
+    let bypass = radio.replace("    override fun createSession", "    override fun onGetRoot(name: String, uid: Int, hints: android.os.Bundle?) = null\n    override fun createSession");
+    let error = build_radio(&bypass, "override-radio").unwrap_err();
+    assert!(
+        error.contains("onGetRoot") && error.contains("final"),
+        "{error}"
+    );
+
     // Without the key, the manifest differs in these rows alone.
     declare(&root, "");
     let undeclared = crate::hybrid_verify::app_manifest(&root).unwrap();
@@ -353,7 +435,9 @@ fn a_car_service_answers_only_car_hosts() {
         xml.replace(row, "")
     });
     assert_eq!(rest, without);
-    assert!(!plain.join("PoiCarAppService.kt").exists());
+    for name in ["PoiCarAppService.kt", "CarHosts.kt", "CatalogService.kt"] {
+        assert!(!plain.join(name).exists());
+    }
     for (category, permission) in [
         ("NAVIGATION", Some("androidx.car.app.NAVIGATION_TEMPLATES")),
         ("WEATHER", None),
@@ -374,6 +458,8 @@ fn a_car_service_answers_only_car_hosts() {
         let mut files = sources(&["Main.kt"]);
         files.extend([
             staged.join("PoiCarAppService.kt"),
+            staged.join("CarHosts.kt"),
+            dir.join("catalog/CatalogService.kt"),
             staged.join("release.kt"),
             file,
         ]);
@@ -449,20 +535,8 @@ fn an_unusable_car_library_names_the_class_without_a_traceback() {
 
 /// Check the rows and the resource that aapt2 linked, including their agreement with app.json.
 fn check_packaged_service(staged: &Path, tree: &str, root: &Path) {
-    use crate::native_views::car::{verify, FILE};
-    let dump = |args: &[&str]| {
-        let result = std::process::Command::new(std::env::var_os("EXACT_AAPT2").unwrap())
-            .current_dir(staged)
-            .arg("dump")
-            .args(args)
-            .arg("app.apk")
-            .output()
-            .unwrap();
-        assert!(result.status.success(), "{result:?}");
-        String::from_utf8(result.stdout).unwrap()
-    };
-    let table = dump(&["resources"]);
-    let xml = dump(&["xmltree", "--file", FILE]);
+    use crate::native_views::car::verify;
+    let (table, xml) = car_resources(staged);
     let read = || Ok((table.clone(), xml.clone()));
     let manifest = crate::hybrid_verify::app_manifest(root).unwrap();
     let expected = Some(&manifest);
@@ -604,4 +678,107 @@ fn wear_rejects_a_listener_without_on_bind() {
             "{error}"
         );
     }
+}
+
+fn radio(root: &Path) -> exact_plan::Plan {
+    let plan = app(root);
+    declare(root, "");
+    let file = root.join("app.json");
+    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    json["host"] =
+        serde_json::json!({"android":{"mediaBrowserService":{"name":"com.example.charge.Radio"}}});
+    fs::write(file, json.to_string()).unwrap();
+    fs::write(
+        root.join("modules/stations/android/Radio.kt"),
+        include_str!("car/Radio.kt"),
+    )
+    .unwrap();
+    plan
+}
+
+#[test]
+fn media_browser_uses_the_selected_manifest() {
+    use sha2::{Digest, Sha256};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    radio(root);
+    let file = root.join("app.json");
+    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    json.as_object_mut().unwrap().remove("link");
+    let browser = json.to_string();
+    json.as_object_mut().unwrap().remove("host");
+    let plain = json.to_string();
+    fs::write(&file, &plain).unwrap();
+    let plan = contract::compile_path(&root.join("app.contract")).unwrap();
+    let shells = root.join(".shells");
+    fs::create_dir(&shells).unwrap();
+    for (authored, selected, expected) in [(&browser, &plain, false), (&plain, &browser, true)] {
+        fs::write(&file, authored).unwrap();
+        fs::write(shells.join("app.json"), selected).unwrap();
+        let digest = Sha256::digest(authored);
+        fs::write(shells.join("app-source.sha256"), format!("{digest:x}")).unwrap();
+        let result = crate::check_manifests(&plan, root, 29);
+        if expected {
+            assert!(result
+                .unwrap_err()
+                .contains("links no local Android module"));
+        } else {
+            result.unwrap();
+        }
+    }
+}
+
+#[test]
+fn media_browser_accepts_an_explicit_constructor() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let plan = radio(root);
+    fs::write(
+        root.join("modules/stations/android/Radio.kt"),
+        include_str!("car/Radio.kt").replace("class Radio", "class Radio constructor()"),
+    )
+    .unwrap();
+    crate::check_manifests(&plan, root, 29).unwrap();
+}
+
+#[test]
+fn media_browser_action_belongs_to_the_generated_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let plan = radio(root);
+    fs::create_dir(root.join("android")).unwrap();
+    for attributes in [
+        r#"android:exported="false""#,
+        r#"android:exported="true" android:permission="sdk.BIND""#,
+    ] {
+        let xml = format!(
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application><service android:name="exact.local.stations.Other" {attributes}><intent-filter><action android:name="android.media.browse.MediaBrowserService"/></intent-filter></service></application></manifest>"#
+        );
+        for folder in ["modules/stations/android", "android"] {
+            fs::write(root.join(folder).join("AndroidManifest.xml"), &xml).unwrap();
+        }
+        let error = crate::check_manifests(&plan, root, 29).unwrap_err();
+        assert!(
+            error.contains("host.android.mediaBrowserService"),
+            "{error}"
+        );
+    }
+}
+
+fn car_resources(staged: &Path) -> (String, String) {
+    use crate::native_views::car::FILE;
+    let dump = |args: &[&str]| {
+        let result = std::process::Command::new(std::env::var_os("EXACT_AAPT2").unwrap())
+            .current_dir(staged)
+            .arg("dump")
+            .args(args)
+            .arg("app.apk")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let table = dump(&["resources"]);
+    let xml = dump(&["xmltree", "--file", FILE]);
+    (table, xml)
 }

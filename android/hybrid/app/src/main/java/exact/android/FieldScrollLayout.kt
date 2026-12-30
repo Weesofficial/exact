@@ -277,6 +277,11 @@ internal open class FieldScrollLayout(context: Context) : HoverLayout(context) {
         invalidate()
     }
 
+    /** Asks for a whole frame of the page, if one shows it. */
+    fun redraw() {
+        for (i in 0 until childCount) (getChildAt(i) as? ExactCanvasView)?.let { it.scene.uniform.redraws(it) }
+    }
+
     override fun onViewRemoved(child: View) {
         if (child is ExactEditText) assignPort(child, 0)
         super.onViewRemoved(child)
@@ -306,7 +311,8 @@ internal open class FieldScrollLayout(context: Context) : HoverLayout(context) {
         return false
     }
 
-    fun drawFields(canvas: Canvas, port: Int) {
+    /** Draws the fields of a scroller. The uniform renderer has each on whole pixels, [partX] and [partY] from its own place. */
+    fun drawFields(canvas: Canvas, port: Int, partX: Float = 0f, partY: Float = 0f) {
         val group = fields?.get(port) ?: return
         for (i in group.indices) {
             val edit = group[i]
@@ -316,7 +322,12 @@ internal open class FieldScrollLayout(context: Context) : HoverLayout(context) {
             if (NODE_TRANSFORMS && (edit.portScale != edit.scaleX || edit.portScaleY != edit.scaleY)) {
                 canvas.scale(edit.portScale / edit.scaleX, edit.portScaleY / edit.scaleY, edit.portX, edit.portY)
             }
-            canvas.translate(edit.portX - edit.left, edit.portY - edit.top)
+            var (x, y) = edit.portX to edit.portY
+            if (UNIFORM) {
+                x = (x + partX).roundToInt().toFloat()
+                y = (y + partY).roundToInt().toFloat()
+            }
+            canvas.translate(x - edit.left, y - edit.top)
             super.drawChild(canvas, edit, drawingTime)
             canvas.restoreToCount(save)
         }
@@ -392,6 +403,9 @@ internal open class FieldScrollLayout(context: Context) : HoverLayout(context) {
             for (i in 0 until childCount) if ((getChildAt(i) as? ExactCanvasView)?.oldPageTakes(event) == true) return true
         }
         val action = event.actionMasked
+        if (UNIFORM && action == MotionEvent.ACTION_DOWN) {
+            for (i in 0 until childCount) (getChildAt(i) as? ExactCanvasView)?.fieldHost?.settle()
+        }
         if (action == MotionEvent.ACTION_DOWN) contact = null
         val c = contact ?: return super.dispatchTouchEvent(event)
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) contact = null

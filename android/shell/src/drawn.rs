@@ -17,6 +17,39 @@ pub(crate) fn phase(action: i32) -> Phase {
     }
 }
 
+/// MotionEvent tool type and the button state at the start of the contact.
+#[cfg(any(test, target_os = "android"))]
+pub(crate) fn pointer(
+    action: i32,
+    slot: i32,
+    at: [f32; 2],
+    tool: i32,
+    buttons: i32,
+    meta: i32,
+) -> exact_gpu_surface::Pointer {
+    use exact_gpu_surface::{Pointer, PointerKind};
+    Pointer {
+        phase: phase(action),
+        contact: slot as u8,
+        at,
+        kind: match tool {
+            1 => PointerKind::Touch,
+            2 | 4 => PointerKind::Pen,
+            3 => PointerKind::Mouse,
+            _ => PointerKind::Unknown,
+        },
+        button: match buttons & buttons.wrapping_neg() {
+            // Stylus barrel buttons act like the right and middle mouse buttons.
+            2 | 32 => 2,
+            4 | 64 => 1,
+            8 => 3,
+            16 => 4,
+            _ => 0,
+        },
+        modifiers: modifiers(meta),
+    }
+}
+
 /// The modifiers of an Android event's meta state.
 #[cfg(any(test, target_os = "android"))]
 pub(crate) fn modifiers(meta: i32) -> exact_gpu_surface::Modifiers {
@@ -153,6 +186,37 @@ impl Glyphs for AndroidGlyphs {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
+
+    #[test]
+    fn contact_zero_keeps_its_tool_and_button() {
+        use exact_gpu_surface::{Input, PointerKind::*};
+        let drawn = Drawn::new(Arc::new(|| {}), Arc::new(|_, _| None));
+        for (tool, kind, buttons, button) in [
+            (0, Unknown, 0, 0),
+            (1, Touch, 0, 0),
+            (2, Pen, 0, 0),
+            (2, Pen, 32, 2),
+            (2, Pen, 64, 1),
+            (3, Mouse, 2, 2),
+            (3, Mouse, 4, 1),
+            (4, Pen, 0, 0),
+        ] {
+            for action in [0, 2, 1] {
+                drawn.step(Input::Pointer(pointer(
+                    action, 0, [0.; 2], tool, buttons, 1,
+                )));
+            }
+            let steps = drawn.link.take_steps();
+            assert_eq!(steps.len(), 3);
+            for (step, phase) in steps.iter().zip([Phase::Down, Phase::Move, Phase::Up]) {
+                let Input::Pointer(p) = step else { panic!() };
+                assert_eq!(
+                    (p.phase, p.kind, p.button, p.modifiers.shift),
+                    (phase, kind, button, true)
+                );
+            }
+        }
+    }
 
     #[test]
     fn mouse_hover_coalesces_separately_from_contacts() {

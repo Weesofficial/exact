@@ -28,6 +28,11 @@ exact-painted = { path = "../../painted" }
 exact-scene = { path = "../../scene" }
 jni = { version = "0.22.4", default-features = false }
 
+[dev-dependencies]
+exact-uniform = { path = ".." }
+exact-painted = { path = "../../painted" }
+exact-scene = { path = "../../scene" }
+
 [build-dependencies]
 exact-uniform = { path = ".." }
 exact-gpu-bake = { path = "../../gpu/bake", features = ["vulkan"] }

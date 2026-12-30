@@ -26,6 +26,8 @@ use std::{
 };
 
 struct Folders {
+    #[cfg(feature = "providers")]
+    decoder: Mutex<Option<library::Decode>>,
     app: PathBuf,
     package: PathBuf,
 }
@@ -555,14 +557,14 @@ impl Services {
         self.script.is_some()
     }
 
-    /// Answer the plan's other sources with the worker in `file`. The caller joins its supervisor
-    /// once the window has dropped these services.
+    /// Answer the plan's other sources with the worker in `file`, and serve its needs from `host`.
+    /// The caller joins its supervisor once the window has dropped these services.
     #[cfg(all(feature = "queries", feature = "providers"))]
     pub(crate) fn run_queries(
         &mut self,
         file: std::path::PathBuf,
+        host: crate::live::Needs,
     ) -> Result<std::thread::JoinHandle<()>, String> {
-        let host = Box::new(exact_engine_carrier::Nothing);
         let (queries, supervisor) = crate::live::Queries::start(file, host)?;
         self.queries = Some(queries);
         Ok(supervisor)
@@ -630,6 +632,8 @@ impl Services {
                 let slug = exact_module_schema::local::slug(package)?;
                 app_dir.map(|dir| {
                     Arc::new(Folders {
+                        #[cfg(feature = "providers")]
+                        decoder: Mutex::default(),
                         app: dir.into(),
                         package: dir.join("modules").join(slug),
                     })
@@ -637,6 +641,8 @@ impl Services {
             } else if package == NOTIFICATIONS {
                 app_dir.map(|dir| {
                     Arc::new(Folders {
+                        #[cfg(feature = "providers")]
+                        decoder: Mutex::default(),
                         app: dir.into(),
                         package: dir.into(),
                     })

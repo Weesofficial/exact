@@ -117,8 +117,13 @@ fn seeded_signer_accepts_only_the_declared_extension_executable() {
         false,
         false,
     );
-    let extensions =
-        Extensions::from([(path.to_owned(), app.widget_extension(&Default::default()))]);
+    let extensions = Extensions::from([(
+        path.to_owned(),
+        Extension {
+            executable: "ExactWidgets".into(),
+            entitlements: app.widget_extension(&Default::default()),
+        },
+    )]);
     let check = |extensions: &Extensions| {
         unsigned_bundle(root, "App", &[], extensions, |path, code| {
             (fs::read(path).unwrap() == b"binary") == code

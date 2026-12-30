@@ -91,6 +91,7 @@ pub(super) fn operations(
     operations: &[&OperationDecl],
     streams: &[StreamDecl],
     programs: &[&str],
+    images: bool,
     out: &mut String,
 ) -> Result<(), String> {
     let streams: BTreeSet<_> = streams.iter().map(|stream| &stream.name).collect();
@@ -100,6 +101,9 @@ pub(super) fn operations(
         out.push_str("pub(super) use super::implementation::Provider;\n");
     }
     out.push_str("pub trait Operations: Send {\n");
+    if images {
+        out.push_str("const IMAGE_DECODER: Option<picture::ImageDecoder> = None;\n");
+    }
     for op in operations {
         let (name, args) = (snake_ident(&op.name), rust_args(&op.name));
         let value = result(host, op)?;

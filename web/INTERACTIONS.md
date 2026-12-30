@@ -65,11 +65,13 @@ Linux and Windows apps read `false` for the capability and must leave out the co
 
 #### iOS and macOS
 
-On iOS, the film plays on behind other apps, so add the `audio` background mode to `app.json`. Without it, `exact check ios` refuses the commands and events:
+On iOS, the film plays on behind other apps, so add the `audio` background mode to `app.json`. The commands, events and automatic entry all need this mode.
 
 ```json
 { "host": { "ios": { "backgroundModes": ["audio"] } } }
 ```
+
+On iOS, set `canStartPictureInPictureAutomaticallyFromInline=true` on the main video to let it float when the viewer goes Home. This works with or without controls. The video must be visible and playing, and the viewer must allow automatic entry. macOS has no automatic entry from inline video. Omit the attribute there and on the web.
 
 The system's own button appears on a video with `controls=true`, unless you set `disablepictureinpicture=true`. On iOS it needs the background mode above. On macOS it needs one of the commands or events in the app, or `disablepictureinpicture=false` on the video.
 
@@ -83,7 +85,7 @@ The system's own button appears on a video with `controls=true`, unless you set 
 Android shrinks the whole app to the small window. Exact shows only the video there and hides the rest of the page, so you write nothing for it. The page keeps its size and its scroll position.
 
 - The build declares picture in picture in the Android manifest when the app uses one of the commands or events, or sets `canStartPictureInPictureAutomaticallyFromInline=true` on a video. `app.json` needs no setting.
-- With that attribute, a visible, playing video also floats when the person leaves the app, for example with Home. `exact check` refuses the attribute for the web, iOS and macOS. [Play video and audio](../modules/BUILTINS.md#play-video-and-audio) has an example and covers dialogs and several videos.
+- With that attribute, a visible, playing video also floats when the person leaves the app, for example with Home. [Play video and audio](../modules/BUILTINS.md#play-video-and-audio) has an example and covers dialogs and several videos.
 - The video plays on while the person uses another app. Your app can still pause it, change its source or go to another page.
 - The window has a Play or Pause button. A video that the person pauses there stays paused when they return to the page, whether they expand or close the window.
 - When the person expands the window, the page returns with the video in it. If your app has gone to another page, the video stops and keeps its place.

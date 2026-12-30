@@ -37,6 +37,8 @@ internal class KeyReader {
         KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT -> "Alt"
         KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT -> "Meta"
         else -> named(event.keyCode) ?: characterOf(event)
+    }.also {
+        if (it == "Backspace" || it == "Escape" || it == "Enter") accent = 0
     }
 
     private fun characterOf(event: KeyEvent): String? {

@@ -76,6 +76,7 @@ pub fn drawn_selector(rows: &Rows) -> String {
 #[derive(Default)]
 pub struct Given {
     pub(super) capture: bool,
+    pub(super) editor: bool,
     pub(super) shaders: Shaders,
     calls: Calls,
     /// Values of `exact_apple_world::surface::Face` in Rust.
@@ -85,6 +86,7 @@ pub struct Given {
 pub fn given(plan: &exact_plan::Plan, map: &contract::SourceMap) -> Given {
     Given {
         calls: map.surface_calls(plan),
+        editor: surface_editor(plan),
         shaders: Shaders::default(),
         capture: exact_core_plan::uses_canvas_capture(plan),
         fonts: fonts(plan),
@@ -99,6 +101,19 @@ pub fn capture_folders(
     use exact_surface_build::capture::{check, Drawing};
     check(plan, config, Drawing::Surfaces(rows)).map_err(|why| why.message)
 }
+
+/// A surface takes text without a page key handler. A bound mode can change while mounted.
+pub fn surface_editor(plan: &exact_plan::Plan) -> bool {
+    use exact_schema::PropId::InputMode;
+    plan.nodes.iter().any(|node| {
+        node.surface.is_some()
+            && crate::selection::has_prop(plan, &node, InputMode)
+            && exact_core_plan::literal_text(plan, &node, InputMode)
+                .is_none_or(|mode| mode.eq_ignore_ascii_case("text"))
+    })
+}
+
+pub const EDITOR_HEADER: &str = include_str!("../../../world/include/exact_world_editor.h");
 
 pub const CAPTURE_HEADER: &str = include_str!("../../../world/include/exact_world_capture.h");
 

@@ -452,17 +452,46 @@ pub(super) fn declared_extensions(
     app: &Entitlements,
     manifest: &contract::Manifest,
     share_reads_secrets: bool,
+    compiled: Vec<super::extensions::Compiled>,
+    sdk: exact_apple_stamp::SdkTarget,
 ) -> crate::sign::Extensions {
+    use crate::sign::Extension;
     let mut extensions = BTreeMap::new();
+    let mut generated = |path: &str, entitlements| {
+        let executable = Path::new(path)
+            .file_stem()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        extensions.insert(
+            path.into(),
+            Extension {
+                executable,
+                entitlements,
+            },
+        );
+    };
     if manifest.json.get("share_target").is_some() {
         let mut share = app.share_extension(manifest);
         if share_reads_secrets {
             share.read_keychain_of(app);
         }
-        extensions.insert(share_target::EXTENSION.into(), share);
+        generated(share_target::EXTENSION, share);
     }
     if super::actor::has_widget_bundle(manifest) {
-        extensions.insert(widgets::EXTENSION.into(), app.widget_extension(manifest));
+        generated(widgets::EXTENSION, app.widget_extension(manifest));
+    }
+    for product in compiled {
+        // A compiled product does not inherit the containing app's grants.
+        let entitlements =
+            Entitlements::new(&Default::default(), &product.id, sdk, true, false, false);
+        extensions.insert(
+            product.path,
+            Extension {
+                executable: product.executable,
+                entitlements,
+            },
+        );
     }
     extensions
 }

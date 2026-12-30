@@ -137,6 +137,16 @@ pub(super) unsafe fn retain(
     new: &Paragraph,
     field: RECT,
 ) -> Result<[RECT; 2]> {
+    // Glyph comparisons cannot see a background that covers only spaces.
+    #[cfg(feature = "decorations")]
+    if old
+        .effects()
+        .iter()
+        .chain(new.effects())
+        .any(|(run, _)| run.source.as_ref().is_some_and(|s| s.background as u8 != 0))
+    {
+        return Ok([field, RECT::default()]);
+    }
     let rise = old.y - new.y;
     if rise.abs() >= field.bottom as f32 || rise.fract() != 0. {
         return Ok([field, RECT::default()]);
@@ -302,13 +312,25 @@ impl IDWriteTextRenderer_Impl for Visible_Impl {
     fn DrawUnderline(
         &self,
         _: *const c_void,
-        _: f32,
-        _: f32,
-        _: *const DWRITE_UNDERLINE,
-        _: Ref<IUnknown>,
+        x: f32,
+        y: f32,
+        underline: *const DWRITE_UNDERLINE,
+        effect: Ref<IUnknown>,
     ) -> Result<()> {
-        self.incomplete.set(true);
-        Err(E_UNEXPECTED.into())
+        let line = unsafe { underline.as_ref() }.ok_or(E_INVALIDARG)?;
+        self.DrawStrikethrough(
+            std::ptr::null(),
+            x,
+            y,
+            &DWRITE_STRIKETHROUGH {
+                width: line.width,
+                thickness: line.thickness,
+                offset: line.offset,
+                flowDirection: line.flowDirection,
+                ..Default::default()
+            },
+            effect,
+        )
     }
 
     fn DrawStrikethrough(

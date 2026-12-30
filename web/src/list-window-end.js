@@ -2,6 +2,8 @@
 const windowEnd=({port})=>port.scrollHeight-port.clientHeight;
 // A new offset comes from the reader, a reveal or a restored visit, unless a shorter list clamped it.
 function windowMoved(state){
+  // Text that replaces other text can make its field small for a moment. The larger list then clamps the offset.
+  if(state.edited)return;
   const {port,hold,seenAt,seenEnd}=state,y=port.scrollTop,end=windowEnd(state);
   if(y===seenAt||y<seenAt&&end<seenEnd&&y>=end-1)return;
   state.seenAt=y;
@@ -20,8 +22,9 @@ function windowStay(state,rows){
     if(state.publish)state.publish(total,true);else rail.style.height=total+'px';
     const end=windowEnd(state);
     // A reader who moves less than a pixel at a time stays where they are until the end moves.
-    if(end!==state.seenEnd)port.scrollTo({top:end,behavior:'instant'});
+    if(end!==state.seenEnd||state.edited)port.scrollTo({top:end,behavior:'instant'});
   }
+  state.edited=0;
   const end=state.seenEnd=windowEnd(state),y=state.seenAt=port.scrollTop,at=y-(state.inset??0);
   if(!state.opened&&rows.length){
     const last=Math.min(rows.length,rowAt(at+port.clientHeight)+1);

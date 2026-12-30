@@ -58,6 +58,8 @@ To offer a direct APK on Android TV, set `host.android.television` to `{ "banner
 
 To receive [Wear OS data changes](https://developer.android.com/training/wearables/data/events) while the phone app is closed, set `host.android.wearableListenerService` to `{ "name": "com.example.charge.Watch", "path": "/sync" }`. Add `com.google.android.gms:play-services-wearable:19.0.0` to a linked module’s Android SDK. In that module, extend `dev.exact.wear.WearDataService` and override `onDataChanged`. Exact declares the service and checks that Google Play services sent each call. The path matches exactly. Leave the service out of both manifests.
 
+To [let Android Auto browse audio](../../modules/AUTHORING.md#let-android-auto-browse-audio), set `host.android.mediaBrowserService` to `{ "name": "com.example.charge.Radio" }`. The class in a linked module extends `dev.exact.media.CatalogService`. The Kotlin compiler checks this during the build. It supplies a media session and the children of each catalog entry. Leave the service out of both manifests.
+
 To show screens on Android Auto, set `host.android.carAppService` to `{ "name": "com.example.charge.ChargeCarService", "category": "POI", "minCarApiLevel": 1 }`. `name` is a Kotlin class in one of the app's modules that [draws the screens with the Car App Library](../../modules/AUTHORING.md#show-screens-on-android-auto). `category` is `POI`, `NAVIGATION`, `WEATHER`, `IOT` or `MEDIA`. Use `POI` for charging and parking. `minCarApiLevel` is the lowest [Car App API level](https://developer.android.com/training/cars/apps#car-api-level) that the screens need, from 1 to 8.
 
 `host.android.notificationChannels` lists the channels on which [`scheduleLocal`](../../modules/PACKAGES.md#exactnotifications) and a [live activity](../../modules/BUILTINS.md#show-a-live-activity-on-android) can post. Each has an `id` and the `name` that Settings shows. `importance` is `min`, `low`, `default` or `high`. `sound` names a `.wav`, `.ogg` or `.mp3` file under `assets/` that plays at `default` and `high`.
@@ -514,7 +516,19 @@ To include a keyboard written in Swift, compile the extension for each SDK and p
 
 Give the keyboard a unique bundle ID such as `org.example.editor.keyboard`. Keep its dictionary in `Keyboard.appex` and set `NSExtension.NSExtensionPointIdentifier` to `com.apple.keyboard-service` in its `Info.plist`. Use regular files and folders throughout the product. The keyboard runs independently of the app and needs no Exact session.
 
-Run `exact build ios --sdk simulator` from source on a Mac. Exact checks the selected executable's arm64 platform, copies the product to `PlugIns/Keyboard.appex` and signs the copy before signing the app. For a device, run `exact build ios --sdk device --unsigned`. Add `--release` for a release build. Compiled extensions require the direct profile. Prebuilt hosts and App Store builds cannot embed them. Supply the keyboard's own profile and entitlements when you sign it, then sign the containing app. Rebuild the app to ship changes to the keyboard or its dictionary.
+Run `exact build ios --sdk simulator` from source on a Mac. Exact checks the selected executable's arm64 platform, copies the product to `PlugIns/Keyboard.appex` and signs the copy before signing the app. Compiled extensions require the direct profile. Prebuilt hosts and App Store builds cannot embed them.
+
+For a [development build on your phone](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone), supply an unsigned device product without an embedded profile. Pass one profile per bundle. For example, if the editor also has a WidgetKit extension, run this from the app directory.
+
+```sh
+exact build ios --sdk device --profile direct \
+  --sign-identity "$IDENTITY" --device "$UDID" \
+  --provisioning-profile app.mobileprovision \
+  --provisioning-profile widgets.mobileprovision \
+  --provisioning-profile keyboard.mobileprovision
+```
+
+Omit the widget profile for the keyboard alone. Exact uses the keyboard’s `CFBundleIdentifier` to select its profile and signs the copy with its application identifier, team identifier and `get-task-allow`. If the keyboard needs additional entitlements, run `exact build ios --sdk device --unsigned` and sign the extensions yourself before signing the app. Add `--release` for an unsigned release. Rebuild the app to ship changes to the keyboard or its dictionary.
 
 ### Your own WidgetKit extension
 
@@ -1255,7 +1269,7 @@ Before you request profiles, run `exact check ios --sdk device --json` or `exact
 }
 ```
 
-The empty list means Exact requests no groups for the keyboard. Check the entitlements you use to sign that product separately. A widget declared under `widgets` also gets the group that carries saved widget values. The report omits the countdown extension that `local/alarms` adds to device builds. That extension requests no App Groups.
+The empty list means Exact requests no groups for the keyboard. A widget declared under `widgets` also gets the group that carries saved widget values. The report omits the countdown extension that `local/alarms` adds to device builds. That extension requests no App Groups.
 
 To share files from Contract or TypeScript, add `"grants": ["group:group.org.example.shared/"]` and run `exact module install group-storage` in each app. The [installed provider](../../modules/AUTHORING.md#share-files-between-ios-apps) replaces each file atomically. Both apps read the last complete value.
 

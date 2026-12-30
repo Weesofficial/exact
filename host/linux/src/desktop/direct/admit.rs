@@ -74,6 +74,8 @@ pub(super) fn supports(p: &Plan) -> bool {
         && p.timers.is_empty()
         && !p.has_live_sources()
         && !p.has_timeouts()
+        // Only a GTK window follows the turns of its display.
+        && !exact_core_plan::plan_reads_orientation(p)
         && p.keyframes.is_empty()
         && !exact_core_plan::hover_looks(p)
         && !exact_core_plan::focus_looks(p)

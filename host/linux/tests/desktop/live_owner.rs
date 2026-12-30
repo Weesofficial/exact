@@ -22,7 +22,7 @@ fn seeded_live_gtk_keeps_state_on_handoff_and_reconciles_edits_on_recovery() {
         session,
         content,
         (540, 480),
-        None,
+        &Default::default(),
         Box::new(crate::font::Measurer),
     )
     .unwrap();
@@ -95,7 +95,7 @@ theme
         session,
         content,
         (540, 480),
-        None,
+        &Default::default(),
         Box::new(crate::font::Measurer),
     )
     .unwrap();
@@ -139,7 +139,7 @@ theme
     let without_value = release("Night", |text| sized(text).replace("warm", "cool"));
     for bytes in [without_axis, without_value] {
         let content = owner.install.mounted(&bytes, ActiveRelease::Embedded);
-        let mut next = prepare(&host, content.unwrap().plan, &owner.facts).unwrap();
+        let mut next = prepare(&host, content.unwrap().plan, &owner.facts, &mut None).unwrap();
         next.frame().unwrap();
         shows(&next, "Night", plain);
         assert_eq!(next.engine.app_scheme(), 2);
@@ -172,7 +172,7 @@ fn seeded_live_gtk_shows_a_refusal_in_the_open_window_and_after_a_rollback() {
         session,
         content,
         (540, 480),
-        None,
+        &Default::default(),
         Box::new(crate::font::Measurer),
     )
     .unwrap();
@@ -283,8 +283,15 @@ fn seeded_live_gtk_text_has_the_fonts_of_the_release_that_it_shows() {
             theme: None,
         };
         let measure = Box::new(font.measurer());
-        let (mut owner, mut host) =
-            Owner::start(install, session, content, (540, 480), None, measure).unwrap();
+        let (mut owner, mut host) = Owner::start(
+            install,
+            session,
+            content,
+            (540, 480),
+            &Default::default(),
+            measure,
+        )
+        .unwrap();
         owner.fonts = fonts;
         let start = Instant::now();
         let shown = |host: &Host| {
@@ -377,7 +384,7 @@ component Mode(name: string, press: action):
         session,
         content,
         (540, 480),
-        None,
+        &Default::default(),
         Box::new(crate::font::Measurer),
     )
     .unwrap();
@@ -412,7 +419,7 @@ fn seeded_live_gtk_keeps_the_offer_bound_to_the_release_that_was_shown() {
         session,
         content,
         (540, 480),
-        None,
+        &Default::default(),
         Box::new(crate::font::Measurer),
     )
     .unwrap();
@@ -458,7 +465,7 @@ fn seeded_live_gtk_second_swap_keeps_the_first_signed_release_for_recovery() {
         session,
         content,
         (540, 480),
-        None,
+        &Default::default(),
         Box::new(crate::font::Measurer),
     )
     .unwrap();
@@ -501,8 +508,15 @@ fn an_app_with_signed_updates_opens_in_the_second_language() {
         let session = install.launch().unwrap();
         let content = install.load(&session).unwrap();
         let measurer = Box::new(crate::font::Measurer);
-        let (mut owner, mut host) =
-            Owner::start(install, session, content, (540, 480), None, measurer).unwrap();
+        let (mut owner, mut host) = Owner::start(
+            install,
+            session,
+            content,
+            (540, 480),
+            &Default::default(),
+            measurer,
+        )
+        .unwrap();
         host.frame().unwrap();
         assert_eq!(host.text("period").as_deref(), Some("Hallo, Exact"));
 
@@ -518,6 +532,112 @@ fn an_app_with_signed_updates_opens_in_the_second_language() {
         assert!(owner.adopt(&mut host).unwrap());
         host.frame().unwrap();
         assert_eq!(host.text("period").as_deref(), Some("Hallo, Update"));
+    });
+}
+
+fn turned() -> String {
+    SOURCE
+        .replace(
+            "component App:\n",
+            "type Turn = { orientationType: string, orientationAngle: number }\ncomponent App:\n  resource at = exactViewport() as shape Turn\n",
+        )
+        .replace("\"Morning\"", "`${at.orientationType} ${at.orientationAngle}`")
+}
+
+#[test]
+fn a_live_window_knows_the_turn_of_its_display_when_it_opens() {
+    let (_f, install) = app(api::Provider::Live, package(&turned(), SLOTS).unwrap());
+    let session = install.launch().unwrap();
+    let content = install.load(&session).unwrap();
+    let seen = appearance::Seen {
+        turn: exact_plan::orientation::display(2, true),
+        ..Default::default()
+    };
+    let measure = Box::new(crate::font::Measurer);
+    let (_owner, mut host) =
+        Owner::start(install, session, content, (540, 480), &seen, measure).unwrap();
+    host.frame().unwrap();
+    let shown = host.text("period");
+    assert_eq!(shown.as_deref(), Some("landscape-secondary 180"));
+}
+
+/// The first release does not read the turn of the display, and its update does.
+#[cfg(all(feature = "context-menus", feature = "orientation", feature = "origin"))]
+#[test]
+#[ignore = "requires an X11 display"]
+fn an_update_that_reads_the_turn_shows_it_in_its_first_frame() {
+    use crate::desktop::{layers::tests, origin::tests as pages, worker, LaunchUrl};
+    fn update(door: turn::Door) {
+        let (f, install) = app(api::Provider::Live, package(SOURCE, SLOTS).unwrap());
+        let session = install.launch().unwrap();
+        let content = install.load(&session).unwrap();
+        let seen = appearance::Seen::default();
+        let measure = Box::new(crate::font::Measurer);
+        let (mut owner, mut host) =
+            Owner::start(install, session, content, (540, 480), &seen, measure).unwrap();
+        owner.turns = Some(door);
+        let start = Instant::now();
+        let turned = package(&turned(), SLOTS).unwrap();
+        publish(&f, &owner.install, 1, &turned);
+        owner.painted(1, start).unwrap();
+        owner.healthy(1, start + Duration::from_secs(30)).unwrap();
+        owner.check(&mut host).unwrap();
+        assert!(owner.turns.is_some(), "nothing reads the turn yet");
+
+        let (channels, mut frames) = pages::channels(
+            LaunchUrl::default(),
+            #[cfg(feature = "commands")]
+            false,
+        );
+        let input = channels.input.clone();
+        let window = std::thread::spawn(move || {
+            // The first frame of the update no longer says `Morning`.
+            let shown = loop {
+                let frame = pages::page(&mut frames);
+                input.send(Action::Presented(frame.receipt.id)).unwrap();
+                let texts: Vec<_> = frame.controls.iter().map(|c| c.name.clone()).collect();
+                if texts.iter().all(|text| text != "Morning") {
+                    break texts;
+                }
+            };
+            input.send(Action::End).unwrap();
+            shown
+        });
+        let mut updated = false;
+        let mut control = |host: &mut Host, event: Event| {
+            if updated || !matches!(event, Event::Idle) || !host.ready_for_update() {
+                return Ok(Step::None);
+            }
+            updated = true;
+            assert!(owner.adopt(host)?);
+            Ok(Step::Replace)
+        };
+        worker::drive::<false, _>(
+            host,
+            Default::default(),
+            Default::default(),
+            api::Images::default(),
+            27.,
+            Instant::now(),
+            channels,
+            Some(&mut control),
+        )
+        .unwrap();
+        let shown = window.join().unwrap();
+        let turn = |text: &String| text == "landscape-primary 0";
+        assert!(shown.iter().any(turn), "{shown:?}");
+    }
+    let name = "updates::live::tests::an_update_that_reads_the_turn_shows_it_in_its_first_frame";
+    let plain = "component App:\n  view:\n    column:\n      text \"Plain\"\n";
+    tests::in_window(name, contract::compile(plain).unwrap(), async {
+        let hand = tests::Hand::opened("Plain").await;
+        let door = turn::Door::new(&hand.0, &mpsc::channel().0);
+        let worker = std::thread::spawn(move || update(door));
+        while !worker.is_finished() {
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        worker.join().unwrap();
+        hand.0.close();
     });
 }
 
@@ -557,9 +677,10 @@ fn a_live_window_opens_and_updates_with_the_chosen_clock() {
         let session = install.launch().unwrap();
         let content = install.load(&session).unwrap();
         let measure = Box::new(crate::font::Measurer);
-        let hours = Some(Hours::TwentyFour);
+        let mut seen = appearance::Seen::default();
+        seen.system.hours = Some(Hours::TwentyFour);
         let (mut owner, mut host) =
-            Owner::start(install, session, content, (540, 480), hours, measure).unwrap();
+            Owner::start(install, session, content, (540, 480), &seen, measure).unwrap();
         host.frame().unwrap();
         assert_eq!(host.text("opened").as_deref(), Some("15:00"));
         let start = Instant::now();

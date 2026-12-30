@@ -182,13 +182,25 @@ fn known(plan: &Plan, ty: TypesId, site: Site) -> bool {
     crate::active::numeric(plan, ty) && crate::resource::guarded(plan, code)
 }
 
+/// The places whose numbers can be non-finite, or `None` without the proof.
+fn sites<'a>(plan: &'a Plan) -> Option<&'a HashSet<Site>> {
+    let sites = plan.facts.finite_writes.get_or_init(|| reached(plan).ok());
+    sites.as_ref()
+}
+
+/// Read the plan for [`arrives`] now if this page can ask.
+pub(crate) fn prepare(plan: &Plan) {
+    if crate::resource::guarded(plan, None) {
+        sites(plan);
+    }
+}
+
 /// Only a page with arithmetic carries the checks and runs every action as a turn. Without the
 /// proof, as for code that the graph cannot read, it checks every value that holds a number.
 fn arrives(plan: &Plan, ty: TypesId, site: Site) -> bool {
-    crate::resource::guarded(plan, None) && holds_number(plan, ty) && {
-        let reached = plan.facts.finite_writes.get_or_init(|| reached(plan).ok());
-        (reached.as_ref()).is_none_or(|sites| sites.contains(&site))
-    }
+    crate::resource::guarded(plan, None)
+        && holds_number(plan, ty)
+        && sites(plan).is_none_or(|sites| sites.contains(&site))
 }
 
 /// The function that refuses a value of this type.

@@ -1,7 +1,7 @@
 check = '''
 set -e
 export RUSTFLAGS="--cfg exact_canvas_draw --cfg exact_app_calls"
-features="transfers,web-links,canvas-trial,glass-trial,clipboard,clipboard-image,clipboard-paste,origin,script,signed-updates"
+features="transfers,web-links,canvas-trial,glass-trial,clipboard,clipboard-image,clipboard-paste,orientation,origin,script,signed-live"
 xvfb-run -a cargo test --locked -p exact-linux --lib --features "$features" -- --ignored --test-threads=1 --skip seeded_a_window_fills_its_display
 xvfb-run -a sh -ec '
 xfwm4 --compositor=off &

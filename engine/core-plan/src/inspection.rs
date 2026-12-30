@@ -655,6 +655,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         apple,
         preview,
         file_targets,
+        file_errors: host != AdmissionHost::Portable || preview || links.windows_forms(),
         reports,
         surfaces,
         no_images,

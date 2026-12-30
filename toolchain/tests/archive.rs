@@ -631,7 +631,7 @@ fn native_builders_fetch_only_the_selected_pin_once() {
                     ..fetch.clone()
                 };
                 let on_path = part_directories(&host, &core).contains_key(name);
-                assert_eq!(on_path, target != Target::WindowsX64);
+                assert_eq!(on_path, !Target::windows(target.tag()));
             }
         }
         assert_eq!(

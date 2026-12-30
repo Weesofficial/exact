@@ -238,7 +238,7 @@ fn seeded_a_part_ends_with_its_file_and_none_goes_past_it() {
     window.refuses(part("app:/data/none", 0, None), "app:/data/none: ");
     window.refuses(part("app:/data", 0, None), "below app:/data/");
     let offered = window.refuses(part("app:/tmp/clip", 0, None), "below app:/data/");
-    assert_eq!(offered.contains("picked"), !cfg!(windows), "{offered}");
+    assert!(offered.contains("picked"), "{offered}");
     window.files.keep(Err("HOME is not set".into()));
     window.refuses(clip(0, None), "HOME is not set");
 }
@@ -246,11 +246,42 @@ fn seeded_a_part_ends_with_its_file_and_none_goes_past_it() {
 /// The window keeps all the files that a person picked in one copy.
 #[test]
 fn seeded_a_picked_file_is_its_own_bytes_for_as_long_as_the_window_has_it() {
-    let window = Window::new();
-    std::fs::write(&window.clip, b"onetwothree").unwrap();
-    let copy = Arc::new(File::open(&window.clip).unwrap());
-    let name = "app:/tmp/picked/key/1";
-    window.files.pick(name, &copy, 3..6);
+    let mut window = Window::new();
+    let page = r#"component App:
+  state path = ""
+  mutation answer as shape string
+  action choose(files: Picked[]):
+    path = match files.at(1) { case some(f) => f.path, case none => "" }
+  action go:
+    send answer = ask(path)
+  view:
+    column:
+      input type="file" multiple change=choose testId="files" aria-label="Files"
+      button "Send" press=go
+      text path testId="path"
+"#;
+    let mut test = open_with(page, FILES, |app| {
+        window.files = app.script.as_ref().unwrap().files.clone();
+    });
+    let mut copies = exact_windows::files::Files::default();
+    test.press("files");
+    let host = &mut test.page.display.host;
+    let first = window.folder.path().join("first");
+    std::fs::write(&first, b"one").unwrap();
+    std::fs::write(&window.clip, b"two").unwrap();
+    let (sent, ready) = mpsc::channel();
+    let third = window.folder.path().join("third");
+    std::fs::write(&third, b"three").unwrap();
+    copies.take(host).unwrap().unwrap().show(
+        |_, _, _| Ok(vec![first, window.clip.clone(), third]),
+        move || sent.send(()).unwrap(),
+    );
+    ready.recv_timeout(GIVE_UP).unwrap();
+    std::fs::write(&window.clip, b"changed").unwrap();
+    assert!(!copies.finish(host).unwrap());
+    let path = host.text("path").unwrap();
+    let name = path.as_str();
+    assert!(name.starts_with("app:/tmp/picked/"));
     for (start, end, sent) in [(0, None, &b"two"[..]), (1, Some(3), b"wo")] {
         let (reply, ()) = window.put(part(name, start, end), |_| {
             let mut begun = window.receive();
@@ -263,8 +294,10 @@ fn seeded_a_picked_file_is_its_own_bytes_for_as_long_as_the_window_has_it() {
         assert_eq!(reply.unwrap(), 200);
     }
     window.refuses(part(name, 0, Some(4)), "3 bytes");
-    drop(copy);
+    drop(copies);
     window.refuses(part(name, 0, None), "no longer has this file");
+    drop(test);
+    window.refuses(part(name, 0, None), "below app:/data/");
 }
 
 /// The server reads nothing until the sender has stopped, then all of it.

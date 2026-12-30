@@ -112,22 +112,13 @@ pub(super) fn product(
             ));
         }
         if actor {
-            if b.secrets.is_some() {
-                return Err(BuildError::new(
-                    "contract-ts-admission",
-                    "dataActor cannot load `exact:secrets`. Remove the import from the actor entry.",
-                ));
-            }
             exact_js_admit::check_actor_globals(&b.bundle_mjs)
                 .map_err(|why| BuildError::new("contract-ts-admission", why))?;
         }
-        let bytes = if actor {
-            compile_ibc(&b, &Default::default(), true)?
-        } else if let Some(reserved) = kept {
-            compile_with_reservations(&b, reserved)?
-        } else {
-            compile_to_ibc(&b)?
-        };
+        if kept.is_none() {
+            refuse_secrets(&b)?;
+        }
+        let bytes = compile_ibc(&b, kept.unwrap_or(&Default::default()), actor)?;
         let manifest = if let Some(map) = map {
             let stage = snapshot.path();
             let raw = fs::read_to_string(stage.join(BUNDLE_FILENAME))?;

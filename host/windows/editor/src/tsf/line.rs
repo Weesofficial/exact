@@ -173,7 +173,7 @@ pub struct Contrast {
 
 pub struct Line {
     contrast: Cell<Option<Contrast>>,
-    own_hint: Cell<bool>,
+    own_colors: Cell<bool>,
     clip: Cell<Option<(i32, i32)>>,
     #[cfg(feature = "gpu-fields")]
     device: Option<FieldDevice>,
@@ -226,9 +226,24 @@ impl Line {
         }
     }
 
-    /// Keep the placeholder's own colour beside the colours of `set_contrast`.
+    /// Keep placeholder and source colours when a form supplies its own palette.
     pub fn keep_hint_color(&self) {
-        self.own_hint.set(true);
+        if !self.own_colors.replace(true) {
+            self.rendered.take();
+        }
+    }
+
+    #[cfg(feature = "decorations")]
+    pub fn multithread_protected(&self) -> Result<bool> {
+        use windows_core::Interface;
+        unsafe {
+            Ok(self
+                .target
+                .GetFactory()?
+                .cast::<ID2D1Multithread>()?
+                .GetMultithreadProtected()
+                .as_bool())
+        }
     }
 
     pub fn factory(&self) -> &IDWriteFactory {
@@ -302,12 +317,13 @@ impl Line {
             let bitmap = factory
                 .GetGdiInterop()?
                 .CreateBitmapRenderTarget(None, 1, 1)?;
-            let shared = cfg!(feature = "markdown") && prepare.is_some();
+            let shared =
+                cfg!(any(feature = "markdown", feature = "decorations")) && prepare.is_some();
             let target = Self::software(shared)?;
             let ink = target.CreateSolidColorBrush(&color(0), None)?;
             Ok(Self {
                 contrast: Cell::default(),
-                own_hint: Cell::default(),
+                own_colors: Cell::default(),
                 clip: Cell::default(),
                 #[cfg(feature = "gpu-fields")]
                 device: None,
@@ -394,7 +410,7 @@ impl Line {
         let contrast = self.contrast();
         let foreground = contrast.map_or(COLORREF(0), |c| c.text);
         if let Some((text, brush)) = placeholder {
-            let recolor = contrast.is_some() && !self.own_hint.get();
+            let recolor = contrast.is_some() && !self.own_colors.get();
             let brush = if recolor && brush.GetColor().a > 0. {
                 self.ink.SetColor(&color(foreground.0));
                 &self.ink
@@ -508,6 +524,44 @@ impl Line {
                     // default ink. Restore its authored color on a normal pass.
                     for (span, brush) in row.effects() {
                         visit = visit || span.strike || target != &self.target;
+                        #[cfg(feature = "decorations")]
+                        if let Some(style) = &span.source {
+                            visit |= style.underline;
+                            let tint =
+                                tint.filter(|_| selected.is_some() || !self.own_colors.get());
+                            let foreground = if span.rgba as u8 == 0 {
+                                ink.GetColor()
+                            } else {
+                                rgba(span.rgba)
+                            };
+                            brush.SetColor(&tint.unwrap_or(foreground));
+                            if tint.is_none() && style.background as u8 != 0 {
+                                let hits = match row.background(span, view) {
+                                    Ok(hits) => hits,
+                                    Err(error) => {
+                                        target.EndDraw(None, None)?;
+                                        return Err(error);
+                                    }
+                                };
+                                let previous = ink.GetColor();
+                                ink.SetColor(&rgba(style.background));
+                                for hit in hits {
+                                    let left = hit.left - local.left as f32;
+                                    let top = hit.top - local.top as f32;
+                                    target.FillRectangle(
+                                        &D2D_RECT_F {
+                                            left,
+                                            top,
+                                            right: left + hit.width,
+                                            bottom: top + hit.height,
+                                        },
+                                        ink,
+                                    );
+                                }
+                                ink.SetColor(&previous);
+                            }
+                            continue;
+                        }
                         if span.rgba as u8 != 0 {
                             brush.SetColor(&tint.unwrap_or_else(|| rgba(span.rgba)));
                         }

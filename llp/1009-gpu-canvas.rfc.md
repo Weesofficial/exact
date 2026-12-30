@@ -166,7 +166,7 @@ who receives the start, the rest of the scroll and its momentum. A wheel step de
 Check `a_surface_hears_the_mouse_the_wheel_and_a_pinch`.
 
 On Android, a mounted canvas receives points through the same projection as a local tap.
-The topmost canvas under the mouse receives `Hover`. Moving onto another element or out of
+The topmost canvas under the mouse or pen receives `Hover`. Moving onto another element or out of
 the view sends `Leave` at the last local point. Hover leaves keyboard focus unchanged. A page
 scroll cancels its contacts on the first move the scroller takes. Until then the scroller alone
 watches the touch, and no element around the canvas is pressed. Back, a hidden window, and a page,
@@ -174,8 +174,11 @@ dialog or sheet over the canvas cancel the contacts too. During a predictive bac
 no new touch. When the surface loses the focus, its held keys are released once. The frame thread
 takes up to 256 queued contact samples, reserving the last 16 slots for releases.
 
-`Pointer.kind` distinguishes a finger, mouse and pen even on contact zero. Android reports
-`Unknown`. Cancellation preserves the device of the last sample.
+`Pointer.kind` distinguishes a finger, mouse and pen even on contact zero. On Android,
+each contact keeps its `MotionEvent` tool and press button through release or cancellation.
+A stylus and its eraser both give `Pen`. The two barrel buttons act like the right and
+middle mouse buttons. Hover and leave keep the pointing device and carry no press button.
+The event supplies the modifiers.
 
 A key has the `code` and the `key` of a `KeyboardEvent`. Every host fills `key`
 and the key and wheel modifiers. On Apple hosts the layout supplies text, including composed
@@ -190,14 +193,14 @@ removes it, so the comparison uses uppercase letters and US shifted symbols. An 
 Check `a_canvas_hears_text_and_shortcuts`.
 
 `repeat`, and the `key` of a release, come from the keys that the surface already holds, on every
-host. On Android
-the keys wait beside the mount's queue in one order with the edits, so a character from a
-hardware keyboard and one from the software keyboard keep their places. A press takes one of 63
+host. On Android, iOS and macOS keys and edits wait together beside the mount's queue.
+The drawer hears them in order even when two keyboards are in use. A press takes one of 63
 places, and the release of a press that was taken always has room. A press that arrives before the
 surface hears of its focus or its window waits for them, but not past the next loss of focus.
-When Alt chose the character, as AltGr does, the key has no `alt`. An accent joins the next
-character that the surface takes, and never a chord. The surface hears Tab, and Control+Tab
-moves the focus.
+
+On Android, when Alt chose the character, as AltGr does, the key has no `alt`. An accent joins the next
+character that the surface takes, and never a chord. Backspace, Escape and Enter discard the accent.
+The surface hears Tab, and Control+Tab moves the focus.
 
 On Linux `GtkIMContextSimple` joins accents and the sequences of the Compose key, and hears no
 chord. A key without a character, such as Escape, takes the accent back. On Windows the text is what
@@ -209,11 +212,26 @@ Option on a Mac counts as AltGr there. None of the three passes on the drafts of
 On Linux GDK names the pointer's device, and Windows signs the mouse messages that it makes from a
 finger or a pen.
 
-On Android, a tap on a surface with `inputmode="text"` opens the software keyboard. The page
-makes room as it does for a field. While the keyboard moves, the page scales the last buffer
-to the canvas. Vulkan resizes once when the motion ends. The drawer owns the document and
-cursor. The input method owns only a draft. Each `Input::Edit` replaces the draft and its
-marked range, commits text once or deletes around the cursor.
+On iOS and Android, a tap on a surface with `inputmode="text"` opens the software keyboard.
+The page makes room as it does for a field. On Android the page scales the last buffer to the
+canvas while the keyboard moves. Vulkan resizes once when the motion ends.
+
+On macOS the focused text surface gives the key to `NSTextInputContext` first. Its
+`NSTextInputClient` takes marked text, insertions and deletions. On iOS the surface is
+a `UITextInput`. Shortcuts take the physical key path except when the Mac input method
+uses one during composition. AppKit can mark part of the draft. Its next replacement
+without an explicit range replaces only that part. A key that yields an edit produces
+no second character. `Waker::set_text_cursor` gives the top of the caret and the
+line height in canvas points. AppKit needs the rectangle in screen coordinates and UIKit
+in the view's coordinates. AppKit keeps the candidate anchor inside the canvas during
+a resize. Only the latest position matters. When the drawer moves the
+caret, the focused surface invalidates AppKit's coordinates or tells UIKit's input
+delegate that the selection moved. UIKit also hears when the host cancels marked text.
+Switching to `inputmode="none"` on iOS leaves the surface with physical key focus.
+
+On all three hosts the drawer owns the document and cursor. The input method owns only a
+draft. Each `Input::Edit` replaces the draft and its marked range, commits text once or
+deletes around the cursor.
 Selection, marked text and replacement use UTF-16 offsets. An offset between the halves of
 a surrogate pair moves to the start of the pair. Losing focus, even to another element of
 the same view, cancels the draft and retires the connection. A tap on a second text surface
@@ -317,10 +335,10 @@ no gap between them.
 
 | Host | State |
 |---|---|
-| iOS, macOS | Built. A view in the canvas's node, arguments, fingers, mouse, wheel, pinch, keys, focus, `postMessage`, `message=`, `error=`, `exactSurface`, the described text and glyphs. iOS gives no momentum after a scroll with a trackpad. |
-| Linux | Built for the GTK window (D16). As iOS and macOS, except that glyphs come from installed fonts alone. |
-| Web | Built. A worker for each canvas, with all of the above. The browser gives no phase and no momentum of a scroll, and no pinch of a trackpad in Safari. |
-| Android | Built from API 30, the level that a game needs. Vulkan presents to a `TextureView`. The main page draws it at the displayed canvas size, in paint order and inside the same clips as stacked video. Android refuses a surface in a dialog or sheet. An empty canvas keeps its state. A dimension above the device texture limit or 8192 pixels ends the surface and raises `error=` once. Only a new mount can restart it. It has arguments, `postMessage`, `message=`, `error=`, `exactSurface`, contacts, pinch, wheel, mouse hover and, after a press, physical keys with their layout text and modifiers. The canvas is a polite live region with its label and newest description. It draws glyphs (D11). A tap with `inputmode="text"` opens the software keyboard for text and composition (D14). An app has `surfaces` or `worlds`, not both. |
+| iOS, macOS | Built. A view in the canvas's node, arguments, fingers, mouse, wheel, pinch, keys, input method edits (D14), focus, `postMessage`, `message=`, `error=`, `exactSurface`, the described text and glyphs. iOS gives no momentum after a scroll with a trackpad. |
+| Linux | Built for the GTK window (D16). As iOS and macOS, except that glyphs come from installed fonts alone and input methods send no drafts. |
+| Web | Built. A worker for each canvas. Input methods send no drafts. The browser gives no phase and no momentum of a scroll, and no pinch of a trackpad in Safari. |
+| Android | Built from API 30, the level that a game needs. Vulkan presents to a `TextureView`. The main page draws it at the displayed canvas size, in paint order and inside the same clips as stacked video. Android refuses a surface in a dialog or sheet. An empty canvas keeps its state. A dimension above the device texture limit or 8192 pixels ends the surface and raises `error=` once. Only a new mount can restart it. It has arguments, `postMessage`, `message=`, `error=`, `exactSurface`, contacts, pinch, wheel, mouse and pen hover and, after a press, physical keys with their layout text and modifiers. The canvas is a polite live region with its label and newest description. It draws glyphs (D11). A tap with `inputmode="text"` opens the software keyboard for text and composition (D14). An app has `surfaces` or `worlds`, not both. |
 | Windows | The packaged window uses the Vulkan library of D16. It sends arguments, mouse input, wheel steps, physical keys, focus and messages. It delivers records and failures. DirectWrite selects glyphs from installed fonts. The accessibility tree uses the canvas label. |
 
 On Windows the build writes `surface.dll` beside the app and links its digest into the app's

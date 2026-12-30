@@ -270,6 +270,7 @@ pub(super) fn run<const MOTION: bool>(
     let Some(size) = first_size(&channels.events, &mut channels.seen)? else {
         return Ok(());
     };
+    channels.follow_turns(envelope.plan());
     let symbol = font.row;
     let path = directory.join("Origin");
     let mut startup = startup::Startup::new(&channels, size);

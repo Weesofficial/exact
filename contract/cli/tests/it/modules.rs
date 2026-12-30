@@ -806,6 +806,7 @@ export async function probe() { return await keys.read("totp.entries") ?? ""; }"
                 && e.message.contains("Remove"),
             "{e:?}"
         );
+        assert_eq!(e.message.contains("HttpOnly"), host == "web", "{e:?}");
     }
 }
 
@@ -1339,7 +1340,7 @@ module:
         ("shrink", None),
         ("last", Some("cannot read it")),
         ("photo", Some("cannot read it")),
-        ("frames", Some("cannot subscribe to a stream")),
+        ("frames", Some("read it in `app.ts` with `for await`")),
     ] {
         let source =
             format!("use {name} from \"local/lens\"\ncomponent App:\n  view:\n    text \"Lens\"\n");

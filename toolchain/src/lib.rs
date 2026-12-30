@@ -87,7 +87,7 @@ fn is_link(meta: &fs::Metadata) -> bool {
 }
 
 fn archive_executable(path: &Path, metadata: &fs::Metadata, target: &str) -> bool {
-    if target == Target::WindowsX64.tag() {
+    if Target::windows(target) {
         path.extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
     } else {
@@ -184,7 +184,7 @@ fn pack_component_inner(
 ) -> Result<Packed> {
     component.validate_pack_target(&p.target)?;
     #[cfg(windows)]
-    if p.target != Target::WindowsX64.tag() && p.target != "any" {
+    if !Target::windows(&p.target) && p.target != "any" {
         return Err(refuse(
             "toolchain.unsupported-host",
             "pack on Unix to preserve the target's executable permissions",
@@ -338,7 +338,7 @@ fn unpack(bytes: &[u8], expected: &str, target: &str) -> Result<(Manifest, Files
 }
 /// The entry shipped by an archive for its declared target.
 pub fn component_entry(component: Component, target: &str) -> &'static str {
-    let windows = target == Target::WindowsX64.tag();
+    let windows = Target::windows(target);
     match component {
         Component::Core if windows => "bin/exact.exe",
         Component::Javascript if windows => "bin/bun.exe",
@@ -362,7 +362,7 @@ pub fn component_entry(component: Component, target: &str) -> &'static str {
     }
 }
 fn typescript_commands(target: &str) -> [&'static str; 2] {
-    let bundler = if target == Target::WindowsX64.tag() {
+    let bundler = if Target::windows(target) {
         "bin/esbuild.exe"
     } else {
         "bin/esbuild"
@@ -400,7 +400,7 @@ fn validate_windows_files(m: &Manifest) -> Result<()> {
 
 fn validate_manifest_structure(m: &Manifest) -> Result<()> {
     m.component.validate_pack_target(&m.target)?;
-    if m.target == Target::WindowsX64.tag() || cfg!(windows) {
+    if Target::windows(&m.target) || cfg!(windows) {
         validate_windows_files(m)?;
     }
     if m.version != 2

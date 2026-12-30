@@ -1,6 +1,10 @@
 //! Plays one file as segments (LLP 1042). GStreamer reports a segment as done when the file has
 //! been read to its end, which is before the last picture shows. A seek without a flush then puts
 //! the next segment right behind it, so a repeat, a jump and a new part need no pause.
+//!
+//! A web address plays to the end of its stream instead, and the player then moves. The demuxer of
+//! an HLS playlist takes only seeks that flush.
+use super::stream::{self, Room};
 use exact_core_engine::VideoFacts;
 use exact_plan::EventKind;
 use gstreamer::{self as gst, prelude::*, Seqnum};
@@ -29,6 +33,12 @@ const PICTURE: Duration = Duration::from_secs(1);
 /// A part that has been read ends when its time stands still for this long. The time stops at the
 /// last picture, and some decoders, such as `openh264dec`, keep the last one of a part back.
 const STILL: Duration = Duration::from_millis(500);
+/// How often a stream is opened again when its demuxer fails before anything has played. The one
+/// of GStreamer 1.24 reports an error if the only segment of a stream has come whole before
+/// another thread has made the pad for it, which takes some milliseconds.
+const RETRIES: u32 = 3;
+/// The part of a video whose app sets none.
+const WHOLE: [f64; 2] = [0., f64::INFINITY];
 /// The time between two `timeupdate` events.
 const TICK: Duration = Duration::from_millis(250);
 
@@ -56,9 +66,11 @@ enum Turn {
 pub(in crate::desktop) struct Player(Sender<Turn>);
 
 impl Player {
-    /// Plays the file at `uri`. `out` hears from several threads.
+    /// Plays the file or the stream at `uri`. With a `room`, an HLS stream starts at the sharpest
+    /// rendition that fits it. `out` hears from several threads.
     pub fn open(
         uri: String,
+        room: Option<Room>,
         facts: VideoFacts,
         out: impl Fn(Said) + Send + Sync + 'static,
     ) -> Self {
@@ -66,13 +78,16 @@ impl Player {
         let turns = tx.clone();
         let out: Arc<dyn Fn(Said) + Send + Sync> = Arc::new(out);
         std::thread::spawn(move || {
-            let mut run = match Run::open(&uri, facts, turns, out.clone()) {
-                Ok(run) => run,
-                Err(why) => {
+            let open = |facts| {
+                let run = Run::open(&uri, room, facts, turns.clone(), out.clone());
+                if let Err(why) = &run {
                     eprintln!("exact: video {uri}: {why}");
-                    return out(Said::Event(EventKind::Error, None));
+                    out(Said::Event(EventKind::Error, None));
                 }
+                run.ok()
             };
+            let Some(mut run) = open(facts) else { return };
+            let mut retries = RETRIES;
             loop {
                 let turn = match run.step() {
                     Some(wait) => rx.recv_timeout(wait),
@@ -80,6 +95,17 @@ impl Player {
                 };
                 match turn {
                     Ok(Turn::End) | Err(RecvTimeoutError::Disconnected) => return,
+                    Ok(Turn::Bus(message)) if retries > 0 && run.lost(&message) => {
+                        retries -= 1;
+                        // A `playbin3` that has failed can abort the process when it starts again.
+                        let Some(mut next) = open(run.facts.clone()) else {
+                            return;
+                        };
+                        if let Some(second) = run.early {
+                            next.hear(Turn::Seek(second));
+                        }
+                        run = next;
+                    }
                     Ok(turn) => run.hear(turn),
                     Err(RecvTimeoutError::Timeout) => {}
                 }
@@ -133,12 +159,18 @@ struct Gate {
     at: Option<Seqnum>,
     /// The first picture of that segment has come.
     begun: bool,
+    /// The first segment of the stream plays as it is, without a seek that would load it again.
+    first: bool,
     /// The segments that may show: the one that plays, and the one behind it.
     open: [Option<Seqnum>; 2],
 }
 
 struct Run {
     pipe: gst::Element,
+    /// The video comes from a web address.
+    remote: bool,
+    /// The stream has too little data to play on.
+    starved: bool,
     gate: Arc<Mutex<Gate>>,
     out: Arc<dyn Fn(Said) + Send + Sync>,
     facts: VideoFacts,
@@ -176,13 +208,18 @@ impl Drop for Run {
 impl Run {
     fn open(
         uri: &str,
+        room: Option<Room>,
         facts: VideoFacts,
         turns: Sender<Turn>,
         out: Arc<dyn Fn(Said) + Send + Sync>,
     ) -> Result<Self, glib::BoolError> {
         let failed = |_| glib::bool_error!("GStreamer cannot start");
         gst::init().map_err(failed)?;
-        let gate = Arc::new(Mutex::new(Gate::default()));
+        let remote = !uri.starts_with("file:");
+        let gate = Arc::new(Mutex::new(Gate {
+            first: remote && facts.time.is_none() && facts.part == WHOLE,
+            ..Gate::default()
+        }));
         let caps = gst::Caps::builder("video/x-raw")
             .field("format", "RGBx")
             .field("pixel-aspect-ratio", gst::Fraction::new(1, 1));
@@ -196,6 +233,9 @@ impl Run {
             {
                 let mut gate = entered.lock().unwrap();
                 (gate.at, gate.begun) = (Some(event.seqnum()), false);
+                if gate.first && gate.open[0].is_none() {
+                    gate.open[0] = gate.at;
+                }
             }
             gst::PadProbeReturn::Ok
         });
@@ -234,19 +274,24 @@ impl Run {
         // A camera can record on its side and say so in the file.
         let turned = gst::ElementFactory::make("videoflip").build()?;
         turned.set_property_from_str("video-direction", "auto");
-        let pipe = gst::ElementFactory::make("playbin")
+        // Only the third version follows the renditions of a stream.
+        let playbin = if remote { "playbin3" } else { "playbin" };
+        let pipe = gst::ElementFactory::make(playbin)
             .property("uri", uri)
             .property("video-filter", &turned)
             .property("video-sink", &sink)
             .property("volume", facts.volume)
             .build()?;
         pipe.set_property_from_str("flags", "video+audio+soft-volume");
+        if let Some(room) = room {
+            stream::start_best(&pipe, room);
+        }
         let bus = pipe.bus().unwrap();
         bus.set_sync_handler(move |_, message| {
             use gst::MessageType as M;
             if matches!(
                 message.type_(),
-                M::Error | M::Eos | M::SegmentDone | M::AsyncDone
+                M::Error | M::Eos | M::SegmentDone | M::AsyncDone | M::Buffering
             ) {
                 let _ = turns.send(Turn::Bus(message.clone()));
             }
@@ -254,6 +299,8 @@ impl Run {
         });
         let run = Self {
             pipe,
+            remote,
+            starved: false,
             gate,
             out,
             facts,
@@ -282,14 +329,15 @@ impl Run {
     fn hear(&mut self, turn: Turn) {
         match turn {
             Turn::Facts(facts) => self.follow(facts),
-            Turn::Seek(second) if self.length.is_none() => self.early = Some(second),
+            Turn::Seek(second) if self.length.is_none() => {
+                self.early = Some(second);
+                self.skip();
+            }
             Turn::Seek(second) => self.go(second),
             Turn::Arrived(at) if Some(at) == self.seek => {
                 self.arrived = true;
                 self.tell(self.position());
-                if self.plays {
-                    self.say(EventKind::Playing, Some(self.position()));
-                }
+                self.runs();
             }
             Turn::Arrived(at) => {
                 if let Some((_, span)) = self.queued.take_if(|(queued, _)| *queued == at) {
@@ -306,9 +354,29 @@ impl Run {
                     }
                 }
             }
-            Turn::Bus(message) => self.heard(&message),
+            Turn::Bus(message) if self.owns(&message) => self.heard(&message),
+            Turn::Bus(_) => {}
             Turn::End => {}
         }
+    }
+
+    /// Keeps the first segment back, because the app wants another part while the video opens.
+    fn skip(&self) {
+        *self.gate.lock().unwrap() = Gate::default();
+    }
+
+    /// Whether the demuxer has failed before anything has played.
+    fn lost(&self, message: &gst::Message) -> bool {
+        self.length.is_none()
+            && message.type_() == gst::MessageType::Error
+            && self.owns(message)
+            && stream::is_demuxer(message.src())
+    }
+
+    /// Whether the message is from this pipeline, and not from one that it replaces.
+    fn owns(&self, message: &gst::Message) -> bool {
+        let source = message.src();
+        source.is_some_and(|s| s == &self.pipe || s.has_as_ancestor(&self.pipe))
     }
 
     fn heard(&mut self, message: &gst::Message) {
@@ -323,13 +391,31 @@ impl Run {
                 }
                 self.span = Span::of(self.facts.part, length);
                 let time = self.early.take().or(self.facts.time);
-                self.jump(self.within(time.unwrap_or(self.span.start)));
+                let first = self.gate.lock().unwrap().open[0];
+                match first {
+                    Some(first) => (self.seek, self.arrived) = (Some(first), true),
+                    None => self.jump(self.within(time.unwrap_or(self.span.start))),
+                }
                 if !self.facts.paused {
                     self.play();
                 }
             }
             M::SegmentDone(_) => self.done = Some(message.seqnum()),
-            M::Eos(_) if self.plays => self.rest(),
+            M::Buffering(buffering) => {
+                let starved = buffering.percent() < 100;
+                if starved != std::mem::replace(&mut self.starved, starved) && self.plays {
+                    self.run();
+                    self.runs();
+                }
+            }
+            M::Eos(_) if self.plays && !self.remote => self.rest(),
+            M::Eos(_) if self.plays && Some(message.seqnum()) == self.seek => match self.wanted() {
+                Some(next) => {
+                    self.enter(next);
+                    self.jump(next.start);
+                }
+                None => self.rest(),
+            },
             M::Error(error) => {
                 eprintln!("exact: video {}: {}", self.facts.source, error.error());
                 let _ = self.pipe.set_state(gst::State::Null);
@@ -377,7 +463,7 @@ impl Run {
             }
             match next {
                 Some(next) => {
-                    let seek = self.segment(gst::SeekFlags::empty(), next.start, next.end);
+                    let seek = self.segment(gst::SeekFlags::SEGMENT, next.start, next.end);
                     self.queued = Some((seek.seqnum(), next));
                     self.guard();
                     self.send(seek);
@@ -401,7 +487,12 @@ impl Run {
         if old.volume != self.facts.volume {
             self.pipe.set_property("volume", self.facts.volume);
         }
-        let Some(length) = self.length else { return };
+        let Some(length) = self.length else {
+            if self.facts.part != WHOLE || self.facts.time.is_some() {
+                self.skip();
+            }
+            return;
+        };
         let asked = Span::of(self.facts.part, length);
         let time = self.facts.time.filter(|_| old.time != self.facts.time);
         let mut starts = self.facts.repeats && !old.repeats && self.rests && !self.facts.paused;
@@ -440,9 +531,22 @@ impl Run {
         self.plays = true;
         self.told = Instant::now();
         self.still.1 = self.told;
-        let _ = self.pipe.set_state(gst::State::Playing);
+        self.run();
         self.say(EventKind::Play, None);
-        if self.arrived {
+        self.runs();
+    }
+
+    /// Starts the clock, or stops it while a stream waits for data.
+    fn run(&self) {
+        let _ = self.pipe.set_state(match self.starved {
+            true => gst::State::Paused,
+            false => gst::State::Playing,
+        });
+    }
+
+    /// Tells the app that the pictures move.
+    fn runs(&self) {
+        if self.plays && self.arrived && !self.starved {
             self.say(EventKind::Playing, Some(self.position()));
         }
     }
@@ -484,7 +588,11 @@ impl Run {
     }
 
     fn jump(&mut self, second: f64) {
-        let seek = self.segment(gst::SeekFlags::FLUSH, second, self.span.end);
+        let kind = match self.remote {
+            true => gst::SeekFlags::empty(),
+            false => gst::SeekFlags::SEGMENT,
+        };
+        let seek = self.segment(gst::SeekFlags::FLUSH | kind, second, self.span.end);
         self.seek = Some(seek.seqnum());
         (self.arrived, self.rests, self.queued) = (false, false, None);
         self.told = Instant::now();
@@ -502,7 +610,7 @@ impl Run {
         };
         gst::event::Seek::new(
             1.,
-            flags | gst::SeekFlags::SEGMENT | gst::SeekFlags::ACCURATE,
+            flags | gst::SeekFlags::ACCURATE,
             gst::SeekType::Set,
             time(start + ROUNDING),
             gst::SeekType::Set,

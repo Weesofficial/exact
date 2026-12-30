@@ -96,10 +96,14 @@ impl Lowerer<'_> {
             if tag != "video"
                 || !matches!(
                     self.cx.shortcut_platform,
-                    None | Some("ios" | "macos" | "android")
+                    None | Some("ios" | "macos" | "android" | "linux")
                 )
             {
-                return err("lower-attr-tag", "Remove `-exact-video-start`. It belongs on a video in a standalone Android, iOS or macOS app.", a.span);
+                let why = match self.cx.shortcut_platform {
+                    Some("web") => "Remove `-exact-video-start` on the web. The browser chooses the rendition of a stream.",
+                    _ => "Remove `-exact-video-start`. It belongs on a video in an Android, Linux or standalone iOS or macOS app.",
+                };
+                return err("lower-attr-tag", why, a.span);
             }
             if !matches!(&a.value, Expr::Str(word, _) if word == "best") {
                 return err(

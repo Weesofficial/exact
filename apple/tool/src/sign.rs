@@ -126,7 +126,13 @@ pub fn ios_output(request: &Request, sdk: SdkTarget) -> PathBuf {
         .unwrap_or_else(|| request.cwd.join(".exact/build/ios").join(destination))
 }
 
-pub type Extensions = BTreeMap<PathBuf, Entitlements>;
+#[derive(serde::Serialize)]
+pub struct Extension {
+    pub(crate) executable: String,
+    pub(crate) entitlements: Entitlements,
+}
+
+pub type Extensions = BTreeMap<PathBuf, Extension>;
 
 pub fn prepare(
     request: &Request,
@@ -282,8 +288,8 @@ fn unsigned_bundle(
         }
         code.insert(binary);
     }
-    for path in extensions.keys() {
-        code.insert(root.join(path).join(path.file_stem().ok_or_else(invalid)?));
+    for (path, extension) in extensions {
+        code.insert(root.join(path).join(&extension.executable));
     }
     while let Some(dir) = pending.pop() {
         for entry in std::fs::read_dir(dir)? {

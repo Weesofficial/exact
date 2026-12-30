@@ -1243,7 +1243,7 @@ if [ "$has_routes" = "1" ]; then
 fi
 [ "$has_delivery" = 0 ] || set -- "$@" "$host_dir"/delivery/*.kt "$host_dir/delivery/refusals/$refusals_source"
 if [ "$has_local_calls" = 1 ]; then
-    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/localcalls/ExactLocalCalls.kt"
+    set -- "$@" "$host_dir"/localcalls/*.kt
     if [ "$has_native_views" = 0 ]; then
         set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt"
     fi

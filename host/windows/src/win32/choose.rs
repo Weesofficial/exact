@@ -6,12 +6,12 @@ use windows::{
 
 /// Choose one folder or several files matching a named filter. Cancel returns no paths.
 pub fn choose(title: &str, files: Option<(&str, &str)>) -> Result<Vec<PathBuf>> {
-    select(title, files, true, show)
+    select(title, files.as_slice(), true, show)
 }
 
 /// Choose one existing file matching a named filter. Cancel returns None.
 pub fn choose_file(title: &str, filter: (&str, &str)) -> Result<Option<PathBuf>> {
-    one(select(title, Some(filter), false, show)?)
+    one(select(title, &[filter], false, show)?)
 }
 
 fn show(dialog: &IFileOpenDialog) -> Result<()> {
@@ -40,9 +40,9 @@ pub fn sort_file_names(names: &mut Vec<String>) {
     names.extend(keyed.into_iter().map(|(_, name)| name));
 }
 
-fn select(
+pub(crate) fn select(
     title: &str,
-    files: Option<(&str, &str)>,
+    files: &[(&str, &str)],
     multiple: bool,
     present: impl FnOnce(&IFileOpenDialog) -> Result<()>,
 ) -> Result<Vec<PathBuf>> {
@@ -52,13 +52,19 @@ fn select(
             let dialog: IFileOpenDialog =
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
             dialog.SetTitle(&HSTRING::from(title))?;
-            let selection = if let Some((label, pattern)) = files {
-                let label = HSTRING::from(label);
-                let pattern = HSTRING::from(pattern);
-                dialog.SetFileTypes(&[Common::COMDLG_FILTERSPEC {
-                    pszName: PCWSTR(label.as_ptr()),
-                    pszSpec: PCWSTR(pattern.as_ptr()),
-                }])?;
+            let selection = if !files.is_empty() {
+                let labels: Vec<_> = files
+                    .iter()
+                    .map(|&(name, spec)| (HSTRING::from(name), HSTRING::from(spec)))
+                    .collect();
+                let filters: Vec<_> = labels
+                    .iter()
+                    .map(|(name, spec)| Common::COMDLG_FILTERSPEC {
+                        pszName: PCWSTR(name.as_ptr()),
+                        pszSpec: PCWSTR(spec.as_ptr()),
+                    })
+                    .collect();
+                dialog.SetFileTypes(&filters)?;
                 if multiple {
                     FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST
                 } else {
@@ -68,7 +74,11 @@ fn select(
                 FOS_PICKFOLDERS
             };
             dialog.SetOptions(
-                dialog.GetOptions()? | selection | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT,
+                dialog.GetOptions()?
+                    | selection
+                    | FOS_FORCEFILESYSTEM
+                    | FOS_DONTADDTORECENT
+                    | FOS_NOCHANGEDIR,
             )?;
             if let Err(e) = present(&dialog) {
                 if e.code() == ERROR_CANCELLED.to_hresult() {
@@ -110,7 +120,7 @@ mod create {
         label: &str,
     ) -> Result<DocumentChoice> {
         let mut create = false;
-        let paths = select(title, Some(filter), false, |dialog| unsafe {
+        let paths = select(title, &[filter], false, |dialog| unsafe {
             let controls: IFileDialogCustomize = dialog.cast()?;
             controls.AddPushButton(NEW, &HSTRING::from(label))?;
             controls.MakeProminent(NEW)?;

@@ -3,6 +3,7 @@ package android.view
 class InputDevice {
     companion object {
         const val SOURCE_CLASS_POINTER = 2
+        const val SOURCE_STYLUS = 16386
         const val SOURCE_MOUSE = 8194
     }
 }
@@ -17,6 +18,9 @@ class MotionEvent(val actionMasked: Int, vararg val points: Pair<Int, Float>) {
     val x get() = getX(0)
     val y get() = getY(0)
     val actionIndex = if (actionMasked == ACTION_POINTER_DOWN) points.lastIndex else 0
+    var tools = IntArray(points.size)
+    fun getToolType(index: Int) = tools[index]
+    var buttonState = 0
     var metaState = 0
     var history = floatArrayOf()
     val historySize get() = history.size
@@ -28,7 +32,7 @@ class MotionEvent(val actionMasked: Int, vararg val points: Pair<Int, Float>) {
     fun getHistoricalY(i: Int, j: Int): Float = getY(i)
     fun getAxisValue(axis: Int) = if (axis == AXIS_VSCROLL) 1f else 0f
     fun recycle() {}
-    fun isFromSource(source: Int) = true
+    fun isFromSource(source: Int) = source != InputDevice.SOURCE_MOUSE || tools.firstOrNull() != 2
     companion object {
         fun obtain(down: Long, now: Long, action: Int, x: Float, y: Float, meta: Int) = MotionEvent(action, 0 to x)
         const val ACTION_DOWN = 0

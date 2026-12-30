@@ -131,6 +131,7 @@ fn run_with(
             None => return Ok(()),
         },
     };
+    let turns = exact_core_plan::plan_reads_orientation(&plan);
     let mut options = Options::collection(&app.id, commands, &plan, dev);
     options.entry = entry.clone();
     options.hint_delays = app.hint_delays;
@@ -196,6 +197,6 @@ fn run_with(
                 other => other.to_string(),
             })
         };
-        present(config, open, browser, app.name, options, answers)
+        present(config, open, browser, app.name, options, answers, turns)
     })
 }

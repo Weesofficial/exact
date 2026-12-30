@@ -183,8 +183,7 @@ pub(crate) fn admit(plan: &Plan) -> Result<(), String> {
         }
         if plan.str(read.method) != "GET"
             || !plan.str(read.body).is_empty()
-            || !(exact_linux_api::request_headers(plan, &read)
-                || exact_linux_api::picture_headers(plan, &read))
+            || !exact_linux_api::request_headers(plan, &read)
             || !exact_linux_api::read_url(plan.str(read.url))
         {
             return Err(format!(

@@ -309,6 +309,7 @@ impl Scroll {
             axis.connect_page_size_notify(place);
         }
         let quiet = Rc::new(Cell::new(None));
+        let moved = Rc::new(Cell::new(false));
         let snap = Rc::new(RefCell::new([Stops::default(), Stops::default()]));
         for (i, axis) in [window.hadjustment(), window.vadjustment()]
             .into_iter()
@@ -317,7 +318,7 @@ impl Scroll {
             let snap = snap.clone();
             let timer = Rc::new(RefCell::new(None::<glib::SourceId>));
             let tx = tx.clone();
-            let quiet = quiet.clone();
+            let (quiet, moved) = (quiet.clone(), moved.clone());
             let port = window.downgrade();
             let wheels = wheels.clone();
             let live = rows.clone();
@@ -375,12 +376,17 @@ impl Scroll {
                     timer.replace(Some(settle));
                 }
                 // The engine holds one offset, along the axis that it names.
-                if live.local.get()
-                    || live.across.get() != (i == 0)
+                if live.local.get() {
+                    return;
+                }
+                if live.across.get() != (i == 0)
                     || quiet
                         .get()
                         .is_some_and(|(lo, hi)| lo <= offset && offset < hi)
                 {
+                    if !moved.replace(true) {
+                        let _ = tx.send(Action::Scrolled(target));
+                    }
                     return;
                 }
                 // A reversal may enter the old interval before the new window

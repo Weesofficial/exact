@@ -336,7 +336,7 @@ open class ExactActivity : SourcePictureActivity() {
             onGestureCommit = { rev, node, gen, wireKind, payload ->
                 dispatchGestureCommitOnOwner(canvasView, rev, node, gen, wireKind, payload)
             },
-            onLocalScroll = { syncOverlays() },
+            onLocalScroll = { syncOverlays(scrolled = true) },
         )
         if (TRACK_OVERFLOW) scene.trackScrollMotion { node ->
             val canvas = canvasOf(node)
@@ -1307,8 +1307,8 @@ open class ExactActivity : SourcePictureActivity() {
     private fun syncSceneImages() =
         syncSceneImages(images, windowInsets.current, openSheets())
 
-    private fun syncOverlays() {
-        syncNativeFields()
+    private fun syncOverlays(scrolled: Boolean = false) {
+        syncNativeFields(scrolled)
         syncSceneImages()
         syncMedia()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.syncNativeViewHost()
@@ -1327,8 +1327,8 @@ open class ExactActivity : SourcePictureActivity() {
     }
 
     /** Synchronize only live editable nodes, in `O(#editable * depth)` (`LLP 1246.000` D4). */
-    private fun syncNativeFields() {
-        if (::fieldHost.isInitialized) {
+    private fun syncNativeFields(scrolled: Boolean = false) {
+        if (::fieldHost.isInitialized && !(UNIFORM && scrolled && fieldHost.staysBehind())) {
             fieldHost.sync(darkMode)
         }
         if (NATIVE_SLOTS) scene.eachSlot { it.fields.sync(it.canvas.isDarkMode) }

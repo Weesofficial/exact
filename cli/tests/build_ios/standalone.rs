@@ -1239,7 +1239,7 @@ fn compiled_extensions_require_a_standalone_build_and_the_selected_product() {
         ("check ios", "sim/Keyboard.appex"),
         (
             "build ios --sdk device --sign-identity me --provisioning-profile app",
-            "sign compiled extensions separately",
+            "ios/Keyboard.appex",
         ),
         ("build ios --sdk device", "For a standalone build use"),
         (

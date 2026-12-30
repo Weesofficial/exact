@@ -92,22 +92,40 @@ function snapshot(data) {
   throw new TypeError('Supply a Blob, ArrayBuffer or Uint8Array');
 }
 
+// Safari's engine cannot store a Blob in a private window. Bytes can be stored there.
+async function keep(data, write) {
+  const blob = snapshot(data);
+  try {
+    return await write(blob);
+  } catch (error) {
+    if (error?.name !== 'UnknownError') throw error;
+    return write(await blob.arrayBuffer());
+  }
+}
+
 async function writeFile(path, data) {
   const key = file(path);
-  const bytes = snapshot(data);
-  return transact('readwrite', store => { store.put(bytes, key); });
+  return keep(data, bytes => transact('readwrite', store => { store.put(bytes, key); }));
+}
+
+function join(head, tail) {
+  // A transaction ends before a Blob can be read.
+  if (head instanceof Blob || tail instanceof Blob) return new Blob([head, tail]);
+  const bytes = new Uint8Array(head.byteLength + tail.byteLength);
+  bytes.set(new Uint8Array(head));
+  bytes.set(new Uint8Array(tail), head.byteLength);
+  return bytes.buffer;
 }
 
 async function appendFile(path, data) {
   const key = file(path);
-  const tail = snapshot(data);
-  return transact('readwrite', store => {
+  return keep(data, tail => transact('readwrite', store => {
     const previous = store.get(key);
     previous.onsuccess = () => {
       const head = previous.result;
-      store.put(new Blob(head === undefined ? [tail] : [head, tail]), key);
+      store.put(head === undefined ? tail : join(head, tail), key);
     };
-  });
+  }));
 }
 
 const fs = Object.freeze({directories, readFile, writeFile, atomicWriteFile: writeFile, appendFile, readdir, rm});

@@ -14,12 +14,21 @@ pub use pictures::SourcePictures;
 
 struct Read {
     url: String,
-    accept: String,
-    client: Option<String>,
-    #[cfg(any(feature = "sends", feature = "web-writes", feature = "loopback-post"))]
-    body: Option<Vec<u8>>,
+    request: Request,
     limit: Option<u32>,
     answer: Answer,
+}
+
+enum Request {
+    Get {
+        accept: String,
+        headers: Vec<(String, String)>,
+    },
+    #[cfg(any(feature = "sends", feature = "web-writes", feature = "loopback-post"))]
+    Post {
+        body: Vec<u8>,
+        client: Option<String>,
+    },
 }
 
 enum Answer {
@@ -37,18 +46,6 @@ pub struct Reads {
 
 type Response = ureq::http::Response<ureq::Body>;
 
-fn with_client<B>(
-    request: ureq::RequestBuilder<B>,
-    client: Option<&str>,
-) -> ureq::RequestBuilder<B> {
-    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
-    if let Some(client) = client {
-        return request.header(exact_linux_api::LOOPBACK_CLIENT_HEADER, client);
-    }
-    let _ = client;
-    request
-}
-
 impl Reads {
     #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
     pub fn open() -> Result<Self, String> {
@@ -64,14 +61,10 @@ impl Reads {
                 .queue
                 .try_send(Read {
                     url,
-                    accept: "image/png, image/jpeg, image/webp".into(),
-                    client: None,
-                    #[cfg(any(
-                        feature = "sends",
-                        feature = "web-writes",
-                        feature = "loopback-post"
-                    ))]
-                    body: None,
+                    request: Request::Get {
+                        accept: "image/png, image/jpeg, image/webp".into(),
+                        headers: Vec::new(),
+                    },
                     limit: None,
                     answer: Answer::Picture(answer),
                 })
@@ -95,24 +88,24 @@ impl Reads {
                     // Release the receiver before waiting on the network.
                     let next = rx.lock().unwrap().recv();
                     let Ok(job) = next else { break };
-                    let request = || {
+                    let request = || match &job.request {
+                        Request::Get { accept, headers } => {
+                            let mut get = allow(agent.get(&job.url), job.limit);
+                            for (name, value) in headers {
+                                get = get.header(name, value);
+                            }
+                            get.header("Accept", accept).call()
+                        }
                         #[cfg(any(
                             feature = "sends",
                             feature = "web-writes",
                             feature = "loopback-post"
                         ))]
-                        if let Some(body) = &job.body {
-                            return submit(
-                                allow(agent.post(&job.url), job.limit),
-                                body,
-                                job.client.as_deref(),
-                            );
-                        }
-                        let get = with_client(
-                            allow(agent.get(&job.url), job.limit),
-                            job.client.as_deref(),
-                        );
-                        get.header("Accept", &job.accept).call()
+                        Request::Post { body, client } => submit(
+                            allow(agent.post(&job.url), job.limit),
+                            body,
+                            client.as_deref(),
+                        ),
                     };
                     let read = || request().and_then(decode).unwrap_or_else(failure);
                     match job.answer {
@@ -150,19 +143,20 @@ impl Http for Reads {
         if work.capability.picture.is_some() {
             return self.pictures.submit(work, answer);
         }
-        let mut client = None;
+        let mut client = false;
         let mut accepted = None;
+        let mut headers = Vec::with_capacity(work.headers.len().saturating_sub(1));
         let headers_valid = work.headers.iter().all(|(name, value)| {
-            if name.eq_ignore_ascii_case("accept") && accepted.is_none() {
-                accepted = Some(value);
-            } else if name.eq_ignore_ascii_case(exact_linux_api::LOOPBACK_CLIENT_HEADER)
-                && client.is_none()
-                && exact_linux_api::loopback_client(&work.url, value)
-            {
-                client = Some(value);
-            } else {
-                return false;
+            if name.eq_ignore_ascii_case("accept") {
+                return accepted.replace(value).is_none();
             }
+            if name.eq_ignore_ascii_case(exact_linux_api::LOOPBACK_CLIENT_HEADER) {
+                if client || !exact_linux_api::loopback_client(&work.url, value) {
+                    return false;
+                }
+                client = true;
+            }
+            headers.push((name.clone(), value.clone()));
             true
         });
         let Some(accept) = accepted.filter(|_| {
@@ -175,12 +169,12 @@ impl Http for Reads {
         };
         let job = Read {
             url: work.url.clone(),
-            accept: accept.clone(),
-            client: client.cloned(),
+            request: Request::Get {
+                accept: accept.clone(),
+                headers,
+            },
             limit: answer.limit,
             answer: Answer::Data(answer),
-            #[cfg(any(feature = "sends", feature = "web-writes", feature = "loopback-post"))]
-            body: None,
         };
         self.queue(job);
     }
@@ -242,11 +236,9 @@ impl Reads {
     ) {
         self.queue(Read {
             url,
-            accept: "application/json".into(),
-            client,
+            request: Request::Post { body, client },
             limit: answer.limit,
             answer: Answer::Data(answer),
-            body: Some(body),
         });
     }
 
@@ -408,10 +400,10 @@ impl Loopback {
         self.active = Some((id, false));
         self.reads.queue(Read {
             url: work.url.clone(),
-            accept: "application/json".into(),
-            client: None,
-            #[cfg(any(feature = "sends", feature = "web-writes", feature = "loopback-post"))]
-            body: None,
+            request: Request::Get {
+                accept: "application/json".into(),
+                headers: Vec::new(),
+            },
             limit: answer.limit,
             answer: Answer::Data(answer),
         });
@@ -461,9 +453,14 @@ pub(crate) fn client(work: &Work<Capability>) -> Option<&str> {
 fn submit(
     request: ureq::RequestBuilder<ureq::typestate::WithBody>,
     body: &[u8],
-    client: Option<&str>,
+    _client: Option<&str>,
 ) -> Result<Response, ureq::Error> {
-    let request = with_client(request, client).header("Accept", "application/json");
+    let request = request.header("Accept", "application/json");
+    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+    let request = match _client {
+        Some(value) => request.header(exact_linux_api::LOOPBACK_CLIENT_HEADER, value),
+        None => request,
+    };
     if body.is_empty() {
         request.send_empty()
     } else {

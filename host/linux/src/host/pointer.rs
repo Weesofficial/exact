@@ -154,7 +154,10 @@ impl<
             return Ok(());
         }
         #[cfg(feature = "toggles")]
-        if self.kind(node) == Some(exact_scene::Kind::Select) {
+        if matches!(
+            self.kind(node),
+            Some(exact_scene::Kind::Select | exact_scene::Kind::File)
+        ) {
             self.opened = Some(node);
             return Ok(());
         }

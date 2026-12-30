@@ -21,13 +21,33 @@ fn only_the_confirmed_bearer_reaches_its_origin() {
         ..account.find("private fun base64").unwrap()];
     let exchange = &account
         [account.find("private fun exchange").unwrap()..account.find("private fun read(").unwrap()];
+    let store = &account[account.find("private class GrantStore").unwrap()..];
+    let store = store
+        .replace("android.content.Context", "ExactModuleContext")
+        .replace(
+            r#"android.util.AtomicFile(java.io.File(app.noBackupFilesDir, "exact.account"))"#,
+            "FileSlot(app)",
+        )
+        .replace(r#"android.util.Log.e("Exact", "#, "app.errors.add(")
+        .replace("org.json.JSONArray", "Strings");
+    let store = format!(
+        "{}private fun keys() = app\n    private fun newKey() = app.newKey()\n    {}{}",
+        &store[..store.find("private fun keys()").unwrap()],
+        &store[store.find("fun load()").unwrap()..store.find("private fun newKey()").unwrap()],
+        &store[store.find("private fun encrypt(").unwrap()..]
+    );
     let dispatch = &replies[replies.find("fun ExactActivity.dispatchHttp").unwrap()..];
+    let bearer = fs::read_to_string(host.join("localcalls/BearerHttp.kt")).unwrap();
+    let bearer = &bearer[bearer.find("fun ExactActivity.dispatchBearer").unwrap()..];
     let source = format!(
-        "{}\n{login}private fun signIn(context: ExactModuleContext): Login? = exchange(\"code\")\n{exchange}}}\nprivate {settled}private {dispatch}",
+        "{}\n{login}private fun signIn(context: ExactModuleContext): Login? = if (context.cancel) null else exchange(\"code\")\n{exchange}}}\n{store}\nprivate {settled}private {dispatch}\nprivate {bearer}",
         include_str!("AccountTest.kt")
     )
+    .replace("internal fun ExactActivity.sendHttp", "private fun ExactActivity.sendHttp")
+    .replace("private fun checked(", "fun checked(")
     .replace("internal class Account(", "private class Account(val provider: ExactModuleContext,")
-    .replace("android.os.SystemClock.elapsedRealtime()", "provider.now");
+    .replace("android.os.SystemClock.elapsedRealtime()", "provider.now")
+    .replace(r#"Uri.parse(authorization).getQueryParameter("resource")"#, "resource");
     let seeds = [
         ("real", "", ""),
         (
@@ -55,6 +75,47 @@ fn only_the_confirmed_bearer_reaches_its_origin() {
             "require(!record.has(key) || record.get(key) == sub)",
             "Unit",
         ),
+        (
+            "renew expired bearer",
+            "exchange(tokenForm(form), initial)",
+            "throw IOException()",
+        ),
+        ("preserve 401", "renew(answer)", "renew(null)"),
+        (
+            "renewal subject",
+            "require(previous == null || previous.subject == subject)",
+            "",
+        ),
+        ("sent grant", "if (!attempted) initial = login", ""),
+        ("late 401", "login !== initial", "false"),
+        ("shared renewal", "pending.add(done)", "done(false)"),
+        (
+            "restore rotated grant",
+            "login = disk.load()",
+            "login = Login()",
+        ),
+        (
+            "invalid grant",
+            r#"response.opt("error") == "invalid_grant""#,
+            "false",
+        ),
+        (
+            "erase grant",
+            "save(next)",
+            "if (next.subject.isNotEmpty()) save(next)",
+        ),
+        (
+            "provider binding",
+            "Strings(config)",
+            "Strings(emptyList<String>())",
+        ),
+        (
+            "invalidated key",
+            "catch (_: java.security.InvalidKeyException)",
+            "catch (_: java.security.KeyStoreException)",
+        ),
+        ("retry GET", "answer.status == 401", "false"),
+        ("retry POST", "else if (mayRetry)", "else if (true)"),
         ("expired token", "now >= expires", "now > expires"),
         (
             "signed out",

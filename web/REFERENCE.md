@@ -94,7 +94,7 @@ For a badge pinned to a picture or two overlapping items that both set the size,
 This reference covers:
 
 - [Height drags and springs](#height-drags-and-springs): resize an element by dragging, and settle it.
-- [Build output](#build-output): deploying, the build report and source maps.
+- [Build output](#build-output): build flags, deploying, the build report and source maps.
 - [Refusals](#refusals): each `web.*` diagnostic and its fix.
 - [Lists and regions](#lists-and-regions): grouped lists, live rows and the script a page ships.
 - [Routes and URLs](#routes-and-urls): escaped and overlapping paths, URL snapshots and history.
@@ -165,6 +165,63 @@ contact takes over the height currently shown. A later write to the bound height
 restarts the settle from the displayed height with zero velocity. [CSS Transitions Level 1](https://www.w3.org/TR/css-transitions-1/), [CSS Easing Level 2](https://www.w3.org/TR/css-easing-2/#the-linear-easing-function), [Web Animations Level 1](https://www.w3.org/TR/web-animations-1/)
 
 ## Build output
+
+### Build flags
+
+Each flag can appear at most once, and option values cannot start with `-`.
+Builds without `--dev` are already release builds, so `--release` is refused.
+
+| Flag | Default / requirement | What it does |
+| --- | --- | --- |
+| `--out <dir>` | Required | Output directory. Must be new or written by an earlier build of the same app. |
+| `--dev` | Off (release by default) | Builds a development site and writes `provenance.json`. |
+| `--json` | Off | Prints the JSON operation envelope and measures each file's exact Brotli size in `result.files`. |
+| `--closure` | Off | With `--json`, adds `result.closure`, which says where the build settled each handler, binding, property, style, resource and slot: `build`, `markup` or `script`. |
+| `--map` | Requires `--json` | Includes private TypeScript source maps in `result.app_source_maps` without changing published files. |
+| `--previous <dir>` | None | Compares against an earlier build from the same app and toolchain revision, records changed inputs, and refuses to drop a URL that `pages=` listed before unless a literal route or a `redirect` covers it (`web.url-continuity`). |
+| `--fragment <id>` | Incompatible with `--embed`, `--agent-manifest`, `--test-hooks` | Emits an HTML fragment for an existing element with `id="<id>"`, omitting the document shell. |
+| `--embed` | Incompatible with `--fragment`, `--agent-manifest`, `--test-hooks` | Emits a self-contained ES module (`index.js` and hashed assets) exporting `mount(host, opts)`. |
+| `--history <document\|memory\|hash>` | `document` standalone; `memory` with `--embed` | Selects the browser history adapter. `memory` and `hash` require `--embed`. |
+| `--element <tag-name>` | Requires `--embed` | Registers a custom element (`customElements.define`) that calls `mount()` on connect and `destroy()` on disconnect. |
+| `--agent-manifest` | Incompatible with `--fragment`, `--embed`, `--test-hooks` | Writes the public web agent manifest to `.well-known/exact-agent.json`. |
+| `--test-hooks` | Requires `--dev`; incompatible with `--fragment`, `--embed`, `--agent-manifest` | Exposes `globalThis.__exactTest` and `globalThis.__exactSourceCall` for browser tests. |
+
+To embed an app as an ES module inside another page, pass `--embed`:
+
+```sh
+exact --static-web build apps/hello --out target/site/embed --embed --history hash --element x-hello
+```
+
+`--embed` writes `index.js` and hashed assets. Its exported `mount(host, opts)`
+returns `{ destroy, navigate, url }`. It accepts these options:
+
+- `initialUrl` is the first URL, `'/'` by default. With `--history hash`, a
+  route already in `location.hash` wins. With `--history document`, the app
+  opens the page's own address and ignores this option.
+- `shadow` is `true` by default and mounts in an open ShadowRoot. With `false`,
+  the app mounts in the page's own DOM, with styles under `@scope` and a prefix
+  on each ID.
+- `storageKey` separates the saved column widths of a `split` from those of
+  other mounts of the same app.
+- `signal` is an `AbortSignal` that ends the mount.
+
+A click on a link to a path of the app first dispatches `exact-navigate` on
+`host`, with the path in `detail.url`. Call `preventDefault()` on that event to
+handle the link yourself.
+
+`--history` and `--element` change how the module works:
+
+- `--history memory` (the default with `--embed`) keeps an isolated in-memory
+  history stack and never touches `window.history`, `location`, or host
+  scrolling. `--history hash` routes through `location.hash` and allows one
+  active hash mount per window. `--history document` shares `window.history`
+  and `window.navigation`. Standalone builds accept only `document`.
+- `--element <tag-name>` registers a custom element wrapping `mount()`. It
+  reads `initial-url`, `shadow` (`"false"` disables ShadowRoot), and
+  `storage-key` attributes, and exposes `navigate(url)` and `url`. `<tag-name>`
+  must be a valid HTML custom element name: at least three characters, starting
+  with a lowercase ASCII letter, containing `-`, using only lowercase ASCII
+  letters, digits, `-`, `.`, or `_`, and not a reserved SVG or MathML name.
 
 ### Deployment
 

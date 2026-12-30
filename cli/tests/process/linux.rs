@@ -101,6 +101,18 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
                 .replace("  view", "  resource next = due() as shape string\n  view"),
             false => source,
         };
+        let source = match view.contains("screen.") {
+            true => source
+                .replace(
+                    "component",
+                    "type Screen = { orientationAngle: number }\ncomponent",
+                )
+                .replace(
+                    "  view:",
+                    "  resource screen = exactViewport() as shape Screen\n  view:",
+                ),
+            false => source,
+        };
         fs::write(root.join("app.contract"), source).unwrap();
         let output = Command::new(&cli)
             .current_dir(root)
@@ -119,7 +131,9 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
     let page = r#"iframe "https://example.invalid/" sandbox="" height=200"#;
     let reads = exact_linux_api::Provider::Reads;
     let countdown = r#"time datetime=1700000300000 format="countdown""#;
+    let turned = r#"text `${screen.orientationAngle}`"#;
     for (provider, view, answer) in [
+        (desktop, turned, "+orientation"),
         (reads, countdown, "+clock"),
         (commands, file, ""),
         (commands, file, "+tray+reader"),
@@ -138,6 +152,7 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
         (commands, status, "+reader", "`tray`"),
         (reads, countdown, "+tray", "`wall-clock`"),
         (desktop, page, "", "`reader`"),
+        (desktop, turned, "+tray", "`orientation`"),
         (desktop, page, "+tray", "`reader`"),
         (desktop, video, "+reader", "`videos`"),
         (desktop, canvas, "+tray+reader", "`surfaces`"),
@@ -169,11 +184,14 @@ fn seeded_a_package_holds_its_videos_and_names_the_libraries_of_its_presenter() 
     let desktop = exact_linux_api::Provider::Plain;
     let library = "libgstreamer-plugins-base1.0-0";
     let video = format!("video \"{file}\" width=320 height=180");
+    let stream = r#"video "https://example.com/clip.m3u8" width=320 height=180"#;
     for (number, view, part, links, plays) in [
         (0, video.as_str(), "+video", true, true),
         (1, r#"text "Hello""#, "+video", true, false),
         (2, r#"text "Hello""#, "", false, false),
+        (3, stream, "+video", true, true),
     ] {
+        let held = plays && view != stream;
         let presenter = root.join(desktop.runner());
         let script = format!("#!/bin/sh\necho '{}{part}'\n", desktop.protocol());
         fs::write(&presenter, script).unwrap();
@@ -196,7 +214,7 @@ fn seeded_a_package_holds_its_videos_and_names_the_libraries_of_its_presenter() 
         assert!(unpack.unwrap().success());
         for folder in [bundle, &open.join("usr/lib/org.example.clip")] {
             let copy = fs::read_to_string(folder.join(file)).ok();
-            assert_eq!(copy.as_deref(), plays.then_some("clip"), "{folder:?}");
+            assert_eq!(copy.as_deref(), held.then_some("clip"), "{folder:?}");
         }
         let control = fs::read_to_string(open.join("DEBIAN/control")).unwrap();
         let depends = control.lines().find_map(|l| l.strip_prefix("Depends: "));
@@ -204,6 +222,9 @@ fn seeded_a_package_holds_its_videos_and_names_the_libraries_of_its_presenter() 
         assert_eq!(depends.matches(library).count(), usize::from(links));
         for codecs in ["gstreamer1.0-plugins-good", "gstreamer1.0-libav"] {
             assert_eq!(depends.contains(codecs), plays, "{depends}");
+        }
+        for stream_only in ["gstreamer1.0-plugins-bad", "ca-certificates"] {
+            assert_eq!(depends.contains(stream_only), view == stream, "{depends}");
         }
         assert_eq!(result["host"]["debian_depends"], depends);
     }
@@ -244,8 +265,9 @@ fn a_presenter_that_lacks_an_event_is_refused() {
     };
     let (built, reply) = build(&current);
     assert!(built, "{reply}");
-    // The last presenters without a failed import and without `beforeunload`.
-    for old in ["gtk4-v17", "gtk4-v20"] {
+    // The last presenters without a failed import, without `beforeunload` and without the turn of
+    // the display.
+    for old in ["gtk4-v17", "gtk4-v20", "gtk4-v21"] {
         let (built, reply) = build(&current.replace(word, old));
         assert!(!built, "{old}: {reply}");
         assert!(

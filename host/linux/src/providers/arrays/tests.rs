@@ -81,16 +81,16 @@ export async function failure(): Promise<string> {
 }
 "#;
 
-fn write(root: &Path) {
+fn write(root: &Path, page: &str, script: &str, module: &str, provider: &str) {
     for (file, text) in [
         (
             "app.json",
             r#"{"app":{"id":"test.photo","name":"Photo"},"packages":["local/meter"]}"#,
         ),
-        ("app.contract", APP),
-        ("app.ts", SCRIPT),
-        ("modules/meter/module.contract", MODULE),
-        ("modules/meter/rust/lib.rs", PROVIDER),
+        ("app.contract", page),
+        ("app.ts", script),
+        ("modules/meter/module.contract", module),
+        ("modules/meter/rust/lib.rs", provider),
     ] {
         let path = root.join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -106,13 +106,27 @@ struct App {
 }
 
 impl App {
-    fn open(root: &Path, target: Target, package: Package) -> Self {
+    /// Build the app in `root` and its library, which exports `functions` to the page.
+    fn build(root: &Path, functions: &[&str]) -> Self {
+        let target = match cfg!(windows) {
+            true => Target::Windows,
+            false => Target::Linux,
+        };
+        let schema = local::load(root, "local/meter", target).unwrap();
+        let library = desktop::Library::select(&schema, target, "digest");
+        let library = library.unwrap().unwrap();
+        library
+            .build(root, &root.join("target"), &library::tests::triple(), root)
+            .unwrap();
+        let schema = serde_json::to_vec(&schema).unwrap();
+        let package = Package::library(&schema, root.join(library.file()), library.build, None);
+        let package = package.unwrap();
         let plan = contract::compile_path(&root.join("app.contract")).unwrap();
         let bundle = build_with_default_tools(&BuildRequest {
             app_dir: root,
             entry_file: "app.ts",
             contract_dts: &contract::typescript(&plan).unwrap(),
-            expected_sources: &["photo", "pull", "values", "failure"].map(String::from),
+            expected_sources: &functions.iter().map(|f| f.to_string()).collect::<Vec<_>>(),
             dep_root: None,
             grants: Default::default(),
             mode: BuildMode::Release,
@@ -135,6 +149,11 @@ impl App {
     }
 
     fn ask(&mut self, function: &str, args: &[Value]) -> Result<String, String> {
+        let value = self.reply(function, args)?;
+        Ok(value.as_str().expect("a string").to_owned())
+    }
+
+    fn reply(&mut self, function: &str, args: &[Value]) -> Result<Value, String> {
         let answer = Answer::to(1, self.mail.clone());
         self.services.call(function, args, answer);
         self.ready.recv_timeout(LIMIT * 12).unwrap();
@@ -144,8 +163,7 @@ impl App {
             panic!("expected a reply of app.ts")
         };
         let reply = reply.map_err(|e| e.message)?;
-        let value = Value::from_bytes(&reply).unwrap();
-        Ok(value.as_str().expect("a string").to_owned())
+        Ok(Value::from_bytes(&reply).unwrap())
     }
 }
 
@@ -163,20 +181,8 @@ fn digest(size: usize) -> String {
 fn app_ts_exchanges_bytes_with_a_provider_from_its_own_library() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    write(root);
-    let target = match cfg!(windows) {
-        true => Target::Windows,
-        false => Target::Linux,
-    };
-    let schema = local::load(root, "local/meter", target).unwrap();
-    let library = desktop::Library::select(&schema, target, "digest");
-    let library = library.unwrap().unwrap();
-    library
-        .build(root, &root.join("target"), &library::tests::triple(), root)
-        .unwrap();
-    let schema = serde_json::to_vec(&schema).unwrap();
-    let package = Package::library(&schema, root.join(library.file()), library.build, None);
-    let mut app = App::open(root, target, package.unwrap());
+    write(root, APP, SCRIPT, MODULE, PROVIDER);
+    let mut app = App::build(root, &["photo", "pull", "values", "failure"]);
 
     let read = r#"[[{"mask":"<>","name":"@0","rows":["<>","<0 255>"]},{"mask":null,"name":"@1","rows":[]}],{"mask":"<9>","name":"best","rows":["<>"]}]"#;
     assert_eq!(app.ask("values", &[]).unwrap(), read);
@@ -201,4 +207,181 @@ fn app_ts_exchanges_bytes_with_a_provider_from_its_own_library() {
     let expected = "answered with 70 MiB, and an array of a call can have at most 48 MiB";
     assert!(error.contains(expected), "{error}");
     assert_eq!(app.ask("photo", &[Value::Number(5.)]).unwrap(), digest(5));
+}
+
+const STREAMS: &str = "type Frame = { data: bytes, name: string }
+module:
+  stream frames(sizes: string): bytes lossless(2)
+  stream named(count: number): Frame lossless(4)
+  stream newest: bytes latest-value
+  stream broken: bytes lossless(2)
+  stream empty: bytes lossless(2)
+  async sent() -> number
+  async closed() -> number
+";
+
+const SENDER: &str = r#"
+use super::api::*;
+use std::{sync::{atomic::{AtomicU32, Ordering::SeqCst}, Arc}, thread};
+
+#[derive(Default)]
+pub struct Provider {
+    sent: Arc<AtomicU32>,
+    closed: Arc<AtomicU32>,
+}
+
+impl Operations for Provider {
+    fn frames(&mut self, _: &Context, args: FramesArgs, sender: Sender<Vec<u8>>) -> Result<(), String> {
+        let sizes: Vec<usize> = args.sizes.split(' ').map(|size| size.parse().unwrap()).collect();
+        let (sent, closed) = (self.sent.clone(), self.closed.clone());
+        sent.store(0, SeqCst);
+        sender.on_close(move || { closed.fetch_add(1, SeqCst); });
+        thread::spawn(move || {
+            for (number, size) in sizes.into_iter().enumerate() {
+                if sender.send((0..size).map(|i| (i * 7 + number) as u8).collect()).is_err() { return; }
+                sent.fetch_add(1, SeqCst);
+            }
+        });
+        Ok(())
+    }
+
+    fn named(&mut self, _: &Context, args: NamedArgs, sender: Sender<Frame>) -> Result<(), String> {
+        thread::spawn(move || {
+            for number in 0..args.count as u8 {
+                let _ = sender.send(Frame { data: vec![number, 0, 255], name: format!("@{number}") });
+            }
+        });
+        Ok(())
+    }
+
+    fn newest(&mut self, _: &Context, _: NewestArgs, sender: Sender<Vec<u8>>) -> Result<(), String> {
+        for value in 1..=9 { sender.send(vec![value])?; }
+        Ok(())
+    }
+
+    fn broken(&mut self, _: &Context, _: BrokenArgs, _: Sender<Vec<u8>>) -> Result<(), String> {
+        Err("no camera".into())
+    }
+
+    fn empty(&mut self, _: &Context, _: EmptyArgs, _: Sender<Vec<u8>>) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn sent(&mut self, _: &Context, _: SentArgs) -> Result<f64, String> {
+        Ok(self.sent.load(SeqCst).into())
+    }
+
+    fn closed(&mut self, _: &Context, _: ClosedArgs) -> Result<f64, String> {
+        Ok(self.closed.load(SeqCst).into())
+    }
+}
+"#;
+
+const READER_PAGE: &str = r#"component App:
+  resource all = read("0") as shape string else empty()
+  resource part = first(1) as shape string else empty()
+  resource rest = others() as shape string else empty()
+  view:
+    text "Frames"
+"#;
+
+const READER: &str = r#"
+import { broken, closed, empty, frames, named, newest, sent } from "local/meter";
+export async function read(sizes: string): Promise<string> {
+  const lengths: number[] = [];
+  try {
+    for await (const frame of frames({ sizes })) {
+      const number = lengths.length;
+      for (let i = 0; i < Math.min(frame.length, 300); i++) {
+        if (frame[i] !== ((i * 7 + number) & 255)) return `frame ${number} has another byte at ${i}`;
+      }
+      const end = frame.length - 1;
+      if (end >= 0 && frame[end] !== ((end * 7 + number) & 255)) return `frame ${number} has another end`;
+      lengths.push(frame.length);
+    }
+  } catch (e) { return `${lengths.join(" ")}: ${(e as Error).message}`; }
+  return lengths.join(" ");
+}
+export async function first(count: number): Promise<string> {
+  const before = await closed();
+  let taken = 0;
+  for await (const frame of frames({ sizes: "1 1 1 1 1 1 1 1" })) {
+    taken += frame.length;
+    if (taken === count) break;
+  }
+  // The provider can send as many as the line holds beside those that the loop took.
+  return `${taken} ${await sent() <= count + 2} ${await closed() - before}`;
+}
+export async function others(): Promise<string> {
+  const seen: string[] = [];
+  for await (const { data, name } of named({ count: 3 })) seen.push(`${name}=${data.join(",")}`);
+  let last = 0;
+  for await (const [value] of newest()) last = value;
+  seen.push(`${last}`);
+  for await (const _ of empty()) seen.push("a value");
+  try { for await (const _ of broken()) seen.push("a value"); }
+  catch (e) { seen.push((e as Error).message); }
+  // Two readers of one stream have a sender each.
+  seen.push(...await Promise.all([read("1 2"), read("3 4")]));
+  return seen.join(" ");
+}
+"#;
+
+#[test]
+#[ignore = "hourly: builds a module's library with Cargo"]
+fn app_ts_reads_streams_of_bytes_from_a_provider_in_its_own_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, READER_PAGE, READER, STREAMS, SENDER);
+    let mut app = App::build(root, &["read", "first", "others"]);
+
+    let most = 48 << 20;
+    let sizes = format!("0 1 2 3 255 256 257 1000 65536 5 4 3 1048576 {most}");
+    let begin = Instant::now();
+    assert_eq!(app.ask("read", &[Value::str(&sizes)]).unwrap(), sizes);
+    println!("13 messages and one of 48 MiB: {:?}", begin.elapsed());
+    let error = app.ask("read", &[Value::str(&format!("7 {} 1", most + 1))]);
+    let expected =
+        "7: the module sent 50331649 bytes, and an array of a stream can have at most 48 MiB";
+    assert_eq!(error.unwrap(), expected);
+
+    assert_eq!(app.ask("first", &[Value::Number(3.)]).unwrap(), "3 true 1");
+    let others = "@0=0,0,255 @1=1,0,255 @2=2,0,255 9 no camera 1 2 3 4";
+    assert_eq!(app.ask("others", &[]).unwrap(), others);
+}
+
+#[test]
+#[ignore = "hourly: builds a module's library with Cargo"]
+fn the_example_of_the_guide_reads_its_packets() {
+    let guide = include_str!("../../../../../modules/AUTHORING.md");
+    let (_, example) = guide.split_once("### Read a stream in `app.ts`\n").unwrap();
+    let block = |language: &str| {
+        let (_, rest) = example.split_once(&format!("```{language}\n")).unwrap();
+        rest.split_once("```").unwrap().0
+    };
+    let page = "component App:
+  resource size = received(\"birds\") as shape number else empty()
+  view:
+    text \"Packets\"
+";
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let script = block("ts").replace("local/link", "local/meter");
+    write(root, page, &script, block("text"), block("rust"));
+    let mut app = App::build(root, &["received"]);
+    let size = app.reply("received", &[Value::str("birds")]).unwrap();
+    assert_eq!(size, Value::Number(1300.));
+
+    // The other desktop takes the same module.
+    let other = match cfg!(windows) {
+        true => Target::Linux,
+        false => Target::Windows,
+    };
+    let schema = local::load(root, "local/meter", other).unwrap();
+    let library = desktop::Library::select(&schema, other, "digest");
+    let library = library.unwrap().unwrap();
+    let triple = library::tests::triple();
+    library
+        .build(root, &root.join("other"), &triple, root)
+        .unwrap();
 }

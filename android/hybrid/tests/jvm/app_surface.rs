@@ -4,7 +4,7 @@ use super::*;
 const HOST: &str = "app/src/main/java/exact/android/world/ExactSurfaceHost.kt";
 
 /// A fault of the host that the test must refuse: its name, and a text to replace once.
-const SEEDS: [(&str, &str, &str); 127] = [
+const SEEDS: [(&str, &str, &str); 130] = [
     ("mid_selection", "anchor = boundary(start)", "anchor = start"),
     ("mid_mark", "val high = boundary(maxOf(start, end))", "val high = maxOf(start, end)"),
     ("mid_replace", "commitRange(boundary(minOf(start, end)),", "commitRange(minOf(start, end),"),
@@ -32,7 +32,10 @@ const SEEDS: [(&str, &str, &str); 127] = [
     ("lost_finish", "mark(draft, -1, -1)", "mark(\"\", -1, -1)"),
     ("wrong_units", "delete(before, after, true)", "delete(after, before, false)"),
     ("lost_enter", "commitText(\"\\n\", 1)", "true"),
-    ("lost_exit", "hovered = at", "hovered = null"),
+    ("first_tool", "event.getToolType(index)", "event.getToolType(0)"),
+    ("hover_button", "buttons = 0", "buttons = event.buttonState"),
+    ("stale_exit_modifiers", "if (event != null) finger.meta = event.metaState", ""),
+    ("lost_exit", "hovered = finger", "hovered = null"),
     ("lost_layout", "surface.key(code, key, meta, true)", "surface.key(code, code, meta, true)"),
     ("lost_modifiers", "surface.key(old.code, old.key, meta, false)", "surface.key(old.code, old.key, 0, false)"),
     ("alt_stays", "event.unicodeChar != 0", "false"),

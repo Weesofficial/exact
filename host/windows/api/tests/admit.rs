@@ -1034,7 +1034,7 @@ fn seeded_only_json_writes_to_a_safe_address_are_accepted() {
     assert!(!keeps(&app, &hello().1));
 }
 
-/// The carrier of LLP 1231.000 D7 sends one header, and only to this computer.
+/// The carrier of LLP 1231.000 D7 sends this header only to this computer.
 #[test]
 fn seeded_only_a_loopback_request_may_name_its_client() {
     for (method, reads) in [("GET", true), ("POST", false), ("PATCH", false)] {
@@ -1049,11 +1049,16 @@ fn seeded_only_a_loopback_request_may_name_its_client() {
         };
         let client = exact_linux_api::LOOPBACK_CLIENT_HEADER;
         assert_eq!(request("http://127.0.0.1:1/x", client), "", "{method}");
-        for (url, header) in [
-            ("https://a.example/x", client),
-            ("http://127.0.0.1:1/x", "X-Key"),
+        for (url, header, sent) in [
+            ("https://a.example/x", client, false),
+            ("http://127.0.0.1:1/x", "X-Key", reads),
+            ("https://a.example/x", "Authorization", reads),
         ] {
             let message = request(url, header);
+            if sent {
+                assert_eq!(message, "", "{method} {header}");
+                continue;
+            }
             assert!(
                 message.contains(exact_linux_api::HEADERS_REPAIR),
                 "{message}"
@@ -1414,8 +1419,9 @@ fn only_an_app_with_a_stream_needs_the_streams_program() {
     };
     let (mut app, _) = hello();
     let header = "  header \"Authorization\" \"Bearer x\"\n";
-    assert_eq!(admit(&feed(""), &app).unwrap(), Runner::Standard);
-    assert!(refused(&feed(header)).contains("Windows cannot send"));
+    for header in ["", header] {
+        assert_eq!(admit(&feed(header), &app).unwrap(), Runner::Standard);
+    }
     app.streams = "event record - - 60000 0 0".into();
     let bytes = encode(&app, &feed(header), &Art::default()).unwrap();
     assert_eq!(decode(&bytes, Runner::Streams).unwrap().0, app);
@@ -1449,7 +1455,7 @@ fn only_an_app_with_a_stream_needs_the_streams_program() {
 }
 
 #[test]
-fn a_picture_source_sends_its_header() {
+fn a_read_and_a_picture_send_their_headers() {
     let photo = |shape: &str, value: &str| {
         plan(&format!(
             "source thumb(token: string) -> {shape}:\n  url \"https://photos.example/a\"\n  header \"Authorization\" \"{value}\"\ncomponent App:\n  resource picture = thumb(\"t\")\n  view:\n    text \"Photo\"\n"
@@ -1458,9 +1464,11 @@ fn a_picture_source_sends_its_header() {
     let (app, _) = hello();
     let image = photo("Image", "Bearer {token}");
     assert_eq!(admit(&image, &app).unwrap(), Runner::Standard);
-    assert!(refused(&photo("string", "Bearer {token}")).contains("Windows cannot send"));
-    let secret = photo("Image", "Bearer {secret:token}");
-    assert!(admit(&secret, &app).is_err());
+    assert_eq!(refused(&photo("string", "Bearer {token}")), "");
+    for shape in ["Image", "string"] {
+        let secret = photo(shape, "Bearer {secret:token}");
+        assert!(admit(&secret, &app).is_err());
+    }
 }
 
 #[test]

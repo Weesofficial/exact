@@ -3,7 +3,7 @@
 use super::Activity;
 use crate::drawn::{modifiers, phase};
 use crate::Drawn;
-use exact_gpu_surface::{Input, Key, Pinch, Pointer, Wheel};
+use exact_gpu_surface::{Input, Key, Pinch, Wheel};
 use jni::errors::{Result, ThrowRuntimeExAndDefault};
 use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jlong, JNI_FALSE, JNI_TRUE};
@@ -84,12 +84,9 @@ entry!(take_description(env, activity) -> JString<'local> {
     text.map_or(Ok(JString::null()), |text| env.new_string(text))
 });
 
-entry!(pointer(_env, activity, action: i32, slot: i32, x: f32, y: f32) -> () {
+entry!(pointer(_env, activity, action: i32, slot: i32, x: f32, y: f32, tool: i32, buttons: i32, meta: i32) -> () {
     if let Some(drawn) = &activity.drawn {
-        drawn.step(Input::Pointer(Pointer {
-            contact: slot as u8,
-            ..Pointer::new(phase(action), [x, y])
-        }));
+        drawn.step(Input::Pointer(crate::drawn::pointer(action, slot, [x, y], tool, buttons, meta)));
     }
     Ok(())
 });
@@ -129,7 +126,7 @@ pub(super) unsafe fn register(vm: &JavaVM) -> bool {
         [
             NativeMethod::from_raw_parts(
                 jni_str!("nativePointer"),
-                jni_str!("(JIIFF)V"),
+                jni_str!("(JIIFFIII)V"),
                 pointer as *mut c_void,
             ),
             NativeMethod::from_raw_parts(

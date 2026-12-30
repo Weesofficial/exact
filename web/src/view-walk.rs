@@ -85,7 +85,22 @@ pub(crate) fn view(
     let split = split::active(plan, census);
     scope.root_text =
         scope.flat && instances && !split && arm.is_none() && range_rows::root_text(plan);
+    if parent.is_none() && arm.is_none() {
+        crate::component_factories::parallel_preemit_defs(
+            plan,
+            &scope,
+            census,
+            split,
+            |plan, def_arm, census, def_scope, split| {
+                nested(plan, None, Some(def_arm), census, def_scope, split)
+            },
+        )?;
+    }
     let mut body = nested(plan, parent, arm, census, &scope, split)?;
+    debug_assert!(
+        census.preemitted_arms.is_empty(),
+        "the view leaves out arms that its workers emitted"
+    );
     census.view_functions.share_literals(&mut body);
     Ok(body)
 }
@@ -130,7 +145,7 @@ fn nodes(
     let ink_reach = plan
         .facts
         .ink_boundaries
-        .get_or_init(|| mode::ink_reach(plan))
+        .get_or_init(|| mode::ink_reach(plan).map(std::sync::Arc::new))
         .as_ref()
         .map_err(Clone::clone)?;
     let prefix = census.fragment_mode.as_deref().unwrap_or("--exact-mode-");

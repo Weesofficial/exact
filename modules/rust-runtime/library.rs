@@ -17,6 +17,7 @@ pub const fn interface<P: Service + Default>(build: u64) -> Interface {
     Interface {
         version: VERSION,
         build,
+        decode: None,
         open: open::<P>,
         call: call::<P>,
         close: close::<P>,
@@ -104,4 +105,60 @@ impl Drop for Answer {
 unsafe extern "C" fn close<P>(module: *mut c_void) {
     let module = unsafe { Box::from_raw(module.cast::<Module<P>>()) };
     let _ = catch_unwind(AssertUnwindSafe(|| drop(module)));
+}
+
+#[cfg(exact_linux_images)]
+/// A still in straight-alpha sRGB, top row first, with the original upright size.
+pub struct Srgb {
+    pub natural: (u32, u32),
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+#[cfg(exact_linux_images)]
+/// Inspect the signature first. Return None for another format. The target is
+/// the box in device pixels, 2048 on both axes before the layout knows the box,
+/// or u32::MAX on both axes for the original.
+pub type ImageDecoder = fn(&[u8], (u32, u32)) -> Option<Result<Srgb, String>>;
+
+#[cfg(exact_linux_images)]
+pub const fn decoder<P: super::api::Operations>() -> Option<super::interface::Decode> {
+    if P::IMAGE_DECODER.is_some() {
+        Some(decode::<P>)
+    } else {
+        None
+    }
+}
+
+#[cfg(exact_linux_images)]
+unsafe extern "C" fn decode<P: super::api::Operations>(
+    bytes: *const u8,
+    length: usize,
+    width: u32,
+    height: u32,
+    owner: *mut c_void,
+    give: super::interface::Pixels,
+    refuse: unsafe extern "C" fn(*mut c_void, Text),
+) -> bool {
+    // SAFETY: the program lends the file until return and copies the answer in give.
+    catch_unwind(|| {
+        let bytes = unsafe { std::slice::from_raw_parts(bytes, length) };
+        match P::IMAGE_DECODER.unwrap()(bytes, (width, height)) {
+            None => {}
+            Some(Err(reason)) => unsafe { refuse(owner, Text::new(&reason)) },
+            Some(Ok(p)) => unsafe {
+                give(
+                    owner,
+                    p.natural.0,
+                    p.natural.1,
+                    p.width,
+                    p.height,
+                    p.rgba.as_ptr(),
+                    p.rgba.len(),
+                )
+            },
+        }
+    })
+    .is_ok()
 }

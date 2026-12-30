@@ -8,6 +8,7 @@ license = "MIT"
 capture = []
 test-files = []
 edits = []
+text-cursor = []
 
 [dependencies]
 exact-gpu-device = { path = "../device" }

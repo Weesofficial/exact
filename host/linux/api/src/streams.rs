@@ -112,8 +112,8 @@ pub(super) fn only(app: &App, plan: &Plan) -> bool {
     })
 }
 
-/// Whether only `streams` use this source, without a secret. The reader of a stream sends its
-/// headers. No other request of a desktop window has any, and only an account fills a secret.
+/// A stream can set its own Accept header when no ordinary read shares the source.
+/// Only an account can fill a secret.
 pub fn sends_headers(streams: &str, plan: &Plan, request: &FetchesRow) -> bool {
     let mut headers = plan.fetch_parts(request.headers);
     only_streamed(streams, plan, request) && headers.all(|(_, value)| !value.contains("{secret:"))

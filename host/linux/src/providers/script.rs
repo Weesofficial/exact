@@ -1,16 +1,16 @@
 //! Run app.ts beside the packages that it calls, on one thread per window (LLP 1231.000 D29).
 //! A call of app.ts can wait for a package while the thread runs other calls.
-use super::{arrays::Typed, Gate};
+use super::{arrays::Typed, stream::NO_VALUE, Gate, Line};
 use crate::{
     answer::{Mail, Mailbox},
     worker::QUEUE_CAPACITY,
     Answer,
 };
-use exact_engine_api::Reply;
+use exact_engine_api::{CallFailure, Reply};
 use exact_js_ibex::{
     carrier::{
         arrays::{framed, split},
-        LocalCall,
+        LocalCall, LocalRequest, CLOSE, NEXT,
     },
     IbexAppCarrier,
 };
@@ -54,20 +54,24 @@ impl Script {
             .spawn(move || {
                 let opened = IbexAppCarrier::from_plan(plan, module, Default::default());
                 let _ = ready.send(opened.as_ref().map(|_| ()).map_err(Clone::clone));
-                let Ok(app) = opened.map(IbexAppCarrier::with_local_arrays) else {
+                let Ok(app) = opened else {
                     return;
                 };
+                let again = wake.clone();
                 let replies = Arc::<Mailbox>::default();
                 replies.wake_with(Box::new(move || {
                     let _ = wake.send(Message::Replied);
                 }));
                 let running = Running {
-                    app,
+                    app: app.with_local_arrays().with_local_streams(),
                     gate: packages,
                     replies,
                     live: calls,
                     requests: 0,
                     waiting: BTreeMap::new(),
+                    streams: BTreeMap::new(),
+                    asked: Vec::new(),
+                    again,
                     calls: BTreeMap::new(),
                 };
                 running.serve(&messages);
@@ -120,6 +124,12 @@ struct Running {
     calls: BTreeMap<u64, (Answer, LocalCall)>,
     /// What each package call answers.
     waiting: BTreeMap<u64, Waiting>,
+    /// The streams that functions read.
+    streams: BTreeMap<u64, Subscription>,
+    /// The streams whose reader has asked for a value since the last turn.
+    asked: Vec<u64>,
+    /// Comes back to `asked` after the messages that already wait.
+    again: mpsc::Sender<Message>,
 }
 
 struct Waiting {
@@ -127,6 +137,35 @@ struct Waiting {
     request: u64,
     /// The operation, if its arguments and its reply have arrays beside them.
     typed: Option<Typed>,
+}
+
+/// A stream that a function reads. It takes one value for each request, so the others wait in
+/// the line as `module.contract` says.
+struct Subscription {
+    call: u64,
+    /// The request that opened the stream, which names it for the script.
+    opened: u64,
+    /// The request that waits for a value.
+    request: Option<u64>,
+    line: Option<Arc<Line>>,
+    ended: Option<Result<(), CallFailure>>,
+    typed: Option<Typed>,
+}
+
+impl Subscription {
+    /// The reply to the request that waits, and whether it is the last.
+    fn next(&self) -> Option<(Result<Vec<u8>, CallFailure>, bool)> {
+        if let Some(value) = self.line.as_ref().and_then(|line| line.pop()) {
+            let value = value.and_then(|value| match &self.typed {
+                Some(typed) => typed.sent(&value),
+                None => Ok(Value::list(vec![value]).to_bytes()),
+            });
+            let last = value.is_err();
+            return Some((value.map_err(refused), last));
+        }
+        let end = self.ended.clone()?;
+        Some((end.map(|()| Value::list(Vec::new()).to_bytes()), true))
+    }
 }
 
 impl Running {
@@ -150,6 +189,7 @@ impl Running {
                         answer.discard();
                     }
                     self.waiting.retain(|_, waiting| waiting.call != key);
+                    self.streams.retain(|_, stream| stream.call != key);
                 }
                 Message::Closed => {
                     let calls = self.calls.into_values();
@@ -161,25 +201,92 @@ impl Running {
 
     fn resume(&mut self) {
         for mail in self.replies.take(true) {
-            let Mail::Called(package, result) = mail else {
-                continue;
+            let (package, result) = match mail {
+                Mail::Called(package, result) => (package, result),
+                Mail::Sent(package, line) => {
+                    if let Some(stream) = self.streams.get_mut(&package) {
+                        stream.line = Some(line);
+                        self.deliver(package);
+                    }
+                    continue;
+                }
+                _ => continue,
             };
+            if let Some(stream) = self.streams.get_mut(&package) {
+                stream.ended = Some(match result {
+                    // The last value was in the line too.
+                    Ok(_) => Ok(()),
+                    Err(e) if e.message == NO_VALUE => Ok(()),
+                    Err(e) => Err(e),
+                });
+                self.deliver(package);
+                continue;
+            }
             let Some(waiting) = self.waiting.remove(&package) else {
-                continue;
-            };
-            // The function can have answered without waiting for this package.
-            let Some((answer, mut call)) = self.calls.remove(&waiting.call) else {
                 continue;
             };
             let result = match waiting.typed {
                 Some(typed) => result.and_then(|value| typed.reply(&value).map_err(refused)),
                 None => result,
             };
-            match call.complete_reply(waiting.request, result) {
-                Ok(()) => self.advance(answer, call, false),
-                Err(e) => self.finish(answer, Reply::Called(Err(refused(e)))),
-            }
+            self.complete(waiting.call, waiting.request, result);
         }
+        for package in std::mem::take(&mut self.asked) {
+            self.deliver(package);
+        }
+    }
+
+    /// Give a function the reply to one of its requests.
+    fn complete(&mut self, call: u64, request: u64, result: Result<Vec<u8>, CallFailure>) {
+        // The function can have answered without waiting for it.
+        let Some((answer, mut call)) = self.calls.remove(&call) else {
+            return;
+        };
+        match call.complete_reply(request, result) {
+            Ok(()) => self.advance(answer, call, false),
+            Err(e) => self.finish(answer, Reply::Called(Err(refused(e)))),
+        }
+    }
+
+    /// Give the reader of a stream what it has asked for, if that is there.
+    fn deliver(&mut self, package: u64) {
+        let Some(stream) = self.streams.get_mut(&package) else {
+            return;
+        };
+        let Some((reply, last)) = stream.request.and_then(|_| stream.next()) else {
+            return;
+        };
+        let (call, request) = (stream.call, stream.request.take());
+        if last {
+            self.close(package);
+        }
+        self.complete(call, request.expect("a request waits"), reply);
+    }
+
+    fn close(&mut self, package: u64) {
+        if self.streams.remove(&package).is_some() {
+            self.gate.cancel(package);
+        }
+    }
+
+    /// The reader of a stream of `call` asks for a value, or closes the stream.
+    fn read(&mut self, call: u64, request: &LocalRequest) {
+        let opened = split(&request.args).ok();
+        let opened = opened.and_then(|(_, args)| Value::from_bytes(args).ok());
+        let mut streams = self.streams.iter_mut();
+        let found = streams.find(|(_, stream)| {
+            let number = Value::Number(stream.opened as f64);
+            stream.call == call && opened.as_ref() == Some(&number)
+        });
+        let Some((&package, stream)) = found else {
+            return;
+        };
+        if request.operation == CLOSE {
+            return self.close(package);
+        }
+        stream.request = Some(request.id);
+        self.asked.push(package);
+        let _ = self.again.send(Message::Replied);
     }
 
     /// Give the function's value, or send what it asks of packages. A press reaches the calls
@@ -190,6 +297,10 @@ impl Running {
         }
         let key = answer.key();
         for request in call.take_requests() {
+            if matches!(&*request.operation, NEXT | CLOSE) {
+                self.read(key, &request);
+                continue;
+            }
             self.requests += 1;
             let package = FROM_SCRIPT | self.requests;
             let mut reply = Answer::to(package, self.replies.clone());
@@ -214,12 +325,24 @@ impl Running {
                     Ok((given.into_iter().map(<[u8]>::to_vec).collect(), args))
                 }),
             };
-            let waiting = Waiting {
-                call: key,
-                request: request.id,
-                typed,
-            };
-            self.waiting.insert(package, waiting);
+            if export.is_some_and(|export| export.stream.is_some()) {
+                let stream = Subscription {
+                    call: key,
+                    opened: request.id,
+                    request: Some(request.id),
+                    line: None,
+                    ended: None,
+                    typed,
+                };
+                self.streams.insert(package, stream);
+            } else {
+                let waiting = Waiting {
+                    call: key,
+                    request: request.id,
+                    typed,
+                };
+                self.waiting.insert(package, waiting);
+            }
             let (given, args) = match args {
                 Ok((given, Value::List(args))) => (given, args),
                 Ok(_) => {
@@ -249,6 +372,11 @@ impl Running {
     }
 
     fn finish(&mut self, answer: Answer, reply: Reply) {
+        // A function can answer before it has read a stream to its end.
+        let open = self.streams.iter();
+        let open = open.filter(|(_, stream)| stream.call == answer.key());
+        let open: Vec<_> = open.map(|(&package, _)| package).collect();
+        open.into_iter().for_each(|package| self.close(package));
         if self.live.lock().unwrap().remove(&answer.key()).is_none() {
             return answer.discard();
         }
@@ -258,8 +386,8 @@ impl Running {
     }
 }
 
-fn refused(message: String) -> exact_engine_api::CallFailure {
-    exact_engine_api::CallFailure::new(exact_engine_api::CallFailureKind::Unavailable, message)
+fn refused(message: String) -> CallFailure {
+    CallFailure::new(exact_engine_api::CallFailureKind::Unavailable, message)
 }
 
 #[cfg(test)]

@@ -78,6 +78,30 @@ impl Parked {
 }
 
 impl Store {
+    #[cfg(feature = "decorations")]
+    pub fn decorate(&self, text: &str, mut runs: Vec<crate::Decoration>) -> Result<bool> {
+        if !self.multiline {
+            for run in &mut runs {
+                run.bold = false;
+                run.italic = false;
+                if let Some(style) = &mut run.source {
+                    style.normal = false;
+                    style.weight = None;
+                }
+            }
+        }
+        let changed = self
+            .document
+            .borrow_mut()
+            .decorate(text, runs)
+            .map_err(super::position)?;
+        if changed {
+            self.invalidate_layout();
+            self.request_repaint()?;
+        }
+        Ok(changed)
+    }
+
     pub fn typeface(&self) -> Option<Typeface> {
         self.typeface.borrow().clone()
     }

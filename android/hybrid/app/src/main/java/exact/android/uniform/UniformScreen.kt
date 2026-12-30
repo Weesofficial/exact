@@ -57,7 +57,9 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
     /** Whether the window has drawn the page since its buffers were given back. */
     private var drew = true
     private val field = FieldPlacement()
-    /** Stands for the text fields that show and where they are. */
+    /** The text fields in scrollers, of which a whole frame has pictures. */
+    val fields = FieldPictures()
+    /** Stands for the other text fields that show and where they are. */
     private var places = 0
     /** Until when the canvas draws the page itself. */
     private var until = 0L
@@ -193,6 +195,8 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
         drew = true
         asked = false
         host.redraw()
+        // Not now, as the host can be placing its fields.
+        host.post { host.fieldHost?.settle() }
     }
 
     /**
@@ -249,6 +253,9 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
             fieldsAreStill(scene)
     }
 
+    /** Whether an accessibility service can read where the views of the fields are, which a scroll of whole frames leaves behind. */
+    private val isRead get() = host.fieldHost?.axManager?.isEnabled == true
+
     private fun isKeyboardUp() =
         Build.VERSION.SDK_INT >= 30 && host.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
 
@@ -285,17 +292,26 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
     }
 
     /**
-     * Whether each text field that shows is in no scroller, and is where and as it was at the last call. The window draws
-     * a field over the whole frames, and nothing keeps one that moves in step with them. A keyboard that is up moves the
-     * fields when it goes.
+     * Whether each text field that shows is where and as it was at the last call, or is one in a scroller that a picture
+     * can stand for. The window draws any other over the whole frames, and nothing keeps one that moves in step with them.
+     * A keyboard that is up moves the fields when it goes.
      */
     private fun fieldsAreStill(scene: SceneState): Boolean {
+        fields.clear()
         val before = places
         places = 0
         for (id in scene.editableIds) {
             val node = scene.nodeById(id) ?: continue
             if (node.isCovered || !field.resolve(scene, node, 0, host.primitives.density) { host.gestureTransform(it) }) continue
-            if (field.port != 0 || isKeyboardUp()) return false
+            if (isKeyboardUp()) return false
+            if (field.port != 0) {
+                fields.add(id)
+                if (field.left >= field.right || field.top >= field.bottom) continue
+                val editor = host.fieldHost?.bindings?.get(id)?.view ?: continue
+                if (!editor.isStill || field.scale != 1f || field.scaleY != 1f || isRead) return false
+                fields.show(editor)
+                continue
+            }
             places = places * 31 + id
             for (part in floatArrayOf(
                 field.x, field.y, node.width, node.height, field.scale, field.scaleY, field.alpha,

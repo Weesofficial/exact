@@ -5,7 +5,7 @@ use crate::capsec::{
 };
 use crate::download;
 use crate::upload;
-use crate::{CapSecResolver, IbexAppCarrier, IbexEngine};
+use crate::{carrier::InstallHttp, CapSecResolver, IbexEngine};
 use exact_service_authority::CapSecSession;
 use exact_service_http::download::Written;
 use exact_service_http::upload::{Progress, RequestBody};
@@ -381,23 +381,22 @@ impl CapabilityResolver for Resolver {
     }
 }
 
-pub(super) type Install = fn(&mut IbexEngine, &IbexAppCarrier) -> Option<Arc<Mutex<Exchanges>>>;
+pub(super) type Install =
+    fn(&mut IbexEngine, &InstallHttp, CapSecResolver) -> Arc<Mutex<Exchanges>>;
 
 impl IbexActorRuntime {
     /// Enable only on a worker that dispatches and cancels actor requests.
     pub fn enable_http(&mut self) {
-        self.install_http = Some(|engine, app| {
-            let http = app.install_http.as_ref()?;
-            let session = http.session.clone();
+        self.install_http = Some(|engine, http, policy| {
             engine.allow_fetch_profile();
             let exchanges = Arc::default();
             engine.install_resolver(Resolver {
-                policy: CapSecResolver::new(session.clone()),
-                session,
+                policy,
+                session: http.session.clone(),
                 replies: http.replies,
                 exchanges: Arc::clone(&exchanges),
             });
-            Some(exchanges)
+            exchanges
         });
     }
 

@@ -543,6 +543,21 @@ impl LiveRows {
         }
     }
 
+    /// Add what the rows of another part of the view need.
+    pub fn include(&mut self, other: Self) {
+        self.image |= other.image;
+        self.media |= other.media;
+        self.needs_href |= other.needs_href;
+        self.shortcuts |= other.shortcuts;
+        self.motion |= other.motion;
+        self.exits |= other.exits;
+        self.symbols |= other.symbols;
+        self.artwork |= other.artwork;
+        self.file_mask |= other.file_mask;
+        self.kept |= other.kept;
+        self.lines |= other.lines;
+    }
+
     fn has_image(self) -> bool {
         self.image || self.symbols
     }

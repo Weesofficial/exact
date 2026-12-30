@@ -62,15 +62,12 @@ pub(super) fn check_standalone(
             .filter(|(m, _)| m.json.pointer("/host/ios/extensions").is_some())
         {
             if !source_ios {
-                return Err("host.ios.extensions needs a standalone iOS build with the direct profile. Omit host packs and use `--sdk simulator` or `--sdk device --unsigned`. Sign device bundles separately.".into());
-            }
-            if signed {
-                return Err("For host.ios.extensions, run `exact build ios --sdk device --unsigned` and sign compiled extensions separately before signing the app.".into());
+                return Err(format!("host.ios.extensions needs a standalone iOS build with the direct profile. Omit host packs. {STANDALONE_BUILD}"));
             }
             let id = exact_apple_stamp::plist::declared_bundle_id(manifest)
                 .ok_or("Set app.id before using host.ios.extensions.")?;
             let sdk = if request.verb == "build" {
-                exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?
+                exact_apple_stamp::classify::standalone_sdk(arg("sdk"), device_build)?
             } else {
                 exact_apple_stamp::SdkTarget::parse(arg("sdk").unwrap_or("simulator"))
                     .map_err(|error| error.message)?

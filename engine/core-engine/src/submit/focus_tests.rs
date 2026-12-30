@@ -707,7 +707,7 @@ fn a_canvas_asks_for_the_keyboard_while_its_input_mode_is_text() {
         assert_eq!(asks(&mut host, "bound"), typing);
         assert_eq!(
             asks(&mut host, "terminal"),
-            cfg!(exact_android_surface_ime) && typing
+            cfg!(any(exact_apple_world, exact_android_surface_ime)) && typing
         );
         assert!(asks(&mut host, "release"));
         for id in ["deaf", "plain", "box"] {

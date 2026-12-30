@@ -89,14 +89,14 @@ public final class ExactAppSurface extends ExactWorldSurface implements TextureV
         }
     }
 
-    private static native void nativePointer(long handle, int action, int slot, float x, float y);
+    private static native void nativePointer(long handle, int action, int slot, float x, float y, int tool, int buttons, int meta);
     private static native void nativePinch(long handle, int action, float x, float y, float scale);
     private static native void nativeWheel(long handle, float x, float y, float dx, float dy, int meta);
     private static native boolean nativeTyped(long handle, String code, String key, int meta, boolean down);
 
-    public void pointer(int action, int slot, float x, float y) {
+    public void pointer(int action, int slot, float x, float y, int tool, int buttons, int meta) {
         synchronized (handleLock) {
-            if (handle != 0) nativePointer(handle, action, slot, x, y);
+            if (handle != 0) nativePointer(handle, action, slot, x, y, tool, buttons, meta);
         }
     }
 

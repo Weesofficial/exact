@@ -100,25 +100,19 @@ internal fun ExactActivity.dispatchHttp(r: DecodedHttpRequest) {
             if (sessionHandle == 0L) httpCoordinator.tracker.clear() else task()
         }
     }
-    fun refuse() {
-        Native.failHttp(sessionHandle, r.id, HTTP_FAIL_REFUSED,
-            "Sign in and check the API origin in auth.resource", nowMs())
-        scheduleOnOwner { drainOwner() }
-    }
-    // A marker left after the session checked its seal belongs to an earlier login.
-    if (EXACT_LOCAL_CALLS && r.headers.any { '\u0001' in it.second || "{secret:" in it.second }) return refuse()
     val url = preloadCache.rewriteOrigin(r.url)
-    val needsBearer = EXACT_LOCAL_CALLS && r.headers.any { it.second.startsWith('\u0000') }
-    val headers = if (needsBearer) {
-        r.headers.map { (key, value) ->
-            if (!value.startsWith('\u0000')) return@map key to value
-            val bearer = if (key.equals("Authorization", true)) {
-                localCalls?.authorization(value.substring(1), url)
-            } else null
-            if (bearer == null) return refuse()
-            key to bearer
-        }
-    } else r.headers
+    if (EXACT_LOCAL_CALLS && dispatchBearer(r, url, scheduleOnOwner)) return
+    sendHttp(r, url, scheduleOnOwner, r.headers, null, false)
+}
+
+internal fun ExactActivity.sendHttp(
+    r: DecodedHttpRequest,
+    url: String,
+    scheduleOnOwner: (() -> Unit) -> Unit,
+    headers: List<Pair<String, String>>,
+    receive: ((HttpReply, (HttpReply) -> Unit) -> Unit)?,
+    needsBearer: Boolean,
+) {
     val picture = SOURCE_PICTURES && r.picture
     val preloaded = if (picture || needsBearer) null else preloadCache.take(r.method, r.url, r.headers, r.body)
     val priority = if (r.method.equals("GET", true) || r.method.equals("HEAD", true)) {
@@ -126,6 +120,7 @@ internal fun ExactActivity.dispatchHttp(r: DecodedHttpRequest) {
     } else {
         HTTP_PRIORITY_HIGH
     }
+    val read = receive ?: if (SOURCE_PICTURES && picture) readPicture(r.id) else null
     httpCoordinator.dispatch(
         id = r.id,
         method = r.method,
@@ -138,6 +133,6 @@ internal fun ExactActivity.dispatchHttp(r: DecodedHttpRequest) {
         scheduleOwner = scheduleOnOwner,
         preload = preloaded ?: if (ROOT_SETTINGS && priority == HTTP_PRIORITY_HIGH) settingsSaved() else null,
         onAfterReply = { drainOwner() },
-        read = if (SOURCE_PICTURES && picture) readPicture(r.id) else null,
+        read = read,
     )
 }

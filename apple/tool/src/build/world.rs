@@ -252,8 +252,13 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
     }
     let world_type = format!("{world_type}.self");
     // A game beside the surfaces keeps the view that its world hears.
+    let surface = if selection.surface_editor {
+        "WritingSurface"
+    } else {
+        "SurfaceView"
+    };
     let drawn = format!(
-        "drawsSurface(worldSurface(snapshot?.row(id, .site))) ? SurfaceView.self : {world_type}"
+        "drawsSurface(worldSurface(snapshot?.row(id, .site))) ? {surface}.self : {world_type}"
     );
     let canvas_type = if selection.surfaces {
         &drawn
@@ -999,6 +1004,10 @@ pub(super) fn build_archive_with_options(
         target,
         "--message-format=json-render-diagnostics",
     ]);
+    let editor = given.editor && surface::has_drawer(worlds);
+    if editor {
+        cargo_args.extend(strings(&["--features", "exact-apple-world/editor"]));
+    }
     if given.capture {
         cargo_args.extend(strings(&["--features", "exact-apple-world/capture"]));
     }
@@ -1034,6 +1043,7 @@ pub(super) fn build_archive_with_options(
         (two_contacts, contact_header()),
         (surface::has_drawer(worlds), surface::header()),
         (given.capture, surface::CAPTURE_HEADER),
+        (editor, surface::EDITOR_HEADER),
     ]
     .into_iter()
     .filter_map(|(selected, header)| selected.then_some(header))

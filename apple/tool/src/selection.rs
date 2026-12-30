@@ -441,24 +441,24 @@ pub(crate) fn undo_button(plan: &Plan) -> bool {
     command_button(plan, "z", true)
 }
 
-/// Whether a button in the menu of a list copies its selection with Command-C.
-pub(crate) fn list_copy(plan: &Plan) -> bool {
+/// Whether a list menu button handles Copy or Cut.
+pub(crate) fn list_edit(plan: &Plan) -> bool {
     (plan.nodes.iter())
         .filter(|node| exact_core_plan::lists::takes_menu_keys(plan, node))
-        .any(|node| takes_command(plan, &node, "c", false))
+        .any(|node| takes_command(plan, &node, &["c", "x"], false))
 }
 
 fn command_button(plan: &Plan, letter: &str, allow_shift: bool) -> bool {
-    (plan.nodes.iter()).any(|node| takes_command(plan, &node, letter, allow_shift))
+    (plan.nodes.iter()).any(|node| takes_command(plan, &node, &[letter], allow_shift))
 }
 
 /// A computed shortcut can name a system command after launch.
-fn takes_command(plan: &Plan, node: &NodesRow, letter: &str, allow_shift: bool) -> bool {
+fn takes_command(plan: &Plan, node: &NodesRow, letters: &[&str], allow_shift: bool) -> bool {
     let matches = |chord: &str| {
         let parts: Vec<_> = chord.split('+').map(str::to_ascii_lowercase).collect();
         let command = |part: &String| matches!(part.as_str(), "meta" | "command" | "cmd");
         parts.split_last().is_some_and(|(key, held)| {
-            key == letter
+            letters.contains(&key.as_str())
                 && held.iter().any(command)
                 && held
                     .iter()

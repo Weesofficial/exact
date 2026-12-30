@@ -845,7 +845,8 @@ A check that names a box not yet remembered in its test is a syntax error. The t
 
 ### Steps that need a host
 
-Use `exact test web` to compare two regions of the presented page in one test.
+Use `exact test web` or [`exact test windows`](../../../docs/site/pages/testing.md) to compare two
+regions of the presented page in one test.
 Here the stage stays mounted while a drawing replaces the input.
 
 ```contract-test
@@ -859,9 +860,10 @@ test "The label stays in place" on web:
 
 `at X Y` gives nonnegative offsets from the top left of the target’s bounding box.
 `size WIDTH HEIGHT` gives positive dimensions. Use whole CSS pixels. The browser
-runs at 1× and rounds the crop’s origin to the nearest pixel. Keep both the
+runs at 1×. A Windows app runs at the scale of the display, and the comparison covers each
+physical pixel. Both round the crop’s origin to the nearest pixel. Keep both the
 requested and rounded regions inside the visible part of the target. For a box
-at a fractional position, leave a pixel of space at each edge.
+at a fractional position or a display at a fractional scale, leave a pixel of space at each edge.
 Give the first crop a unique name with `as NAME`.
 `matches NAME` compares an equally sized crop with that earlier one pixel by pixel.
 Optional `within N` permits a difference of up to N in each 8-bit channel, from 0

@@ -1091,17 +1091,7 @@ fn graphical_hosts_say_how_the_screen_is_turned() {
             };
             assert_eq!(check(&sized).exit_code, 0, "{host}");
             let out = check(&turned);
-            if ["web", "android", "ios", "macos"].contains(&host) {
-                assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-                continue;
-            }
-            assert_eq!(out.findings.len(), 1, "{host}: {:?}", out.findings);
-            let message = &out.findings[0].message;
-            assert!(
-                message.contains("The web, Android, iOS and macOS answer `orientationType` and `orientationAngle` so far.")
-                    && message.contains("`width > height`"),
-                "{host}: {message}"
-            );
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
     }
 }

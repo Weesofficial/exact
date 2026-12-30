@@ -14,12 +14,12 @@ use std::sync::{Arc, Mutex};
 
 /// A store that counts its operations and can be changed by another writer.
 #[derive(Default)]
-struct Store {
-    items: Mutex<BTreeMap<String, String>>,
-    operations: Mutex<usize>,
+pub(super) struct Store {
+    pub(super) items: Mutex<BTreeMap<String, String>>,
+    pub(super) operations: Mutex<usize>,
     /// Set the item to this before the next write, as another session would.
     racer: Mutex<Option<String>>,
-    unavailable: Mutex<bool>,
+    pub(super) unavailable: Mutex<bool>,
     /// Whether the store applies presence policies, and if so whether an unlock is there.
     presence: Mutex<Option<bool>>,
     /// The policy words each protected name was declared with.

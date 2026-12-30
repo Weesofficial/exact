@@ -387,3 +387,72 @@ fn kv_storage_calls_the_installed_module_in_a_confined_realm() {
         assert_eq!(Value::from_bytes(&reply.unwrap()).unwrap(), Value::str(""));
     }
 }
+
+#[test]
+fn an_actor_keeps_only_the_secrets_that_its_app_grants() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let write = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},
+          "dataActor":{"scope":"session-reset","sources":["resume"]}}"#,
+    );
+    write(
+        "app.contract",
+        r#"source profile() -> string:
+  url "https://api.example.test/me"
+  header "Authorization" "Bearer {secret:api.token}"
+component App:
+  resource me = profile() as shape string
+  resource account = resume() as shape string
+  view:
+    column:
+      text me
+      text account
+"#,
+    );
+    let author = |granted: &str, name: &str| {
+        write(
+            "app.ts",
+            &format!(
+                r#"import {{ read }} from "exact:secrets"
+export const grants = "secret.keep {granted}"
+export async function resume(): Promise<string> {{
+  return (await read("{name}")) === null ? "none" : "signed in"
+}}"#
+            ),
+        );
+    };
+    author("session.refresh", "session.refresh");
+    let (plan, map) = contract::compile_path_mapped(&dir.join("app.contract")).unwrap();
+    let build = |granted: &str, name: &str| {
+        author(granted, name);
+        resolve(dir, &plan, &map, true, false)
+    };
+    let bytes = build("session.refresh", "session.refresh")
+        .unwrap()
+        .unwrap();
+    assert!(bytes.starts_with(b"XAC1"));
+    assert_eq!(
+        exact_js_ibex::secret_grants(&bytes).unwrap(),
+        ["secret.keep session.refresh"]
+    );
+    for (granted, name, reason) in [
+        (
+            "session.refresh",
+            "session.access",
+            "missing a secret.keep grant",
+        ),
+        ("api.token", "api.token", "reserved by a request header"),
+    ] {
+        let refused = build(granted, name).unwrap_err();
+        assert!(
+            refused.contains(reason) && refused.contains(name),
+            "{refused}"
+        );
+    }
+}

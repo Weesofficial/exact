@@ -43,7 +43,13 @@ function visibleRows(id,threshold,kind/*development{*/,mismatch/*}else{*//*}deve
   });
   const forget=row=>{seen.unobserve(row);sizes.unobserve(row);rows.delete(row);shown.delete(row);flat.delete(row);};
   const read=changes=>{
-    const node=r.querySelector('#'+CSS.escape(id)),rail=node?.firstElementChild,box=rail?.dataset.k==='window-rail'?rail:node;
+    /*repeated{*/// In a page of an outlet or a row, a fixed `id` has its site and keys after it, as in `words@7:%5B...%5D`.
+    const name=CSS.escape(id);
+    const lists=[...r.querySelectorAll('#'+name+',[id^='+name+'\\@][id$="%5D"]')];
+    // The open page comes after the pages that it covers.
+    const node=lists.findLast(n=>!n.closest('[inert]'))??lists.at(-1);
+    /*}else{*/const node=r.querySelector('#'+CSS.escape(id));/*}repeated*/
+    const rail=node?.firstElementChild,box=rail?.dataset.k==='window-rail'?rail:node;
     if(node===list&&changes&&!changes.some(c=>c.target===box||c.target.parentNode===box))return;
     if(node!==list){[...rows.keys()].forEach(forget);if(list)seen.unobserve(list);list=node;}
     if(!list)return answer(null);
@@ -70,7 +76,7 @@ function visibleRows(id,threshold,kind/*development{*/,mismatch/*}else{*//*}deve
   (visibleRows.all||=[]).push(watch);
   queueMicrotask(()=>{
     if(hidden)return;
-    tree.observe(r,{childList:true,subtree:true,attributes:true,attributeFilter:['data-k','id']});
+    tree.observe(r,{childList:true,subtree:true,attributes:true,attributeFilter:['data-k','id'/*repeated{*/,'inert'/*}else{*//*}repeated*/]});
     read();
   });
   return watch;

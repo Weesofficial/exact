@@ -118,6 +118,12 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
             "remove {name}(). Frames cannot answer it. Pass the value to a root action"
         ));
     }
+    if exact_core_plan::plan_reads_orientation(plan) {
+        return Err(
+            "remove orientationType and orientationAngle. A frame has no display. Compare width with height"
+                .into(),
+        );
+    }
     if !plan.sounds.is_empty() {
         return Err("remove the sounds. Frames play none".into());
     }

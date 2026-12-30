@@ -41,7 +41,7 @@ pub(crate) fn test(request: &Request) -> exact_op::Outcome {
         #[cfg(not(windows))]
         return exact_op::Outcome::refused(vec![exact_diag::Diagnostic::new(
             exact_diag::ids::CLI_HOST_UNSUPPORTED,
-            "Run `exact test windows` on Windows x64 with the Windows host source and C++ build tools. For a hostless test, run `exact test --target windows`.",
+            "Run `exact test windows` on Windows with the Windows host source and C++ build tools. For a hostless test, run `exact test --target windows`.",
         )]);
     }
     #[cfg(unix)]

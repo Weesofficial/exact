@@ -16,8 +16,7 @@ const APPLE_WEB_LINUX: Hosts = (
 );
 const APPLE_AND_ANDROID: Hosts = (&["ios", "macos", "android"], "an iOS, macOS or Android");
 
-/// The hosts that know which pages are on screen.
-const PAGES: Hosts = (
+const APP_HOSTS: Hosts = (
     &["ios", "macos", "android", "linux", "windows", "web"],
     "an iOS, macOS, Android, Linux, Windows or web",
 );
@@ -63,13 +62,10 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         hosts: APPLE_WEB_LINUX,
         used: exact_core_plan::folder_input,
         site: |sites| sites.folder_input,
-        message: "cannot choose a folder in a file input. On Android, replace `webkitdirectory` with `multiple` so that a person can choose the files",
+        message: "cannot choose a folder in a file input. Replace `webkitdirectory` with `multiple` to choose individual files",
     },
     AppleOnly {
-        hosts: (
-            &["ios", "macos", "web", "linux", "android"],
-            "an iOS, macOS, Linux, Android or web",
-        ),
+        hosts: APP_HOSTS,
         used: exact_core_plan::computed_accept,
         site: |sites| sites.computed_accept,
         message: "cannot read a computed `accept` in a file input. Remove the file input",
@@ -279,14 +275,14 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode` and call `blur()` from a Done button",
     },
     AppleOnly {
-        hosts: PAGES,
+        hosts: APP_HOSTS,
         used: |plan| plan.covered_slot().is_some(),
         site: |sites| sites.visit_visible,
         message: "cannot tell with `visitVisible()` whether a page is on screen. Move the task or request to the root component and compare `top(nav).name` in its `when`",
     },
     // For a child on the page, only the source map identifies its placement.
     AppleOnly {
-        hosts: PAGES,
+        hosts: APP_HOSTS,
         used: |plan| plan.component_def_timers.iter().any(|row| plan.visit_timers(row.def)),
         site: |sites| sites.page_task,
         message: "cannot run a task in a component on a route screen. Move the task and the state that it uses to the root component, `provide` them there and take them with `inject` (`contract vocab task`)",

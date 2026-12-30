@@ -41,6 +41,27 @@ const PLAIN: &str = "component App:
         row:
           text \"Tan\"
           image \"assets/tan.png\" height=40 alt=\"\"\n";
+/// A list of green rows with gold fields, the text of which changes by itself, but not so often that
+/// `uiautomator` gets no answer. That waits until nothing has changed for a second.
+fn list() -> String {
+    let mut page = String::from(
+        "component App:
+  state count = 0
+  action more():
+    count = count + 1
+  task counts mount:
+    every(3000, more)
+  view:
+    column width=\"100%\" height=\"100%\" overflow-y=\"auto\" background-color=\"#00ff00\":\n",
+    );
+    for row in 0..60 {
+        page += &format!(
+            "      input value=`Row {row} ${{count}}` readonly=true aria-label=\"Row {row}\" width=\"100%\" height=44 \
+    margin-bottom=20 flex-shrink=0 color=\"#000000\" background-color=\"#ffcc00\" border=\"none\"\n"
+        );
+    }
+    page
+}
 /// A view of Android's in the app.
 const TONE: [&str; 2] = [
     "module:\n  view tone-box:\n    prop words: string\n",
@@ -280,7 +301,9 @@ fn the_drawing_is_where_the_host_says() {
         let x = screen.width as i32 * 9 / 10;
         (top..).find(|y| screen.at(x, *y) != [255, 0, 0]).unwrap() - top
     };
-    assert_eq!(ends(&Screen::take(serial)), row);
+    // At some densities a row ends within a pixel.
+    let is_whole = || (ends(&Screen::take(serial)) - row).abs() <= 1;
+    assert!(is_whole());
     // What is over the list is not here.
     let x = Screen::take(serial).width / 10;
     let touch = |does: &str, y: i32| format!("input motionevent {does} {x} {}", top + y);
@@ -292,7 +315,7 @@ fn the_drawing_is_where_the_host_says() {
     assert!(stretched > row + 2, "{stretched} and {row}");
     assert!(adb(serial, &["shell", &touch("UP", row / 2 + 5 * row)]).0);
     let end = Instant::now() + Duration::from_secs(5);
-    while ends(&Screen::take(serial)) != row {
+    while !is_whole() {
         assert!(Instant::now() < end, "it stays stretched");
     }
 
@@ -335,7 +358,7 @@ fn the_drawing_is_where_the_host_says() {
     let tan = root.join("web/tests/pictures/assets/thumb.png");
     fs::copy(tan, app.join("assets/tan.png")).unwrap();
     let turned = Turned::new(serial);
-    let _opened = open(serial, &app);
+    let opened = open(serial, &app);
     let shows = || check(serial, [("Purple", PURPLE), ("Ada", PURPLE)]);
     // Until the page shows, the layer can be another app's.
     shows();
@@ -354,4 +377,47 @@ fn the_drawing_is_where_the_host_says() {
     check(serial, [("Away", PURPLE)]);
     tap(serial, "swap");
     check(serial, [("Tan", TAN)]);
+    drop(opened);
+
+    // The fields of a list are in its whole frames, and the window draws none while the list scrolls.
+    fs::write(app.join("app.contract"), list()).unwrap();
+    let _opened = open(serial, &app);
+    let [[left, top, right, bottom]] = find(serial, ["text=\"Row 5 "]);
+    let (end, height) = (right - 20, bottom - top);
+    let gold = |screen: &Screen| {
+        let rows = (top - 4 * height..top + 4 * height).filter(|y| screen.at(end, *y) == GOLD);
+        rows.count() as i32
+    };
+    let before = gold(&Screen::take(serial));
+    assert!(before > 4 * height, "{before} of {height}");
+    // Android's accessibility has just read the page, and the canvas draws the fields for that.
+    std::thread::sleep(Duration::from_secs(2));
+    let scroll = format!(
+        "dumpsys gfxinfo {PKG} reset > /dev/null; input swipe {left} {bottom} {left} {} 300; sleep 2; \
+    dumpsys gfxinfo {PKG} | grep 'Total frames rendered'",
+        top - 4 * height
+    );
+    let (_, drawn, _) = adb(serial, &["shell", &scroll]);
+    let frames: u32 = drawn.trim().rsplit(' ').next().unwrap().parse().unwrap();
+    assert!(frames < 10, "the window has drawn {frames} frames");
+    let after = Screen::take(serial);
+    assert!(
+        (gold(&after) - before).abs() <= height,
+        "{} and {before}",
+        gold(&after)
+    );
+
+    // Their words change there.
+    let words = |screen: &Screen| {
+        let rows = top - 4 * height..top + 4 * height;
+        let all = rows.flat_map(|y| (left..end).map(move |x| [x, y]));
+        all.map(|[x, y]| screen.at(x, y)).collect::<Vec<_>>()
+    };
+    let end = Instant::now() + Duration::from_secs(10);
+    while words(&Screen::take(serial)) == words(&after) {
+        assert!(
+            Instant::now() < end,
+            "the words of the fields stay the same"
+        );
+    }
 }

@@ -1,13 +1,19 @@
 import UIKit
 
-@MainActor func reorderCredit(_ owner: SessionView, _ id: UInt32) -> UIEdgeInsets {
-  owner.scrollInsets.applied[id]?.credit ?? .zero
-}
-@MainActor @inline(__always) func prepareKeyboardHost(_ screen: ScreenController) {
-  KeyboardHost.ensure(on: screen) { view in
-    view.rested.append(FoldHost.sampleKeyboardHeight(of: view))
+#if FIELD
+  @MainActor func reorderCredit(_ owner: SessionView, _ id: UInt32) -> UIEdgeInsets {
+    owner.scrollInsets.applied[id]?.credit ?? .zero
   }
-}
+  @MainActor @inline(__always) func prepareKeyboardHost(_ screen: ScreenController) {
+    KeyboardHost.ensure(on: screen) { view in
+      view.rested.append(FoldHost.sampleKeyboardHeight(of: view))
+    }
+  }
+#else
+  @MainActor func prepareKeyboardHost(_ screen: ScreenController) {
+    KeyboardHost.ensure(on: screen)
+  }
+#endif
 @MainActor @inline(__always) func recordKeyboardLayout(
   _ screen: ScreenController, _ base: CGRect, _ minY: CGFloat?
 ) {

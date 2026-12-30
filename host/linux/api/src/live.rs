@@ -168,6 +168,9 @@ pub(super) fn check_services(
         {
             return Err(presenter::KEYDOWN_REFUSAL.into());
         }
+        if !providers.is_empty() && exact_core_plan::plan_reads_orientation(p) {
+            return Err(presenter::TURN_REFUSAL.into());
+        }
         let mut arities = BTreeMap::new();
         for (name, arity) in providers {
             if arities.insert(name.as_str(), *arity).is_some() {

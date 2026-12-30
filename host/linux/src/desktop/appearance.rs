@@ -21,6 +21,8 @@ pub(super) struct Seen {
     pub system: System,
     /// The window fills its display.
     pub full: bool,
+    /// The display is turned this way, as `exact_plan::orientation::SCREEN` bits.
+    pub turn: u32,
     /// How far the window has scrolled its page to the right and down.
     pub page: [f32; 2],
 }
@@ -30,6 +32,7 @@ impl Seen {
         match *action {
             Action::Appearance(system) => self.system = system,
             Action::Screen(full) => self.full = full,
+            Action::Turned(turn) => self.turn = turn,
             Action::Page(at) => self.page = at,
             _ => {}
         }
@@ -41,6 +44,7 @@ impl Seen {
             dark: self.system.dark,
             reduced: self.system.reduced,
             pointers: self.system.pointers,
+            screen: self.turn,
             page: self.page,
         }
     }

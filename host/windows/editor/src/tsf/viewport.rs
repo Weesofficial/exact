@@ -163,6 +163,16 @@ impl Paragraph {
         })
     }
 
+    #[cfg(feature = "decorations")]
+    pub(super) fn background(
+        &self,
+        span: &crate::Decoration,
+        view: &Layout,
+    ) -> Result<Vec<DWRITE_HIT_TEST_METRICS>> {
+        let range = self.start + span.range.start..self.start + span.range.end;
+        Ok(self.runs(&range, view)?.0)
+    }
+
     fn runs(
         &self,
         at: &Range<usize>,
@@ -226,6 +236,8 @@ pub(super) struct Layout {
 
 struct Builder<'a> {
     source: Rope,
+    #[cfg(feature = "decorations")]
+    runs: Option<std::sync::Arc<Vec<crate::Decoration>>>,
     #[cfg(feature = "markdown")]
     markdown: Option<crate::Markdown>,
     cache: [Option<&'a Layout>; 3],
@@ -302,6 +314,19 @@ impl<'a> Builder<'a> {
             #[cfg(feature = "markdown")]
             if let Some(markdown) = &mut self.markdown {
                 return markdown.line(number);
+            }
+            #[cfg(feature = "decorations")]
+            if let Some(runs) = self.runs.as_ref().filter(|_| text.len() != 0) {
+                let end = start + text.len();
+                let first = runs.partition_point(|run| run.range.end <= start);
+                return runs[first..]
+                    .iter()
+                    .take_while(|run| run.range.start < end)
+                    .map(|run| crate::Decoration {
+                        range: run.range.start.max(start) - start..run.range.end.min(end) - start,
+                        ..run.clone()
+                    })
+                    .collect();
             }
             match &text {
                 Text::Local(units) => (self.renderer.decorate)(number, units),
@@ -411,6 +436,8 @@ impl Layout {
         let (source, selection, revision) = (doc.text.clone(), doc.selection(), doc.revision());
         #[cfg(feature = "markdown")]
         let markdown = doc.markdown();
+        #[cfg(feature = "decorations")]
+        let runs = doc.runs.clone();
         drop(doc);
         let (_, active_end) = store.anchor_and_caret(&selection);
         // Reflow can retire every layout while the reader is several
@@ -517,6 +544,8 @@ impl Layout {
             .map(|p| p.number)
             .unwrap_or_else(|| source.char_to_line(source.utf16_cu_to_char(caret)));
         let mut builder = Builder {
+            #[cfg(feature = "decorations")]
+            runs,
             source,
             #[cfg(feature = "markdown")]
             markdown,

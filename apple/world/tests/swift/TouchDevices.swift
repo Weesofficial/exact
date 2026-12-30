@@ -21,6 +21,7 @@ final class SurfaceView: PressReceiver {
   let input = SurfaceInput()
   var acceptsInput = true
   var isShader = false
+  var wantsText = false
   var handle: OpaquePointer? { OpaquePointer(Unmanaged.passUnretained(self).toOpaque()) }
   func leaves(_ delta: CGPoint) -> Bool { false }
 }

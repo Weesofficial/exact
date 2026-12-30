@@ -524,6 +524,11 @@ fn root_data(plan: &Plan) -> bool {
         && plan.derives.iter().all(|d| d.owner.is_none())
 }
 
+/// Whether [`emit`] prints the rows of this list.
+pub(crate) fn admits(plan: &Plan, id: usize) -> bool {
+    eligible(plan, id).is_some()
+}
+
 fn eligible(plan: &Plan, id: usize) -> Option<(ArmsId, Rows)> {
     plan.facts.binding_graph.get().then_some(())?;
     classify(plan, id)

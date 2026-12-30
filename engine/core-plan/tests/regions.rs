@@ -381,7 +381,12 @@ fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
     let gaps = admit(&contract::compile(&horizontal).unwrap())
         .unwrap()
         .missing;
-    assert_eq!(gaps.get("list.window-axis"), Some(&1), "{gaps:?}");
+    let places = matches!(
+        Host::CURRENT,
+        Host::UIKit | Host::AppKit | Host::AndroidHybrid
+    );
+    let refusals = (!places).then_some(1);
+    assert_eq!(gaps.get("list.window-axis").copied(), refusals, "{gaps:?}");
     assert!(!gaps.contains_key("list.window-policy"));
     let refused = |plan: &Plan| {
         let missing = admit(&Plan::decode(&plan.encode()).unwrap())
@@ -390,10 +395,6 @@ fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
         assert_eq!(missing.get("list.window-policy"), Some(&1), "{missing:?}");
     };
     let end = contract::compile(&source.replace(start, r#"scroll-start="end""#)).unwrap();
-    let places = matches!(
-        Host::CURRENT,
-        Host::UIKit | Host::AppKit | Host::AndroidHybrid
-    );
     assert_eq!(exact_core_link::emit(&end).is_ok(), places);
     assert_eq!(
         exact_core_link::emit_module_development(&end, false, false).is_ok(),

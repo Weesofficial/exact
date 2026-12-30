@@ -285,7 +285,7 @@ fn listed(
         return Err(differs("manifest.json", "differs in mode"));
     }
     names(&files, &manifest.files)?;
-    let check_mode = cfg!(unix) || manifest.target == crate::Target::WindowsX64.tag();
+    let check_mode = cfg!(unix) || crate::Target::windows(&manifest.target);
     for (name, expected) in &manifest.files {
         if files[name].bytes != expected.bytes {
             return Err(differs(name, "differs in size"));

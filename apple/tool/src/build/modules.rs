@@ -21,9 +21,9 @@ mod surface;
 pub use surface::{
     apple_shaders, canvas_refusals, capture_folders, capture_links, drawn_selector, draws_with_gpu,
     given as given_to_surfaces, has_drawer, has_shader, hears_surfaces, linux_library,
-    repairs as surface_repairs, surface_args_header, swift_hooks as surface_swift_hooks,
-    web_module as web_surface_module, Given as GivenToSurfaces, WebModule as WebSurfaceModule,
-    CAPTURE_HEADER,
+    repairs as surface_repairs, surface_args_header, surface_editor,
+    swift_hooks as surface_swift_hooks, web_module as web_surface_module, Given as GivenToSurfaces,
+    WebModule as WebSurfaceModule, CAPTURE_HEADER, EDITOR_HEADER,
 };
 mod uniform;
 pub use uniform::uniform_archive;

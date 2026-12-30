@@ -46,6 +46,18 @@ pub(super) fn layout(
                 length: span.range.len() as u32,
             };
             layout.SetDrawingEffect(brush, range)?;
+            #[cfg(feature = "decorations")]
+            if let Some(style) = &span.source {
+                if let Some(weight) = style.weight {
+                    layout.SetFontWeight(DWRITE_FONT_WEIGHT(weight.clamp(1, 999).into()), range)?;
+                }
+                if style.normal {
+                    layout.SetFontStyle(DWRITE_FONT_STYLE_NORMAL, range)?;
+                }
+                if style.underline {
+                    layout.SetUnderline(true, range)?;
+                }
+            }
             if span.bold {
                 layout.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range)?;
             }

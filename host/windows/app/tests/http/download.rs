@@ -215,7 +215,7 @@ fn seeded_a_literal_download_path_needs_a_writer() {
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .map(|path| path.join("Exact/apps").join(&app.id));
-    assert_eq!(checked.artwork.unwrap().folder, expected);
+    assert_eq!(checked.artwork.as_ref().unwrap().folder, expected);
     let plain = r#"component App:
   view:
     image "app:/data/photos/7/1.png" alt="Cover"

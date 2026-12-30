@@ -272,6 +272,8 @@ pub struct Look {
     pub by: [f32; 2],
     /// The colour of the box that it is for, as 0xRRGGBBAA, if the host gives one.
     pub fill: Option<u32>,
+    /// Whether it has the text fields in scrollers. The host draws them over tiles itself.
+    pub fields: bool,
 }
 
 pub struct Surface {

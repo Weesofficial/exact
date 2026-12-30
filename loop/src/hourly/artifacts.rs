@@ -785,6 +785,13 @@ is_target_opt_out_shim() {
 }
 
 find_checkout_root() {
+ # A canvas host staged outside the checkout belongs to the checkout whose crates it links.
+ case "$1" in
+  "$guard_root"/*) ;;
+  */canvas-host/canvas-link)
+   crate=$(sed -n 's/.*path = "\([^"]*\)".*/\1/p' "$1/Cargo.toml" | grep -F "$guard_root/" | head -n 1)
+   [ -z "$crate" ] || { find_checkout_root "$crate"; return; };;
+ esac
  dir=$1
  while :; do
   if [ -f "$dir/toolchain/device/remap-rustc" ]; then

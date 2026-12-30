@@ -165,7 +165,10 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   weak var sessionView: SessionView?
   private(set) var tabController: PageTabController?
   private var appliedMinimize: UInt32 = 0
-  private weak var mountParent: UIView?
+  private weak var mountParent: UIView? {
+    didSet { if mountParent !== oldValue { filledHeight = nil } }
+  }
+  private var filledHeight: CGFloat?
   private(set) var underKeyboard: CGFloat = 0
   private(set) var barNode: UInt32 = 0
   private var outletNode: UInt32 = 0
@@ -324,6 +327,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       syncTabs(
         tbc: tbc, items: items, structureChanged: structureChanged, keeps: false, on: session)
       if #available(iOS 18.0, *) { placeTabs(tbc, bar) }
+      // Only layout(on:) sizes the controller. Autoresizing would move the bar with the page.
+      tbc.view.autoresizingMask = []
       tabController = tbc
       ensureTabController(tbc: tbc, outlet: bar.outlet, on: session)
       selectTab(tbc: tbc, index: selectedTabIndex)
@@ -433,18 +438,6 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     if detail { more.viewIfLoaded?.layoutIfNeeded() }
   }
 
-  // A docked keyboard covers the bar, as in UIKit. Only the pages give up that height.
-  private func keyboardCover(_ session: SessionView) -> CGFloat {
-    guard let root = session.superview, let top = openKeyboardMinY(in: root),
-      abs(session.frame.maxY - top) < 1
-    else { return 0 }
-    var area = root.safeAreaLayoutGuide.layoutFrame
-    #if VIEWPORT
-      if session.viewportCover || usesOwnerViewport(session) { area = root.bounds }
-    #endif
-    return max(0, area.maxY - top)
-  }
-
   func layout(on session: SessionView) {
     guard let tbc = tabController else { return }
     #if REMOTE_TAB_ICONS
@@ -454,8 +447,21 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     #endif
     let target = mountParent ?? tbc.view.superview ?? session
     var targetBounds = target.bounds
-    // Tabs inside another view keep the size that the scene gives that view.
-    underKeyboard = target === session ? keyboardCover(session) : 0
+    // The scene can resize a full-height mount one pass after the session.
+    let cover = keyboardCover(session)
+    let frame = target.convert(targetBounds, to: session)
+    func matches(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) <= 0.5 }
+    let bounds = session.bounds
+    let lags =
+      (cover > 0 || underKeyboard > 0)
+      && filledHeight.map { matches(frame.height, $0) } == true
+    let fills =
+      target === session
+      || (matches(frame.minX, bounds.minX) && matches(frame.minY, bounds.minY)
+        && matches(frame.width, bounds.width) && (matches(frame.height, bounds.height) || lags))
+    if !lags || !fills { filledHeight = fills ? frame.height : nil }
+    if fills { targetBounds.size.height = session.bounds.height }
+    underKeyboard = fills ? cover : 0
     targetBounds.size.height += underKeyboard
     if let holder = tbc.view.superview, holder !== target {
       (targetBounds, underKeyboard) = tabFrame(
@@ -1482,8 +1488,6 @@ extension SessionView {
     TabBarHost.detach(from: self)
   }
 }
-
-private func usesOwnerViewport(_: some UIView) -> Bool { false }
 
 #if NAVIGATION && NATIVE_HINTS
   @MainActor func prepareTabStack(
