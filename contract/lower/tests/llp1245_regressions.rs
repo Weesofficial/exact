@@ -565,6 +565,32 @@ fn a_keyframe_attribute_sets_only_its_own_property() {
 }
 
 #[test]
+fn every_item_of_an_animation_longhand_is_checked() {
+    let compile = |attrs: &str| {
+        let src = format!(
+            "keyframes pop\n  to opacity=0\n\ncomponent App:\n  view:\n    column {attrs}\n"
+        );
+        lower_all_with_design(&src, None)
+    };
+    for invalid in [
+        "animation-duration=\"garbage\"",
+        "animation-delay=\"1 s\"",
+        "animation-direction=\"sideways\"",
+        "animation-name=\"pop\" animation-duration=\"1s, garbage\"",
+        "animation-name=\"pop\" animation-duration=\"1s,\"",
+    ] {
+        let errors = compile(invalid).expect_err(invalid);
+        assert_eq!(errors[0].id, "lower-animation-longhand", "{invalid}");
+    }
+    for valid in [
+        "animation-duration=\"1s\"",
+        "animation-name=\"pop\" animation-duration=\"1s, 2s\"",
+    ] {
+        compile(valid).unwrap_or_else(|e| panic!("{valid}: {e:?}"));
+    }
+}
+
+#[test]
 fn transition_and_range_accept_disabled_and_step_timing() {
     lower_all_with_design(
         "component App:\n  view:\n    column transition=\"none 1s\" animation-range=\"50% 50%\"\n",
