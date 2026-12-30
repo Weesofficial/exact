@@ -242,7 +242,7 @@ fn a_worker_whose_source_keeps_a_secret_needs_a_presenter_that_keeps_it() {
     assert!(refuse_grants(&root).is_ok());
     assert!(grants("GRANTS").unwrap_err().contains("one string"));
     grants("\"secret.keep token\"").unwrap();
-    assert!(refuse_grants(&root)
-        .unwrap_err()
-        .contains("secret.keep token"));
+    let refused = refuse_grants(&root).unwrap_err();
+    assert!(refused.contains("secret.keep token"), "{refused}");
+    assert!(!refused.contains("module") && !refused.contains("clipboard"));
 }

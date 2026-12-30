@@ -364,6 +364,38 @@ class SurfaceHostTest {
         check(manager.listeners.isEmpty())
     }
 
+    fun toolsFollowContacts() {
+        shows(row(4, "meter", ""))
+        val samples = mounted().samples
+        for ((tool, buttons) in listOf(1 to 0, 2 to 0, 2 to 32, 2 to 64, 3 to 2, 4 to 0)) {
+            for (action in listOf(0, 2, 1)) {
+                val event = android.view.MotionEvent(action, 8 to 40f)
+                event.tools[0] = tool
+                event.buttonState = if (action == 1) 0 else buttons
+                event.metaState = if (action == 2) 0 else 1
+                check(page.listener!!.onTouch(page, event))
+                expect(listOf(action, 0, tool, buttons, event.metaState), samples.last())
+            }
+        }
+        val enter = android.view.MotionEvent(9, 0 to 40f)
+        enter.tools[0] = 2
+        enter.buttonState = 32
+        check(page.dispatchGenericMotionEvent(enter))
+        val exit = android.view.MotionEvent(10, 0 to 40f)
+        exit.tools[0] = 2
+        exit.metaState = 1
+        page.dispatchGenericMotionEvent(exit)
+        expect(listOf(listOf(9, 0, 2, 0, 0), listOf(10, 0, 2, 0, 1)), samples.takeLast(2))
+        val down = android.view.MotionEvent(0, 8 to 40f)
+        down.tools[0] = 1
+        page.listener!!.onTouch(page, down)
+        val second = android.view.MotionEvent(5, 8 to 40f, 3 to 80f)
+        second.tools = intArrayOf(1, 2)
+        page.listener!!.onTouch(page, second)
+        touch(3)
+        expect(listOf(listOf(3, 0, 1, 0, 0), listOf(3, 1, 2, 0, 0)), samples.takeLast(2))
+    }
+
     fun theCanvasKeepsContactsUntilThePageTakesThem() {
         shows(row(4, "meter", ""))
         check(touch(0, 8 to 40f))
@@ -740,6 +772,11 @@ class SurfaceHostTest {
         hears("Quote Dead", 75)
         hears("KeyE é", 33)
         hears("KeyE e", 33)
+        for ((code, name) in listOf(67 to "Backspace", 111 to "Escape", 66 to "Enter")) {
+            hears("Quote Dead", 75)
+            hears("$name $name", code)
+            hears("KeyE e", 33)
+        }
         // The accent goes to the next character that is typed: not to a chord or a refused press.
         hears("Quote Dead", 75)
         hears("KeyE e", 33, control)
@@ -1000,6 +1037,7 @@ fun main() {
         SurfaceHostTest().onlyTheTappedEditorHearsTheKeyboard()
         SurfaceHostTest().theEditorBelongsToOnePaneUntilFocusLeaves()
     }
+    SurfaceHostTest().toolsFollowContacts()
     SurfaceHostTest().theCanvasKeepsContactsUntilThePageTakesThem()
     SurfaceHostTest().whatTakesTheTouchCancelsItOnce()
     SurfaceHostTest().aHeldKeyIsReleasedOnce()

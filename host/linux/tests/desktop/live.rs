@@ -452,6 +452,11 @@ fn seeded_live_queries_require_every_drawer_and_refuse_other_services() {
         "input aria-label=\"Search\" keydown=hear",
     ));
     live::drawing_services(&field, &drawer).unwrap();
+    let turned = source
+        .replace("component App:\n", "type Turn = { orientationAngle: number }\ncomponent App:\n  resource at = exactViewport() as shape Turn\n")
+        .replace("    column:\n", "    column:\n      text `${at.orientationAngle}`\n");
+    let why = live::drawing_services(&compile(&turned), &drawer).unwrap_err();
+    assert!(why.contains("`orientationAngle`"), "{why}");
     for duplicate in [1, 2] {
         let roster = [drawer[0].clone(), ("plot".to_owned(), duplicate)];
         assert!(live::drawing_services(&plan, &roster).is_err());

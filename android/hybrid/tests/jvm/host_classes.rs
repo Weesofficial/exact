@@ -5,6 +5,9 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
     for (classes, selected) in [(full_classes, true), (stub_classes, false)] {
         let host = classes.join("exact/android");
         for class in [
+            "BearerHttpKt.class",
+            "ExactOperationEntry.class",
+            "ExactOperationEntry$Bearer.class",
             "ListMotion.class",
             "MotionProgram.class",
             "ListNative.class",
@@ -159,6 +162,16 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "javap ExactActivity",
         );
         assert!(activity.contains("Native.syncAuthFence:(JJ)Z"));
+        assert_eq!(activity.contains("BearerHttpKt.dispatchBearer"), selected);
+        if selected {
+            let calls = run_checked(
+                jdk.command("javap")
+                    .arg("-p")
+                    .arg(host.join("LocalCalls.class")),
+                "javap account callback",
+            );
+            assert!(calls.contains("private final native boolean signedOut(long, long);"));
+        }
         let native = if selected {
             "IbexNative.class"
         } else {

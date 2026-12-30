@@ -349,6 +349,7 @@ fn a_video_floats_with_the_audio_mode_and_only_then_links_its_window() {
     let id = serde_json::json!({"id":"org.exact.film","name":"Film"});
     let plain = serde_json::json!({ "app": id });
     let audio = serde_json::json!({"app":id,"host":{"ios":{"backgroundModes":["audio"]}}});
+    let home = "canStartPictureInPictureAutomaticallyFromInline";
     let check = |manifest: &serde_json::Value, command: &str, video: &str| {
         let plan = contract::compile(&format!("component App\n  state off = true\n  action go\n    {command}\n  action entered\n    off = true\n  view\n    column\n      {video}\n      button \"Go\" press=go\n")).unwrap();
         fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
@@ -370,14 +371,22 @@ fn a_video_floats_with_the_audio_mode_and_only_then_links_its_window() {
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         let engine = args.iter().any(|a| a.contains("exact_video_picture"));
         assert_eq!([linked, engine], [picture; 2]);
+        let automatic = sources
+            .iter()
+            .any(|s| s.ends_with("video/VideoAutomatic.swift"));
+        assert_eq!(automatic, video.contains(home) && picture);
         assert_eq!(!plist.background_modes.is_empty(), picture);
         Ok::<bool, String>(picture)
     };
     let video = r#"video "clip.mp4" id="clip""#;
     let request = r#"requestPictureInPicture("clip")"#;
     let entered = format!("{video} enterpictureinpicture=entered");
+    let never = format!("{video} {home}=false");
+    assert_eq!(check(&plain, "off = false", &never), Ok(false));
     for (command, leaf) in [
         (request, video),
+        ("off = false", &format!("{video} {home}=true")),
+        ("off = false", &format!("{video} {home}=off")),
         ("exitPictureInPicture()", video),
         ("off = false", &entered),
     ] {

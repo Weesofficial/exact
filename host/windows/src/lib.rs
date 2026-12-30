@@ -1020,6 +1020,17 @@ impl<C: Sources> Display<C> {
         let prepare = uniform::measure;
         #[cfg(not(all(windows, feature = "uniform")))]
         let prepare = |_: &mut _| ();
+        // The first requests of the page can depend on the turn of the display.
+        #[cfg(all(windows, feature = "appearance"))]
+        let prepare = {
+            let turn = targets.look.turn();
+            move |engine: &mut _| {
+                prepare(engine);
+                if let Some(turn) = turn {
+                    display::host::turn(engine, turn);
+                }
+            }
+        };
         #[cfg(all(windows, feature = "directwrite"))]
         let platform = match &labels {
             Some(labels) => labels.platform(),

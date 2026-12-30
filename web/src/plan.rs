@@ -297,7 +297,7 @@ pub(crate) struct Facts {
     pub(crate) anchor_rows: OnceCell<Option<BTreeSet<ArmsId>>>,
     pub(crate) fixed_ancestors: OnceCell<BTreeSet<NodesId>>,
     pub(crate) replies: crate::live_replies::Replies,
-    pub(crate) early_input: OnceCell<std::rc::Rc<crate::control::admission::Admission>>,
+    pub(crate) early_input: OnceCell<Arc<crate::control::admission::Admission>>,
     pub(crate) early_presses: OnceCell<crate::control::large_presses::Presses>,
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
@@ -461,7 +461,7 @@ pub(crate) struct Facts {
     pub(crate) list_windows: OnceCell<BTreeMap<usize, crate::list_window::Window>>,
     pub(crate) window_regions: OnceCell<BTreeSet<usize>>,
     pub(crate) outlet_key: OnceCell<Option<exact_plan::Code>>,
-    pub(crate) ink_boundaries: OnceCell<Result<Vec<crate::mode::Ink>, String>>,
+    pub(crate) ink_boundaries: OnceCell<Result<Arc<Vec<crate::mode::Ink>>, String>>,
     pub(crate) local_actions: bool,
     pub(crate) mounted_turn: bool,
     pub(crate) live_length: bool,
@@ -520,7 +520,7 @@ pub(crate) struct Facts {
 /// Content-hashed, reference-counted map of folded constant root derives (`O(1)` clone and key).
 #[derive(Clone, Default)]
 pub(crate) struct ConstantDerives {
-    map: Rc<BTreeMap<u32, String>>,
+    map: Arc<BTreeMap<u32, String>>,
     hash: [u8; 32],
 }
 
@@ -537,7 +537,7 @@ impl ConstantDerives {
             h.update(lit.as_bytes());
         }
         Self {
-            map: Rc::new(map),
+            map: Arc::new(map),
             hash: h.finalize().into(),
         }
     }
@@ -645,6 +645,81 @@ impl Facts {
     pub(crate) fn blur_redirects(&self) -> bool {
         self.route_blur.get() && !self.tx_split
     }
+}
+
+/// What the emission of one part of a view adds to the page's [`Facts`]. A fact that emission writes
+/// belongs in this list, and one that it reads belongs in [`Plan::view_worker`].
+macro_rules! view_worker_delta {
+    (flags: $($flag:ident),+; maps: $($map:ident: $ty:ty),+ $(,)?) => {
+        pub(crate) struct ViewWorkerDelta {
+            $($flag: bool,)+
+            $($map: $ty,)+
+            expr_helpers: crate::expr::Helpers,
+            fixed_buttons: Option<bool>,
+            local_insets: u32,
+            outer_item_reads: BTreeMap<(RegionsId, RegionsId), BTreeSet<Option<u64>>>,
+            live_rows: crate::projection::nodes::LiveRows,
+            commands: [bool; 3],
+        }
+
+        impl Facts {
+            /// Take what the last part added, so that the next one starts without it.
+            pub(crate) fn take_view_worker_delta(&self) -> ViewWorkerDelta {
+                self.shared_derives.borrow_mut().clear();
+                ViewWorkerDelta {
+                    $($flag: self.$flag.take(),)+
+                    $($map: self.$map.take(),)+
+                    expr_helpers: self.expr_helpers.take(),
+                    fixed_buttons: self.fixed_buttons.take(),
+                    local_insets: self.local_insets.take(),
+                    outer_item_reads: self.outer_item_reads.take(),
+                    live_rows: self.live_rows.take(),
+                    commands: (self.commands.get())
+                        .map_or_else(Default::default, crate::commands::Selection::take_lowered),
+                }
+            }
+
+            pub(crate) fn merge_view_worker_delta(&self, delta: ViewWorkerDelta) {
+                $(self.$flag.set(self.$flag.get() | delta.$flag);)+
+                $(self.$map.borrow_mut().extend(delta.$map);)+
+                self.expr_helpers
+                    .set(self.expr_helpers.get().union(delta.expr_helpers));
+                if let Some(live) = delta.fixed_buttons {
+                    let known = self.fixed_buttons.get().unwrap_or(false);
+                    self.fixed_buttons.set(Some(known || live));
+                }
+                self.local_insets
+                    .set(self.local_insets.get() | delta.local_insets);
+                let mut reads = self.outer_item_reads.borrow_mut();
+                for (lists, fields) in delta.outer_item_reads {
+                    reads.entry(lists).or_default().extend(fields);
+                }
+                self.live_rows.borrow_mut().include(delta.live_rows);
+                if let Some(commands) = self.commands.get() {
+                    commands.include_lowered(delta.commands);
+                }
+            }
+        }
+    };
+}
+
+view_worker_delta! {
+    flags:
+        expr_finite, list_maximum, view_each, covered_regions, member_collection, member_version,
+        visit_resource_inputs, route_href, fragment_href, route_encode, dynamic_setter,
+        transition_css, container_units, emitted_press_haptic, scoped_dialog, unscoped_dialog,
+        range_selection, fixed_text_range, range_prior, filtered_text, filtered_rows, route_blur,
+        cache_journal, command_key, scalar_decoder, array_decoder;
+    maps:
+        compared_rows: BTreeMap<usize, Vec<usize>>,
+        display_rows: BTreeSet<usize>,
+        part_rules: BTreeSet<String>,
+        materials: BTreeSet<String>,
+        index_reads: BTreeSet<RegionsId>,
+        parent_keys: BTreeSet<RegionsId>,
+        derive_functions: BTreeMap<u32, crate::derive::DeriveEntry>,
+        printed_fns: crate::expr::fns::Printed,
+        action_functions: BTreeMap<u32, String>,
 }
 
 #[derive(Clone)]
@@ -758,6 +833,100 @@ impl<'p> Plan<'p> {
             .publication_work
             .clone_from(&self.facts.publication_work);
         plan
+    }
+
+    /// Make the plan with which a worker thread emits a part of this page's view as this plan does.
+    /// A cache that is not copied here only costs the worker its own computation.
+    pub(crate) fn view_worker(&self) -> impl FnOnce() -> Plan<'p> + Send + use<'p> {
+        // Each of these scans the whole plan. The page needs them too, so it scans once for all.
+        crate::control::admission::for_plan(self);
+        crate::active::reached(self);
+        crate::commands::selected(self);
+        crate::routes::joined(self);
+        crate::visit_writes::finite_writes::prepare(self);
+        crate::resource_heading::outlet_key(self);
+        crate::bindings::dead_length_arms(self);
+        let page = &self.facts;
+        page.ink_boundaries
+            .get_or_init(|| crate::mode::ink_reach(self).map(Arc::new));
+
+        let base = page.worker();
+        let Self {
+            plan,
+            idref_sources,
+            places,
+            event_fields,
+            expansions,
+            moved,
+            timers,
+            ..
+        } = *self;
+        let early_input = page.early_input.clone();
+        let reached = page.reached.clone();
+        let commands = page.commands.clone();
+        let (joined, keyed_stack) = (page.joined.clone(), page.keyed_stack.clone());
+        let guarded = OnceCell::clone(&page.guarded);
+        let finite_writes = page.finite_writes.clone();
+        let outlet_key = page.outlet_key.clone();
+        let dead_length_arms = OnceCell::clone(&page.dead_length_arms);
+        let ink_boundaries = page.ink_boundaries.clone();
+        let (flat_view, each_prefix) = (page.flat_view.clone(), page.each_prefix.clone());
+        let (binding_graph, derive_cache) = (page.binding_graph.clone(), page.derive_cache.clone());
+        let embed_non_doc = page.embed_non_doc.clone();
+        let (local_actions, mounted_turn) = (page.local_actions, page.mounted_turn);
+        let (live_length, late_popovers) = (page.live_length, page.late_popovers);
+        let (variable_address, split_navigation) = (page.variable_address, page.split_navigation);
+        let route_inputs = page.route_inputs.clone();
+        let route_arms = (*page.route_arms).clone();
+        let undrawn_routes = page.undrawn_routes.clone();
+        let scroll_keys = page.scroll_keys.clone();
+        let tx_constant_derives = page.tx_constant_derives.clone();
+        let dialog_row_ids = page.dialog_row_ids.clone();
+        let dialog_row_handlers = page.dialog_row_handlers.clone();
+        let dialog_copies = page.dialog_copies.clone();
+        move || {
+            let facts = Facts {
+                early_input,
+                reached,
+                commands,
+                joined,
+                keyed_stack,
+                guarded: Rc::new(guarded),
+                finite_writes,
+                outlet_key,
+                dead_length_arms: Rc::new(dead_length_arms),
+                ink_boundaries,
+                flat_view,
+                each_prefix,
+                binding_graph,
+                derive_cache,
+                embed_non_doc,
+                local_actions,
+                mounted_turn,
+                live_length,
+                late_popovers,
+                variable_address,
+                split_navigation,
+                route_inputs,
+                route_arms: route_arms.into(),
+                undrawn_routes,
+                scroll_keys,
+                tx_constant_derives,
+                dialog_row_ids,
+                dialog_row_handlers,
+                dialog_copies,
+                ..base()
+            };
+            Plan {
+                idref_sources,
+                places,
+                event_fields,
+                expansions,
+                moved,
+                timers,
+                ..Plan::with_facts(plan, facts)
+            }
+        }
     }
 
     /// A route writer needs the app's capabilities as well as the selected view.

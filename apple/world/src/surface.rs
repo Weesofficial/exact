@@ -92,6 +92,15 @@ impl WorldSession {
         let room = pointer.phase != Phase::Move || handle.room() > KEPT;
         room && handle.input(Posted::Device { at, event }).is_ok()
     }
+    #[cfg(feature = "editor")]
+    pub(crate) fn edit(&self, edit: exact_gpu_surface::Edit) -> bool {
+        let accepted = self.link.edit(edit);
+        if accepted {
+            self.draw.request_draw();
+        }
+        accepted
+    }
+
     /// Queue a layout key beside the gestures, reserving room for its release.
     pub(crate) fn surface_key(
         &self,

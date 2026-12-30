@@ -170,7 +170,7 @@ extension SurfaceView {
     for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
       let free = input.contacts.firstIndex { $0 == nil } ?? input.contacts.count
       guard point(touch, event, 0, free) else { continue }
-      if canBecomeFirstResponder && !isFirstResponder { _ = becomeFirstResponder() }
+      if !wantsText && canBecomeFirstResponder && !isFirstResponder { _ = becomeFirstResponder() }
       if free == input.contacts.count { input.contacts.append(nil) }
       input.contacts[free] = touch
     }

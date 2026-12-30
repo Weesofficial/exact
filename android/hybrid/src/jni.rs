@@ -1321,6 +1321,14 @@ session_jni!(Java_exact_android_LocalCalls_take(
 });
 
 #[cfg(all(exact_local_calls, not(exact_no_module_calls)))]
+session_jni!(Java_exact_android_LocalCalls_signedOut(
+    _env, session: &mut Session, now: JLong,
+) -> JBoolean, fallback(0) {
+    session.account_signed_out(now as u64);
+    1
+});
+
+#[cfg(all(exact_local_calls, not(exact_no_module_calls)))]
 session_jni!(Java_exact_android_LocalCalls_complete(
     env, session: &mut Session,
     id: JLong,

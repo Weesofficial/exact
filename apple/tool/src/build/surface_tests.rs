@@ -406,3 +406,23 @@ fn surface_tint_and_appearance() {
         );
     }
 }
+
+#[test]
+fn only_a_surface_that_can_take_text_links_the_editor() {
+    for (attributes, expected) in [
+        ("", false),
+        ("inputmode=\"text\"", false),
+        ("surface=meter()", false),
+        ("surface=meter() inputmode=\"none\"", false),
+        ("surface=meter() inputmode=\"text\"", true),
+        (
+            "surface=meter() inputmode=(typing ? \"text\" : \"none\")",
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state typing = false\n  view:\n    canvas {attributes} width=40 height=30\n"
+        )).unwrap();
+        assert_eq!(surface_editor(&plan), expected, "{attributes}");
+    }
+}

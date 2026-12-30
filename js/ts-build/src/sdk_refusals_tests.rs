@@ -327,10 +327,13 @@ fn convex_account_bytecode() {
     let write = |name: &str, text: &str| fs::write(app.path().join(name), text).unwrap();
     write("newest.ts", &block(guide, "newest.ts"));
     write("account.ts", &block(section, "account.ts"));
+    let (_, native) = section.split_once("### Keep the Convex sign-in").unwrap();
+    write("kept.ts", &block(native, "kept.ts"));
     let entry = block(section, "app.ts");
     let origin = "wss://happy-animal-123.convex.cloud";
     assert!(entry.contains(origin));
-    write("app.ts", &entry.replace(origin, "wss://a.example.test"));
+    let grants = "wss://a.example.test\nsecret.keep convex.refresh";
+    write("app.ts", &entry.replace(origin, grants));
     fs::create_dir_all(app.path().join("convex/_generated")).unwrap();
     write(
         "convex/_generated/api.ts",
@@ -356,11 +359,11 @@ export const api = anyApi as unknown as {
         entry_file: "app.ts",
         contract_dts: "type Account = { signedIn: boolean; refused: string; closed: string }
 export interface TypeScriptSources {
-  account(): Account; messages(channel: string): string[]
+  account(): Account; messages(channel: string): string[]; resume(): Promise<string>
   signIn(username: string, password: string): Promise<string>; signOut(): Promise<string>
 }
 export interface __ActorReads { account: true; messages: true }",
-        expected_sources: &["account", "messages", "signIn", "signOut"].map(String::from),
+        expected_sources: &["account", "messages", "resume", "signIn", "signOut"].map(String::from),
         dep_root: Some(Path::new(&deps)),
         grants: Default::default(),
         mode: BuildMode::Development {
@@ -370,6 +373,8 @@ export interface __ActorReads { account: true; messages: true }",
     let url = Some("https://a.example.test".to_owned());
     let settings = [("CONVEX_URL".to_owned(), url)].into();
     let public = crate::PublicEnv::for_app(settings, []);
-    let (_, _, bytes) = crate::actor_product(&req, &public).unwrap();
+    let kept = Some(&Default::default());
+    let actor = crate::native::Publication::Actor;
+    let (_, _, bytes) = crate::native::product(&req, &public, actor, None, kept, None).unwrap();
     fs::write(env::var_os("CONVEX_ACCOUNT").unwrap(), bytes).unwrap();
 }

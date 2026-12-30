@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import exact.android.ExactModuleContext
+import exact.android.ExactOperationEntry
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URI
@@ -16,14 +17,16 @@ import javax.net.ssl.HttpsURLConnection
 import kotlin.coroutines.suspendCoroutine
 import org.json.JSONObject
 
-/** Credentials stay in the activity and never enter an answer. */
+/** Only the confirmed subject enters an answer. */
 internal class Login(
     val subject: String = "",
     private val bearer: String? = null,
     private val expires: Long = Long.MAX_VALUE,
+    val refresh: String? = null,
 ) {
-    fun authorization(resource: String, destination: String, now: Long): String? {
-        if (bearer == null || now >= expires) return null
+    fun value(now: Long) = if (bearer == null || now >= expires) null else "Bearer $bearer"
+
+    fun allows(resource: String, destination: String): Boolean {
         fun origin(url: String): Pair<String, Int>? {
             val uri = try { URI(url) } catch (_: java.net.URISyntaxException) { return null }
             if (!uri.scheme.equals("https", true) || uri.rawUserInfo != null) return null
@@ -32,8 +35,8 @@ internal class Login(
             if (port !in 1..65535) return null
             return host.lowercase() to port
         }
-        val allowed = origin(resource) ?: return null
-        return if (allowed == origin(destination)) "Bearer $bearer" else null
+        val allowed = origin(resource) ?: return false
+        return allowed == origin(destination)
     }
 }
 
@@ -65,20 +68,93 @@ internal class Account(
 
     private class UserInfoFailure(val code: String) : Exception()
 
-    private var login = Login()
+    private class InvalidGrant : Exception()
 
-    @Synchronized fun authorization(name: String, destination: String): String? {
+    private var ticketCounter = 0L
+    private var generation = 0L
+    private var login = Login()
+    private var store: GrantStore? = null
+    private var waiting: MutableList<(Boolean) -> Unit>? = null
+
+    @Synchronized fun authorization(name: String, destination: String): ExactOperationEntry.Bearer? {
         if (name != secret) return null
-        return login.authorization(resource, destination, android.os.SystemClock.elapsedRealtime())
+        if (!login.allows(resource, destination)) return null
+        // A late 401 can reuse a concurrent refresh, but never a different sign-in.
+        val epoch = generation
+        return object : ExactOperationEntry.Bearer {
+            private var initial = login
+            private var attempted = false
+
+            override fun value() = synchronized(this@Account) {
+                if (!attempted) initial = login
+                if (generation != epoch || (attempted && login === initial)) null
+                else login.value(android.os.SystemClock.elapsedRealtime())
+            }
+
+            override fun refresh(done: (Boolean) -> Unit): Unit = synchronized(this@Account) {
+                attempted = true
+                if (generation != epoch) return@synchronized done(false)
+                if (login !== initial) {
+                    if (login.value(android.os.SystemClock.elapsedRealtime()) != null) return@synchronized done(false)
+                    initial = login
+                }
+                if (initial.refresh == null) return@synchronized done(false)
+                val pending = waiting
+                if (pending != null) {
+                    pending.add(done)
+                } else {
+                    val callbacks = mutableListOf(done)
+                    waiting = callbacks
+                    Thread { renew(initial, callbacks) }.start()
+                }
+            }
+        }
     }
 
-    private var generation = 0L
+    private fun renew(initial: Login, callbacks: List<(Boolean) -> Unit>) {
+        val next = try {
+            val form = linkedMapOf("grant_type" to "refresh_token", "client_id" to client,
+                "refresh_token" to checkNotNull(initial.refresh))
+            exchange(tokenForm(form), initial)
+        } catch (_: InvalidGrant) {
+            Login()
+        } catch (_: Exception) {
+            null
+        }
+        val signedOut = synchronized(this) {
+            if (waiting !== callbacks) return@synchronized false
+            waiting = null
+            if (next == null) return@synchronized false
+            val disk = store
+            login = try {
+                if (disk == null) next else disk.replace(initial, next) ?: return@synchronized false
+            } catch (_: Exception) {
+                if (next.subject.isNotEmpty()) return@synchronized false
+                android.util.Log.e("Exact", "Could not erase the saved account")
+                next
+            }
+            if (login.subject.isEmpty()) {
+                generation++
+                ticketCounter++
+            }
+            login.subject.isEmpty()
+        }
+        callbacks.forEachIndexed { index, done -> done(signedOut && index == 0) }
+    }
 
     suspend fun reply(context: ExactModuleContext, operation: String): ByteArray {
+        synchronized(this) {
+            if (resource.isNotEmpty() && store == null) {
+                val disk = GrantStore(checkNotNull(context.androidContext),
+                    listOf(issuer, authorization, token, userInfo, client, callback, scope, secret, resource))
+                login = disk.load()
+                store = disk
+            }
+        }
         if (operation == "exactAccount") return synchronized(this) {
             encode(operation, ResultFields(login.subject, ""))
         }
-        val ticket = synchronized(this) { ++generation }
+        val ticket = synchronized(this) { ++ticketCounter }
         if (operation == "exactSignOut") return finish(operation, ticket, Login(), "signed_out")
         require(operation == "exactSignIn")
         return try {
@@ -93,9 +169,20 @@ internal class Account(
     }
 
     @Synchronized private fun finish(operation: String, ticket: Long, identity: Login?, code: String): ByteArray {
-        if (ticket != generation) return encode(operation, ResultFields("", "cancelled"))
-        if (identity != null) login = identity
+        if (ticket != ticketCounter) return encode(operation, ResultFields("", "cancelled"))
+        if (identity != null) {
+            if (identity.subject.isNotEmpty()) store?.save(identity)
+            waiting = null
+            generation++
+            login = identity
+            if (identity.subject.isEmpty()) store?.save(identity)
+        }
         return encode(operation, ResultFields(login.subject, code))
+    }
+
+    private fun tokenForm(form: MutableMap<String, String>): String {
+        Uri.parse(authorization).getQueryParameter("resource")?.let { form["resource"] = it }
+        return form.entries.joinToString("&") { it.key + "=" + URLEncoder.encode(it.value, "UTF-8") }
     }
 
     private fun base64(bytes: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
@@ -133,8 +220,7 @@ internal class Account(
         require(code.isNotBlank())
         val form = linkedMapOf("grant_type" to "authorization_code", "code" to code,
             "client_id" to client, "redirect_uri" to callback, "code_verifier" to verifier)
-        url.getQueryParameter("resource")?.let { form["resource"] = it }
-        val body = form.entries.joinToString("&") { it.key + "=" + URLEncoder.encode(it.value, "UTF-8") }
+        val body = tokenForm(form)
         return suspendCoroutine { continuation ->
             Thread {
                 continuation.resumeWith(runCatching { exchange(body) })
@@ -142,7 +228,7 @@ internal class Account(
         }
     }
 
-    private fun exchange(body: String): Login {
+    private fun exchange(body: String, previous: Login? = null): Login {
         val start = android.os.SystemClock.elapsedRealtime()
         val response = read(token, body, null)
         val bearer = response.get("access_token") as String
@@ -155,7 +241,9 @@ internal class Account(
         } else Long.MAX_VALUE
         return try {
             val subject = identity(response, read(userInfo, null, bearer))
-            if (resource.isEmpty()) Login(subject) else Login(subject, bearer, expires)
+            require(previous == null || previous.subject == subject)
+            val refresh = (response.opt("refresh_token") as? String)?.takeIf { it.isNotBlank() }
+            if (resource.isEmpty()) Login(subject) else Login(subject, bearer, expires, refresh ?: previous?.refresh)
         } catch (_: IOException) {
             throw UserInfoFailure("userinfo_unavailable")
         } catch (_: Exception) {
@@ -177,6 +265,12 @@ internal class Account(
         return sub
     }
 
+    private fun checked(response: JSONObject, refused: Boolean): JSONObject {
+        if (refused && response.opt("error") == "invalid_grant") throw InvalidGrant()
+        require(!refused)
+        return response
+    }
+
     private fun read(url: String, body: String?, bearer: String?): JSONObject {
         val http = URL(url).openConnection() as HttpsURLConnection
         try {
@@ -193,9 +287,10 @@ internal class Account(
             }
             val status = http.responseCode
             if (status == 429 || status in 500..599) throw IOException()
-            require(status == 200)
+            val refused = body != null && status in listOf(400, 401)
+            require(status == 200 || refused)
             val bytes = ByteArrayOutputStream()
-            http.inputStream.use { input ->
+            (if (refused) checkNotNull(http.errorStream) else http.inputStream).use { input ->
                 val chunk = ByteArray(4096)
                 while (true) {
                     val n = input.read(chunk)
@@ -204,9 +299,109 @@ internal class Account(
                     bytes.write(chunk, 0, n)
                 }
             }
-            return JSONObject(bytes.toByteArray().decodeToString(throwOnInvalidSequence = true))
+            val response = JSONObject(bytes.toByteArray().decodeToString(throwOnInvalidSequence = true))
+            return checked(response, refused)
         } finally {
             http.disconnect()
+        }
+    }
+}
+
+/** A replacement activity can use the grant, but only for the same provider and API. */
+private class GrantStore(context: android.content.Context, config: List<String>) {
+    private val app = context.applicationContext
+    private val file = android.util.AtomicFile(java.io.File(app.noBackupFilesDir, "exact.account"))
+    private val aad = org.json.JSONArray(config).toString().toByteArray()
+    private val alias = "exact.account"
+
+    private fun keys() = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+    fun load(): Login = synchronized(app) {
+        try {
+            if (!file.baseFile.exists()) return Login()
+            val bytes = file.readFully()
+            if (bytes.isEmpty()) return Login()
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.DECRYPT_MODE, keys().getKey(alias, null),
+                javax.crypto.spec.GCMParameterSpec(128, bytes, 0, 12))
+            cipher.updateAAD(aad)
+            val data = org.json.JSONArray(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
+            Login(data.getString(0), refresh = data.getString(1))
+        } catch (_: Exception) {
+            Login()
+        }
+    }
+
+    fun replace(previous: Login, next: Login): Login? = synchronized(app) {
+        val kept = load()
+        if (kept.subject != previous.subject || kept.refresh != previous.refresh) {
+            if (next.subject.isNotEmpty()) return null
+            return if (kept.subject == previous.subject) kept else Login()
+        }
+        save(next)
+        next
+    }
+
+    private fun newKey(): java.security.Key =
+        javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
+            init(android.security.keystore.KeyGenParameterSpec.Builder(alias,
+                android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or
+                    android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes("GCM").setEncryptionPaddings("NoPadding").setKeySize(256).build())
+            generateKey()
+        }
+
+    private fun encrypt(key: java.security.Key) =
+        javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+        }
+
+    private fun write(bytes: ByteArray) {
+        val output = file.startWrite()
+        try {
+            output.write(bytes)
+            file.finishWrite(output)
+        } catch (e: Exception) {
+            file.failWrite(output)
+            throw e
+        }
+    }
+
+    private fun erase() {
+        try {
+            if (!file.baseFile.exists()) return
+            file.delete()
+            check(!file.baseFile.exists())
+        } catch (_: Exception) {
+            android.util.Log.e("Exact", "Could not delete the saved account")
+            try {
+                write(byteArrayOf())
+                check(file.readFully().isEmpty())
+            } catch (_: Exception) {
+                android.util.Log.e("Exact", "Could not overwrite the saved account")
+            }
+        }
+        try {
+            keys().deleteEntry(alias)
+        } catch (_: Exception) {
+            android.util.Log.e("Exact", "Could not delete the account key")
+        }
+    }
+
+    fun save(login: Login) = synchronized(app) {
+        if (login.refresh == null) {
+            erase()
+        } else {
+            val cipher = try {
+                keys().getKey(alias, null)?.let(::encrypt)
+            } catch (_: java.security.InvalidKeyException) {
+                null
+            } catch (_: java.security.UnrecoverableKeyException) {
+                null
+            } ?: encrypt(newKey())
+            cipher.updateAAD(aad)
+            val bytes = org.json.JSONArray(listOf(login.subject, login.refresh)).toString().toByteArray()
+            write(cipher.iv + cipher.doFinal(bytes))
         }
     }
 }

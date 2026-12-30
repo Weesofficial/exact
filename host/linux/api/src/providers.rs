@@ -373,3 +373,36 @@ pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
     header.app.payload = Some(Payload::Providers(linked));
     Ok((validate_header::<false, true>(header, &plan)?, plan))
 }
+
+/// Files the app can show, and the decoder of each module that owns them.
+#[derive(Clone)]
+pub struct Saved {
+    pub root: std::path::PathBuf,
+    pub decoders: std::collections::BTreeMap<String, Decoder>,
+}
+
+pub type Decoder = std::sync::Arc<
+    dyn Fn(&[u8], (u32, u32)) -> Option<Result<(Raster, (u32, u32)), String>> + Send + Sync,
+>;
+
+impl std::fmt::Debug for Saved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Saved").field(&self.root).finish()
+    }
+}
+
+impl Saved {
+    pub fn decoder(&self, source: &str) -> Option<Decoder> {
+        let (slug, _) = source.strip_prefix("app:/data/modules/")?.split_once('/')?;
+        self.decoders.get(slug).cloned()
+    }
+
+    /// A recognized file stays with its decoder even if damaged or over budget.
+    pub fn accepts(bytes: &[u8]) -> bool {
+        use image::ImageFormat::*;
+        if heif(bytes) {
+            return heif_fits(bytes).is_ok() && heif_size(bytes).is_ok();
+        }
+        bytes.len() <= STILL_BYTES && !matches!(image::guess_format(bytes), Ok(Png | Jpeg | WebP))
+    }
+}

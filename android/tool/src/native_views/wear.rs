@@ -5,8 +5,8 @@ use std::path::Path;
 
 pub(super) const LIBRARY: &str = "com.google.android.gms:play-services-wearable";
 pub(super) const BASE: &str = "dev.exact.wear.WearDataService";
-const FILTER: &str =
-    r#"<intent-filter><action android:name="com.google.android.gms.wearable.DATA_CHANGED"/>"#;
+const FILTER: &str = r#"<intent-filter><action android:name="com.google.android.gms.wearable.DATA_CHANGED"/><data android:scheme="wear" android:host="*" android:path=""#;
+const END: &str = r#""/></intent-filter>"#;
 
 pub(super) struct Listener {
     name: String,
@@ -30,10 +30,13 @@ fn listener(manifest: &contract::Manifest) -> Option<Listener> {
 }
 
 pub(super) fn is_listener(component: &Component) -> bool {
-    component
-        .filters
-        .iter()
-        .any(|filter| filter.starts_with(FILTER))
+    let [filter] = component.filters.as_slice() else {
+        return false;
+    };
+    filter
+        .strip_prefix(FILTER)
+        .and_then(|data| data.strip_suffix(END))
+        .is_some_and(|path| path.starts_with('/') && !path.contains('"'))
 }
 
 impl Listener {
@@ -59,9 +62,7 @@ impl Listener {
             include_str!("WearDataService.kt"),
         )?;
         let path = self.path;
-        let filter = format!(
-            r#"{FILTER}<data android:scheme="wear" android:host="*" android:path="{path}"/></intent-filter>"#
-        );
+        let filter = format!("{FILTER}{path}{END}");
         libraries.declare(Component {
             element: "service".into(),
             name: self.name,

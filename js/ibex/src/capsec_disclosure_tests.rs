@@ -104,3 +104,39 @@ fn an_answer_that_cannot_be_read_is_refused_once_a_call_used_a_secret() {
     let why = kept.refuse(Ok((b"\xff", &[]))).map(why).unwrap();
     assert!(why.contains("the answer"), "{why}");
 }
+
+/// An actor renews its token for as long as the app runs, and one turn can renew it often.
+#[test]
+fn the_last_eight_values_of_each_name_are_found() {
+    let kept = Disclosure::default();
+    kept.record("other", "another-token");
+    for n in 0..8 {
+        kept.record("session.refresh", &format!("refresh-token-{n}"));
+    }
+    // A value that is read again counts once, as the newest.
+    kept.record("session.refresh", "refresh-token-0");
+    kept.record("session.refresh", "refresh-token-8");
+    assert_eq!(answered(&kept, "refresh-token-1", &[]), None);
+    for value in ["another-token", "refresh-token-0", "refresh-token-2"] {
+        assert!(answered(&kept, value, &[]).is_some(), "{value}");
+    }
+    assert_eq!(kept.0.lock().unwrap().len(), 9);
+}
+
+#[test]
+fn values_with_nothing_to_find_take_no_place() {
+    let kept = Disclosure::default();
+    kept.record("session.refresh", "refresh-token-0");
+    for n in 0..100 {
+        kept.record("session.refresh", &n.to_string());
+        kept.record("session.refresh", &format!(r#"{{"on":true,"count":{n}}}"#));
+        kept.record(&format!("pin.{n}"), "1234");
+    }
+    let thrown = RuntimeFault::runtime_error("refused refresh-token-0");
+    let thrown = kept.refuse(Err(&thrown)).map(why).unwrap();
+    assert!(
+        thrown.contains("a failure detail") && !thrown.contains("refresh-token-0"),
+        "{thrown}"
+    );
+    assert_eq!(kept.0.lock().unwrap().len(), 1);
+}

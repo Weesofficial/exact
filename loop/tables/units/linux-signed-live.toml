@@ -1,4 +1,4 @@
-check = "cargo test --locked -p exact-linux --features commands,origin,tray,signed-live,clipboard,clipboard-image,clipboard-paste,documents,script-http,transfers,queries,web-links --lib"
+check = "cargo test --locked -p exact-linux --features commands,context-menus,orientation,origin,tray,signed-live,clipboard,clipboard-image,clipboard-paste,documents,script-http,transfers,queries,web-links --lib"
 
 gate = false
 platform = "linux"

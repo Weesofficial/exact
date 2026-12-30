@@ -348,6 +348,13 @@ impl Session {
             .find(|&(node, generation)| self.engine.node_generation(node) == Some(generation))
     }
 
+    /// A refused refresh signs out without an exactSignOut mutation to settle.
+    pub fn account_signed_out(&mut self, now_ms: u64) {
+        self.engine.enable_accounts();
+        let _ = self.engine.refresh_terminal_sources(&["exactAccount"]);
+        self.pump_loader(now_ms);
+    }
+
     /// Pending local work, omitting calls whose owner retired before dispatch.
     pub fn take_local_calls(&mut self) -> Vec<u8> {
         self.engine.sync_auth_fence();

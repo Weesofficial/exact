@@ -334,6 +334,59 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_picture(
     .resolve::<LogErrorAndDefault>()
 }
 
+/// Names all text fields in scrollers, which whole frames show from pictures.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_fields(
+    env: EnvUnowned,
+    _: JClass,
+    view: jlong,
+    nodes: JIntArray,
+) {
+    let nodes: Vec<u32> = numbers(env, &nodes)
+        .iter()
+        .map(|node| *node as u32)
+        .collect();
+    unsafe { held(view) }.set_fields(&nodes);
+}
+
+/// Whether there is no picture of one of them.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_lacks(
+    _: EnvUnowned,
+    _: JClass,
+    view: jlong,
+    node: jint,
+) -> jboolean {
+    unsafe { held(view) }.lacks_field(node as u32)
+}
+
+/// Gives a picture of one of them.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_field(
+    mut env: EnvUnowned,
+    _: JClass,
+    view: jlong,
+    node: jint,
+    bitmap: JObject,
+) {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        if let Some(bitmap) = Bitmap::of(env, &bitmap)? {
+            unsafe { held(view) }.draw_field(node as u32, &bitmap);
+        }
+        Ok(())
+    })
+    .resolve::<LogErrorAndDefault>()
+}
+
 /// Forgets a picture that the scene names no more.
 ///
 /// # Safety

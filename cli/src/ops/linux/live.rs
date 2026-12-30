@@ -22,7 +22,7 @@ fn lock(input: &Selection) -> Result<Option<String>, String> {
 /// serves nothing.
 pub(super) fn refuse_grants(root: &Path) -> Result<(), String> {
     match contract::data_grants(root)?.lines().next() {
-        Some(line) => Err(format!("A Linux app with live activities, a Rust drawing, a native module or the clipboard cannot serve `{line}` to its Rust data source. Remove the grant or those parts of the app.")),
+        Some(line) => Err(format!("A Linux app with live activities or a Rust drawing cannot serve `{line}` to its Rust data source. Remove the grant or those parts of the app.")),
         None => Ok(()),
     }
 }
@@ -31,9 +31,11 @@ pub(super) fn refuse_grants(root: &Path) -> Result<(), String> {
 pub(super) fn pin(root: &Path, app: &mut api::App) -> Result<(), String> {
     if let Some(receipt) = api::live::receipt(app) {
         let lock = lock(&selection(root, &receipt.package)?)?;
-        let plain = matches!(&app.payload, Some(api::Payload::Queries(_)))
-            && api::live::drawing(app).is_none();
-        if !plain {
+        let serves = matches!(
+            &app.payload,
+            Some(api::Payload::Queries(_) | api::Payload::Providers(_))
+        ) && api::live::drawing(app).is_none();
+        if !serves {
             refuse_grants(root)?;
         }
         api::live::pin(app, lock, contract::data_grants(root)?);

@@ -1321,6 +1321,9 @@ fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
 #[path = "gestures/pan.rs"]
 mod pan;
 
+#[path = "video/home.rs"]
+mod home;
+
 #[path = "video/retirement.rs"]
 mod retirement;
 
@@ -1345,6 +1348,7 @@ fn a_floating_video_tells_the_app_and_outlives_its_page() {
             &format!("{policy}{view}  func retireVideoView({retire}"),
             include_str!("../../video/VideoPicture.swift"),
             include_str!("../../video/VideoPictureUIKit.swift"),
+            include_str!("../../video/VideoAutomatic.swift"),
             include_str!("../../video/PlaybackControls.swift"),
             include_str!("../../image-pipeline/ExactAppFiles.swift"),
             &probe,

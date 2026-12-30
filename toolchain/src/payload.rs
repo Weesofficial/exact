@@ -282,7 +282,7 @@ pub fn verify_directory(
     component.validate_pack_target(target)?;
     let mut checked = Checked::default();
     verify_walk(component, root, root, target, strict_host, &mut checked)?;
-    if strict_host && component == AndroidBuilder && target == Target::WindowsX64.tag() {
+    if strict_host && component == AndroidBuilder && Target::windows(target) {
         let dex = crate::component_entry(component, target);
         let dirs = ["", "counter", "card", "editor"].map(|name| root.join(name));
         for host in dirs.into_iter().filter(|p| p.exists()) {
@@ -315,7 +315,7 @@ pub fn verify_directory(
 }
 
 fn managed_command(rel: &str, target: &str) -> bool {
-    let windows = target == Target::WindowsX64.tag();
+    let windows = Target::windows(target);
     let (cargo, linker) = if windows {
         ("rust/bin/cargo.exe", "rust-lld.exe")
     } else {
@@ -447,7 +447,7 @@ fn verify_walk(
                 }
             }
             Core | AndroidBuilder | MacosHost | Javascript | Typescript | WebBake | ManagedRust => {
-                let windows = target == Target::WindowsX64.tag();
+                let windows = Target::windows(target);
                 let is_bin = match component {
                     ManagedRust => managed_command(rel, target),
                     Typescript => crate::typescript_commands(target).contains(&rel),
@@ -472,7 +472,7 @@ fn verify_walk(
                     let bytes = read_all()?;
                     let ext = path.extension().unwrap_or_default();
                     if windows && ext.eq_ignore_ascii_case("dll") {
-                        verify_windows_image(&bytes, rel, true)?;
+                        verify_windows_image(&bytes, rel, true, target)?;
                     } else {
                         verify_host_executable(&bytes, target, rel)?;
                     }
@@ -845,11 +845,16 @@ fn verify_linux_elf_host(bytes: &[u8], want_machine: u16, path: &str) -> Result<
     Ok(())
 }
 
-fn verify_windows_image(bytes: &[u8], path: &str, dll: bool) -> Result<()> {
-    let fix = if dll {
-        "rebuild the library as an x86_64 Windows DLL"
+fn verify_windows_image(bytes: &[u8], path: &str, dll: bool, target: &str) -> Result<()> {
+    let (arch, expected) = if target == Target::WindowsArm64.tag() {
+        ("aarch64", 0xaa64)
     } else {
-        "rebuild the executable as an x86_64 Windows PE32+ binary"
+        ("x86_64", 0x8664)
+    };
+    let fix = if dll {
+        "rebuild the library as a Windows DLL for this processor"
+    } else {
+        "rebuild the executable as a Windows PE32+ binary for this processor"
     };
     let invalid = |reason: &str| bad(path, reason, fix);
     if !bytes.starts_with(b"MZ") {
@@ -861,10 +866,10 @@ fn verify_windows_image(bytes: &[u8], path: &str, dll: bool) -> Result<()> {
         .filter(|pe| pe.len() >= 24 && pe.starts_with(b"PE\0\0"))
         .ok_or_else(|| invalid("missing or truncated PE/COFF header"))?;
     let machine = u16_le(pe, 4).unwrap();
-    if machine != 0x8664 {
+    if machine != expected {
         return Err(bad(
             path,
-            format!("Windows PE machine 0x{machine:04x} is not x86_64 (0x8664)"),
+            format!("Windows PE machine 0x{machine:04x} is not {arch} (0x{expected:04x})"),
             fix,
         ));
     }
@@ -921,7 +926,9 @@ pub fn verify_host_executable(bytes: &[u8], target: &str, path: &str) -> Result<
         Target::LinuxX64 => verify_linux_elf_host(bytes, 62, path),
         Target::LinuxArm64 => verify_linux_elf_host(bytes, 183, path),
         Target::MacArm64 => verify_macho(bytes, path, MachoPolicy::MacHost, false),
-        Target::WindowsX64 => verify_windows_image(bytes, path, false),
+        Target::WindowsX64 | Target::WindowsArm64 => {
+            verify_windows_image(bytes, path, false, target)
+        }
     }
 }
 

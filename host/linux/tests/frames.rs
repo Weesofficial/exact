@@ -1070,6 +1070,9 @@ fn seeded_app_that_a_frame_cannot_show_is_refused_by_name() {
     );
     let expected = "remove motion(). Frames cannot answer it";
     assert!(error.contains(expected), "{error}");
+    let turned = "type Turn = { orientationAngle: number }\ncomponent App\n  resource at = exactViewport() as shape Turn\n  view\n    text `${at.orientationAngle}`\n";
+    let error = open_error(turned);
+    assert!(error.contains("A frame has no display"), "{error}");
 }
 
 fn open_error(source: &str) -> String {

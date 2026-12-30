@@ -784,6 +784,9 @@ impl Placement {
         {
             return Err("expected a local activity belonging to this app".into());
         }
+        if exact_core_plan::plan_reads_orientation(&plan) {
+            return Err("A live activity on Linux does not hear how the display is turned. Remove `orientationType` and `orientationAngle` from it.".into());
+        }
         let (id, row) = plan
             .slots
             .iter()

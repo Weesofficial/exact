@@ -49,6 +49,17 @@ fn all_four_beta_developer_hosts_parse_and_enforce_host_target_matrix() {
 }
 
 #[test]
+fn windows_builds_its_apps_on_both_processors() {
+    for host in Target::ALL {
+        let plan = plan_host_target(host, ReleasePlatform::Windows, HostEnvironment::default());
+        let windows = [Target::WindowsX64, Target::WindowsArm64].contains(&host);
+        assert_eq!(plan.is_ok(), windows, "{plan:?}");
+        assert_eq!(Target::windows(host.tag()), windows);
+        assert_eq!(Target::parse(host.tag()).unwrap(), host);
+    }
+}
+
+#[test]
 fn seeded_sixth_preview_profile_is_refused_and_store_profiles_forbid_native_ota() {
     assert_eq!(DistributionProfile::ALL.len(), 5);
     assert!(DistributionProfile::parse("preview").is_err());

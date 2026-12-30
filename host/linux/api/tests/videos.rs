@@ -43,9 +43,32 @@ fn seeded_a_window_plays_parts_of_its_own_files() {
 }
 
 #[test]
+fn seeded_a_window_plays_a_stream_and_starts_it_sharp() {
+    for view in [
+        r#"video "https://example.com/a.mp4" width=20 height=20"#,
+        r#"video "https://example.com/clip/master.m3u8" -exact-video-start="best" width=20 height=20"#,
+        r#"video "http://127.0.0.1:8080/master.m3u8" -exact-video-start="best" width=20 height=20"#,
+        r#"video "http://[::1]:8080/master.m3u8" -exact-video-start="best" width=20 height=20"#,
+        r#"video "https://example.com/clip/Master.M3U8?key=1" -exact-video-start="best" startTime=from endTime=to loop=again width=20 height=20"#,
+    ] {
+        assert!(check(view).unwrap().is_empty(), "{view}");
+    }
+    let mixed = r#"video (again ? "https://example.com/a.m3u8" : "assets/a.mp4") -exact-video-start="best" width=20 height=20"#;
+    assert_eq!(check(mixed).unwrap(), ["assets/a.mp4"]);
+}
+
+#[test]
 fn seeded_a_video_that_a_window_cannot_play_is_refused_with_its_repair() {
     for (view, repair) in [
-        (r#"video "https://example.com/a.mp4""#, "app's own files"),
+        (r#"video "http://example.com/a.mp4""#, "https address"),
+        (
+            r#"video "assets/a.mp4" -exact-video-start="best""#,
+            "Remove `-exact-video-start`",
+        ),
+        (
+            r#"video "https://example.com/a.mp4" -exact-video-start="best""#,
+            "Remove `-exact-video-start`",
+        ),
         (r#"video "assets/../a.mp4""#, "app's own files"),
         (r#"video "assets/a.ogv""#, "app's own files"),
         (r#"video `assets/${second}.mp4`"#, "Give it a literal `src`"),

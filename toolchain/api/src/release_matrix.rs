@@ -128,7 +128,10 @@ pub fn plan_host_target(
                 "setup.missing-xcode",
                 "install Xcode for local iOS builds or configure an LLP 1172.010 E1 remote iOS host",
             )),
-            Target::LinuxX64 | Target::LinuxArm64 | Target::WindowsX64 => {
+            Target::LinuxX64
+            | Target::LinuxArm64
+            | Target::WindowsX64
+            | Target::WindowsArm64 => {
                 if env.has_remote_ios_host {
                     Ok(HostBuildMode::RemotePrebuiltIosHost)
                 } else {
@@ -154,10 +157,10 @@ pub fn plan_host_target(
             _=>Err(Refusal::new("setup.linux-requires-x64","Linux alpha builds require a Linux x86-64 machine with GTK 4")),
         },
         ReleasePlatform::Windows => match host {
-            Target::WindowsX64 => Ok(HostBuildMode::LocalStampPrebuiltHost),
+            Target::WindowsX64 | Target::WindowsArm64 => Ok(HostBuildMode::LocalStampPrebuiltHost),
             _ => Err(Refusal::new(
-                "setup.windows-requires-x64",
-                "Running and building need Windows on x64. `exact check windows` works on any computer.",
+                "setup.requires-windows",
+                "Running and building need Windows. `exact check windows` works on any computer.",
             )),
         },
     }

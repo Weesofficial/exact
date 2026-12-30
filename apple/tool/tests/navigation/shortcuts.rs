@@ -13,6 +13,28 @@ impl Drop for Device {
 }
 
 #[test]
+#[ignore = "checks Edit and keyboard commands for a list on an owned iPad"]
+fn copy_and_cut_follow_the_focused_list() -> Result<()> {
+    let source = root().join("apple/tool/tests/paste/list-menus/app.contract");
+    let product = build::build_simulator_app("list-menus", &source)?;
+    let device = Device(simctl(&[
+        "create",
+        "exact3-f3-list-copy-cut-ipad",
+        "iPad Pro 11-inch (M5)",
+    ])?);
+    simctl(&["bootstatus", &device.0, "-b"])?;
+    observer::install(&device.0, &product.bundle)?;
+    let test =
+        include_str!("../paste/list-menus/Observe.swift").replace("BUNDLE_ID", &product.identifier);
+    let out = tempfile::tempdir()?;
+    let log = observer::observe(&device.0, out.path(), &test, "Test Case")?;
+    assert!(log
+        .lines()
+        .any(|line| line.contains("testEdit") && line.contains("passed")));
+    Ok(())
+}
+
+#[test]
 fn focused_field_receives_header_and_body_shortcuts() -> Result<()> {
     let source = root().join("apple/tool/tests/navigation/shortcuts/app.contract");
     let product = build::build_simulator_app("shortcuts", &source)?;

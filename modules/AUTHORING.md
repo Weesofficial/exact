@@ -4022,8 +4022,9 @@ A `<uses-library>` names a library that some devices have, such as
 Without the value `false`, only devices with that library can install the app.
 
 An exported service, receiver, activity alias or enabled provider needs an
-explicit permission. Only the [car service](#show-screens-on-android-auto)
-that `app.json` names has none. If you have not approved a component, or your copy
+explicit permission. Only services that Exact generates for car screens,
+media browsing and Wear updates from [app.json](../contract/reference/APP-JSON.md)
+can omit it. If you have not approved a component, or your copy
 differs, the error prints the element to add. Several libraries can declare
 parts of one service, such as the entries of a component registry. Approve
 one element that holds every part. Your copy of a service can also add
@@ -4258,6 +4259,45 @@ The text cannot be a resource such as `@string/reason` or contain a backslash.
 Exact also accepts this property on a service that a library declares, and no
 other `<property>`.
 
+### Let Android Auto browse audio
+
+Set `host.android.mediaBrowserService` in `app.json` to
+`{ "name": "com.example.charge.Radio" }`. In a linked module’s `android/`
+directory, add `Radio.kt`. This example lists one item when a client opens
+the root.
+
+```kotlin
+package com.example.charge
+
+import android.media.MediaDescription
+import android.media.browse.MediaBrowser.MediaItem
+import android.media.session.MediaSession
+import dev.exact.media.CatalogService
+
+class Radio : CatalogService() {
+    override fun createSession() = MediaSession(this, "Radio")
+
+    override fun children(parentId: String): List<MediaItem> {
+        if (parentId != ROOT) return emptyList()
+        val news = MediaDescription.Builder().setMediaId("news").setTitle("News").build()
+        return listOf(MediaItem(news, MediaItem.FLAG_PLAYABLE))
+    }
+}
+```
+
+Import a call or view from the module in your app. Leave the service out
+of both manifests. Only the generated service may declare the
+`android.media.browse.MediaBrowserService` action. Exact generates the browser filter and adds `media` to
+the Android Auto descriptor. You can also declare car screens.
+
+The [media browser](https://developer.android.com/media/legacy/audio/mediabrowserservice)
+accepts the app itself, platform-signed callers on the system UID, and the
+pinned signers of Android Auto and the automotive templates host. The first
+accepted connection creates the session. The service releases it on destruction.
+For playback, set a `MediaSession.Callback` on that session and handle
+`onPlayFromMediaId` for the IDs you list. Return children from memory since
+Android calls `children` on the main thread.
+
 ### Name an XML file in the manifest
 
 Android reads some settings from an XML file that a `<meta-data>` names, such as
@@ -4293,7 +4333,7 @@ The app approves the exact `@xml/<name>` in its manifest for a locked
 dependency or an AAR that ships beside the module’s Kotlin files or is
 built by its Gradle project. Only application and service metadata can use
 `android:resource`. An app with [car screens](#show-screens-on-android-auto)
-uses the descriptor the build writes for it.
+or a [media browser](#let-android-auto-browse-audio) uses the descriptor the build writes for it.
 
 ### Show screens on Android Auto
 
@@ -5180,7 +5220,7 @@ The same command signs an app linked from source, including an app with
 checkout and omit `--host-pack`. Set `app.id` in `app.json`. If you set
 `host.ios.bundleId`, use that ID for the profile.
 
-Supply one profile for the app and one for each generated extension. For
+Supply one profile for the app and one for each extension. For
 example, an app with a widget and a share target uses three profiles.
 
 ```sh
@@ -5200,8 +5240,12 @@ the same signing certificate and cover the phone you name. If the phone
 is missing from one profile, the error names that bundle. Add the phone
 to that profile and regenerate it before building again. Bundles that
 share a Keychain group need the same `ApplicationIdentifierPrefix` in
-their profiles. For compiled extensions in `host.ios.extensions`, use
-`--unsigned` and sign each extension externally before signing the app.
+their profiles.
+
+For a [compiled keyboard](../contract/reference/APP-JSON.md#compiled-ios-extensions)
+in place of the share target, replace `share.mobileprovision` with the
+profile for the keyboard’s `CFBundleIdentifier`. Supply an unsigned device
+product. Exact signs the copy in the app and leaves the original untouched.
 
 For an app with a `watch` entry in `app.json`, `exact build ios` refuses
 `--sign-identity`, because the watch app needs a provisioning profile of

@@ -83,6 +83,7 @@ pub(in crate::desktop) fn channels(
         streams: String::new(),
         settings: None,
         seen: Default::default(),
+        turns: None,
         entry,
         #[cfg(feature = "commands")]
         commands,

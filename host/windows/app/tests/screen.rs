@@ -57,3 +57,29 @@ fn seeded_an_app_asks_for_the_full_screen_and_hears_when_it_has_it() {
     assert_eq!(display.host.take_screen(), Some(true));
     assert_eq!(display.host.take_screen(), None);
 }
+
+const TURNED: &str = r#"type Turn = { orientationType: string, orientationAngle: number }
+component App:
+  resource at = exactViewport() as shape Turn
+  view:
+    text `${at.orientationType} ${at.orientationAngle}` testId="turn"
+"#;
+
+#[test]
+fn an_app_follows_the_turns_of_its_display_at_a_fixed_size() {
+    let mut display = open(TURNED);
+    for (quarters, wide, expected) in [
+        (1, false, "portrait-primary 90"),
+        (2, true, "landscape-secondary 180"),
+        (3, false, "portrait-secondary 270"),
+        (0, true, "landscape-primary 0"),
+    ] {
+        let turn = exact_plan::orientation::display(quarters, wide);
+        display.host.follow_turn(turn).unwrap();
+        show(&mut display);
+        assert_eq!(display.host.text("turn").unwrap(), expected);
+        // Another report of the same turn changes nothing.
+        display.host.follow_turn(turn).unwrap();
+        assert!(!display.host.stale());
+    }
+}

@@ -76,6 +76,19 @@ fn seeded_activity_refuses_push_and_unsupported_sends_before_linking() {
         load(staging.path()).is_err(),
         "the companion cannot display that image"
     );
+    copy(
+        "activities.contract",
+        "  view:\n    view slot=\"lockScreen\":\n      column gap=8:",
+        "  inject:\n    snapshot_viewport: Turn\n  view:\n    view slot=\"lockScreen\":\n      column gap=8:\n        text `${snapshot_viewport.orientationAngle}`",
+    );
+    let placement = std::fs::read_to_string(staging.path().join("activities.contract")).unwrap();
+    let placement = format!("type Turn = {{ orientationAngle: number }}\n{placement}");
+    std::fs::write(staging.path().join("activities.contract"), placement).unwrap();
+    let refused = load(staging.path()).err().unwrap();
+    assert!(
+        refused.contains("does not hear how the display is turned"),
+        "{refused}"
+    );
 }
 
 #[test]

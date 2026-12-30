@@ -238,13 +238,40 @@ impl<'a> Lines<'a> {
 /// Read the same plan-bound compiler table installed by the engine's development host.
 #[derive(Default)]
 pub(crate) struct Selections {
-    program: Option<exact_plan::Plan>,
+    program: Option<std::sync::Arc<exact_plan::Plan>>,
     // Both walks inspect the selection program. A route can leave out
     // the app module, which changes whether the program needs turns.
     module: crate::app_data::esm::AppModule,
     transactional: std::cell::OnceCell<bool>,
     reached: std::cell::OnceCell<std::sync::Arc<crate::active::Reached>>,
-    rows: BTreeMap<usize, serde_json::Map<String, serde_json::Value>>,
+    rows: std::sync::Arc<BTreeMap<usize, serde_json::Map<String, serde_json::Value>>>,
+}
+
+impl Selections {
+    pub(crate) fn worker(&self) -> impl Fn() -> Self + Send + Sync + use<> {
+        let program = self.program.clone();
+        let module = self.module.clone();
+        let transactional = self.transactional.get().copied();
+        let reached = self.reached.get().cloned();
+        let rows = std::sync::Arc::clone(&self.rows);
+        move || {
+            let t = std::cell::OnceCell::new();
+            if let Some(v) = transactional {
+                let _ = t.set(v);
+            }
+            let r = std::cell::OnceCell::new();
+            if let Some(v) = &reached {
+                let _ = r.set(std::sync::Arc::clone(v));
+            }
+            Self {
+                program: program.clone(),
+                module: module.clone(),
+                transactional: t,
+                reached: r,
+                rows: std::sync::Arc::clone(&rows),
+            }
+        }
+    }
 }
 
 pub(crate) fn site_css(id: exact_kernel_style::StyleId) -> bool {
@@ -292,10 +319,8 @@ pub(crate) fn sites(
             }
         }
     }
-    let mut programs = Selections {
-        program: table.selection_program()?,
-        ..Default::default()
-    };
+    let mut selection_rows: BTreeMap<usize, serde_json::Map<String, serde_json::Value>> =
+        BTreeMap::new();
     let mut sites = plan
         .nodes
         .iter()
@@ -334,8 +359,7 @@ pub(crate) fn sites(
             .ok_or("Unknown style in the selection table. Rebuild the mapped plan")?;
         let record = table.selection(key).ok_or("missing style selection")?;
         site["selections"][style.name()] = serde_json::json!({"candidates":record["candidates"]});
-        programs
-            .rows
+        selection_rows
             .entry(id)
             .or_default()
             .insert(style.name().into(), record.clone());
@@ -355,6 +379,11 @@ pub(crate) fn sites(
     if !document.is_null() {
         sites.push(document);
     }
+    let programs = Selections {
+        program: table.selection_program()?.map(std::sync::Arc::new),
+        rows: std::sync::Arc::new(selection_rows),
+        ..Default::default()
+    };
     Ok((sites, programs))
 }
 
@@ -480,7 +509,7 @@ pub(crate) fn selection_expression(
     };
     let plan = selections
         .program
-        .as_ref()
+        .as_deref()
         .ok_or("missing selection program")?;
     let mut projected = crate::plan::Plan::new(plan);
     if selections.module == page.facts.app_module {

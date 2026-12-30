@@ -1,6 +1,11 @@
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.media.browse.MediaBrowser.MediaItem
+import android.media.session.MediaSession
+import android.os.Process
+import android.service.media.MediaBrowserService.Result
+import dev.exact.media.CatalogService
 import android.os.Binder
 import android.os.IBinder
 import android.os.Parcel
@@ -74,5 +79,43 @@ fun main() {
     debug.applicationInfo.flags = ApplicationInfo.FLAG_DEBUGGABLE
     check(debug.createHostValidator() === HostValidator.ALLOW_ALL_HOSTS_VALIDATOR)
     check(reaches("com.example.other", to = debug.onBind(Intent())))
+    checkCatalog()
     println("car passed")
+}
+
+private fun checkCatalog() {
+    val player = MediaSession()
+    val service = object : CatalogService() {
+        override fun createSession() = player
+        override fun children(parentId: String) = listOf(MediaItem("news"))
+    }
+    check(service.onStartCommand(Intent(), 0, 11) == android.app.Service.START_NOT_STICKY)
+    check(service.stopped == listOf(11))
+    val uid = 20001
+    val pm = PackageManager
+    pm.automotive = true
+    pm.packages[uid] = "other.automotive.host"
+    pm.signers["other.automotive.host"] = SIGNER
+    check(service.onGetRoot("other.automotive.host", uid, null) == null)
+    pm.packages[uid] = AUTO
+    pm.signers[AUTO] = "00"
+    check(service.onGetRoot(AUTO, uid, null) == null)
+    pm.signers[AUTO] = SIGNER
+    check(service.onGetRoot(AUTO, uid + 1, null) == null)
+    check(service.onGetRoot(service.packageName, uid, null) == null)
+    pm.packages[Process.SYSTEM_UID] = "system"
+    pm.signers["android"] = "platform"
+    check(service.onGetRoot("system", Process.SYSTEM_UID, null) == null)
+    check(service.tokens == 0)
+    pm.signers["system"] = "platform"
+    pm.packages[Process.myUid()] = service.packageName
+    check(service.onGetRoot("system", Process.SYSTEM_UID, null) != null)
+    check(service.onGetRoot(service.packageName, Process.myUid(), null) != null)
+    val root = checkNotNull(service.onGetRoot(AUTO, uid, null))
+    check(service.tokens == 1)
+    val result = Result<MutableList<MediaItem>>()
+    service.onLoadChildren(root.id, result)
+    check(result.value?.single()?.id == "news")
+    service.onDestroy()
+    check(player.released)
 }

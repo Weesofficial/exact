@@ -662,8 +662,13 @@ fn secret_refusal(
         let message = secrets::unapplied_policy(store, &kept)?;
         return Some(refuse("contract-module-target-unsupported", message, site));
     }
-    let message =
-        format!("{host} cannot load `exact:secrets`. Remove the import from this target's entry.");
+    let message = if host == "web" {
+        "The web cannot load `exact:secrets`, because every script of a page can read what the page \
+         stores. Remove the import. Let your server keep the login in an HttpOnly cookie."
+            .into()
+    } else {
+        format!("{host} cannot load `exact:secrets`. Remove the import from this target's entry.")
+    };
     Some(refuse("contract-module-target-unsupported", message, site))
 }
 

@@ -51,11 +51,9 @@ pub fn admit_kept(
     host: &str,
     bytes: &[u8],
     reserved: &Reservations,
-    actor: &[String],
 ) -> Result<(), String> {
     let kept = &exact_js_ibex::secret_grants(bytes).unwrap_or_default();
     return_if!(kept.is_empty() => Ok(()));
-    reject_if!(!actor.is_empty() => "A dataActor cannot load `exact:secrets`.");
     let names = kept
         .iter()
         .filter_map(|line| line.split_whitespace().nth(1));
@@ -67,6 +65,8 @@ pub fn admit_kept(
 
 /// Both Apple account workers return one complete in-memory response per request.
 pub fn admit_account_actor(dir: &Path, bytes: &[u8], actor: &[String]) -> Result<(), String> {
+    reject_if!(super::app_secrets(Some(bytes)) =>
+        "An account dataActor cannot load `exact:secrets`. The account keeps the login and adds it to requests of exact:http. Remove the import.");
     if super::app_socket(Some(bytes), actor) {
         return Err(
             "An account dataActor cannot use WebSocket. Use exact:http or a declared HTTP source."
@@ -146,7 +146,7 @@ pub fn resolve(
             &reserved,
             direct_surface.as_ref(),
         )?;
-        admit_kept(store, &bytes, &reserved, &actor).map_err(|why| format!("app.ts: {why}"))?;
+        admit_kept(store, &bytes, &reserved).map_err(|why| format!("app.ts: {why}"))?;
         if map.collection_source().is_some() && !actor.is_empty() {
             admit_account_actor(dir, &bytes, &actor)?;
         }
@@ -154,7 +154,7 @@ pub fn resolve(
     }
     if !authored && (!sources.is_empty() || own.is_empty()) && sidecar.is_file() {
         let bytes = fs::read(&sidecar).map_err(|e| format!("read {}: {e}", sidecar.display()))?;
-        admit_kept(store, &bytes, &reserved()?, &actor)
+        admit_kept(store, &bytes, &reserved()?)
             .map_err(|why| format!("app.ibc keeps a secret this app cannot give it. {why}"))?;
         return Ok(Some(bytes));
     }

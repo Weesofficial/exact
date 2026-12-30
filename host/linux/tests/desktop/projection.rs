@@ -854,6 +854,7 @@ fn worker_frames(
         streams: String::new(),
         settings: options.settings,
         seen: Default::default(),
+        turns: None,
         entry: Default::default(),
         #[cfg(feature = "commands")]
         commands: options.commands.is_some(),

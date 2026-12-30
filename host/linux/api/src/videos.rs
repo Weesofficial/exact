@@ -1,5 +1,5 @@
-//! The videos that a GTK window plays from the app's own files (LLP 1042).
-use super::{images, App, Plan, PropId, Refusals};
+//! The videos that a GTK window plays from the app's own files and from the web (LLP 1042).
+use super::{images, read_url, App, Plan, PropId, Refusals};
 use exact_core_plan::{native_tables::is_audio, AdmissionSite, BindingKey};
 use exact_plan::{BindingsRow, EventKind, NodesId, NodesRow};
 use exact_schema::NodeType;
@@ -11,7 +11,8 @@ pub const REPAIR: &str =
     "This presenter was built without the video player. Install it again with the `videos` Cargo feature.";
 
 const WINDOW: &str = "This Linux window plays no video. An app plays none with a collection, an account, native modules, live activities, signed updates, server regions or a game. Leave the video out of the Linux entry.";
-const SOURCE: &str = "Linux plays a video from the app's own files. Give it a literal `src`, or a choice of literals, such as \"assets/clip.mp4\". The file is an .mp4, .m4v, .mov or .webm.";
+const SOURCE: &str = "Linux plays a video from the app's own files or from an https address. Give it a literal `src`, or a choice of literals, such as \"assets/clip.mp4\" or \"https://example.com/clip.m3u8\". A file of the app is an .mp4, .m4v, .mov or .webm.";
+const START: &str = "Remove `-exact-video-start` from the video. On Linux it chooses the start of an https .m3u8 stream, which this `src` does not name.";
 /// What the admission calls a video that asks for the system's controls.
 pub const CONTROLS: &str = "value.prop.controls";
 pub const CONTROLS_REPAIR: &str = "Linux draws no playback controls. Remove `controls` from the video, or set it to the literal `false`, and put the actions on buttons.";
@@ -28,16 +29,25 @@ pub fn used(plan: &Plan) -> bool {
 /// The files that the videos of the app name, which the build puts beside the app.
 pub fn files(plan: &Plan) -> BTreeSet<String> {
     let videos = plan.nodes.iter().filter(|n| node(plan, n));
-    let sources = videos.filter_map(|n| own(plan, &n));
-    sources.flatten().collect()
+    let sources = videos.filter_map(|n| sources(plan, &n)).flatten();
+    sources.filter(|source| !read_url(source)).collect()
 }
 
-/// The app's own files that a video can play, or none if it names anything else.
-fn own(plan: &Plan, node: &NodesRow) -> Option<BTreeSet<String>> {
+/// Whether a video comes from a web address.
+pub fn remote(plan: &Plan) -> bool {
+    let mut videos = plan.nodes.iter().filter(|n| node(plan, n));
+    videos.any(|n| sources(plan, &n).is_some_and(|all| all.iter().any(|s| read_url(s))))
+}
+
+/// The files and addresses that a video can play, or none if it names anything else.
+fn sources(plan: &Plan, node: &NodesRow) -> Option<BTreeSet<String>> {
     let mut bindings = node.bindings.iter().map(|id| plan.binding(id));
     let source = bindings.find(|b| b.is_prop(PropId::Src))?;
     let files = images::sources(plan, node, &source)?;
     let plays = |file: &String| {
+        if read_url(file) {
+            return true;
+        }
         // Cameras write `.MP4` and `.MOV`.
         let kind = file
             .rsplit_once('.')
@@ -63,9 +73,9 @@ pub(super) fn admit(app: &App, plan: &Plan) -> Result<(), Refusals> {
 pub(super) fn held(root: &Path, plan: &Plan) -> Result<(), Refusals> {
     let mut refusals = Refusals::default();
     for (index, row) in plan.nodes.iter().enumerate() {
-        let named = node(plan, &row).then(|| own(plan, &row)).flatten();
+        let named = node(plan, &row).then(|| sources(plan, &row)).flatten();
         for file in named.unwrap_or_default() {
-            if !root.join(&file).is_file() {
+            if !read_url(&file) && !root.join(&file).is_file() {
                 let why = format!(
                     "The app has no file `{file}`. Add the file to the app or correct its path."
                 );
@@ -86,7 +96,15 @@ fn check(plan: &Plan, window: Result<(), &str>) -> Result<(), Refusals> {
     for (index, row) in plan.nodes.iter().enumerate() {
         let id = NodesId(index as u32);
         if node(plan, &row) {
-            let plays = window.and_then(|()| own(plan, &row).map(drop).ok_or(SOURCE));
+            let plays = window.and_then(|()| {
+                let sources = sources(plan, &row).ok_or(SOURCE)?;
+                let mut bindings = row.bindings.iter().map(|id| plan.binding(id));
+                let best = bindings.any(|b| b.is_prop(PropId::VideoStart));
+                match best && !sources.iter().any(|source| stream(source)) {
+                    true => Err(START),
+                    false => Ok(()),
+                }
+            });
             refusals.check(AdmissionSite::Node(id), plays.map_err(String::from));
             continue;
         }
@@ -105,6 +123,12 @@ fn check(plan: &Plan, window: Result<(), &str>) -> Result<(), Refusals> {
     refusals.finish()
 }
 
+/// Whether `source` is the address of an HLS playlist.
+fn stream(source: &str) -> bool {
+    let path = source.split('?').next().unwrap_or_default();
+    read_url(source) && path.to_ascii_lowercase().ends_with(".m3u8")
+}
+
 /// Whether the player of a video reads this binding. The checks of every element have the others.
 pub(super) fn takes(plan: &Plan, row: &NodesRow, binding: &BindingsRow) -> bool {
     use PropId::*;
@@ -119,6 +143,7 @@ pub(super) fn takes(plan: &Plan, row: &NodesRow, binding: &BindingsRow) -> bool 
         StartTime,
         EndTime,
         Playsinline,
+        VideoStart,
         Controls,
     ];
     node(plan, row) && read.iter().any(|&prop| binding.is_prop(prop))

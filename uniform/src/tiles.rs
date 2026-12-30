@@ -419,6 +419,11 @@ impl Tiles {
         self.renderer.give(key, pixels);
     }
 
+    /// Whether it has a picture.
+    pub fn has(&self, key: &RasterKey) -> bool {
+        self.renderer.has(key)
+    }
+
     /// Takes a picture in memory of the host's, as [`Renderer::lend`] does.
     pub fn lend(&mut self, key: RasterKey, opaque: bool) -> Option<u32> {
         self.rests = false;

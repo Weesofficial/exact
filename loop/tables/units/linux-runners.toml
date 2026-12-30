@@ -1,7 +1,7 @@
 check = """
 set -e
 cargo check --locked -p exact-linux --bin exact-linux-desktop --features desktop
-cargo check --locked -p exact-linux --bins --features clipboard,clipboard-image,clipboard-paste,commands,documents,drawing-activities,event-streams,local,origin,reads,region-provider,script-http,sends,signed-live,signed-network,surfaces,transfers,tray,wayland-desktop
+cargo check --locked -p exact-linux --bins --features clipboard,clipboard-image,clipboard-paste,commands,documents,drawing-activities,event-streams,local,orientation,origin,reads,region-provider,script-http,sends,signed-live,signed-network,surfaces,transfers,tray,wayland-desktop
 """
 
 builds = "Check that the Linux runners compile."

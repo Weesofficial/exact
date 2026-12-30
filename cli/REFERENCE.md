@@ -83,11 +83,15 @@ The parser's refusals, for every verb: [`cli.missing-verb`](../diag/REFERENCE.md
 
 ### Build for the web
 
-Run `exact --static-web build APP --out DIRECTORY` to publish a site. See the [website guide](../web/AUTHORING.md).
+Run `exact --static-web build APP --out DIRECTORY` to publish a site. Add `--dev` for a development build, `--embed` for an ES module that another page mounts, or `--fragment ID` for HTML to insert in an existing page. See the [website guide](../web/AUTHORING.md) and [all build flags](../web/REFERENCE.md#build-flags).
+
+### Agent preflight
+
+`exact dev-preflight [workspace_root]` starts `exact-agent-mcp`, the local MCP server that checks Contract, on a directory (the current one by default). See [Check Contract over MCP](../docs/site/pages/agents.md#check-contract-over-mcp).
 
 ### Terminal apps
 
-`exact tui dev terminal.contract app.ts` runs a terminal app with live reload, and `exact tui build terminal.contract app.ts -o my-app` writes it as one executable. Follow the [terminal guide](../docs/site/pages/platforms/terminal.md) to install `exact-tui-build`, the runner for `exact tui`.
+`exact tui dev terminal.contract app.ts` runs a terminal app with live reload, and `exact tui build terminal.contract app.ts -o my-app` writes it as one executable. Follow the [terminal guide](../docs/site/pages/platforms/terminal.md) to install `exact-tui-build`, the runner for `exact tui`. It lists the flags of [`exact tui dev`](../docs/site/pages/platforms/terminal.md#control-reloads) and [`exact tui build`](../docs/site/pages/platforms/terminal.md#package-files-and-types), and the [environment variables](../docs/site/pages/platforms/terminal.md#environment-variables).
 
 ### The Contract compiler
 
@@ -1312,17 +1316,17 @@ Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 `new NAME` adds modules/NAME and edits app.json.
 `test NAME` runs Swift tests in modules/NAME/tests on Mac.
 `install NAME`
-Apple camera, contacts, fit-actions, live-text, reading-editor, reminders, scanner, speech, window-resize
-iOS scenes
-Android documents
-Web camera, maps
+Apple contacts, fit-actions, group-storage, live-text, reading-editor, reminders, scanner, window-resize
+iOS alarms, face-tracking, scenes, watch-pulse
+watchOS watch-workout
+iOS/Android gallery
+Web maps
 Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
 Mac desktop-accessibility, shortcut-holds, system-audio
 Mac/Windows desktop-window, global-pointer, login-item, window-capture
-Apple/Android storage
-Apple/Android/web audio, kv-storage, microphone, speech-synthesis
-iOS/Android/web midi
+Apple/Android documents, speech, storage
+Apple/Android/web audio, camera, kv-storage, microphone, midi, speech-synthesis
 Apple/web gamepad, reading-text
 `inspect HOST` lists members and grants.
 
@@ -5326,7 +5330,7 @@ exact build: Build an app.
 Usage: exact build [host] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--provisioning-profile <string>]... [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
 Mobile stores need --release, --store-input, --expect and a fresh --out.
-Linux builds a GTK 4 app, Windows an x64 folder. Releases add an unsigned
+Linux builds a GTK 4 app, Windows a folder. Releases add an unsigned
 .deb (with --version) or zip. Share IPAs and APKs with --profile app-drop.
 
 Hosts: web, ios, android, macos, windows, linux; optional (with none, builds for the web).

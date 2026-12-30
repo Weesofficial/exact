@@ -264,7 +264,30 @@ On iOS, macOS, Android and Windows, a resource or mutation can also call [a loca
     page = page + 1
 ```
 
-On Linux, an app can also have local modules or `copyText` beside its live queries. It then has no `app.ts`, collection or reminders, and its data crate keeps no secrets or files.
+On Linux, an app can also have local modules or `copyText` beside its live queries. It then has no `app.ts`, collection or reminders. Its data crate can [keep a secret](#keep-a-secret) and [use files](#read-and-write-files) as in an app without a module.
+
+A module on Linux saves its files in `app:/data/modules/<name>`. With these methods in the data source, `resource report = report() as shape string` shows the `report.txt` that `local/meter` saved in its `data_dir()`:
+
+```rust
+fn grants(&self) -> &str {
+    "fs.read app:/data/modules/meter"
+}
+
+fn answer(&mut self, _: &mut Store, source: &str, _: &[Value]) -> Result<Answer, DataError> {
+    match source {
+        "report" => Ok(Answer::Later(storage::request(
+            "fs.readFile",
+            &[("path", "app:/data/modules/meter/report.txt")],
+        ))),
+        other => Err(DataError::UnknownSource(other.into())),
+    }
+}
+
+fn parse(&mut self, _: &mut Store, _: &str, _: &[Value], outcome: Outcome) -> Result<Answer, DataError> {
+    let report = storage::file(outcome)?.unwrap_or_default();
+    Ok(Value::str(&String::from_utf8_lossy(&report)).into())
+}
+```
 
 To build for Linux, point both crates at the same Linux SDK, as [Caltrain](caltrain.md#build-for-linux) does.
 
@@ -426,7 +449,7 @@ impl DataSource for Reader {
 - **Write the grants as one string,** quoted or raw, because the build reads them without running your code. A name outside them fails the query with `secret reader.token is not granted`.
 - **Exact reads the secrets before each query of the source.** While the device refuses them, every query of the source fails, also one that uses no secret.
 - **iOS and macOS** use the Keychain, under the `app.id` in `app.json`. For a Mac app, [sign it as for `exact:secrets`](platforms/macos.md#keep-a-secret-on-the-mac).
-- **Linux** uses the desktop keyring. Install the presenter with the `query-secrets` feature, which needs `libsecret`: add it after `query-clock` in the command under [Live queries](#live-queries). A query fails while the keyring is locked or does not run. An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate), signed updates, a local module or `copyText` cannot keep a secret in Rust.
+- **Linux** uses the desktop keyring. Install the presenter with the `query-secrets` feature, which needs `libsecret`: add it after `query-clock` in the command under [Live queries](#live-queries). An app with a local module or `copyText` needs no such presenter. Its build links the keyring from the Linux SDK, and needs the development files of `libsecret`. A query fails while the keyring is locked or does not run. An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate) or signed updates cannot keep a secret in Rust.
 - **`exact test`** starts each test with an empty store. Set a value with [`stored secret`](testing.md#steps), or make the next read fail with `fail secret`.
 - **Android** seals each value with a key in Android Keystore. A standalone app keeps the values across launches. Clearing the app’s data removes them.
 - **Windows** keeps up to 2,560 UTF-8 bytes per value in Credential Manager. Development builds and installed apps have separate entries for the same `app.id`.
@@ -500,7 +523,7 @@ The same store is available in `parse`. On sign-out, unmount the note resource t
 - **A path starts with `app:/data/`, `app:/cache/` or `app:/tmp/`.** Make a folder with `fs.mkdir` before you write in it. On Android, iOS and macOS an `image` can show a picture that you save under `app:/data/`.
 - **A query that the app no longer waits for stops at its next operation,** and `parse` does not run. An operation that has started finishes, so replace an important file with `fs.atomicWriteFile`.
 - **A path outside the grants** reaches `parse` as an error, such as `fs.read app:/data/note.txt is not granted`. Write the grants as one string, as for a secret.
-- **Android, iOS, macOS and Windows** serve these requests in a standalone build. **Linux** needs a presenter with the `query-files` feature: add it after `query-clock` in the command under [Live queries](#live-queries). An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate), signed updates, a local module or `copyText` cannot use them there.
+- **Android, iOS, macOS and Windows** serve these requests in a standalone build. **Linux** needs a presenter with the `query-files` feature: add it after `query-clock` in the command under [Live queries](#live-queries). An app with a local module or `copyText` needs no such presenter. An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate) or signed updates cannot use them there.
 - **`exact test`** gives each test empty folders.
 - **`exact open` and Apple Watch** refuse the grant or the request by name.
 

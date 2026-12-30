@@ -1,6 +1,7 @@
 //! The WebSockets of a worker's actor. The test is the host and the server.
 use super::*;
-use std::sync::{Condvar, Mutex};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 const LIMIT: Duration = Duration::from_secs(10);
@@ -134,16 +135,21 @@ impl Window {
 
     fn connect(&self) -> Connection {
         self.count("open");
-        let head = format!("wss://a.example.test/{}\nv2\nv1", self.name);
-        let connections = CONNECTIONS.0.lock().unwrap();
-        let mine = |all: &Vec<Connection>| all.iter().position(|one| one.head == head);
-        let (mut connections, _) = CONNECTIONS
-            .1
-            .wait_timeout_while(connections, LIMIT, |all| mine(all).is_none())
-            .unwrap();
-        let at = mine(&connections).expect("the socket never opened");
-        connections.remove(at)
+        opened(self.name)
     }
+}
+
+/// The connection that the app opened to the path `name`.
+fn opened(name: &str) -> Connection {
+    let head = format!("wss://a.example.test/{name}\nv2\nv1");
+    let connections = CONNECTIONS.0.lock().unwrap();
+    let mine = |all: &Vec<Connection>| all.iter().position(|one| one.head == head);
+    let (mut connections, _) = CONNECTIONS
+        .1
+        .wait_timeout_while(connections, LIMIT, |all| mine(all).is_none())
+        .unwrap();
+    let at = mine(&connections).expect("the socket never opened");
+    connections.remove(at)
 }
 
 #[test]
@@ -233,4 +239,106 @@ fn a_build_without_the_transport_fails_the_socket() {
     window.count("open");
     // The failure is already in the queue. It runs `error` and `close`.
     assert_eq!(window.count("read"), 2.);
+}
+
+/// `signIn` keeps the token that `resume` reads. Both connect with it and return 1.
+const SIGNED: &str = r#"import { read, write, remove } from "exact:secrets";
+let token = null;
+const ask = (name, ...args) => __exact_turn_host("@actor." + name, ...args);
+const run = (id, data, kind) => { if (kind === "open") ask("send", id, token); };
+async function count(input) {
+  if (input === "signIn") await write("session.refresh", token = "refresh-token-1");
+  if (input === "resume") token = await read("session.refresh");
+  if (input === "signOut") { await remove("session.refresh"); token = null; }
+  if (input === "leak") throw Error("refused " + token);
+  if (token === null) return 0;
+  ask("open", "wss://a.example.test/signed", "v2,v1", run);
+  return 1;
+}
+function __exactLocalPump() { return false; }
+function plain() { return 1; }
+export { count, plain, __exactLocalPump };"#;
+
+#[derive(Default)]
+struct Kept(Mutex<BTreeMap<String, String>>);
+
+impl exact_js_ibex::capsec_secrets::SecretStore for Kept {
+    fn read(&self, name: &str) -> Result<Option<String>, String> {
+        Ok(self.0.lock().unwrap().get(name).cloned())
+    }
+
+    fn write(
+        &self,
+        name: &str,
+        _: Option<Option<&str>>,
+        value: Option<&str>,
+    ) -> Result<bool, String> {
+        let mut kept = self.0.lock().unwrap();
+        match value {
+            Some(value) => kept.insert(name.into(), value.into()),
+            None => kept.remove(name),
+        };
+        Ok(true)
+    }
+}
+
+/// A session whose actor keeps its secrets in `store`, and the events of its sockets.
+fn signed(store: &Arc<Kept>) -> (Host, mpsc::Receiver<Request>) {
+    use exact_js_ibex_compile::{compile_bundle, BundleInput};
+    let range = SIGNED.rfind("export {").unwrap()..SIGNED.len();
+    let names = ["count", "plain", "__exactLocalPump"].map(|name| (name.into(), name.into()));
+    let input = BundleInput::admit(SIGNED, range.clone(), &names).unwrap();
+    let code = compile_bundle("app.bundle.mjs", &input.with_secrets(), Some(range))
+        .unwrap()
+        .with_fetch_grants(&["net.websocket wss://a.example.test".into()])
+        .with_secret_grants(&["secret.keep session.refresh".into()])
+        .confined_actor();
+    let mut host = host(1, SOURCE);
+    host.runtime.ibex =
+        exact_js_ibex::IbexAppCarrier::from_bytes(&plan(), code.bytes, Default::default())
+            .and_then(|app| app.with_secret_store(store.clone()));
+    let (requests, events) = mpsc::channel();
+    let sources = actor::Sources("count");
+    let mut actor = actor::Actor::new(sources, host.scope.clone(), &[], requests).unwrap();
+    actor.sockets.transport = Some(super::super::sockets::Transport { open, control });
+    host.jobs.actor = actor;
+    (host, events)
+}
+
+#[test]
+fn a_kept_token_connects_the_next_session_until_the_sign_out() {
+    let store = Arc::new(Kept::default());
+    let asks = |(host, _): &mut (Host, _), input: &str| host.invoke(0, input).remove(0).1;
+    let connects = |(host, events): &mut (Host, mpsc::Receiver<Request>)| {
+        let server = opened("signed");
+        server.hear(0, 0, "v1");
+        let Ok(Request::Socket(id, event)) = events.recv_timeout(LIMIT) else {
+            panic!("the socket never opened")
+        };
+        let (answers, _) = host.jobs.actor.socket(id, event, &host.jobs.dispatch);
+        assert!(answers.is_empty());
+        assert_eq!(server.command(), "send refresh-token-1");
+        server
+    };
+    let mut first = signed(&store);
+    assert_eq!(asks(&mut first, "signIn"), value(1.));
+    let server = connects(&mut first);
+    drop(first);
+    assert_eq!(server.command(), "free");
+
+    let mut second = signed(&store);
+    assert_eq!(asks(&mut second, "resume"), value(1.));
+    let _server = connects(&mut second);
+    let Reply::Called(Err(refused)) = asks(&mut second, "leak") else {
+        panic!("an error gave the token away")
+    };
+    let why = refused.message;
+    assert!(
+        why.contains("`session.refresh`") && !why.contains("refresh-token"),
+        "{why}"
+    );
+    assert_eq!(asks(&mut second, "signOut"), value(0.));
+
+    assert_eq!(asks(&mut signed(&store), "resume"), value(0.));
+    assert!(store.0.lock().unwrap().is_empty());
 }

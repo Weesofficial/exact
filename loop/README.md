@@ -954,9 +954,16 @@ directory into place atomically. Readers supplied with `EXACT_HOURLY_PREBUILT`
 recompute that key before staging or linking. Missing or stale publications
 name the catalogue to rebuild.
 
-Each row has a private product staging directory and Swift module cache. A row
-that stages a product under a fixed shared path declares that exact directory as
-an exclusive resource. The recorded Apple writes check refuses overlapping
+Each row has a private product staging directory and Swift module cache.
+For an Apple app that compiles its own `core-links.rs`, describe the build in
+`builds` and add `build:apple-session` to `exclusive`. This lets Cargo write
+`rust-core` inside the row's product directory. Use `cache:apple-session`
+instead if the row also writes the shared session cache under `target/skelios`.
+For example, run the [paste check](tables/units/apple-tool-paste-ignored.toml)
+on macOS with `scripts/hourly --tier daily --only apple-tool-paste-ignored`.
+
+A row that stages a product under a fixed shared path declares that directory
+as an exclusive resource. The recorded Apple writes check refuses overlapping
 writers admitted by the scheduler. From the repository root on macOS, run
 `scripts/hourly refresh-apple-trace ROW...` with the affected unit ids.
 The hourly dispatcher runs those rows and their catalogue prerequisites

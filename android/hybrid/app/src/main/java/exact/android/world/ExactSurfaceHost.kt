@@ -104,7 +104,7 @@ abstract class SurfaceCanvas(context: android.content.Context) : SurfaceKeyboard
         when (event.actionMasked) {
             MotionEvent.ACTION_SCROLL -> if (surfaces.any { it.input.wheel(event) }) return true
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_EXIT ->
-                if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+                if (event.isFromSource(InputDevice.SOURCE_MOUSE) || event.isFromSource(InputDevice.SOURCE_STYLUS)) {
                     // The previous pane must hear the exit even if the new pane comes first.
                     val over = surfaces.count { it.input.hover(event) } > 0
                     return super.dispatchGenericMotionEvent(event) || over
@@ -588,7 +588,15 @@ internal class SurfaceInput(
     private val row: ShownSurface,
     private val surface: ExactAppSurface,
 ) {
-    private class Finger(val id: Int, var x: Float, var y: Float)
+    private class Finger(event: MotionEvent, index: Int, var x: Float, var y: Float, val buttons: Int) {
+        val id = event.getPointerId(index)
+        val tool = event.getToolType(index)
+        var meta = event.metaState
+    }
+
+    private fun Finger.send(action: Int, slot: Int) {
+        surface.pointer(action, slot, x, y, tool, buttons, meta)
+    }
 
     private val fingers = arrayOfNulls<Finger>(16)
     private val path = longArrayOf(row.node.toLong())
@@ -597,7 +605,7 @@ internal class SurfaceInput(
     /** The keys whose press the surface heard. */
     private val held = ArrayList<Held>()
     private val reader = KeyReader()
-    private var hovered: FloatArray? = null
+    private var hovered: Finger? = null
     private var captured = false
     private var watching = false
     private var focused = false
@@ -681,18 +689,20 @@ internal class SurfaceInput(
         val at = if (event.actionMasked != MotionEvent.ACTION_HOVER_EXIT && live() && hits(event).topId == row.node)
             local(event.x, event.y) else null
         if (at == null) {
-            leave()
+            leave(event)
             return false
         }
-        hovered = at
-        surface.pointer(event.actionMasked, 0, at[0], at[1])
+        val finger = Finger(event, 0, at[0], at[1], buttons = 0)
+        hovered = finger
+        finger.send(event.actionMasked, 0)
         return true
     }
 
-    private fun leave() {
-        val at = hovered ?: return
+    private fun leave(event: MotionEvent? = null) {
+        val finger = hovered ?: return
         hovered = null
-        surface.pointer(MotionEvent.ACTION_HOVER_EXIT, 0, at[0], at[1])
+        if (event != null) finger.meta = event.metaState
+        finger.send(MotionEvent.ACTION_HOVER_EXIT, 0)
     }
 
     fun wheel(event: MotionEvent): Boolean {
@@ -725,6 +735,7 @@ internal class SurfaceInput(
             if (watching) page.handleTouch(event, hit.scrolling())
         }
         if (!captured) return false
+        for (finger in fingers) if (finger != null) finger.meta = event.metaState
         if (action == MotionEvent.ACTION_CANCEL || !live()) cancel()
         if (watching && action != MotionEvent.ACTION_DOWN) {
             page.handleTouch(event, null)
@@ -769,8 +780,10 @@ internal class SurfaceInput(
         val slot = fingers.indexOfFirst { it == null }
         if (slot < 0 || pinching) return
         val at = local(event.getX(index), event.getY(index)) ?: return
-        fingers[slot] = Finger(event.getPointerId(index), at[0], at[1])
-        surface.pointer(MotionEvent.ACTION_DOWN, slot, at[0], at[1])
+        // Android clears buttonState on release. Keep the button that began the drag.
+        val finger = Finger(event, index, at[0], at[1], event.buttonState)
+        fingers[slot] = finger
+        finger.send(MotionEvent.ACTION_DOWN, slot)
         span = distance()
     }
 
@@ -815,7 +828,7 @@ internal class SurfaceInput(
 
     private fun pointers(action: Int) {
         fingers.forEachIndexed { slot, finger ->
-            if (finger != null) surface.pointer(action, slot, finger.x, finger.y)
+            finger?.send(action, slot)
         }
     }
 
@@ -832,7 +845,10 @@ internal class SurfaceInput(
             return
         }
         val at = local(event.getX(index), event.getY(index)) ?: return cancel()
-        surface.pointer(MotionEvent.ACTION_UP, slot, at[0], at[1])
+        val finger = fingers[slot] ?: return
+        finger.x = at[0]
+        finger.y = at[1]
+        finger.send(MotionEvent.ACTION_UP, slot)
         fingers[slot] = null
         span = distance()
     }

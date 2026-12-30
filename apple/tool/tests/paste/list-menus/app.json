@@ -1,0 +1,4 @@
+{
+  "app": {"id": "org.exact.list-menus", "name": "Decks"},
+  "host": {"ios": {"deviceFamily": ["ipad"]}}
+}

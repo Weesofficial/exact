@@ -77,6 +77,7 @@ impl Live {
             streams: String::new(),
             settings: options.settings,
             seen: Default::default(),
+            turns: None,
             entry: Default::default(),
             #[cfg(feature = "commands")]
             commands: false,

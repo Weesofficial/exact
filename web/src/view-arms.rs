@@ -619,7 +619,10 @@ pub(super) fn regions(
                         inner.enclosing_kept = inputs.clone();
                     }
                 }
-                *body = Some(super::nested(plan, None, Some(a), census, inner, split)?);
+                *body = Some(match census.preemitted_arms.remove(&a) {
+                    Some(pre) => pre,
+                    None => super::nested(plan, None, Some(a), census, inner, split)?,
+                });
             }
         }
         if census.literal_regions && arms.iter().all(|(arm, _)| arm.is_none()) {

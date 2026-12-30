@@ -2535,6 +2535,22 @@
               },
               "description": "The channels on which scheduleLocal can post."
             },
+            "mediaBrowserService": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$",
+                  "x-hint": "Write the class with its package, such as com.example.charge.Radio.",
+                  "description": "The Kotlin class in a linked module that extends dev.exact.media.CatalogService."
+                }
+              },
+              "description": "Let trusted Android media clients browse the linked module's audio catalog."
+            },
             "wearableListenerService": {
               "type": "object",
               "required": [

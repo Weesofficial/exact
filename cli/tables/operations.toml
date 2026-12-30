@@ -124,7 +124,8 @@ verbs = 57 # Serve editor sessions over LSP (LLP 1209.009 D3).
 # +250 covers `--target` on `open` and `verify` (LLP 1172.025 A4).
 # +236 covers the action that `press` runs by its spoken name (LLP 1114.008).
 # +186 covers the commands that read and act in the app `dev ios` opened (LLP 1172.025 A2a).
-help_bytes = 52072
+# +63 lists the remaining installable providers and host coverage on `module`.
+help_bytes = 52135
 
 [[flag]]
 name = "json"
@@ -2553,7 +2554,7 @@ verb = "build"
 summary = "Build an app."
 description = """
 Mobile stores need --release, --store-input, --expect and a fresh --out.
-Linux builds a GTK 4 app, Windows an x64 folder. Releases add an unsigned
+Linux builds a GTK 4 app, Windows a folder. Releases add an unsigned
 .deb (with --version) or zip. Share IPAs and APKs with --profile app-drop."""
 handler = "crate::ops::release::build"
 hosts = ["web", "ios", "android", "macos", "windows", "linux"]
@@ -2893,17 +2894,17 @@ description = """
 `new NAME` adds modules/NAME and edits app.json.
 `test NAME` runs Swift tests in modules/NAME/tests on Mac.
 `install NAME`
-Apple camera, contacts, fit-actions, live-text, reading-editor, reminders, scanner, speech, window-resize
-iOS scenes
-Android documents
-Web camera, maps
+Apple contacts, fit-actions, group-storage, live-text, reading-editor, reminders, scanner, window-resize
+iOS alarms, face-tracking, scenes, watch-pulse
+watchOS watch-workout
+iOS/Android gallery
+Web maps
 Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
 Mac desktop-accessibility, shortcut-holds, system-audio
 Mac/Windows desktop-window, global-pointer, login-item, window-capture
-Apple/Android storage
-Apple/Android/web audio, kv-storage, microphone, speech-synthesis
-iOS/Android/web midi
+Apple/Android documents, speech, storage
+Apple/Android/web audio, camera, kv-storage, microphone, midi, speech-synthesis
 Apple/web gamepad, reading-text
 `inspect HOST` lists members and grants."""
 handler = "crate::ops::module::run"

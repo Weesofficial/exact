@@ -453,3 +453,35 @@ fn fitting_prefix(marked: bool) {
     assert_eq!(doc.read(0..5, &mut out), Ok(5));
     assert_eq!(String::from_utf16(&out).unwrap(), "ax😀d");
 }
+
+#[cfg(feature = "decorations")]
+#[test]
+fn source_runs_follow_utf16_edits_and_wait_for_composition() {
+    use exact_windows_editor::Decoration;
+    let text = "let x = 1;\n// note";
+    let mut doc = Document::new(FIELD, 1, text).unwrap();
+    let comment = Decoration {
+        range: 11..18,
+        italic: true,
+        rgba: 0x15803dff,
+        ..Default::default()
+    };
+    assert!(doc.decorate(text, vec![comment.clone()]).unwrap());
+    for (at, expected) in [(11, 11..20), (14, 11..20), (18, 11..18)] {
+        doc.replace(at..at, "🦊").unwrap();
+        assert_eq!(doc.decorations()[0].range, expected);
+        assert!(!doc.decorate(text, vec![]).unwrap());
+        let mut split = comment.clone();
+        split.range = at..at + 1;
+        let mut current = text.to_owned();
+        current.insert(at, '🦊');
+        assert_eq!(doc.decorate(&current, vec![split]), Err(Refused::Position));
+        doc.replace(at..at + 2, "").unwrap();
+        assert_eq!(doc.decorations(), std::slice::from_ref(&comment));
+    }
+    doc.mark(Some(10..13)).unwrap();
+    assert!(!doc.decorate(text, vec![]).unwrap());
+    doc.replace(10..13, "東京").unwrap();
+    assert_eq!(doc.composition(), Some(10..12));
+    assert_eq!(doc.decorations()[0].range, 10..17);
+}

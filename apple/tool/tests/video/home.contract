@@ -1,0 +1,33 @@
+component App
+  state log = "Events"
+  state plain = true
+  state bars = true
+  state stopped = false
+  state off = false
+  state ticks = 0
+  action entered
+    log = `${log} enter`
+  action left
+    log = `${log} leave`
+  action tick(t: number)
+    ticks = ticks + 1
+  action enable
+    plain = false
+  action pause
+    stopped = !stopped
+  action disable
+    off = !off
+  action controls
+    bars = !bars
+  view
+    column
+      if plain
+        video "assets/clip.mp4" controls=true autoplay=true loop=true width=320 height=180 timeupdate=tick enterpictureinpicture=entered leavepictureinpicture=left
+      else
+        video "assets/clip.mp4" controls=bars paused=stopped loop=true canStartPictureInPictureAutomaticallyFromInline=true disablepictureinpicture=off width=320 height=180 timeupdate=tick enterpictureinpicture=entered leavepictureinpicture=left
+      text log
+      text `Ticks ${ticks}`
+      button "Enable" press=enable
+      button "Pause film" press=pause
+      button "Disable" press=disable
+      button "Controls" press=controls

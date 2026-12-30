@@ -102,11 +102,8 @@ pub(crate) fn check_video(
         match PropId::from_wire(b.id) {
             Some(Disablepictureinpicture) => continue,
             Some(StartTime | EndTime) => continue,
-            Some(Alpha | CanStartPictureInPictureAutomaticallyFromInline)
-                if host == AndroidCanvas =>
-            {
-                continue
-            }
+            Some(Alpha) if host == AndroidCanvas => continue,
+            Some(CanStartPictureInPictureAutomaticallyFromInline) if host != AppKit => continue,
             Some(
                 Preload
                 | Alpha
@@ -138,6 +135,9 @@ pub(crate) fn check_video(
 #[cfg(not(exact_core_product))]
 pub fn video_repair(key: &str) -> Option<alloc::string::String> {
     let name = key.strip_prefix("video.")?;
+    if name == "canStartPictureInPictureAutomaticallyFromInline" {
+        return Some(alloc::format!("macOS has no automatic entry from inline video. Remove `{name}` and use the player's button or `requestPictureInPicture`."));
+    }
     Some(alloc::format!("Remove `{name}` from the video."))
 }
 
@@ -217,14 +217,18 @@ pub fn drives_picture(plan: &Plan) -> bool {
         })
 }
 
-/// Android also needs the window for a video that can float on Home.
+/// A video can float on Home, even without a command or handler.
+#[cfg(not(exact_core_no_std))]
+pub fn automatic_picture(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(PropId::CanStartPictureInPictureAutomaticallyFromInline)
+            && crate::literal_value(plan, &b) != Some(exact_plan::Value::Bool(false))
+    })
+}
+
 #[cfg(not(exact_core_no_std))]
 pub fn android_picture(plan: &Plan) -> bool {
-    drives_picture(plan)
-        || plan.bindings.iter().any(|b| {
-            b.is_prop(PropId::CanStartPictureInPictureAutomaticallyFromInline)
-                && crate::literal_value(plan, &b) != Some(exact_plan::Value::Bool(false))
-        })
+    drives_picture(plan) || automatic_picture(plan)
 }
 
 /// Whether the system's controls of a video can float it. `named` asks for a video that names

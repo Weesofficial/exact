@@ -133,6 +133,7 @@ pub(super) fn signed_product(
     inputs: super::BuildInputs<'_>,
     out: &Path,
     prepare: &Prepare<'_>,
+    compiled: Vec<super::extensions::Compiled>,
 ) -> super::Result<Product> {
     let identifier = inputs.manifest_id.as_deref().expect("checked signing ID");
     let mut app = entitlements(
@@ -151,7 +152,13 @@ pub(super) fn signed_product(
         .share_handler
         .as_ref()
         .is_some_and(|h| !h.secrets.is_empty());
-    let extensions = publication::declared_extensions(&app, &inputs.manifest, reads);
+    let extensions = publication::declared_extensions(
+        &app,
+        &inputs.manifest,
+        reads,
+        compiled,
+        SdkTarget::Device,
+    );
     let signer = prepare(&app, extensions)?;
     let stage = Staged::new(out, SdkTarget::Device, true).map_err(|e| Failure::check(e.message))?;
     let work = tempfile::tempdir_in(stage.path())?;

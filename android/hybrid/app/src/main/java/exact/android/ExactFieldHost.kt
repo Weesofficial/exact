@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -92,7 +93,7 @@ internal class ExactFieldHost(
     internal val axManager = context.getSystemService(AccessibilityManager::class.java)
 
     init {
-        if (FIELD_MOTION || EXIT_MOTION || NATIVE_SLOTS) canvasView?.fieldHost = this
+        if (FIELD_MOTION || EXIT_MOTION || NATIVE_SLOTS || UNIFORM) canvasView?.fieldHost = this
     }
 
     internal open class ExactEditText(context: Context) : InputEditText(context) {
@@ -119,6 +120,36 @@ internal class ExactFieldHost(
         val drawnBounds = RectF()
         var viewportClip: Rect? = null
         var binding: FieldBinding? = null
+        /** Whether it may look different since a whole frame's picture of it. */
+        var stale = true
+
+        // Android tells the parent of no change to a view that has moved and was not drawn since. A move alone calls none of these.
+        private fun looksDifferent() {
+            if (!UNIFORM || stale) return
+            stale = true
+            (parent as? FieldScrollLayout)?.redraw()
+        }
+
+        override fun invalidate() {
+            super.invalidate()
+            looksDifferent()
+        }
+
+        override fun invalidateDrawable(drawable: Drawable) {
+            super.invalidateDrawable(drawable)
+            looksDifferent()
+        }
+
+        @Deprecated("Android calls it for each background")
+        override fun setBackgroundDrawable(background: Drawable?) {
+            @Suppress("DEPRECATION") super.setBackgroundDrawable(background)
+            looksDifferent()
+        }
+
+        override fun drawableStateChanged() {
+            super.drawableStateChanged()
+            looksDifferent()
+        }
 
         // The viewport is a sibling on the canvas, so Android only knows
         // the bounds of the editor's parent when it builds the node.
@@ -474,6 +505,20 @@ internal class ExactFieldHost(
 
     /** What the fields of one pass share to find what covers them. */
     private fun covers(density: Float) = canvasView?.let { AccessibilityOcclusion(it.height / density, it::gestureTransform) }
+
+    /** Whether a scroll needs none of the views, as whole frames show pictures of their fields. They follow when it ends. */
+    fun staysBehind(): Boolean {
+        val canvas = canvasView?.takeIf { scene.uniform.shows(it) } ?: return false
+        val density = canvas.primitives.density
+        val covers = covers(density)
+        // One can still come out from under what covered it, and has no editor then.
+        for (id in scene.editableIds) {
+            val node = scene.nodes[id] ?: continue
+            if (id !in bindings && place(node, canvas.renderRootOverride, density, covers)) return false
+        }
+        behind = true
+        return true
+    }
 
     // Keep the input connection and selection intact. Only a visibility change needs a full sync.
     fun syncTransforms() {
@@ -1021,6 +1066,10 @@ internal class ExactFieldHost(
             edit.fieldScaleY = placement.scaleY
             if (!edit.backPreview) edit.applyFieldScale()
         }
+        if (UNIFORM && !settles && edit.port != 0 && edit.width == wPx && edit.height == hPx && scene.uniform.shows(canvasView)) {
+            behind = true
+            return
+        }
         val left = (placement.left * density).roundToInt().coerceIn(0, wPx)
         val top = (placement.top * density).roundToInt().coerceIn(0, hPx)
         val right = (placement.right * density).roundToInt().coerceIn(left, wPx)
@@ -1032,6 +1081,28 @@ internal class ExactFieldHost(
         }
         if (!edit.backPreview) edit.clipBounds = edit.viewportClip
         binding.position(lPx, tPx, wPx, hPx)
+    }
+
+    /**
+     * Whether views stay where they were while whole frames show pictures of their fields. A view that moves has the window
+     * draw a frame of its own.
+     */
+    private var behind = false
+    private var settles = false
+
+    /** Puts those views where the page shows their fields. A touch needs them there at once. */
+    internal fun settle() {
+        if (!behind) return
+        behind = false
+        settles = true
+        syncTransforms()
+        settles = false
+        for (binding in bindings.values) binding.view.run {
+            val to = binding.bounds
+            if (width != to.width || height != to.height) return@run
+            val (x, y) = rootLayout.paddingLeft + to.leftMargin to rootLayout.paddingTop + to.topMargin
+            layout(x, y, x + width, y + height)
+        }
     }
 
     internal fun FieldBinding.position(left: Int, top: Int, width: Int, height: Int) {

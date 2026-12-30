@@ -1,6 +1,7 @@
 package android.os
 
 object Process {
+    const val SYSTEM_UID = 1000
     @JvmStatic fun myUid() = 10001
 }
 
@@ -26,4 +27,9 @@ open class Binder : IBinder {
         const val FLAG_ONEWAY = 1
         @JvmStatic fun getCallingUid() = caller
     }
+}
+
+class Bundle
+class Handler(looper: Unit) {
+    fun post(action: () -> Unit) = action()
 }

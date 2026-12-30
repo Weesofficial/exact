@@ -13,6 +13,22 @@ pub struct Observer {
     margin: RootMargin,
 }
 
+impl Observer {
+    /// Asks whether an element is at most `across` pixels beside its viewport and `down` pixels
+    /// above or below it.
+    pub fn near(node: u32, generation: u32, [across, down]: [f32; 2]) -> Self {
+        let margin = RootMargin {
+            sides: [down, across, down, across],
+            percent: 0,
+        };
+        Self {
+            node,
+            generation,
+            margin,
+        }
+    }
+}
+
 /// Where an element is in its viewport: the nearest box around it that scrolls or hides its
 /// overflow, or else the window.
 #[derive(Clone, Copy, Debug, PartialEq)]

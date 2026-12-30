@@ -339,3 +339,16 @@ fn seeded_dialog_retains_native_presentation() {
         }
     }
 }
+
+#[test]
+fn an_app_that_reads_the_turn_of_its_display_opens_with_gtk() {
+    let page = |field: &str, kind: &str| {
+        let source = format!(
+            "type Screen = {{ {field}: {kind} }}\ncomponent App:\n  resource screen = exactViewport() as shape Screen\n  view:\n    text `${{screen.{field}}}`\n"
+        );
+        contract::compile(&source).unwrap()
+    };
+    assert!(supports(&page("width", "number")));
+    assert!(!supports(&page("orientationType", "string")));
+    assert!(!supports(&page("orientationAngle", "number")));
+}

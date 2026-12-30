@@ -191,9 +191,14 @@ pub(crate) fn native_flags<const SELECT: u32>(
         if release && flags & flag::FIELDKEY == 0 {
             flags |= flag::KEYCAPTURE;
         }
-        #[cfg(any(not(exact_core_product), exact_key_routes, exact_android_surface_ime))]
+        #[cfg(any(
+            not(exact_core_product),
+            exact_key_routes,
+            exact_apple_world,
+            exact_android_surface_ime
+        ))]
         if site.node_type == NodeType::Canvas as u8
-            && (cfg!(exact_android_surface_ime) && node.surface.is_some()
+            && (cfg!(any(exact_apple_world, exact_android_surface_ime)) && node.surface.is_some()
                 || [EventKind::Key, EventKind::Keyup]
                     .into_iter()
                     .any(|event| exact_core_plan::handles(&sites.plan, &node, event)))
@@ -206,7 +211,12 @@ pub(crate) fn native_flags<const SELECT: u32>(
 }
 
 /// A focused canvas asks for the software keyboard with `inputmode="text"`.
-#[cfg(any(not(exact_core_product), exact_key_routes, exact_android_surface_ime))]
+#[cfg(any(
+    not(exact_core_product),
+    exact_key_routes,
+    exact_apple_world,
+    exact_android_surface_ime
+))]
 fn opens_keyboard(props: &exact_core::scene_delta::Properties) -> bool {
     crate::carried::owned_text(props, PropId::InputMode)
         .is_some_and(|mode| mode.eq_ignore_ascii_case("text"))

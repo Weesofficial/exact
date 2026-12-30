@@ -257,6 +257,7 @@ fn seeded_failed_live_presentation_resends_recovered_background() {
                 streams: String::new(),
                 settings: None,
                 seen: Default::default(),
+                turns: None,
                 entry: LaunchUrl::default(),
                 #[cfg(feature = "commands")]
                 commands: false,

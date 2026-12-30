@@ -32,6 +32,7 @@ enum SceneTable: UInt32 { case videomedia, cliprect }
   @objc dynamic var isPictureInPicturePossible = true
   weak var delegate: AVPictureInPictureControllerDelegate?
   let layer: AVPlayerLayer
+  var canStartPictureInPictureAutomaticallyFromInline = false
   var starts = 0
   var stops = 0
 
@@ -140,15 +141,18 @@ struct VideoPictureProbe {
       author(id)
       return view
     }
-    func author(_ id: UInt32, paused: Bool = false, controls: Bool = false, off: Bool = false) {
+    func author(
+      _ id: UInt32, paused: Bool = false, controls: Bool = false, off: Bool = false,
+      automatic: Bool = false
+    ) {
       // Looped, muted and in the bundle.
       session.snapshot!.flags =
-        22 | (paused ? 1 : 0) | (controls ? 32 : 0) | (off ? 256 : 0)
+        22 | (paused ? 1 : 0) | (controls ? 32 : 0) | (off ? 256 : 0) | (automatic ? 4096 : 0)
       session.syncVideoFace(id)
     }
     func ready(_ view: SceneVideoView) {
       let deadline = Date(timeIntervalSinceNow: 15)
-      while view.player?.currentItem?.status != .readyToPlay || view.player?.rate == 0 {
+      while view.player?.timeControlStatus != .playing {
         precondition(Date() < deadline, "the clip does not play")
         run(0.02)
       }
@@ -169,6 +173,44 @@ struct VideoPictureProbe {
     session.floatVideo(7)
     expect([], "an inert video and none")
 
+    func home() {
+      NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+      NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+    author(1, automatic: true)
+    home()
+    let automatic = windows.last!
+    precondition(
+      automatic.canStartPictureInPictureAutomaticallyFromInline, "Home cannot float the layer")
+    precondition(automatic.starts == 0, "Home must leave entry to AVKit")
+    view.frame.origin.y = 10000
+    home()
+    precondition(!automatic.canStartPictureInPictureAutomaticallyFromInline, "off screen")
+    view.frame.origin.y = 0
+    view.player!.pause()
+    home()
+    precondition(!automatic.canStartPictureInPictureAutomaticallyFromInline, "system pause")
+    view.player!.play()
+    ready(view)
+    home()
+    precondition(automatic.canStartPictureInPictureAutomaticallyFromInline)
+    automatic.open()
+    session.floatVideo(nil)
+    precondition(automatic.stops == 1)
+    automatic.close()
+    expect(["1 pictureenter", "1 pictureleave"], "automatic entry and the app's exit")
+    session.floatVideo(1)
+    run(0.1)
+    precondition(automatic.starts == 1, "the command did not use the prepared controller")
+    automatic.open()
+    automatic.close()
+    expect(["1 pictureenter", "1 pictureleave"], "a command with automatic entry")
+    ready(view)
+    home()
+    let next = windows.last!
+    precondition(next !== automatic && next.canStartPictureInPictureAutomaticallyFromInline)
+    author(1)
+    precondition(!next.canStartPictureInPictureAutomaticallyFromInline)
     var window = float(1)
     precondition(window.layer === view.playerLayer)
     window.open()

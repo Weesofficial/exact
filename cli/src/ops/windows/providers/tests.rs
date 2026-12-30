@@ -616,8 +616,25 @@ fn release_programs_shorten_source_paths_and_keep_the_renderer_flags() {
 }
 
 #[test]
+fn windows_build_tools_match_the_processor() {
+    let arm = super::msvc("aarch64");
+    assert_eq!(arm.clang, "CC_aarch64_pc_windows_msvc");
+    assert_eq!(
+        arm.component,
+        "Microsoft.VisualStudio.Component.VC.Tools.ARM64"
+    );
+    let x64 = super::msvc("x86_64");
+    assert_eq!(x64.clang, "CC_x86_64_pc_windows_msvc");
+    assert_eq!(
+        x64.component,
+        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
+    );
+}
+
+#[test]
 fn plain_windows_tests_name_the_build_prerequisites() {
-    let tools = super::missing_tools(&["Rust"]);
+    let tools = super::missing_tools(&["Rust", super::CPP]);
+    assert!(tools.contains("ARM64"), "{tools}");
     let source = super::missing_source(std::path::Path::new("windows-sdk"));
     assert!(
         tools.contains("Windows tests") && source.contains("Windows tests"),

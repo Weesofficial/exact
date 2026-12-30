@@ -5,6 +5,8 @@
 //! - A write or removal runs only in the one-shot `send` that the HTTP gate also opens.
 //! - A write or removal of a name the call read or wrote fails with `ECHANGED` when another
 //!   writer changed the item since.
+//! - In a session actor all three run in every turn once the module has loaded, and what the
+//!   instance read or wrote takes the place of what the call did.
 //! - Every call settles a promise. A failure carries a code and never a value.
 //!
 //! An engine reaches this module only through the [`Bind`] that `with_secret_store` makes, so

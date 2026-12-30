@@ -126,6 +126,7 @@ fn sanitize_embed_body(
         ("r.addEventListener('", "__on(r,'"),
         ("routeSplitMedia.addEventListener('", "__on(routeSplitMedia,'"),
         ("r.querySelector('#'+CSS.escape(id))", "r.querySelector('#'+CSS.escape(instPrefix(id)))"),
+        ("const name=CSS.escape(id)", "const name=CSS.escape(instPrefix(id))"),
         ("r.getRootNode().getElementById(id)", "__byId(id)"),
         ("target.id!==id&&!root.getElementById(id)", "target.id!==instPrefix(id)&&!__byId(id)"),
         ("target.id=id", "target.id=instPrefix(id)"),

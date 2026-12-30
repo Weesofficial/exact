@@ -1,7 +1,7 @@
 check = """cargo.exe test --locked --release -p exact-windows -p exact-windows-form -p exact-windows-editor \
-    --features exact-windows/directwrite,exact-windows/global-shortcuts,exact-windows/titlebar,exact-windows-form/apps,exact-windows-form/markdown \
+    --features exact-windows-editor/decorations,exact-windows/directwrite,exact-windows/global-shortcuts,exact-windows/titlebar,exact-windows-form/apps,exact-windows-form/markdown \
     --bin exact-windows-form --test japanese --test titlebar --test mixed --test clipboard --test window --test field \
-    --test line --test multiline --test secure --test shaping --test tsf --test words -- --ignored --test-threads=1 --nocapture"""
+    --test decorations --test line --test multiline --test secure --test shaping --test tsf --test words -- --ignored --test-threads=1 --nocapture"""
 
 builds = "Run Windows Cargo from the Linux subsystem on the dedicated Windows desktop."
 exclusive = ["build-directory", "windows-desktop"]

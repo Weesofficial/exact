@@ -929,6 +929,29 @@ fn seeded_linux_drawing_uses_the_declared_roles_without_compiling_them() {
         assert_ne!(refused.exit_code, 0);
         let findings = format!("{:?}", refused.findings);
         assert!(findings.contains("has no context menus"), "{findings}");
+        for (field, kind) in [
+            ("orientationType", "string"),
+            ("orientationAngle", "number"),
+        ] {
+            let turned = source
+                .replace(
+                    "component App:\n",
+                    &format!("type Turn = {{ {field}: {kind} }}\ncomponent App:\n  resource at = exactViewport() as shape Turn\n"),
+                )
+                .replace(
+                    "text \"Tracking ends when you close this session.\"",
+                    &format!("text `${{at.{field}}}`"),
+                );
+            let mut reads = files.clone();
+            reads[0].1 = turned.as_bytes();
+            let (refused, _) = run(command, &reads);
+            assert_ne!(refused.exit_code, 0);
+            let findings = format!("{:?}", refused.findings);
+            assert!(
+                findings.contains("`orientationType` or `orientationAngle`"),
+                "{findings}"
+            );
+        }
         let sky = source.replace(
             "canvas surface=deck(train) width=120 height=80",
             "canvas surface=deck(train) width=120 height=80\n      canvas surface=sky(delay, train) width=120 height=80:\n        scroll width=120 height=80:\n          text \"Weather\"",

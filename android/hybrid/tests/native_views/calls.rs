@@ -27,6 +27,7 @@ fn android_account_refreshes_after_sign_in_and_sign_out() {
         ("login", "exactSignIn", "reader"),
         ("logout", "exactSignOut", ""),
         ("login", "exactSignIn", "another"),
+        ("", "invalid_grant", ""),
     ] {
         let press_time = tick + 1;
         let mut answer = |session: &mut Session, operation: &str, subject: &str| {
@@ -63,7 +64,9 @@ fn android_account_refreshes_after_sign_in_and_sign_out() {
             assert!(session.complete_local_call(ticket, Some(value.to_bytes()), tick));
             assert!(!session.complete_local_call(ticket, None, tick));
         };
-        if !press.is_empty() {
+        if operation == "invalid_grant" {
+            session.account_signed_out(press_time);
+        } else if !press.is_empty() {
             let node = mirror.by_test_id(press).unwrap();
             assert!(session.press(
                 mirror.revision,

@@ -245,12 +245,8 @@ impl Plan<'_> {
         self.baked_arms().is_empty() || self.arm_path(arm).all(|(id, _)| self.baked_arm(id))
     }
 
-    fn children_all(&self, parent: Option<exact_plan::NodesId>, arm: Option<ArmsId>) -> &Children {
-        static EMPTY: Children = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        if arm.is_some_and(|id| !self.baked_arm(id)) {
-            return &EMPTY;
-        }
-        let children = self.facts.view.places.children.get_or_init(|| {
+    fn children_index(&self) -> &ChildrenIndex {
+        self.facts.view.places.children.get_or_init(|| {
             let mut index = ChildrenIndex::new();
             for (i, row) in self.nodes.iter().enumerate() {
                 index.entry((row.parent, row.arm)).or_default().0.push(i);
@@ -268,9 +264,29 @@ impl Plan<'_> {
                 index.entry((row.parent, row.arm)).or_default().3.push(i);
             }
             index
-        });
-        children.get(&(parent, arm)).unwrap_or(&EMPTY)
+        })
     }
+
+    // Inline text supplies the content instead of walking the children. Only the serial
+    // walk knows which calls and arms it skips when reporting unaccounted bindings.
+    pub(crate) fn has_text_with_children(&self) -> bool {
+        self.children_index().keys().any(|(parent, _)| {
+            parent.is_some_and(|id| first_prop(self, &self.node(id), PropId::Text).is_some())
+        })
+    }
+
+    pub(crate) fn children_all(
+        &self,
+        parent: Option<exact_plan::NodesId>,
+        arm: Option<ArmsId>,
+    ) -> &Children {
+        static EMPTY: Children = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        if arm.is_some_and(|id| !self.baked_arm(id)) {
+            return &EMPTY;
+        }
+        self.children_index().get(&(parent, arm)).unwrap_or(&EMPTY)
+    }
+
     pub(crate) fn children(
         &self,
         parent: Option<exact_plan::NodesId>,

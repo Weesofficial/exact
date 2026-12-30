@@ -225,7 +225,7 @@ fn an_action_that_awaits_a_motion_requires_presenter_verification() {
 
 /// An installed presenter can be older than the CLI, with the same protocol.
 #[test]
-fn seeded_a_loopback_client_asks_the_presenter_whether_it_can_open_the_app() {
+fn seeded_a_read_with_a_header_asks_the_presenter_whether_it_can_open_the_app() {
     let verified = |header: &str| {
         let plan = contract::compile(&format!(
             "source count() -> number:\n  url \"http://127.0.0.1:1/count\"\n{header}component App:\n  resource n = count() as shape number\n  view:\n    text n.toString()\n"
@@ -234,9 +234,9 @@ fn seeded_a_loopback_client_asks_the_presenter_whether_it_can_open_the_app() {
         super::plan_needs_verification(&plan)
     };
     assert!(!verified(""));
-    assert!(verified(
-        "  header \"X-Exact-Loopback-Client\" \"mail-reader\"\n"
-    ));
+    for name in ["X-Exact-Loopback-Client", "X-Key"] {
+        assert!(verified(&format!("  header \"{name}\" \"mail-reader\"\n")));
+    }
 }
 
 #[test]
@@ -504,10 +504,10 @@ component App:
     write(r#","event_streams":{"event":{"on_event":"record","idle_ms":1}}"#);
     let refused = super::compile(dir.path(), false, None).err().unwrap();
     assert!(refused.contains("event/idle_ms"), "{refused}");
-    // Without the declaration no reader sends the header.
+    // Without the declaration the source answers once, and its header leaves with the read.
     write("");
-    let refused = super::compile(dir.path(), false, None).err().unwrap();
-    assert!(refused.contains("custom headers"), "{refused}");
+    let (app, ..) = super::compile(dir.path(), false, None).unwrap();
+    assert_eq!(app.streams, "");
 }
 
 /// app.ts reads a stream through the declared source, and sends its other requests itself.

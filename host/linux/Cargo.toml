@@ -106,6 +106,7 @@ futures-util = { version = "0.3", default-features = false, features = ["alloc"]
 rustix = { version = "1.1", features = ["event", "fs", "time"] }
 wayland-client = "0.31"
 xcursor = "0.3.12"
+x11rb = { version = "0.14", default-features = false, features = ["randr"], optional = true }
 # `staging` and `unstable` hold the protocol that gives the pointer its image.
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 
@@ -192,6 +193,8 @@ status-item = []
 # A status item in the panel of the desktop (LLP 1231.000 D15). It adds no dependency, so
 # the lock files of the provider SDK stay as they are.
 tray = ["desktop", "status-item", "kept-window", "exact-linux-api/tray"]
+# `orientationType` and `orientationAngle` of `exactViewport()`.
+orientation = ["desktop", "dep:x11rb"]
 desktop-audio = ["exact-core-engine/desktop-audio"]
 desktop-video = ["desktop-audio"]
 slider = ["exact-core-engine/painted-range"]
@@ -266,7 +269,7 @@ reader = ["desktop", "web-links", "exact-linux-api/reader", "exact-core-engine/d
 # Canvases that the app's own Rust types draw, from the library that the build puts beside the
 # app (LLP 1009). It adds no dependency, so the lock files of the provider SDK stay as they are.
 surfaces = ["desktop", "exact-linux-api/surfaces"]
-# The videos of the app's own files, which GStreamer decodes (LLP 1042).
+# The videos of the app's own files and of web addresses, which GStreamer decodes (LLP 1042).
 videos = ["desktop", "exact-core-engine/gtk-video", "exact-linux-api/videos", "dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
 guest-trial = ["reader", "dep:getrandom", "exact-linux-api/bundled-page"]
 page-activities = ["vulkan-canvas", "guest-trial", "exact-linux-api/page-activities"]
@@ -595,7 +598,8 @@ test = false
 name = "exact-linux-updates"
 test = false
 path = "src/updates_main.rs"
-required-features = ["signed-live", "signed-network"]
+# An update can bring the first read of the orientation.
+required-features = ["signed-live", "signed-network", "orientation"]
 
 [[test]]
 name = "all"

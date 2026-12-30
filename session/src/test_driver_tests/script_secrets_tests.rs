@@ -156,3 +156,74 @@ test "written":
     );
     assert!(rows[1].1.is_empty(), "{:?}", rows[1]);
 }
+
+const SESSION: &str = r#"component App:
+  resource account = resume() as shape string else empty()
+  mutation entered as shape string refreshes account
+  mutation left as shape string refreshes account
+  mutation shown as shape string
+  action enter:
+    send entered = signIn()
+  action show:
+    send shown = leak()
+  action exit:
+    send left = signOut()
+  view:
+    column:
+      button("Sign in", press=enter, testId="enter")
+      button("Show", press=show, testId="show")
+      button("Sign out", press=exit, testId="exit")
+      if failed(shown):
+        text "Hidden" testId="hidden"
+"#;
+
+const SESSION_SCRIPT: &str = r#"import { read, write, remove } from "exact:secrets";
+export const grants = "secret.keep totp.entries";
+let token;
+async function resume() {
+  token ??= await read("totp.entries");
+  return token === null ? "none" : "signed in";
+}
+async function signIn() { token = "refresh-token-1"; await write("totp.entries", token); return "ok"; }
+async function leak() { return token; }
+async function signOut() { await remove("totp.entries"); token = null; return "ok"; }
+export { resume, signIn, leak, signOut };
+"#;
+
+#[test]
+fn a_session_actor_keeps_its_sign_in_across_a_reload() {
+    let tests = r#"test "kept, hidden and removed":
+  expect state account == "none"
+  tap "enter"
+  expect state account == "signed in"
+  reload
+  expect state account == "signed in"
+  tap "show"
+  expect tree has "hidden"
+  expect no failures
+  tap "exit"
+  expect stored secret "totp.entries" none
+  expect state account == "none"
+  reload
+  expect state account == "none"
+test "seeded":
+  stored secret "totp.entries" "refresh-token-2"
+  expect state account == "signed in"
+"#;
+    let manifest = r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":
+      {"scope":"session-reset","sources":["resume","signIn","leak","signOut"]}}"#;
+    let files = [
+        ("app.json", manifest),
+        ("app.contract", SESSION),
+        ("app.ts", SESSION_SCRIPT),
+        ("app.test.contract", tests),
+    ];
+    let rows = super::script_http_tests::reported_with(SECRETS, &files);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let [failure] = rows[0].2.as_slice() else {
+        panic!("{rows:?}")
+    };
+    let named = failure.contains("`totp.entries`") && !failure.contains("refresh-token");
+    assert!(named, "{failure}");
+    assert!(rows[1].2.is_empty(), "{rows:?}");
+}

@@ -95,3 +95,5 @@ struct ExactSceneColourScope {
   let light: UInt32 = 0x1234_56ff
   let dark: UInt32 = 0xabcd_ef80
 }
+
+enum SceneFlag { static let fieldEditable: UInt32 = 256, disabled: UInt32 = 1 }

@@ -712,6 +712,11 @@ pub fn reads_orientation(p: &Plan, r: &exact_plan::ResourcesRow) -> bool {
     reads_viewport(p, r, &["orientationType", "orientationAngle"])
 }
 
+/// Whether the plan reads how the screen is turned.
+pub fn plan_reads_orientation(p: &Plan) -> bool {
+    p.resources.iter().any(|r| reads_orientation(p, &r))
+}
+
 /// Whether a resource reads which pointers the device has.
 pub fn reads_pointers(p: &Plan, r: &exact_plan::ResourcesRow) -> bool {
     reads_viewport(p, r, &["pointer", "hover", "anyPointer", "anyHover"])

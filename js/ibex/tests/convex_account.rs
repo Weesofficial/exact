@@ -1,6 +1,7 @@
 //! The guide's Convex account (docs/site/pages/typescript.md) in an actor. The test is the host
 //! and a deployment. It uses the bytecode from the TypeScript compiler's
 //! `convex_account_bytecode` test.
+use super::carrier_secrets::Store;
 use exact_engine_api::Reply;
 use exact_js_api::{CompiledModule, EngineConfig, ExecutionMode};
 use exact_js_ibex::actor::sockets::{SocketEvent, SocketMessage, SocketRequest};
@@ -9,6 +10,7 @@ use exact_js_ibex::{IbexActorRuntime as Actor, IbexAppCarrier as Carrier};
 use exact_plan::{builder::PlanBuilder, TypeKind, Value};
 use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// The default of `@convex-dev/auth`.
 const TOKEN_SECONDS: u64 = 60;
@@ -50,6 +52,7 @@ impl Connection {
 struct World {
     actor: Actor,
     app: Carrier,
+    store: Arc<Store>,
     now: f64,
     connections: BTreeMap<u64, Connection>,
     issued: Vec<String>,
@@ -63,6 +66,13 @@ struct World {
     rows: Vec<&'static str>,
     /// The values that the app received, as text.
     seen: Vec<String>,
+}
+
+fn actor() -> Actor {
+    let mode = ExecutionMode::StatefulActor;
+    let mut actor = Actor::new(EngineConfig::default(), 1, mode, []).unwrap();
+    actor.drive_timers(0.);
+    actor
 }
 
 fn message(value: &Json) -> SocketEvent {
@@ -86,15 +96,17 @@ impl World {
         let account = plan.record("Account", &fields);
         plan.source("account", &[], account);
         plan.source("messages", &[text], rows);
+        plan.source("resume", &[], text);
         plan.source("signIn", &[text, text], text);
         plan.source("signOut", &[], text);
-        let config = EngineConfig::default();
-        let app = Carrier::from_plan(plan.finish().unwrap(), bytes, config.clone()).unwrap();
-        let mut actor = Actor::new(config, 1, ExecutionMode::StatefulActor, []).unwrap();
-        actor.drive_timers(0.);
+        let store = Arc::new(Store::default());
+        let app = Carrier::from_plan(plan.finish().unwrap(), bytes, EngineConfig::default())
+            .and_then(|app| app.with_secret_store(store.clone()))
+            .unwrap();
         Self {
-            actor,
+            actor: actor(),
             app,
+            store,
             now: 0.,
             connections: BTreeMap::new(),
             issued: Vec::new(),
@@ -106,6 +118,20 @@ impl World {
             rows: vec!["one"],
             seen: Vec::new(),
         }
+    }
+
+    /// End the app, and start it again over the same store.
+    fn restart(&mut self) {
+        self.actor.begin_shutdown();
+        self.connections.clear();
+        self.actor = actor();
+        self.start("account", &[]);
+        self.start("resume", &[]);
+    }
+
+    fn kept(&self) -> Option<String> {
+        let items = self.store.items.lock().unwrap();
+        items.get("convex.refresh").cloned()
     }
 
     fn start(&mut self, name: &str, args: &[&str]) {
@@ -440,4 +466,66 @@ fn a_convex_account_ignores_the_connection_before() {
     assert!(w.saw("Bool(true)"));
     w.close(old, 1006, "");
     assert!(!w.saw("The connection ended"));
+}
+
+#[test]
+#[ignore = "needs the guide's account at CONVEX_ACCOUNT"]
+fn a_convex_sign_in_outlives_the_app_until_the_sign_out() {
+    let mut w = World::new();
+    w.sign_in();
+    assert_eq!(w.kept().as_deref(), Some("REFRESH0"));
+    // Nothing but a timer runs when the token is replaced.
+    w.advance(REFRESH_MS);
+    assert_eq!(w.kept().as_deref(), Some("REFRESH1"));
+
+    // The next launch has no network at first.
+    w.network = Network::Down;
+    w.restart();
+    w.advance(SIGN_IN_MS * 2.);
+    assert!(!w.saw("Bool(true)"));
+    assert_eq!(w.kept().as_deref(), Some("REFRESH1"));
+    w.network = Network::Up;
+    w.advance(REFRESH_MS / 2.);
+    assert!(w.saw("Bool(true)"));
+    assert_eq!(w.kept().as_deref(), Some("REFRESH2"));
+    let [id] = w.live().try_into().unwrap();
+    assert_eq!(w.connections[&id].tokens(), [&w.issued[2]]);
+    w.start("messages", &["general"]);
+    assert!(w.saw("one"));
+
+    w.start("signOut", &[]);
+    assert_eq!(w.kept(), None);
+    w.restart();
+    assert!(!w.saw("Bool(true)"));
+    assert!(w.connections.is_empty());
+    assert_eq!(w.actor.take_diagnostics(), []);
+}
+
+#[test]
+#[ignore = "needs the guide's account at CONVEX_ACCOUNT"]
+fn a_convex_session_that_ended_is_forgotten_at_launch() {
+    let mut w = World::new();
+    w.sign_in();
+    w.session_ended = true;
+    w.restart();
+    assert!(w.saw("The sign-in ended. Sign in again."));
+    assert_eq!(w.kept(), None);
+    assert!(w.live().is_empty());
+    assert_eq!(w.actor.take_diagnostics(), []);
+}
+
+#[test]
+#[ignore = "needs the guide's account at CONVEX_ACCOUNT"]
+fn a_convex_app_that_cannot_reach_the_token_asks_for_the_password() {
+    let mut w = World::new();
+    w.sign_in();
+    *w.store.unavailable.lock().unwrap() = true;
+    w.restart();
+    assert!(!w.saw("Err("));
+    assert!(w.connections.is_empty());
+    assert_eq!(w.kept().as_deref(), Some("REFRESH0"));
+
+    w.sign_in();
+    assert!(w.saw("Bool(true)"));
+    assert_eq!(w.actor.take_diagnostics(), []);
 }

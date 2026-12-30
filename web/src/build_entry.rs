@@ -105,6 +105,21 @@ pub fn build_dev(options: &Build, dev: &mut DevSession) -> Envelope {
     )
 }
 
+#[cfg(test)]
+pub(crate) fn build_dev_with_census(
+    options: &Build,
+    dev: &mut DevSession,
+    census: &mut census::Census,
+) -> Envelope {
+    build_cached_in(
+        options,
+        &mut dev.compiler,
+        Measure::RawOnly,
+        Some(&mut dev.cache),
+        census,
+    )
+}
+
 /// Build inside an explicit [`contract::CompileSession`] so `exact dev` reuses Layer 1
 /// parsed-file, design, and static-data caches across rebuilds (`LLP 1243.003` D2/D3).
 pub fn build_in_session(
@@ -119,9 +134,19 @@ fn build_cached(
     options: &Build,
     session: &mut contract::CompileSession,
     measure: Measure,
-    mut cache: Option<&mut DevCache>,
+    cache: Option<&mut DevCache>,
 ) -> Envelope {
     let mut census = census::Census::default();
+    build_cached_in(options, session, measure, cache, &mut census)
+}
+
+fn build_cached_in(
+    options: &Build,
+    session: &mut contract::CompileSession,
+    measure: Measure,
+    mut cache: Option<&mut DevCache>,
+    census: &mut census::Census,
+) -> Envelope {
     if let Some(cache) = &mut cache {
         census.asset_cache = Some(std::mem::take(&mut cache.assets));
         census.app_bundle = Some(std::mem::take(&mut cache.app_bundle));
@@ -131,7 +156,7 @@ fn build_cached(
     let start = Instant::now();
     let prepared = prepare_for(
         options,
-        &mut census,
+        census,
         None,
         ColdEntries::Automatic,
         drawing::Transport::Worker,
@@ -139,12 +164,12 @@ fn build_cached(
         Some(session),
         &mut Path::canonicalize,
     );
-    let result = publish(options, &mut census, measure, start, prepared);
+    let result = publish(options, census, measure, start, prepared);
     if let Some(cache) = cache {
-        cache.app_code = census.app_code.unwrap_or_default();
+        cache.app_code = census.app_code.take().unwrap_or_default();
         if result.exit_code == 0 {
-            cache.assets = census.asset_cache.unwrap_or_default();
-            cache.app_bundle = census.app_bundle.unwrap_or_default();
+            cache.assets = census.asset_cache.take().unwrap_or_default();
+            cache.app_bundle = census.app_bundle.take().unwrap_or_default();
         }
     }
     result

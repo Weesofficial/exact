@@ -5,5 +5,5 @@ readings_ms = [161, 203, 327, 282, 304]
 
 gate = true
 package = "exact-windows-editor"
-paths = ["host/windows/editor", "host/windows/manifest.rs", "host/windows/Exact.manifest", "host/windows/tests/desktop/isolated.rs"]
+paths = ["host/windows/editor", "host/windows/manifest.rs", "host/windows/Exact.manifest", "host/windows/tests/desktop/isolated.rs", "host/windows/tests/field/window.rs", "host/windows/tests/field/readback.rs", "host/windows/tests/field/layout.rs"]
 reason = "Exercise UTF-16 edits, grapheme boundaries and composition ownership without opening a window. On Windows verify TSF lock upgrades, callback order and word movement against Rich Edit."

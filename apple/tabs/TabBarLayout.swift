@@ -133,6 +133,18 @@ extension SessionView {
 }
 
 extension TabBarHost {
+  // A docked keyboard covers the bar, as in UIKit. Only the pages give up that height.
+  func keyboardCover(_ session: SessionView) -> CGFloat {
+    guard let root = session.superview, let top = openKeyboardMinY(in: root),
+      abs(session.frame.maxY - top) < 1
+    else { return 0 }
+    var area = root.safeAreaLayoutGuide.layoutFrame
+    #if VIEWPORT
+      if session.viewportCover || usesOwnerViewport(session) { area = root.bounds }
+    #endif
+    return max(0, area.maxY - top)
+  }
+
   func fitPage(_ page: UIView, in container: UIView) {
     var frame = container.bounds
     var covered = underKeyboard
@@ -157,3 +169,5 @@ extension TabBarHost {
     UIView.performWithoutAnimation { page.frame = frame }
   }
 }
+
+private func usesOwnerViewport(_: some UIView) -> Bool { false }

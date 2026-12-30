@@ -787,7 +787,7 @@
   },
   {
    "property": "videoStart",
-   "reason": "Remove `-exact-video-start` on the web."
+   "reason": "Remove `-exact-video-start` on the web. The browser chooses the rendition of a stream."
   }
  ],
  "View": {

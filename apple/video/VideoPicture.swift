@@ -1,18 +1,18 @@
 import AVKit
 
-/// The floating window of a video, which the app or AVKit's own button opens. The events follow
+/// The floating window of a video, which the app or AVKit opens. The events follow
 /// what the system reports, so each window gives one enter and one leave. Both Apple hosts share
 /// this, and each has its own file for the pages, the events and AVKit's controls.
 @MainActor final class VideoPicture: NSObject {
   private static let key = unsafeBitCast(VideoPicture.self, to: UnsafeRawPointer.self)
 
-  private unowned let view: SceneVideoView
-  private weak var host: SessionView?
-  private let id: UInt32
+  unowned let view: SceneVideoView
+  private(set) weak var host: SessionView?
+  let id: UInt32
   private let report: (SceneNativeEvent, String) -> Void
   /// AVKit's controls, which float their own picture.
   private weak var controls: PictureControls?
-  /// The app's own request, over the layer of the view.
+  /// A pending request or an open window over the layer of the view.
   private var window: AVPictureInPictureController?
   private var possible: NSKeyValueObservation?
   private var isOff = false
@@ -54,6 +54,7 @@ import AVKit
       if off { picture.close() }
       picture.controls?.allowsPictureInPicturePlayback = !off
     }
+    prepareAutomatic(picture, flags)
     guard picture.isPaused != paused else { return }
     picture.isPaused = paused
     if picture.closing { picture.playing = paused ? nil : view.player }
@@ -91,12 +92,16 @@ import AVKit
 
   func request() {
     guard window == nil, !isOpen else { return }
-    guard AVPictureInPictureController.isPictureInPictureSupported(),
-      let window = AVPictureInPictureController(playerLayer: view.playerLayer)
-    else { return report(.pictureerror, "NotSupportedError") }
+    guard AVPictureInPictureController.isPictureInPictureSupported() else {
+      return report(.pictureerror, "NotSupportedError")
+    }
     guard !isOff, view.player?.currentItem?.status == .readyToPlay else {
       return report(.pictureerror, "InvalidStateError")
     }
+    guard
+      let window = takeInlineController(self)
+        ?? AVPictureInPictureController(playerLayer: view.playerLayer)
+    else { return report(.pictureerror, "NotSupportedError") }
     preparePlayback()
     self.window = window
     window.delegate = self
@@ -123,6 +128,7 @@ import AVKit
   private func release() {
     (possible, window) = (nil, nil)
     view.pictureMoved(host)
+    prepareAutomatic(self, nil)
   }
 
   /// A window that is still opening closes as soon as it is open.
@@ -169,6 +175,7 @@ import AVKit
   }
 
   func willOpen(_ controller: AnyObject) {
+    if let layer = controller as? AVPictureInPictureController { window = layer }
     open.insert(ObjectIdentifier(controller))
     guard !isOpen, let host else { return }
     replaced = Self.current(host)
@@ -258,6 +265,9 @@ extension VideoPicture: @preconcurrency AVPictureInPictureControllerDelegate {
     restoreUserInterfaceForPictureInPictureStopWithCompletionHandler done: @escaping (Bool) -> Void
   ) { restore(done) }
 }
+
+@MainActor private func prepareAutomatic<T>(_: T, _: UInt32?) {}
+@MainActor private func takeInlineController<T>(_: T) -> AVPictureInPictureController? { nil }
 
 @MainActor func pictureNeedsLayer(_ view: SceneVideoView) -> Bool {
   VideoPicture.of(view)?.needsLayer == true

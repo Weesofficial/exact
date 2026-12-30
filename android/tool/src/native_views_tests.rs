@@ -1292,17 +1292,18 @@ fun main() {
     val field = Account::class.java.getDeclaredField("login").apply { isAccessible = true }
     field.set(account, Login("reader", "test"))
     val url = "https://example.org/me"
-    check(entry.authorization("auth.access_token", url) == "Bearer test")
+    check(entry.authorization("auth.access_token", url)?.value() == "Bearer test")
     check(entry.authorization("other", url) == null)
     check(entry.authorization("auth.access_token", "https://other.example/me") == null)
     val login = Login("reader", "test", 100)
     val resource = "https://example.org/books"
-    check(login.authorization(resource, "https://EXAMPLE.org:443/me", 99) == "Bearer test")
-    check(login.authorization(resource, resource, 100) == null)
-    check(Login().authorization(resource, resource, 1) == null)
+    check(login.allows(resource, "https://EXAMPLE.org:443/me"))
+    check(login.value(99) == "Bearer test")
+    check(login.value(100) == null)
+    check(Login().value(1) == null)
     for (url in listOf("https://example.org:444/", "http://example.org/",
         "https://example.org@other.test/", "https://example.org.other.test/", "invalid")) {
-        check(login.authorization(resource, url, 1) == null)
+        check(!login.allows(resource, url))
     }
 }
 "#,

@@ -38,7 +38,24 @@ pub(crate) struct InstallHttp {
     stateless: Box<dyn Fn(&mut IbexEngine)>,
     /// Whether the module may send `exact:http` requests. A module that only keeps secrets
     /// installs its services too, and sends nothing.
-    fetches: bool,
+    pub(crate) fetches: bool,
+    /// The store and the `secret.keep` lines that reach it.
+    keeps: Option<(crate::capsec_secrets::Bind, Vec<String>)>,
+}
+
+impl InstallHttp {
+    /// `exact:secrets` for one instance of a session actor. Its timers and sockets change the
+    /// store too, so no `send` gates a write (LLP 1172.009.000 D3).
+    pub(crate) fn actor_secrets(
+        &self,
+    ) -> Option<(
+        crate::capsec_secrets::Mint,
+        std::sync::Arc<dyn crate::capsec_secrets::Watch>,
+    )> {
+        let (bind, lines) = self.keeps.as_ref()?;
+        let writes = std::sync::Arc::new(true.into());
+        Some(bind(&self.session, lines, writes))
+    }
 }
 
 /// The host services the app's capabilities reach.
@@ -434,7 +451,9 @@ impl IbexAppCarrier {
         }
         let bind = self.services.secrets.clone();
         let bind = bind.filter(|_| !secrets.is_empty());
-        let bind = bind.map(|bind| (bind, session.clone()));
+        let keeps = bind.map(|bind| (bind, secrets));
+        let kept = keeps.clone();
+        let owner = session.clone();
         let fetches = !fetch.is_empty();
         let background = wake.is_some();
         let install = move |engine: &mut IbexEngine| {
@@ -442,13 +461,13 @@ impl IbexAppCarrier {
                 engine.allow_fetch_profile();
             }
             let (mut gate, mut resolver) = (gate.clone(), resolver.clone());
-            if let Some((bind, session)) = &bind {
+            if let Some((bind, lines)) = &kept {
                 let writes = if background {
                     Default::default()
                 } else {
                     gate.armed.clone()
                 };
-                let (mint, watch) = bind(session, &secrets, writes);
+                let (mint, watch) = bind(&owner, lines, writes);
                 resolver = resolver.with_secrets(mint);
                 gate.secrets = Some(watch);
             }
@@ -462,6 +481,7 @@ impl IbexAppCarrier {
             replies: http.map_or(Err(NO_REPLY_FILES), |to| to.file_replies()),
             stateless: Box::new(install),
             fetches,
+            keeps,
         }));
         Ok(())
     }

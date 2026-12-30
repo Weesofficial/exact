@@ -717,6 +717,8 @@ impl Markdown {
                 italic: span.style & md::ITALIC != 0,
                 strike: span.style & md::STRIKE != 0,
                 bold: span.style & md::BOLD != 0,
+                #[cfg(feature = "decorations")]
+                source: None,
             });
         }
         runs

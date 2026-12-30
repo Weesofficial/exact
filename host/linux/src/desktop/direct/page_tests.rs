@@ -41,6 +41,7 @@ impl Window {
             streams: String::new(),
             settings,
             seen: Default::default(),
+            turns: None,
             entry: LaunchUrl::default(),
             #[cfg(feature = "commands")]
             commands: false,

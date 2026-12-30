@@ -167,12 +167,8 @@ fn a_box_reports_in_a_plain_scroller_a_clip_and_the_window() {
     assert_eq!(Watched::new(window, "").log(), " w-0");
 }
 
-/// The same steps from the native scroll port, which a list with such a row reports one by one.
-#[gtk4::test]
-#[ignore = "requires a GTK display"]
-fn seeded_native_scroller_reports_every_pixel_to_a_list_with_such_a_row() {
-    let mut list = Watched::new(LIST, r#"intersect-margin="0px 0px -40px 0px""#);
-    list.scroll(39.);
+/// The native scroll port of the list, and what it sends.
+fn native(list: &Watched, observed: bool) -> (scroll::Scroll, Target, mpsc::Receiver<Action>) {
     let node = list.host.find("rows").unwrap();
     let (_, controls, _) = project::<false>(
         &mut Vec::new(),
@@ -182,21 +178,47 @@ fn seeded_native_scroller_reports_every_pixel_to_a_list_with_such_a_row() {
         false,
         &HashMap::new(),
         Pictures {
-            observed: true,
+            observed,
             ..Default::default()
         },
         #[cfg(feature = "world-trial")]
         &mut Receipt::default(),
     )
     .unwrap();
-    let control = controls
-        .into_iter()
-        .find(|c| c.target.node == node)
-        .unwrap();
+    let mut controls = controls.into_iter();
+    let control = controls.find(|c| c.target.node == node).unwrap();
     let (sender, sent) = mpsc::channel();
     let scroll = scroll::Scroll::new(control.target, sender);
     scroll.apply(control.port.as_ref().unwrap());
     scroll.window.allocate(200, 60, -1, None);
+    (scroll, control.target, sent)
+}
+
+/// The engine does not follow such a scroller, and still learns that it is not at its start.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_a_scroller_that_nothing_observes_tells_once_that_it_moved() {
+    let list = Watched::new(
+        r#"scroll id="rows" height=60 flex-shrink=0:
+        view height=400 flex-shrink=0"#,
+        "",
+    );
+    let (scroll, target, sent) = native(&list, false);
+    assert!(sent.try_recv().is_err());
+    for offset in [5., 90., 300.] {
+        scroll.window.vadjustment().set_value(offset);
+    }
+    assert!(matches!(sent.try_recv(), Ok(Action::Scrolled(t)) if t == target));
+    assert!(sent.try_recv().is_err());
+}
+
+/// The same steps from the native scroll port, which a list with such a row reports one by one.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_native_scroller_reports_every_pixel_to_a_list_with_such_a_row() {
+    let mut list = Watched::new(LIST, r#"intersect-margin="0px 0px -40px 0px""#);
+    list.scroll(39.);
+    let (scroll, target, sent) = native(&list, true);
     let before = list.log();
     for offset in [19., 20., 21., 40., 39.] {
         scroll.window.vadjustment().set_value(offset);
@@ -204,8 +226,8 @@ fn seeded_native_scroller_reports_every_pixel_to_a_list_with_such_a_row() {
             panic!("no report at {offset}")
         };
         list.scroll(position.offset);
-        let at = list.host.engine().probe_window_position(node).unwrap();
-        assert_eq!(at.offset, offset);
+        let at = list.host.engine().probe_window_position(target.node);
+        assert_eq!(at.unwrap().offset, offset);
     }
     assert_eq!(list.log(), format!("{before} r+0 r-0"));
 }
@@ -259,6 +281,46 @@ fn seeded_worker_reports_a_crossing_after_the_frame_that_shows_it() {
     };
     assert_eq!(quiet(&frames[0]), None);
     assert!(frames[0].observed);
+}
+
+/// The window has 200 pixels, so what starts at most 400 below it is near.
+#[test]
+fn seeded_a_picture_is_near_within_two_windows_or_until_it_has_a_size() {
+    let photos = |sizes: &[&str]| -> String {
+        let photo = |size: &&str| {
+            format!("\n        image \"https://photos.example/\" width=100 {size} flex-shrink=0")
+        };
+        sizes.iter().map(photo).collect()
+    };
+    let near = |page: &Watched, at, moved: &[(u32, u32)]| -> Vec<bool> {
+        let (surface, moved) = (page.host.surface(), moved.iter().copied().collect());
+        let near = |row| crate::desktop::worker::intersect::near(&surface, row, at, &moved);
+        surface.media.unwrap().images.iter().map(near).collect()
+    };
+    let sizes = [&["height=190"; 6][..], &[""]].concat();
+    let list = r#"scroll id="rows" height=200 flex-shrink=0:"#.to_owned();
+    let page = Watched::new(&(list + &photos(&sizes)), "");
+    let shown = [true, true, true, true, false, false, true];
+    assert_eq!(near(&page, [0.; 2], &[]), shown);
+    let list = page.host.find("rows").unwrap();
+    let list = page.host.snapshot().item(list).unwrap().node;
+    let moved = [(list.node, list.generation)];
+    assert_eq!(near(&page, [0.; 2], &moved), [true; 7]);
+    // The window itself scrolls a page without a scroller, which is taller than it.
+    let page = Watched::new(
+        &format!("column flex-shrink=0:{}", photos(&["height=900"; 2])),
+        "",
+    );
+    assert_eq!(near(&page, [0.; 2], &[]), [true, false]);
+    assert_eq!(near(&page, [0., 600.], &[]), [true, true]);
+    // A box that cuts its content off is a viewport too, and is as far away as its own place.
+    let card = "\n        column height=900 flex-shrink=0 overflow=\"hidden\":";
+    let photo = photos(&["height=900"]).replace('\n', "\n  ");
+    let page = Watched::new(
+        &format!("column flex-shrink=0:{}", [card, &photo].concat().repeat(2)),
+        "",
+    );
+    assert_eq!(near(&page, [0.; 2], &[]), [true, false]);
 }
 
 /// A sticky heading stays at the top of the port until its section leaves.

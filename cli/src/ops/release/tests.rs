@@ -216,7 +216,7 @@ fn seeded_development_publication() {
 
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "links an iOS app, a WidgetKit extension and a share target with Xcode"]
+#[ignore = "links an iOS app, a WidgetKit extension, a share target and a compiled keyboard with Xcode"]
 fn signed_extension_publication() {
     signing_fixture("link");
 }

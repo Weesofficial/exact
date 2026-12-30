@@ -353,3 +353,28 @@ component Clock:
     assert!(w2.lazy, "control row still admits lazy evaluation");
     assert!(!w2.recycle, "control row must refuse slot recycling");
 }
+
+#[test]
+fn parts_of_a_view_agree_on_the_margins_of_its_lists() {
+    use crate::events::reach::EdgeMargin;
+    let selection = |margin: &str, end: bool| crate::list_window::Selection {
+        reach: true,
+        end,
+        margin: Some(match EdgeMargin::parse(margin) {
+            uniform if end => uniform.unwrap(),
+            uniform => EdgeMargin::start_only(uniform),
+        }),
+        ..Default::default()
+    };
+    let merged = |mut a: crate::list_window::Selection, b: crate::list_window::Selection| {
+        a.merge_from(&b);
+        a.margin
+    };
+    let (near, far) = (selection("20px", true), selection("40px", true));
+    assert!(merged(near, near) == near.margin);
+    assert!(merged(near, Default::default()) == near.margin);
+    assert!(merged(Default::default(), far) == far.margin);
+    // Two different margins leave each list to read its own.
+    assert!(merged(near, far).is_none());
+    assert!(merged(near, selection("20px", false)) == near.margin);
+}

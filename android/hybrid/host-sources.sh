@@ -33,7 +33,7 @@ for f in "$host_dir"/*.kt; do
             ;;
         UniformStub.kt)
             [ "$has_uniform" != 1 ] || {
-                set -- "$@" "$host_dir/uniform/UniformScreen.kt"
+                set -- "$@" "$host_dir/uniform/UniformScreen.kt" "$host_dir/uniform/FieldPictures.kt"
                 f="$host_dir/uniform/Uniform.kt"
             }
             ;;

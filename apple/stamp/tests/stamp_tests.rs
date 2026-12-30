@@ -631,6 +631,16 @@ component Deck:
                 "enterpictureinpicture=back",
                 Some("video_picture_unlinked"),
             ),
+            (
+                "paused = true",
+                "canStartPictureInPictureAutomaticallyFromInline=true",
+                Some("video_picture_unlinked"),
+            ),
+            (
+                "paused = false",
+                "canStartPictureInPictureAutomaticallyFromInline=false",
+                None,
+            ),
             ("paused = false", "", None),
         ] {
             let source = format!("component App\n  state paused = true\n  action back\n    {command}\n  view\n    column\n      video \"assets/clip.mp4\" id=\"clip\" paused=paused {event}\n      button \"Back\" press=back\n");

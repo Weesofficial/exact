@@ -1,0 +1,36 @@
+component App:
+  state chosen: string[4] = ["C", "B"]
+  state sheeted: string[2] = ["N"]
+  state locked = false
+  state log = "-"
+  action copyCards(e: ListActionEvent):
+    log = `${log} copy ${e.keys.slice(0, 4).join("+")}`
+  action cutCards(e: ListActionEvent):
+    log = `${log} cut ${e.keys.slice(0, 4).join("+")}`
+  action lock:
+    locked = !locked
+  action toggleSelection:
+    chosen = chosen.length > 0 ? [] : ["C", "B"]
+  view:
+    column padding=24:
+      text log testId="log"
+      text chosen.join(",") testId="chosen"
+      button "Lock" press=lock testId="lock"
+      button "Select or clear" press=toggleSelection testId="toggle"
+      button "Sheet" command="show-modal" commandfor="sheet" testId="open"
+      column id="card-menu" role="menu" popover="auto":
+        button "Copy Cards" disabled=locked press=copyCards aria-keyshortcuts="Meta+C" popovertarget="card-menu" popovertargetaction="hide"
+        if !locked:
+          button "Cut Cards" press=cutCards aria-keyshortcuts="Meta+X" popovertarget="card-menu" popovertargetaction="hide"
+      list virtualized=true bind=chosen contextPopover="card-menu" height=320 estimated-item-height=64 testId="cards":
+        for id in ["A", "B", "C", "D"] key=id:
+          row height=64:
+            text id
+            input value="draft" aria-label=id testId=`edit${id}` width="10rem"
+      dialog id="sheet" aria-label="Sheet":
+        text log testId="sheet-log"
+        column id="sheet-menu" role="menu" popover="auto":
+          button "Cut" press=cutCards aria-keyshortcuts="Meta+X" popovertarget="sheet-menu" popovertargetaction="hide"
+        list virtualized=true bind=sheeted contextPopover="sheet-menu" width="18rem" height=180 estimated-item-height=64 testId="sheet-list":
+          for id in ["M", "N"] key=id:
+            button id height=64

@@ -57,6 +57,7 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
             _ => return Ok(()),
         }
     };
+    channels.follow_turns(&plan);
     #[cfg(feature = "commands")]
     let ticket = windows::Ticket::for_port(channels.port.as_ref());
     #[cfg(feature = "commands")]

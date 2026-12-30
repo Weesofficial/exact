@@ -45,6 +45,9 @@ internal object UniformNative {
     @JvmStatic external fun drawings(view: Long, catalogue: ByteArray)
     @JvmStatic external fun picture(view: Long, source: String, bitmap: Bitmap)
     @JvmStatic external fun forget(view: Long, source: String)
+    @JvmStatic external fun fields(view: Long, nodes: IntArray)
+    @JvmStatic external fun lacks(view: Long, node: Int): Boolean
+    @JvmStatic external fun field(view: Long, node: Int, bitmap: Bitmap)
     @JvmStatic external fun face(view: Long): String?
     @JvmStatic external fun font(view: Long, face: String, file: ByteBuffer?, index: Int, axes: String)
     /** Drops the pixels of a picture, and says if no thread reads them. [missing] names it when they are wanted again. */
@@ -226,6 +229,8 @@ internal class UniformPage {
             val covered = UniformNative.rest(view)
             letGo()
             givePixels(drawn)
+            screen?.fields?.rest()
+            page?.fieldHost?.settle()
             if (covered) screen?.freeWindow()
         }
     }
@@ -323,6 +328,9 @@ internal class UniformPage {
         page = host
     }
 
+    /** Whether whole frames show the page, with the text fields in its scrollers. */
+    fun shows(host: ExactCanvasView?) = host != null && host === page && screen?.shows == true
+
     /** Asks for a frame of the page, if whole frames show it. */
     fun redraws(host: ExactCanvasView): Boolean {
         val screen = screen?.takeIf { it.shows && host === page } ?: return false
@@ -338,6 +346,7 @@ internal class UniformPage {
         val colour = if (ground == 0 && !behind) host.themeState.surfaceArgb(host.isDarkMode) else ground
         if (!windowed) UniformNative.window(view, window?.surface)
         windowed = true
+        screen.fields.give(view)
         val pulled = if (host.edges.active) host.activeScrollId else 0
         if (pulled != 0) screen.pull(pulled)
         val news = if (ids.size > still.size) -1 else UniformNative.whole(
@@ -517,7 +526,9 @@ internal class UniformPage {
             val x = (scene.shownScrollX(node) * density).roundToInt().toFloat()
             val y = (scene.shownScrollY(node) * density).roundToInt().toFloat()
             canvas.translate(-x, -y)
-            (host.parent as? FieldScrollLayout)?.drawFields(canvas, node.id)
+            (host.parent as? FieldScrollLayout)?.drawFields(
+                canvas, node.id, port.left - port.left.roundToInt(), port.top - port.top.roundToInt(),
+            )
             canvas.translate(x, y)
         }
         if (PULL_REFRESH && scene.drawRefresh(host, canvas, node, node.shownWidth * density, node.shownHeight * density)) {

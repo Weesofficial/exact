@@ -54,10 +54,10 @@ fn a_presenter_without_the_feature_refuses_a_stream() {
     app.streams = ROW.into();
     let bytes = encode(&app, &plan("Bearer x", "")).unwrap();
     assert_eq!(decode(&bytes).unwrap().0.streams, ROW);
-    // The same request without the declaration has no reader for its header.
+    // The same request without the declaration is an ordinary read.
     app.streams.clear();
     let bytes = encode(&app, &plan("Bearer x", "")).unwrap();
-    assert!(decode(&bytes).unwrap_err().contains("custom headers"));
+    assert_eq!(decode(&bytes).unwrap().0.streams, "");
 }
 
 #[test]

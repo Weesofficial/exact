@@ -79,6 +79,30 @@ ${[['first', 's'], ['second', 'n']].map(([id, key]) => `      list listStyle="no
           row height=40
             text r.s
 `).join('')}`;
+/** The list is in a page of an outlet, which puts its visit after the `id`. A thread can cover another. */
+const routed = `${shape('string')}routes nav:
+  home "/" Home render=build
+  thread "/thread/:id" Thread
+component App
+  view
+    main navigationKey=\`\${top(nav).id}\` width="100%" height="100%"
+      outlet
+component Home
+  view
+    link "Open" href="/thread/a" testId="open"
+component Thread
+  props
+    id: string
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+${status}  view
+    column position="absolute" inset=0
+      text shown testId="status"
+      link "Next" href="/thread/b" testId="next"
+      list listStyle="none" id="words" testId="words" virtualized=true estimated-item-height=40 height=120 overflow-y="auto"
+        for n in range(60) key=\`\${id}\${n}\`
+          row height=40 testId="word"
+            text \`\${id}\${n}\`
+`;
 /** The first turn divides by zero in a window of 420 px, so the page keeps its published rows. */
 const refused = words('').replace(' as shape Seen\n', ` as shape Seen
   resource view = exactViewport() as shape View
@@ -120,7 +144,7 @@ async function drive(browser, html, act) {
       await shows(keys, note);
     };
     await act({
-      shows, agrees, warnings,
+      page, shows, agrees, warnings,
       resize: width => page.setViewportSize({ width, height: 900 }),
       press: name => page.getByTestId(name).click(),
       scroll: top => page.getByTestId('words').evaluate((list, top) => { list.scrollTop = top; }, top),
@@ -212,6 +236,20 @@ const mismatch = (kind, mode) => async ({ shows, press, warnings }) => {
   }
 };
 
+/** A covered page stays in the document, so the status and the list of the open one come last. */
+const visits = async page => {
+  const status = keys => page.waitForFunction(keys =>
+    [...document.querySelectorAll('[data-testid=status]')].at(-1)?.textContent === keys, keys, { timeout: 5000 });
+  await page.getByTestId('open').click();
+  await status('a0,a1,a2');
+  await page.getByTestId('words').evaluate(list => { list.scrollTop = 80; });
+  await status('a2,a3,a4');
+  await page.getByTestId('next').click();
+  await status('b0,b1,b2');
+  await page.goBack();
+  await status('a2,a3,a4');
+};
+
 export function registerVisibleKeys({ cli, engine }) {
   test('a virtualized list reports the keys of the rows that show', async () => {
     const work = mkdtempSync(join(tmpdir(), 'list-visible-'));
@@ -242,6 +280,7 @@ export function registerVisibleKeys({ cli, engine }) {
           other = await build(swapped(kind), mode);
           await drive(browser, other, mismatch(kind, mode));
         }
+        await drive(browser, await build(routed, mode), ({ page }) => visits(page));
         held = await build(refused, mode);
         expect(held).toContain('restoringWindow');
         await drive(browser, held, later);

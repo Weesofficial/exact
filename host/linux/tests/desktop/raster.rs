@@ -1379,6 +1379,7 @@ component App:
             let larger = Larger {
                 source: String::new(),
                 serial: 0,
+                cover: (0, 0),
                 file: Some(vec![0].into()),
                 events: window.cache.events.clone(),
                 asked: false.into(),

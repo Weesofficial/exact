@@ -21,6 +21,9 @@ final class KeyboardHost: NSObject {
   #if !VIEWPORT
     fileprivate var fitting = false
   #endif
+  #if FIELD
+    private weak var composer: UIView?
+  #endif
   private weak var resize: UIViewPropertyAnimator?
   #if FIELD && SCROLL
     private struct Lead {
@@ -256,10 +259,15 @@ final class KeyboardHost: NSObject {
         #selector(focusMoved(_:)), UITextField.textDidBeginEditingNotification,
         UITextView.textDidBeginEditingNotification)
     #endif
-    guard onRest != nil else { return }
+    #if !FIELD
+      guard onRest != nil else { return }
+    #endif
     observe(
       #selector(editingBegan(_:)), UITextField.textDidBeginEditingNotification,
       UITextView.textDidBeginEditingNotification)
+    #if FIELD
+      guard onRest != nil else { return }
+    #endif
     observe(
       #selector(expire(_:)), UIWindow.didResignKeyNotification, UIWindow.didBecomeHiddenNotification
     )
@@ -319,6 +327,9 @@ final class KeyboardHost: NSObject {
     if resized {
       root.setNeedsLayout()
       guard let window = root.window else { return }
+      #if FIELD
+        let startsHidden = laidOutMinY == nil && resize?.state != .active
+      #endif
       prepareResize(to: minY)
       if let duration = info?[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval,
         duration.isFinite, duration > 0
@@ -337,7 +348,15 @@ final class KeyboardHost: NSObject {
           #endif
         }
         resize = animator
+        #if FIELD
+          let rows =
+            raw > UIView.AnimationCurve.linear.rawValue
+            ? composerRows(in: window, opening: minY != nil) : []
+        #endif
         animator.startAnimation()
+        #if FIELD
+          alignComposer(rows, in: window, startsHidden: startsHidden, endsHidden: minY == nil)
+        #endif
       } else {
         root.layoutIfNeeded()
         #if FIELD && SCROLL
@@ -357,6 +376,10 @@ final class KeyboardHost: NSObject {
     #if FIELD && SCROLL
       // The space a shorter keyboard leaves must not move the form.
       if (minY ?? .infinity) > (laidOutMinY ?? .infinity) { lead = nil }
+    #endif
+    #if FIELD
+      composer?.layer.removeAnimation(forKey: "keyboardEdge")
+      composer = nil
     #endif
     // A layout without a duration would add the unfinished motion to its frames.
     guard let resize, resize.state == .active else { return }
@@ -388,6 +411,73 @@ final class KeyboardHost: NSObject {
       controller.view.layoutIfNeeded()
     #endif
   }
+
+  #if FIELD
+    // Capture the editor's ancestors before UIKit commits their destination frames.
+    private func composerRows(in window: UIWindow, opening: Bool) -> [(UIView, CGRect)] {
+      var rows: [(UIView, CGRect)] = []
+      let held = editor.flatMap { $0.window === window ? $0 : nil }
+      var next = opening ? activeEditor(in: window) : held ?? activeEditor(in: window)
+      while let view = next {
+        rows.append((view, view.convert(view.bounds, to: window)))
+        if view is SessionView { return rows }
+        next = view.superview
+      }
+      return []
+    }
+
+    // The row rests above the bar. Until the keyboard reaches it, cancel its spring motion.
+    // Beyond that point, add the distance still separating the row from the keyboard.
+    private func alignComposer(
+      _ rows: [(UIView, CGRect)], in window: UIWindow, startsHidden: Bool, endsHidden: Bool
+    ) {
+      guard let (session, frame) = rows.last else { return }
+      // A hidden keyboard rests below the safe area. On reversal the session keeps
+      // the edge where the previous spring stopped.
+      let start = startsHidden ? window.bounds.maxY : frame.maxY
+      let end = endsHidden ? window.bounds.maxY : session.convert(session.bounds, to: window).maxY
+      let travel = start - end
+      let opening = travel > 0
+      // Prefer the editor's own moving row over a page whose header also moves.
+      for (row, before) in rows.dropLast() {
+        guard row.window === window else { return }
+        let after = row.convert(row.bounds, to: window)
+        let move = opening ? before.maxY - after.maxY : after.maxY - before.maxY
+        let gap = abs(travel) - move
+        let edge = opening ? end - after.maxY : start - before.maxY
+        // A page that only shortens at its bottom must keep its header still.
+        let lift = opening ? before.minY - after.minY : after.minY - before.minY
+        guard abs(edge) < 1, lift > 1, move > 1, gap > 1,
+          let spring = row.layer.animation(forKey: "position") as? CASpringAnimation
+        else { continue }
+        let correction = CAKeyframeAnimation(keyPath: "position.y")
+        // UIKit's keyboard and our interruptible resize can have different stiffness
+        // even at the same duration. Read the enclosing animation on a detached view.
+        let probe = UIView()
+        probe.center.y = 1
+        let keyboard = probe.layer.animation(forKey: "position") as? CASpringAnimation ?? spring
+        let pageRate = (spring.stiffness / spring.mass).squareRoot()
+        let keyboardRate = (keyboard.stiffness / keyboard.mass).squareRoot()
+        let steps = 192
+        correction.values = (0...steps).map { step -> CGFloat in
+          if step == 0 || step == steps { return 0 }
+          let time = spring.duration * CGFloat(step) / CGFloat(steps)
+          func raised(_ rate: CGFloat) -> CGFloat {
+            let t = rate * time
+            let remaining = (1 + t) * exp(-t)
+            return opening ? 1 - remaining : remaining
+          }
+          return move * raised(pageRate) - max(0, abs(travel) * raised(keyboardRate) - gap)
+        }
+        correction.isAdditive = true
+        correction.duration = spring.duration
+        correction.beginTime = spring.beginTime
+        row.layer.add(correction, forKey: "keyboardEdge")
+        composer = row
+        return
+      }
+    }
+  #endif
 
   // An editor in a sheet or search bar can sit outside its session’s view hierarchy.
   static func owns(_ input: UIView, in view: SessionView) -> Bool {
@@ -441,6 +531,12 @@ final class KeyboardHost: NSObject {
       let controller, let host = controller.viewIfLoaded?.window,
       host.screen === window.screen
     else { return }
+    #if FIELD
+      if onRest == nil {
+        if window === host { editor = input }
+        return
+      }
+    #endif
     let target = window === host ? controller.sessions.first { Self.owns(input, in: $0) } : nil
     if target !== owner { retireEditor() }
     if let target {

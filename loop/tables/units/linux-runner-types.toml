@@ -1,4 +1,4 @@
-check = 'DOCS_RS=1 RUSTFLAGS="--cfg exact_canvas_draw" cargo check --locked -p exact-linux --bins --features drawing-activities,query-files,script-http,signed-live,signed-network,vulkan-canvas'
+check = 'DOCS_RS=1 RUSTFLAGS="--cfg exact_canvas_draw" cargo check --locked -p exact-linux --bins --features drawing-activities,orientation,query-files,script-http,signed-live,signed-network,vulkan-canvas'
 
 builds = "Checks the types of the Linux script, canvas and signed runners. A Mac checks only the parts that it compiles."
 exclusive = ["build-directory"]

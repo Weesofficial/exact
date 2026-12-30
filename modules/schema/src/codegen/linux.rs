@@ -246,7 +246,7 @@ pub(super) fn operations(
         .operations
         .iter()
         .partition(|op| op.affinity == ExecutionAffinity::Pool);
-    service::operations(HOST, &schema.enums, &pool, streams, &[], out)?;
+    service::operations(HOST, &schema.enums, &pool, streams, &[], false, out)?;
     let presenter = if main.is_empty() {
         "None"
     } else {

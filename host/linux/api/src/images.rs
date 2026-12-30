@@ -33,7 +33,7 @@ pub struct Images {
     /// The app's folder, once a presenter with the app's own modules opens the package.
     #[cfg(feature = "providers")]
     #[serde(skip)]
-    pub folder: Option<std::path::PathBuf>,
+    pub folder: Option<Box<providers::Saved>>,
     /// Installed from the binary section before checking the plan.
     #[serde(skip)]
     pub files: BTreeMap<String, Vec<u8>>,
@@ -307,7 +307,12 @@ impl Images {
     /// Let an app with a module of its own show what the module saves in `folder`.
     #[cfg(feature = "providers")]
     pub fn open_saved(&mut self, plan: &Plan, folder: Option<std::path::PathBuf>) {
-        self.folder = folder.filter(|_| saves_files(plan));
+        self.folder = folder.filter(|_| saves_files(plan)).map(|root| {
+            Box::new(providers::Saved {
+                root,
+                decoders: Default::default(),
+            })
+        });
     }
 
     pub fn remote(&self) -> bool {
@@ -705,6 +710,13 @@ fn upright_png(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
         return pack(&photo, png::ColorType::Rgb, rgb.as_flattened()).map(Some);
     }
     pack(&photo, png::ColorType::Rgba, &photo.rgba).map(Some)
+}
+
+impl Raster {
+    /// The picture as a file, for a renderer that keeps files.
+    pub fn png(&self) -> Result<Vec<u8>, String> {
+        pack(self, png::ColorType::Rgba, &self.rgba)
+    }
 }
 
 fn pack(photo: &Raster, color: png::ColorType, pixels: &[u8]) -> Result<Vec<u8>, String> {

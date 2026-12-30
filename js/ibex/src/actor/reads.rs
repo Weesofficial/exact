@@ -144,7 +144,8 @@ impl Turn<'_> {
             self.vm.roots.handles[slot] = value;
         });
         self.drain(value)?;
-        let bytes = self.encode(slot, source, shape, rows)?;
+        let bytes = self.encode(slot, source, shape, rows);
+        let bytes = self.screened(bytes)?;
         self.vm.roots.handles[slot] = JsValue::UNDEFINED;
         reader.answered = true;
         reader.waiting = false;

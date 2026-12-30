@@ -806,6 +806,7 @@ export async function probe() { return await keys.read("totp.entries") ?? ""; }"
                 && e.message.contains("Remove"),
             "{e:?}"
         );
+        assert_eq!(e.message.contains("HttpOnly"), host == "web", "{e:?}");
     }
 }
 

@@ -1,5 +1,5 @@
 use super::{Requests, ANDROID};
-use crate::native_views::{car, wear};
+use crate::native_views::{car, catalog, wear};
 use exact_module_schema::android::{Component, Metadata, BLUETOOTH_SCAN, READ_EXTERNAL_STORAGE};
 use exact_module_schema::BundleContribution::{
     self, AndroidApplication, AndroidBluetoothScanNeverForLocation, AndroidComponent,
@@ -59,19 +59,25 @@ fn location_service(c: &Component) -> bool {
     c.element == "service" && types.is_some_and(|types| types.split('|').any(|t| t == "location"))
 }
 
+fn needs_checked_base(c: &Component) -> bool {
+    c.element == "service"
+        && c.attributes.get("exported").is_some_and(|v| v == "true")
+        && !c.attributes.contains_key("permission")
+}
+
 /// The type of a component whose class is in the Kotlin of a local module or a standard
 /// package. Only a standard package can have a receiver of its own.
 pub(super) fn module_type(c: &Component) -> Option<&'static str> {
-    // Only the two services generated from app.json can lack a permission.
-    if c.element == "service"
-        && c.attributes.get("exported").is_some_and(|v| v == "true")
-        && !c.attributes.contains_key("permission")
-    {
-        return Some(if wear::is_listener(c) {
-            wear::BASE
+    if needs_checked_base(c) {
+        return if wear::is_listener(c) {
+            Some(wear::BASE)
+        } else if catalog::is_browser(c) {
+            Some(catalog::BASE)
+        } else if car::is_car(c) {
+            Some(car::BASE)
         } else {
-            car::BASE
-        });
+            None
+        };
     }
     let standard = c.name.starts_with("exact.modules.");
     let module = standard || c.name.starts_with("exact.local.");
@@ -210,6 +216,11 @@ impl Approvals {
         for item in &self.selected {
             match item {
                 AndroidComponent(c) => match c.element.as_str() {
+                    "service" if needs_checked_base(c) => {
+                        if module_type(c).is_none() {
+                            errors.push(format!("Service {} is exported without a permission. Add android:permission or make it private.", c.name));
+                        }
+                    }
                     "activity" => {
                         activities.insert(&c.name);
                     }
@@ -412,6 +423,14 @@ impl Approvals {
         if !remove {
             let contribution = contribution.ok_or_else(unsupported)?;
             if let AndroidComponent(c) = &contribution {
+                if c.element == "service"
+                    && node.descendants().any(|child| {
+                        child.has_tag_name("action")
+                            && child.attribute((ANDROID, "name")) == Some(catalog::ACTION)
+                    })
+                {
+                    return Err(format!("Remove {} from the filters of {}. Declare the browser with host.android.mediaBrowserService.", catalog::ACTION, c.name));
+                }
                 if c.element == "provider" && c.name == STARTUP {
                     for (entry, value) in &c.metadata {
                         let Metadata::Value(value) = value else {

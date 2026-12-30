@@ -3,7 +3,13 @@ import UIKit
 @MainActor private func privatePaste<T>(_: T, _: Snapshot) -> (generation: UInt64, wire: String)? {
   nil
 }
-@MainActor private func listCopyButton<T>(_: T, _: UInt32, enabled: Bool = true)
+
+enum ListEdit: String {
+  case copy = "c"
+  case cut = "x"
+}
+
+@MainActor private func listEditButton<T>(_: T, _: Snapshot, _: UInt32, _: ListEdit?)
   -> ExactSceneNode?
 { nil }
 
@@ -38,7 +44,7 @@ import UIKit
 
 /// The responder lives beside the rows so recycling a row cannot move focus.
 /// A tap in the empty part of a deck can focus it before its first paste.
-private final class ListCommands: UIView, UIGestureRecognizerDelegate {
+final class ListCommands: UIView, UIGestureRecognizerDelegate {
   let list: UInt32
   let generation: UInt32
   private let tap = UITapGestureRecognizer()
@@ -76,18 +82,18 @@ private final class ListCommands: UIView, UIGestureRecognizerDelegate {
 
   @objc private func focusList() { becomeFirstResponder() }
 
-  /// A list without a command leaves the keyboard to the field that has it. A disabled Copy button
-  /// counts, because it can become enabled while the list has the focus.
+  /// A list without a command leaves the keyboard to the field that has it. A disabled button
+  /// can become enabled while the list has focus.
   override var canBecomeFirstResponder: Bool {
     guard window != nil,
-      let scene = ((superview as? UIScrollView)?.delegate as? SessionView)?.snapshot
+      let host = (superview as? UIScrollView)?.delegate as? SessionView, let scene = host.snapshot
     else {
       return false
     }
-    return receivesPaste(scene, list) || listCopyButton(scene, list, enabled: false) != nil
+    return receivesPaste(scene, list) || listEditButton(host, scene, list, nil) != nil
   }
 
-  private var focusedList: (SessionView, Snapshot)? {
+  var focusedList: (SessionView, Snapshot)? {
     guard isFirstResponder, let scroll = superview as? UIScrollView,
       let host = scroll.delegate as? SessionView, host.views[list] === scroll,
       let scene = host.snapshot, let node = scene.node(list), node.generation == generation,
@@ -100,24 +106,9 @@ private final class ListCommands: UIView, UIGestureRecognizerDelegate {
     guard let (host, scene) = focusedList else { return false }
     switch action {
     case #selector(paste(_:)): return receivesPaste(scene, list) && UIPasteboard.general.hasStrings
-    case #selector(copy(_:)):
-      return host.accessState(list) & SceneState.selected != 0 && listCopyButton(scene, list) != nil
+    case #selector(copy(_:)): return listEditButton(host, scene, list, .copy) != nil
+    case #selector(cut(_:)): return listEditButton(host, scene, list, .cut) != nil
     default: return super.canPerformAction(action, withSender: sender)
-    }
-  }
-
-  override func copy(_ sender: Any?) {
-    guard let (host, scene) = focusedList, host.accessState(list) & SceneState.selected != 0,
-      let button = listCopyButton(scene, list), let target = scene.nativeTarget(list),
-      host.postNativeInput(target, .contextmenu)
-    else { return }
-    // Capture the keys before dispatching the menu button, as a long press does.
-    host.runPosted(shown: true) { [weak self] delivered in
-      guard delivered, let self, let (current, live) = self.focusedList,
-        let command = listCopyButton(live, self.list), command.node == button.node,
-        command.generation == button.generation
-      else { return }
-      current.dispatchPress(command.node, generation: command.generation, snapshot: live)
     }
   }
 

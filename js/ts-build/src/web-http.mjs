@@ -35,7 +35,7 @@ export async function fetch(url, {method = 'GET', headers, exactBodyFrom, body, 
   const fields = new Headers(headers);
   if (fields.has('content-length')) throw new TypeError('The browser sets Content-Length');
   const file = /*temporary*/__exactLogin.temporary?.(path) ?? /*temporary*/await storedFile(path);
-  // Databases written before Blob support hold ArrayBuffers.
+  // A private window of Safari's engine holds ArrayBuffers, and so do databases from before Blob support.
   const blob = file instanceof Blob ? file : new Blob([file]);
   const stop = end === undefined ? blob.size : end;
   if (stop < start || stop > blob.size) {

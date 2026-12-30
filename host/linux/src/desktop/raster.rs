@@ -34,11 +34,14 @@ enum State {
     Undecoded(String),
 }
 
+/// A file to decode again, and the box in device pixels that it was decoded for.
+type Again = (Arc<Vec<u8>>, (u32, u32));
+
 /// What became of a picture that was read or fetched.
 pub(super) enum Loaded {
-    /// The pixels, the upright size of the file they come from, and the file when a larger
-    /// box would get more pixels.
-    Ready(api::Raster, (u32, u32), Option<Arc<Vec<u8>>>),
+    /// The pixels, the upright size of the file they come from, and what a larger box needs
+    /// when it would get more pixels.
+    Ready(api::Raster, (u32, u32), Option<Again>),
     /// A file that the uniform renderer decodes, and its upright size.
     #[cfg(feature = "uniform")]
     File(Arc<Vec<u8>>, (u32, u32)),
@@ -371,8 +374,8 @@ impl Cache {
             let Some(mut state) = self.current.remove(&url) else {
                 return;
             };
-            if let (State::Ready(_), Loaded::Ready(raster, natural, file)) = (&state, image) {
-                let grown = self.remote(&url, serial, raster, natural, file);
+            if let (State::Ready(_), Loaded::Ready(raster, natural, again)) = (&state, image) {
+                let grown = self.remote(&url, serial, raster, natural, again);
                 if matches!(grown, State::Ready(_)) {
                     state = grown;
                 }
@@ -382,8 +385,8 @@ impl Cache {
         }
         if matches!(self.current.get(&url),Some(State::Pending(s)) if *s==serial) {
             let state = match image {
-                Loaded::Ready(raster, natural, file) => {
-                    self.remote(&url, serial, raster, natural, file)
+                Loaded::Ready(raster, natural, again) => {
+                    self.remote(&url, serial, raster, natural, again)
                 }
                 #[cfg(feature = "uniform")]
                 Loaded::File(file, natural) => encoded(file, natural),
@@ -401,16 +404,17 @@ impl Cache {
         serial: u64,
         raster: api::Raster,
         natural: (u32, u32),
-        file: Option<Arc<Vec<u8>>>,
+        again: Option<Again>,
     ) -> State {
         let kept = self.current.values().map(|state| match state {
             State::Ready(Asset::Pixels(p)) => p.file().map_or(0, |file| file.len()),
             _ => 0,
         });
         let kept = kept.sum::<usize>();
-        let larger = file.map(|file| Larger {
+        let larger = again.map(|(file, cover)| Larger {
             source: url.to_owned(),
             serial,
+            cover,
             file: Some(file).filter(|file| kept + file.len() <= KEPT),
             events: self.events.clone(),
             asked: false.into(),
@@ -527,6 +531,13 @@ impl Cache {
                 source: key.to_owned(),
                 serial,
                 cover: grown.unwrap_or(cover),
+                #[cfg(feature = "providers")]
+                decoder: self
+                    .opening
+                    .inputs
+                    .folder
+                    .as_ref()
+                    .and_then(|files| files.decoder(url)),
                 codec: self.codec.clone(),
                 events: self.events.clone(),
             };
@@ -564,7 +575,7 @@ impl Cache {
             });
             #[cfg(feature = "providers")]
             let held = held.or_else(|| {
-                let folder = self.opening.inputs.folder.clone()?;
+                let folder = self.opening.inputs.folder.as_ref()?.root.clone();
                 let source = api::own_file(url).then(|| url.to_owned())?;
                 let read = move || {
                     let file = saved(&folder, &source);
@@ -607,6 +618,12 @@ impl Cache {
             return None;
         };
         Some((p.encoded.as_ref()?, p.natural))
+    }
+
+    /// Whether `row` shows the picture of `url`, or that stands in for its own.
+    pub fn uses(&self, scene: &exact_scene::Snapshot, row: &ImageNodeRow, url: &str) -> bool {
+        let is = |source: &str| raster_key(&self.opening.aliases, source) == url;
+        is(&self.opening.source(row)) || is(stand_in(scene, row))
     }
 
     /// Whether the picture of `row` itself is ready.
@@ -832,6 +849,8 @@ struct Decoded {
 struct Larger {
     source: String,
     serial: u64,
+    /// The box that the pixels were made for. A module's decoder can leave a side shorter.
+    cover: (u32, u32),
     file: Option<Arc<Vec<u8>>>,
     events: Sender<Action>,
     asked: std::sync::atomic::AtomicBool,
@@ -886,7 +905,7 @@ impl Decoded {
     fn covers(&self, fit: u32, size: (i32, i32)) {
         let Some(larger) = &self.larger else { return };
         let (w, h) = needed(fit, size);
-        let small = w > self.width || h > self.height;
+        let small = w > self.width.max(larger.cover.0) || h > self.height.max(larger.cover.1);
         if small && !larger.asked.swap(true, Relaxed) {
             let event = Action::Image(larger.source.clone(), larger.serial, Loaded::Small((w, h)));
             let _ = larger.events.send(event);

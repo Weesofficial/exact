@@ -684,6 +684,7 @@ fn assert_replay(make: fn() -> Host) {
                 streams: String::new(),
                 settings: None,
                 seen: Default::default(),
+                turns: None,
                 entry: Default::default(),
                 #[cfg(feature = "commands")]
                 commands: false,

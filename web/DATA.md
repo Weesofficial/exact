@@ -100,7 +100,7 @@ export async function queueNote(text: string) {
 
 Use one filename directly under `fs.directories.data` or `fs.directories.cache`. Both directories persist across reloads. To read an attachment, call `await fs.readFile(path)` for an `ArrayBuffer`. A missing file rejects with `NotFoundError`. Use `readdir(directory)` for sorted names and `rm(path)` to remove a file.
 
-`writeFile` and `atomicWriteFile` replace one file. `appendFile` creates it if absent and serializes concurrent appends. Each accepts a `Blob` (including a picked `File`), `ArrayBuffer` or `Uint8Array` and resolves after its transaction commits. Handle quota and permission failures before reporting success. Browser storage can be cleared or evicted. Keep credentials out of them.
+`writeFile` and `atomicWriteFile` replace one file. `appendFile` creates it if absent and serializes concurrent appends. Each accepts a `Blob` (including a picked `File`), `ArrayBuffer` or `Uint8Array` and resolves after its transaction commits. Handle quota and permission failures before reporting success. Browser storage can be cleared or evicted, and a private window drops its files when it closes. If a write fails, the call rejects. Catch the error in `pickFiles` to tell the person, because no change event follows a `pickFiles` that throws. Keep credentials out of them.
 
 To upload a file in parts, save the `File` directly in `pickFiles`. This example keeps one file. Give each upload its own path if several can run at once.
 

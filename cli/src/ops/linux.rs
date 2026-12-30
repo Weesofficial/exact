@@ -51,6 +51,8 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let tray = api::status_item(plan).then_some((api::TRAY, api::TRAY_REPAIR));
     let reader = api::iframe(plan).then_some((api::READER, api::READER_REPAIR));
     let links = api::opens_browser(plan).then_some((api::LINKS, api::LINKS_REPAIR));
+    let turns = exact_core_plan::plan_reads_orientation(plan);
+    let turns = turns.then_some((api::ORIENTATION, api::ORIENTATION_REPAIR));
     let surface = app.surfaces.is_some();
     let surface = surface.then_some((api::surfaces::PART, api::surfaces::REPAIR));
     let video = api::videos::used(plan).then_some((api::videos::PART, api::videos::REPAIR));
@@ -68,6 +70,7 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
     parts
         .chain(links)
+        .chain(turns)
         .chain(video)
         .chain(streams)
         .chain(sockets)
@@ -517,6 +520,7 @@ fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
         || api::names_client(plan)
         || api::asks_by_post(plan)
         || api::opens_browser(plan)
+        || api::reads_with_headers(plan)
         || api::reads_formats(plan)
         || exact_core_plan::uses_motion_results(plan)
 }
@@ -642,7 +646,8 @@ fn stamp(
         parts.is_some_and(|parts| parts.contains(part))
     };
     let mut library = String::new();
-    if api::live::receipt(app).is_some() && links(api::live::SECRETS) {
+    let queries = api::live::receipt(app).is_some() && !api::live::keeps_secrets(app);
+    if queries && links(api::live::SECRETS) {
         library.push_str(", libsecret-1-0");
     }
     if release.is_some() && !linked && !api::videos::used(plan) && links(api::videos::PART) {
@@ -709,17 +714,24 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
             "gstreamer1.0-plugins-good",
             "gstreamer1.0-libav",
         ]);
+        // It reads the segments of an HLS stream. The camera names it too.
+        if api::videos::remote(plan) && !camera {
+            packages.push("gstreamer1.0-plugins-bad");
+        }
     }
     let world = app.world;
     let secure_source = plan.fetches.iter().any(|request| {
         let origin = plan.str(request.origin);
         origin.starts_with("https://") || origin.starts_with("wss://")
     });
-    if app.provider(plan).app_http() || secure_source {
+    if app.provider(plan).app_http() || secure_source || api::videos::remote(plan) {
         packages.push("ca-certificates");
     }
     if matches!(app.payload, Some(api::Payload::Account(_))) {
         packages.extend(["libsecret-1-0", "desktop-file-utils", "libglib2.0-bin"]);
+    }
+    if api::live::keeps_secrets(app) {
+        packages.push("libsecret-1-0");
     }
     if api::live::drawing(app).is_some() {
         packages.extend(["libvulkan1", "libgl1"]);

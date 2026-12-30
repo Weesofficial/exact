@@ -148,7 +148,7 @@ fn list_selection_links_only_for_bound_uikit_lists() {
 }
 
 #[test]
-fn a_list_links_clipboard_commands_only_for_its_own_copy_or_paste() {
+fn a_list_links_clipboard_commands_only_for_its_own_copy_cut_or_paste() {
     let app = root().join("apple/tool/tests/list/cards");
     let linked = |menu: &str, button: &str, paste: &str| {
         let plan = contract::compile(&format!(
@@ -180,12 +180,12 @@ fn a_list_links_clipboard_commands_only_for_its_own_copy_or_paste() {
         let mut sources = vec![];
         swift_link::select_opt_in_hosts(&plan, &app, false, false, false, &mut sources, &own)
             .unwrap();
-        ["ListCopy", "ListClipboard"].map(|name| {
+        ["ListEdit", "ListClipboard"].map(|name| {
             (sources.iter()).any(|s| s.ends_with(format!("list-selection/{name}.swift")))
         })
     };
-    let other = " aria-keyshortcuts=\"Meta+C\"";
-    for menu in ["", " aria-keyshortcuts=\"Meta+K\""] {
+    let other = " aria-keyshortcuts=\"Meta+C Meta+X\"";
+    for menu in ["", " aria-keyshortcuts=\"Meta+K Meta+Shift+X\""] {
         assert_eq!(linked(menu, other, ""), [false, false], "{menu}");
         assert_eq!(
             linked(menu, other, " paste=receive"),
@@ -195,6 +195,7 @@ fn a_list_links_clipboard_commands_only_for_its_own_copy_or_paste() {
     }
     for menu in [
         " aria-keyshortcuts=\"Meta+K Meta+C\"",
+        " aria-keyshortcuts=\"Meta+X\"",
         " aria-keyshortcuts=keys",
     ] {
         assert_eq!(linked(menu, "", ""), [true, true], "{menu}");

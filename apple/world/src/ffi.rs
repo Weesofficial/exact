@@ -687,6 +687,56 @@ live_world! {
         }
     }
 
+    /// # Safety
+    /// The handle must be live or null. The text must be readable for len bytes.
+    #[cfg(feature = "editor")]
+    unsafe fn exact_world_surface_text(
+        &session, text: *const u8, len: usize, start: usize, end: usize
+    ) -> bool {
+        use exact_gpu_surface::{Edit, MAX_MESSAGE_BYTES};
+        if len > MAX_MESSAGE_BYTES {
+            return false;
+        }
+        let send = |s: &str| {
+            session.edit(if (start, end) == (0, 0) {
+                Edit::Commit(s.into())
+            } else if start < end && end <= s.encode_utf16().count() {
+                Edit::Compose { text: s.into(), marked: [start as u32, end as u32] }
+            } else {
+                return false;
+            })
+        };
+        if len == 0 {
+            return send("");
+        }
+        // SAFETY: The caller keeps these bytes live for this call.
+        unsafe { with_utf8(text, len, send) }.unwrap_or(false)
+    }
+
+    /// # Safety
+    /// The handle must be live or null.
+    #[cfg(feature = "editor")]
+    unsafe fn exact_world_surface_delete(&session, forward: bool) -> bool {
+        session.edit(exact_gpu_surface::Edit::Delete {
+            before: u32::from(!forward),
+            after: u32::from(forward),
+            code_points: true,
+        })
+    }
+
+    /// # Safety
+    /// The handle must be live or null. The output must be null or writable for three floats.
+    #[cfg(feature = "editor")]
+    unsafe fn exact_world_surface_cursor(&session, out: *mut f32) -> bool {
+        let Some(cursor) = session.link.text_cursor() else { return false };
+        if out.is_null() {
+            return false;
+        }
+        // SAFETY: A non-null output has room for all three coordinates.
+        unsafe { out.copy_from_nonoverlapping(cursor.as_ptr(), 3) };
+        true
+    }
+
     /// Posts a key from a canvas with the characters of the current keyboard layout.
     ///
     /// # Safety

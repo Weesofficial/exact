@@ -43,6 +43,8 @@ pub(super) struct Load {
     /// The device pixels that a large JPEG has to cover.
     pub cover: (u32, u32),
     pub codec: Codec,
+    #[cfg(feature = "providers")]
+    pub decoder: Option<api::providers::Decoder>,
     pub events: Sender<Action>,
 }
 
@@ -68,6 +70,10 @@ impl Load {
 
     fn decode(self, bytes: Option<Arc<Vec<u8>>>, edge: u16) {
         let read = bytes.is_some();
+        #[cfg(feature = "providers")]
+        let fallback = self
+            .decoder
+            .and_then(|decode| bytes.clone().map(|file| (decode, file)));
         let image = match bytes {
             Some(bytes) if api::heif(&bytes) => match api::heif_fits(&bytes) {
                 Ok(()) => {
@@ -97,13 +103,42 @@ impl Load {
                 };
                 match still {
                     Ok(still) => {
-                        let again = still.more.then_some(bytes);
+                        let again = still.more.then_some((bytes, self.cover));
                         Loaded::Ready(still.raster, still.natural, again)
                     }
                     Err(error) => Loaded::Failed(error),
                 }
             }
             None => Loaded::failed(),
+        };
+        #[cfg(feature = "providers")]
+        let image = match (fallback, &image) {
+            (Some((decode, bytes)), Loaded::Failed(_) | Loaded::Undecoded(_))
+                if api::providers::Saved::accepts(&bytes) =>
+            {
+                let _guard = self.codec.0.lock().unwrap_or_else(PoisonError::into_inner);
+                // The uniform renderer keeps one file for boxes of every size.
+                let known = self.cover.0 > 0 && self.cover.1 > 0;
+                let cover = match known && !cfg!(feature = "uniform") {
+                    true => self.cover,
+                    false => (api::PACKAGED_EDGE.into(), api::PACKAGED_EDGE.into()),
+                };
+                match decode(&bytes, cover) {
+                    #[cfg(feature = "uniform")]
+                    Some(Ok((raster, natural))) => match raster.png() {
+                        Ok(file) => Loaded::File(Arc::new(file), natural),
+                        Err(error) => Loaded::Failed(error),
+                    },
+                    #[cfg(not(feature = "uniform"))]
+                    Some(Ok((raster, natural))) => {
+                        let more = raster.width < natural.0 || raster.height < natural.1;
+                        Loaded::Ready(raster, natural, more.then_some((bytes, cover)))
+                    }
+                    Some(Err(error)) => Loaded::Failed(error),
+                    None => image,
+                }
+            }
+            _ => image,
         };
         if let (true, Loaded::Failed(error) | Loaded::Undecoded(error)) = (read, &image) {
             // What follows the address can be a secret.

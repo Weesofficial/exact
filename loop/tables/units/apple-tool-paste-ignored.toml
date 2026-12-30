@@ -1,12 +1,8 @@
 check = "cargo test -p exact-apple-tool --test paste -- --ignored --nocapture"
 
-tool_build = "cargo build -p exact-cli --bins"
+builds = "Compile the release app's generated core links in its product directory and the development session archive in the private Cargo target."
 
-builds = "The clipboard check builds a release and a development iOS product."
-
-exclusive = ["build-directory", "simulator", "build:apple-catalogue"]
-
-prebuilt = ["cache:apple-simulator", "cache:apple-resident"]
+exclusive = ["simulator", "build:apple-session"]
 
 hourly_seconds = 1500.0
 

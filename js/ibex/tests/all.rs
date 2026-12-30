@@ -1,4 +1,6 @@
 // Explicit paths let each suite resolve sibling modules and #[path] helpers identically to standalone targets.
+#[path = "actor_secrets.rs"]
+mod actor_secrets;
 #[path = "actor_sockets.rs"]
 mod actor_sockets;
 #[path = "actor_timers.rs"]

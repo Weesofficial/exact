@@ -10,6 +10,10 @@ class ApplicationInfo {
 
 /** The installed apps: each UID with its package, and the signer and permissions of each package. */
 object PackageManager {
+    const val SIGNATURE_MATCH = 0
+    fun checkSignatures(a: String, b: String) =
+        if (signers[a] != null && signers[a] == signers[b]) SIGNATURE_MATCH else -1
+
     const val FEATURE_AUTOMOTIVE = "android.hardware.type.automotive"
     const val CERT_INPUT_SHA256 = 1
     const val PERMISSION_GRANTED = 0

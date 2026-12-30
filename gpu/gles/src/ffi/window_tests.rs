@@ -18,7 +18,11 @@ unsafe extern "C" {
 }
 
 fn picture(surface: SurfaceId) -> Frame {
-    let texture = Handle::new(1, 1);
+    picture_at(surface, 1)
+}
+
+fn picture_at(surface: SurfaceId, generation: u32) -> Frame {
+    let texture = Handle::new(1, generation);
     let mut frame = Frame::default();
     frame.bytes.extend([255, 0, 0, 255, 0, 0, 255, 255]);
     frame.commands.push(Command::CreateTexture(
@@ -278,5 +282,53 @@ fn a_window_refuses_srgb_a_second_attachment_and_a_lost_device() {
         for reader in readers {
             AImageReader_delete(reader);
         }
+    }
+}
+
+#[test]
+fn a_hidden_window_keeps_the_picture_for_the_next_visible_update() {
+    let mut device = GlesDevice::open_at(4).unwrap();
+    let surface = SurfaceId(7);
+    let mut frame = picture_at(surface, device.generation());
+    let (mut reader, mut window, mut image) = (null_mut(), null_mut(), null_mut());
+    // SAFETY: the reader owns the window until detach and the acquired image owns its plane.
+    unsafe {
+        assert_eq!(AImageReader_new(16, 16, 1, 2, &mut reader), 0);
+        assert_eq!(AImageReader_getWindow(reader, &mut window), 0);
+        device.attach_android_surface(surface, window).unwrap();
+        device.submit(SubmissionId(0), &picture(surface));
+        assert!(device.poll().iter().any(|r| matches!(&r.body,
+            ReplyBody::Refused(e) if e.reason.contains("stale generation"))));
+        for (id, shown, expected) in [
+            (1, false, Presentation::PresentSkipped),
+            (2, true, Presentation::NotReported),
+        ] {
+            device.set_android_visible(shown).unwrap();
+            device.submit(SubmissionId(id), &frame);
+            device.finish();
+            let replies = device.poll();
+            assert!(replies.iter().all(|r| r.generation == 4));
+            assert!(
+                replies
+                    .iter()
+                    .any(|r| matches!(&r.body, ReplyBody::Presentation(p) if *p == expected)),
+                "{replies:?}"
+            );
+            assert_eq!(
+                AImageReader_acquireNextImage(reader, &mut image) == 0,
+                shown
+            );
+            frame
+                .commands
+                .retain(|c| matches!(c, Command::Present { .. }));
+        }
+        let (mut data, mut len) = (null_mut(), 0);
+        assert_eq!(AImage_getPlaneData(image, 0, &mut data, &mut len), 0);
+        assert!(len >= 4);
+        assert_eq!(std::slice::from_raw_parts(data, 4), &[255, 0, 0, 255]);
+        AImage_delete(image);
+        device.detach_android_surface(surface).unwrap();
+        assert!(device.set_android_visible(true).is_err());
+        AImageReader_delete(reader);
     }
 }

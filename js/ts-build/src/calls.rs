@@ -84,7 +84,6 @@ pub fn compile(
 /// For a session without a host. Exact's own Ibex carrier runs the calls there, and it
 /// enforces native confinement (LLP 1192.001 D2). With `kept`, the session has a store for
 /// `exact:secrets`, and the bytecode carries the `secret.keep` names that `kept` leaves free.
-/// The module of a session actor cannot keep secrets, here or on a device.
 pub fn compile_hostless(
     dir: &Path,
     declarations: &str,
@@ -115,7 +114,7 @@ pub fn compile_hostless_with_direct(
         build_mode(false),
         env,
         publication,
-        kept.filter(|_| actor.is_empty()),
+        kept,
         direct,
     )
     .map(|(bytes, _)| bytes)

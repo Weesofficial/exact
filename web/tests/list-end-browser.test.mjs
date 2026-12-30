@@ -86,6 +86,9 @@ const apps = {
   // A column gives this list its height, and a reply gives it its rows.
   late: thread('scroll-start="end"', measured, 0).replace('height=port', 'flex=1 min-height=0'),
 };
+// The field under the list grows with its text.
+apps.composer = apps.measured.replace('height=port', 'flex=1 min-height=0') +
+  '          textarea aria-label="Message" rows=1 field-sizing="content" max-height=144 testId="field"\n';
 let work, browser, server;
 const pages = new Map();
 
@@ -210,6 +213,23 @@ for (const mode of ['release', 'development']) for (const name of ['measured', '
     atEnd(await read(page), 62, gap);
   }));
 }
+
+test('a reader at the end stays there while a field under the list grows with its text', () => open('composer', 'release', async page => {
+  const field = page.getByTestId('field'), heights = [];
+  // `fill` replaces the whole text, as a paste over a selection does.
+  for (const lines of [1, 6, 3, 9]) {
+    await field.fill('line\n'.repeat(lines - 1) + 'line');
+    await frames(page);
+    atEnd(await read(page), 59);
+    heights.push((await field.boundingBox()).height);
+  }
+  expect(heights[1]).toBeGreaterThan(heights[0]);
+  await scrollTo(page, (await read(page)).y - 300);
+  const { key, top } = (await read(page)).rows[1];
+  await field.fill('line');
+  await frames(page);
+  expect(Math.abs(place(await read(page), key) - top), 'a reader above the end').toBeLessThanOrEqual(1);
+}));
 
 test('a slow scroll up is never pulled back while rows arrive', () => open('measured', 'release', async page => {
   await page.mouse.move(200, 300);

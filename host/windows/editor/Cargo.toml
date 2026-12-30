@@ -12,10 +12,12 @@ test = false
 bench = false
 
 [features]
+decorations = ["dep:exact-schema"]
 markdown = ["dep:exact-markdown"]
 gpu-fields = []
 
 [dependencies]
+exact-schema = { path = "../../../kernel/schema", optional = true }
 exact-markdown = { path = "../../../markdown", optional = true }
 exact-text = { path = "../../../text/engine" }
 ropey = { version = "1.6.1", default-features = false, features = ["simd"] }

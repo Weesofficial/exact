@@ -98,11 +98,15 @@ fn keyboard_product_matches_the_sdk_and_keeps_its_resources() -> Result<()> {
         run("plutil", &args)
     };
     for (key, id, expected) in [
-        ("widgets", "org.example.editor.widgets", "Another extension"),
+        (
+            "widgets",
+            "org.example.editor.widgets",
+            "unique CFBundleIdentifier",
+        ),
         (
             "share_target",
             "org.example.editor.share",
-            "Another extension",
+            "unique CFBundleIdentifier",
         ),
         (
             "widgets",
@@ -117,7 +121,7 @@ fn keyboard_product_matches_the_sdk_and_keeps_its_resources() -> Result<()> {
             .unwrap_err()
             .to_string();
         assert!(
-            error.contains("Keyboard.appex") && error.contains(expected),
+            error.contains("Keyboard.appex") && error.contains(id) && error.contains(expected),
             "{error}"
         );
     }

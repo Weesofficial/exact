@@ -45,7 +45,10 @@ class MacWorldView: NSView {
 
 final class SessionView: NSView {
   typealias SurfaceBase = MacWorldView
-  struct Node { let generation: UInt32 = 1 }
+  struct Node {
+    let generation: UInt32 = 1
+    let flags: UInt32 = 0
+  }
   final class Snapshot {
     var scope = ExactSceneColourScope()
     func node(_ id: UInt32) -> Node? { Node() }

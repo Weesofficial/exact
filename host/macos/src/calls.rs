@@ -230,7 +230,7 @@ pub(crate) fn compile_mapped(
         direct_surface.as_ref(),
     )
     .map_err(|error| app_refusal(dir, error))?;
-    exact_apple_tool::build::admit_kept("macOS", &bytes, &reserved, &actor)
+    exact_apple_tool::build::admit_kept("macOS", &bytes, &reserved)
         .map_err(|why| format!("app.ts: {why}"))?;
     if account_actor {
         exact_apple_tool::build::admit_account_actor(dir, &bytes, &actor)?;

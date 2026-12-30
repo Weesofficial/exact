@@ -16,18 +16,30 @@ fn receive(server: &TcpListener) -> (String, TcpStream) {
 
 /// As [`receive`], with the client that the request names.
 fn receive_client(server: &TcpListener) -> (String, Option<String>, TcpStream) {
+    let (path, headers, stream) = receive_headers(server);
+    let mut named = headers
+        .into_iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case(exact_linux_api::LOOPBACK_CLIENT_HEADER));
+    let client = named.next().map(|(_, value)| value);
+    assert_eq!(named.next(), None);
+    (path, client, stream)
+}
+
+type Headers = Vec<(String, String)>;
+
+fn receive_headers(server: &TcpListener) -> (String, Headers, TcpStream) {
     let (stream, _) = server.accept().unwrap();
     stream.set_read_timeout(Some(WAIT)).unwrap();
     let mut lines = BufReader::new(&stream).lines().map(Result::unwrap);
     let path = lines.next().unwrap().split(' ').nth(1).unwrap().to_owned();
-    let mut client = None;
-    for line in lines.take_while(|line| !line.is_empty()) {
-        let (name, value) = line.split_once(": ").unwrap();
-        if name.eq_ignore_ascii_case(exact_linux_api::LOOPBACK_CLIENT_HEADER) {
-            assert_eq!(client.replace(value.to_owned()), None);
-        }
-    }
-    (path, client, stream)
+    let headers = lines
+        .take_while(|line| !line.is_empty())
+        .map(|line| {
+            let (name, value) = line.split_once(": ").unwrap();
+            (name.to_lowercase(), value.to_owned())
+        })
+        .collect();
+    (path, headers, stream)
 }
 
 /// The carrier here gives up sooner than either server answer, and only a declared
@@ -169,22 +181,91 @@ fn each_request_to_a_loopback_service_names_its_client() {
     assert_eq!(named(), "/write");
 }
 
+/// The server answers with a redirect to another one, which must not get the token.
+#[cfg(feature = "web-writes")]
+#[test]
+fn a_read_sends_the_headers_of_its_source_to_that_server_alone() {
+    let [server, other] = [(); 2].map(|()| TcpListener::bind(("127.0.0.1", 0)).unwrap());
+    let [at, away] = [&server, &other].map(|s| s.local_addr().unwrap());
+    let plan = contract::compile(&format!(
+        r#"source letters(token: string) -> number:
+  url "http://{at}/letters"
+  header "Authorization" "Bearer {{token}}"
+  header "X-Key" "k"
+  header "Content-Type" "text/plain"
+
+component App:
+  resource count = letters("t") as shape number
+  view:
+    text (failed(count) ? "failed" : "") testId="read"
+"#
+    ))
+    .unwrap();
+    let service = crate::sends::Service::over(Box::new(Memory::default()), &plan).unwrap();
+    let sends = service
+        .window(1, |_| (), Default::default(), || ())
+        .unwrap();
+    let carriers: [Box<dyn Http>; 2] = [Box::new(sends), Box::new(Reads::open().unwrap())];
+    let count = carriers.len();
+    let (received, requests) = mpsc::channel();
+    std::thread::spawn(move || {
+        for _ in 0..count {
+            received.send(receive_headers(&server)).unwrap();
+        }
+    });
+    for carrier in carriers {
+        let mut host = Host::boot(plan.clone(), "/", (), Some(carrier), (256, 144)).unwrap();
+        let (wake, woken) = mpsc::channel();
+        host.wake_with(Box::new(move || {
+            let _ = wake.send(());
+        }));
+        host.frame().unwrap();
+        host.settle().unwrap();
+        host.frame().unwrap();
+        assert_ne!(host.text("read").as_deref(), Some("failed"), "refused");
+        let (path, headers, mut stream) = requests.recv_timeout(WAIT).unwrap();
+        assert_eq!(path, "/letters");
+        for (name, value) in [
+            ("authorization", "Bearer t"),
+            ("x-key", "k"),
+            ("content-type", "text/plain"),
+            ("accept", "application/json"),
+        ] {
+            let sent: Vec<_> = headers.iter().filter(|(n, _)| n == name).collect();
+            assert_eq!(sent, [&(name.to_owned(), value.to_owned())]);
+        }
+        let reply = format!(
+            "HTTP/1.1 302 Found\r\nLocation: http://{away}/letters\r\nContent-Length: 0\r\n\r\n"
+        );
+        stream.write_all(reply.as_bytes()).unwrap();
+        while host.text("read").as_deref() != Some("failed") {
+            woken.recv_timeout(WAIT).unwrap();
+            host.settle().unwrap();
+            host.frame().unwrap();
+        }
+    }
+    other.set_nonblocking(true).unwrap();
+    let error = other.accept().unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+}
+
 #[cfg(feature = "web-writes")]
 #[test]
 fn the_carrier_refuses_a_header_that_admission_refuses() {
     let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let at = server.local_addr().unwrap();
-    for (scheme, name, value) in [
-        ("http", "X-Exact-Loopback-Client", "two words"),
-        ("https", "X-Exact-Loopback-Client", "mail-reader"),
-        ("http", "X-Key", "k"),
+    for (scheme, name, value, read) in [
+        ("http", "X-Exact-Loopback-Client", "two words", "refused"),
+        ("https", "X-Exact-Loopback-Client", "mail-reader", "refused"),
+        // The server never answers this read.
+        ("http", "X-Key", "k", ""),
     ] {
         let mut host = requests(&format!("{scheme}://{at}"), name, value);
         host.press(host.find("save").unwrap()).unwrap();
         host.settle().unwrap();
         host.frame().unwrap();
         let shown = ["read", "ask", "write"].map(|id| host.text(id).unwrap_or_default());
-        assert_eq!(shown, ["refused"; 3], "{scheme} {name}");
+        assert_eq!(shown, [read, "refused", "refused"], "{scheme} {name}");
     }
 }
 

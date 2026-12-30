@@ -23,7 +23,10 @@ mod library;
 #[allow(dead_code)]
 mod module;
 
-static INTERFACE: interface::Interface = library::interface::<api::Provider>(ModuleBuild);
+static INTERFACE: interface::Interface = interface::Interface {
+    decode: ModuleDecoder,
+    ..library::interface::<api::Provider>(ModuleBuild)
+};
 
 #[unsafe(no_mangle)]
 extern "C" fn exact_module() -> *const interface::Interface {
@@ -108,6 +111,12 @@ impl Library {
             arguments.push("-Clink-arg=-Wl,-z,defs".into());
         }
         let mut entry = ENTRY.replace("ModuleBuild", &self.build.to_string());
+        if self.target == Target::Linux {
+            arguments.extend(["--cfg", "exact_linux_images"].map(String::from));
+            entry = entry.replace("ModuleDecoder", "library::decoder::<api::Provider>()");
+        } else {
+            entry = entry.replace("ModuleDecoder", "None");
+        }
         let mut sources = vec![
             ("api.rs", &*self.api),
             ("interface.rs", INTERFACE),

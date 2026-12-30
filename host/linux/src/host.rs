@@ -70,6 +70,7 @@ pub mod status;
 use stage::Aim;
 mod typing;
 #[cfg(any(
+    feature = "contrast",
     feature = "desktop",
     feature = "frames",
     feature = "full-screen",
@@ -77,6 +78,8 @@ mod typing;
     feature = "place"
 ))]
 mod window;
+#[cfg(any(feature = "contrast", feature = "signed-live"))]
+pub use window::turn;
 #[cfg(any(feature = "desktop", feature = "frames"))]
 pub(crate) use window::WindowFacts;
 
