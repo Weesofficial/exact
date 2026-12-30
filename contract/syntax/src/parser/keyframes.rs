@@ -14,11 +14,13 @@ impl Parser<'_> {
             let mut selectors = Vec::new();
             loop {
                 let token = p.next();
+                let end = token.span.end_col;
                 let offset = match token.kind {
                     // In any ASCII case, as CSS reads a keyword (CSS Values 4 §6.1).
                     TokenKind::Ident(w) if w.eq_ignore_ascii_case("from") => 0.0,
                     TokenKind::Ident(w) if w.eq_ignore_ascii_case("to") => 100.0,
-                    TokenKind::Number(n) if p.eat_punct("%") => n,
+                    // `%` follows its number with no space, as in CSS.
+                    TokenKind::Number(n) if p.peek().span.col == end && p.eat_punct("%") => n,
                     TokenKind::Indent => {
                         return Err(SyntaxError {
                             id: "syntax-keyframe-selector",

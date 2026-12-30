@@ -1453,3 +1453,17 @@ fn a_disabled_namespace_use_leaves_its_alias_an_ordinary_name() {
         "{positional:?}"
     );
 }
+
+#[test]
+fn a_keyframe_percentage_has_no_space_before_its_sign() {
+    let source = |selector: &str| {
+        format!("keyframes Fade\n  {selector} opacity=0\ncomponent A\n  view\n    text \"a\"\n")
+    };
+    for selector in ["50 %", "0%, 50 %", "50  %, 100%"] {
+        let error = parse(&source(selector)).expect_err(selector);
+        assert_eq!(error.id, "syntax-keyframe-selector", "{selector}");
+    }
+    for selector in ["50%", "0% , 50.5%"] {
+        parse(&source(selector)).unwrap_or_else(|e| panic!("{selector}: {e}"));
+    }
+}
