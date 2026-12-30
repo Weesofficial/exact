@@ -568,7 +568,7 @@ fn a_keyframe_attribute_sets_only_its_own_property() {
 fn every_item_of_an_animation_longhand_is_checked() {
     let compile = |attrs: &str| {
         let src = format!(
-            "keyframes pop\n  to opacity=0\n\ncomponent App:\n  view:\n    column {attrs}\n"
+            "keyframes pop\n  to opacity=0\n\ncomponent App:\n  state on = true\n  view:\n    column {attrs}\n"
         );
         lower_all_with_design(&src, None)
     };
@@ -578,6 +578,8 @@ fn every_item_of_an_animation_longhand_is_checked() {
         "animation-direction=\"sideways\"",
         "animation-name=\"pop\" animation-duration=\"1s, garbage\"",
         "animation-name=\"pop\" animation-duration=\"1s,\"",
+        "animation-name=\"pop\" animation-duration=(on ? \"1s\" : \"2s\") animation-direction=\"sideways\"",
+        "animation-name=(on ? \"pop\" : \"none\") animation-duration=\"garbage\"",
     ] {
         let errors = compile(invalid).expect_err(invalid);
         assert_eq!(errors[0].id, "lower-animation-longhand", "{invalid}");
@@ -585,6 +587,7 @@ fn every_item_of_an_animation_longhand_is_checked() {
     for valid in [
         "animation-duration=\"1s\"",
         "animation-name=\"pop\" animation-duration=\"1s, 2s\"",
+        "animation-name=\"pop\" animation-duration=(on ? \"1s\" : \"2s\") animation-direction=\"reverse\"",
     ] {
         compile(valid).unwrap_or_else(|e| panic!("{valid}: {e:?}"));
     }

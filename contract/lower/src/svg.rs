@@ -746,6 +746,18 @@ impl Lowerer<'_> {
             },
             None => Vec::new(),
         };
+        // Every literal item is checked, also one that no animation uses or
+        // that joins a computed part. Names are checked against the keyframes.
+        for a in longs
+            .iter()
+            .filter(|a| a.name != "animation-name" && literal(&a.value))
+        {
+            for item in items(&text(&a.value)) {
+                Animation::default()
+                    .set_longhand(&a.name, &item)
+                    .map_err(|e| bad(a.span, format!("`{}`: {e}", a.name)))?;
+            }
+        }
         let value = if (short.is_none_or(|s| literal(&s.value)) || rm_ternary.is_some())
             && longs.iter().all(|a| literal(&a.value))
         {
@@ -762,12 +774,6 @@ impl Lowerer<'_> {
             }
             for a in longs.iter().filter(|a| a.name != "animation-name") {
                 let items: Vec<String> = items(&text(&a.value));
-                // Every item is checked, also one no animation uses.
-                for item in &items {
-                    Animation::default()
-                        .set_longhand(&a.name, item)
-                        .map_err(|e| bad(a.span, format!("`{}`: {e}", a.name)))?;
-                }
                 for (i, entry) in list.iter_mut().enumerate() {
                     entry
                         .set_longhand(&a.name, &items[i % items.len()])
