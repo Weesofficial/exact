@@ -286,7 +286,7 @@ fn one_gradient(css: &str) -> Result<Gradient, &'static str> {
         interpolation = Some(how);
         words.remove_range(i, i + n);
     }
-    let name = css[..open].trim_end();
+    let name = &css[..open];
     let repeating = name.eq_ignore_ascii_case("repeating-linear-gradient");
     let (kind, first) = if repeating || name.eq_ignore_ascii_case("linear-gradient") {
         linear_prelude_words(words.as_slice())?

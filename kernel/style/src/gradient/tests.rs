@@ -168,6 +168,7 @@ fn what_is_not_drawn_is_refused_by_name() {
         ("linear-gradient(#000 10em, #fff)", "colour"),
         ("linear-gradient(#000 -10%, #fff 120%)", "0% to 100%"),
         ("linear-gradient(#000)", "at least two"),
+        ("linear-gradient (#000, #fff)", "expected none, or linear"),
         ("linear-gradient(red, blurple)", "stop's colour"),
         ("linear-gradient(reddish, blue)", "stop's colour"),
         ("linear-gradient(to middle, #000, #fff)", "side or corner"),

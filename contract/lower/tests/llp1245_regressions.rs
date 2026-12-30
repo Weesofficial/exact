@@ -565,6 +565,28 @@ fn a_keyframe_attribute_sets_only_its_own_property() {
 }
 
 #[test]
+fn a_css_function_name_has_no_space_before_its_parenthesis() {
+    let compile = |attr: &str, v: &str| {
+        let src = format!("component App:\n  view:\n    column {attr}=\"{v}\"\n");
+        lower_all_with_design(&src, None)
+    };
+    for (attr, valid) in [
+        ("background-image", "linear-gradient(red, blue)"),
+        ("mask-image", "radial-gradient(red, transparent)"),
+        ("transform", "translate(10px, 5px)"),
+        ("animation-timeline", "scroll(root)"),
+        ("animation-timeline", "view(block)"),
+    ] {
+        compile(attr, valid).unwrap_or_else(|e| panic!("{attr}={valid:?}: {e:?}"));
+        let invalid = valid.replacen('(', " (", 1);
+        assert!(
+            compile(attr, &invalid).is_err(),
+            "accepted {attr}={invalid:?}"
+        );
+    }
+}
+
+#[test]
 fn transition_and_range_accept_disabled_and_step_timing() {
     lower_all_with_design(
         "component App:\n  view:\n    column transition=\"none 1s\" animation-range=\"50% 50%\"\n",

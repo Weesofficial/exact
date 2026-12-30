@@ -130,7 +130,7 @@ impl Anonymous {
         let t = css.trim();
         let open = t.find('(')?;
         let args = t[open + 1..].strip_suffix(')')?;
-        let function = t[..open].trim_end();
+        let function = &t[..open];
         let mut words = [""; 3];
         let mut wlen = 0usize;
         for w in args.split_ascii_whitespace() {
