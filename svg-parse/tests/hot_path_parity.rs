@@ -142,6 +142,9 @@ fn a_sign_or_a_point_separates_two_numbers() {
     }
     for bad in [
         "translate(10px-5px)",
+        "translate(10-5px)",
+        "translate(.5.5px)",
+        "skew(10-5deg)",
         "translate(10--5)",
         "translate(10-)",
         "translate(1-2-3)",

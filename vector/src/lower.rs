@@ -1420,18 +1420,9 @@ fn seg(s: &KSeg) -> Seg {
     }
 }
 
+/// A `viewBox` that has an area.
 fn view_box(s: &str) -> Option<svg::ViewBox> {
-    let mut it = s.split(|c: char| c == ',' || c.is_ascii_whitespace()).filter(|p| !p.is_empty());
-    let mut n = [0.0f32; 4];
-    for slot in &mut n {
-        *slot = it.next()?.parse::<f32>().ok().filter(|v| v.is_finite())?;
-    }
-    (it.next().is_none() && n[2] > 0.0 && n[3] > 0.0).then_some(svg::ViewBox {
-        x: n[0],
-        y: n[1],
-        width: n[2],
-        height: n[3],
-    })
+    svg::parse_view_box(s).filter(|b| b.width > 0.0 && b.height > 0.0)
 }
 
 fn aspect(s: &str) -> Option<(Align, bool)> {

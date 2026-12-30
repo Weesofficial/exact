@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use super::seed::{self, Seed};
-use exact_vector::lower::lower_plan;
+use exact_vector::lower::{lower_plan, template};
 use exact_vector::record::{encode, Dynamic, Geometry, Paint, Seg};
 
 fn plan(dir: &str) -> exact_plan::Plan {
@@ -70,6 +70,25 @@ fn an_empty_conditional_arm_keeps_the_drawing() {
         assert_eq!(drawing.record.view_box, Some([0.0, 0.0, 100.0, 60.0]));
         assert_eq!(drawing.record.label.as_deref(), Some("Daily total"));
     }
+}
+
+#[test]
+fn a_view_box_joined_by_signs_or_points_is_drawn() {
+    let lower = |view_box: &str| {
+        let source = format!(
+            "component App:\n  view:\n    svg width=24 height=24 viewBox=\"{view_box}\":\n      rect width=4 height=4\n"
+        );
+        let (records, refusals) = lower_plan(&contract::compile(&source).unwrap(), None);
+        (records.first().and_then(|r| r.record.view_box), refusals.len())
+    };
+    assert_eq!(lower("-5-5 24 24"), (Some([-5.0, -5.0, 24.0, 24.0]), 0));
+    assert_eq!(lower(".5.5 24 12"), (Some([0.5, 0.5, 24.0, 12.0]), 0));
+    for bad in ["0,,0 24 24", "0 0 0 24"] {
+        assert_eq!(lower(bad), (None, 1), "{bad}");
+    }
+    let icon = |view_box| template(view_box, "M0 0H4V4Z", false).map(|r| r.view_box);
+    assert_eq!(icon("0-960 960 960"), Ok(Some([0.0, -960.0, 960.0, 960.0])));
+    assert!(icon("0 0 0 24").is_err());
 }
 
 #[test]

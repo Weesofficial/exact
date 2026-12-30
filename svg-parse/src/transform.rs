@@ -312,13 +312,14 @@ impl TransformList {
 
 /// The items of a word in a list of numbers. The sign or decimal point of the
 /// next number separates two of them: `10-5` is `10` and `-5`. A number with a
-/// unit ends its word.
+/// unit needs a separator on both sides, so `10-5px` stays whole and is refused.
 fn joined_numbers(word: &str) -> impl Iterator<Item = &str> {
     let mut rest = word;
+    let unit = word.ends_with(|c: char| c.is_ascii_alphabetic());
     std::iter::from_fn(move || {
         let end = exact_num::scan_decimal(rest.as_bytes())
             .map(|(_, len)| len)
-            .filter(|len| rest[*len..].starts_with(['+', '-', '.']))
+            .filter(|len| !unit && rest[*len..].starts_with(['+', '-', '.']))
             .unwrap_or(rest.len());
         let (item, tail) = rest.split_at(end);
         rest = tail;
