@@ -63,6 +63,10 @@ pub(super) fn publish<C: crate::Sources>(
     let notify = pending.next.replace((shown, range)).is_none();
     drop(pending);
     if notify {
+        #[cfg(feature = "authored-tests")]
+        {
+            display.view.installs += 1;
+        }
         unsafe { PostMessageW(Some(HWND(handle as _)), INSTALL, WPARAM(0), LPARAM(0)) }
             .map_err(|e| e.to_string())?;
     }
@@ -766,5 +770,48 @@ impl FieldHost for Window<'_> {
 
     unsafe fn install(&self) -> Result<()> {
         self.editor.install(self.port)
+    }
+}
+
+#[cfg(all(test, feature = "authored-tests"))]
+mod tests {
+    struct Page;
+
+    impl crate::Calls for Page {
+        fn call(&mut self, source: &str, args: &[exact_plan::Value], answer: crate::Answer) {
+            ().call(source, args, answer);
+        }
+    }
+
+    impl crate::Sources for Page {
+        const NAMES: &'static [&'static str] = &[];
+        const FORMS: bool = true;
+    }
+
+    /// The page keeps its version, so the driver could copy an editor that is about to leave.
+    #[test]
+    fn a_change_of_focus_counts_the_message_that_moves_the_editor() {
+        let source = r#"component App:
+  state words = ""
+  view:
+    input value=words width=100 height=30 aria-label="Words"
+"#;
+        let plan = contract::compile(source).unwrap();
+        let mut display = crate::Display::with_calls(plan, Page, (300, 200), 96, || {}).unwrap();
+        let mut counts = |input| {
+            let message = display.targets().capture(input);
+            display.deliver(message, |frame, _| Ok(frame)).unwrap();
+            // Without a window, Windows posts the message to this thread.
+            super::publish(0, &mut display).unwrap();
+            // The window takes what it was told to show.
+            display.view.targets.forms.lock().unwrap().next.take();
+            let version = &display.view.targets.version;
+            let version = version.load(std::sync::atomic::Ordering::Acquire);
+            (version, display.view.installs)
+        };
+        let (version, installs) = counts(crate::Input::Expose);
+        let tab = || crate::Input::Stroke("Tab", Default::default(), false);
+        assert_eq!(counts(tab()), (version, installs + 1));
+        assert_eq!(counts(crate::Input::Tick), (version, installs + 1));
     }
 }

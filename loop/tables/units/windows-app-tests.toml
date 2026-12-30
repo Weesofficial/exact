@@ -1,4 +1,4 @@
-check = "cargo.exe test --locked --offline -p exact-cli --test arguments -- --ignored --exact seeded_windows_tap_reaches_the_rust_meter seeded_windows_presented_text_and_layout"
+check = "cargo.exe test --locked --offline -p exact-cli --test arguments -- --ignored --exact seeded_windows_drives_and_compares_the_rust_meter seeded_windows_presented_text_and_layout seeded_windows_screenshot_has_the_native_field_until_it_closes && cargo.exe test --locked --offline -p exact-windows --features web,authored-tests --lib -- win32::forms:: win32::observations::"
 
 builds = "Run Windows Cargo from the Linux subsystem."
 exclusive = ["build-directory"]

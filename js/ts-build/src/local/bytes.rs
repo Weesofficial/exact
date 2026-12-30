@@ -78,9 +78,17 @@ impl Conversions {
         if !self.converts(t) {
             return call;
         }
-        self.needed = true;
-        let value = self.expression(t, "value", "decode");
+        let value = self.value(t);
         format!("{call}.then((value:any)=>({value}))")
+    }
+
+    /// The expression that decodes `value`, which has the type `t`.
+    pub(super) fn value(&mut self, t: &TypeRef) -> String {
+        if !self.converts(t) {
+            return "value".to_owned();
+        }
+        self.needed = true;
+        self.expression(t, "value", "decode")
     }
 
     fn record(&self, fields: &[FieldDecl], value: &str, dir: &str) -> String {

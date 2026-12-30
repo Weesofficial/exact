@@ -145,6 +145,8 @@ serde_json = "1"
 # Only Linux desktop builds link GTK (LLP 1231.000).
 [features]
 app-surfaces = []
+# Say when a canvas has nothing left to draw, for a test driver that reads the window.
+surface-rest = []
 surface-snapshots = ["app-surfaces","exact-core-engine/desktop-capture"]
 # The uniform renderer draws the page (LLP 1172.023.007 D18). The build sets `--cfg exact_tier2_text` and
 # the switches of the scene that it reads.

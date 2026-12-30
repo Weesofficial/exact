@@ -10302,6 +10302,7 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 Use `…` only in `fetch=`. Contract cannot store its bytes.
 … carries bytes, which Contract has none of, and `app.ts` cannot …: change the provider to give Contract a type it can read, such as the path of a file with the bytes
 … carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs
+… carries bytes, which Contract has none of: on Linux and Windows read it in `app.ts` with `for await`, and elsewhere change the provider to give Contract a type it can read, such as the path of a file with the bytes
 ```
 
 ### `contract-module-color`
@@ -10333,7 +10334,7 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ### `contract-module-kind`
 
 ```text
-Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations.
+Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
 `…` is a stream. Use a `read` for `pages` or `for`, or subscribe once without either clause.
@@ -11455,7 +11456,7 @@ This plan is for another platform. Rebuild it for ….
 ### `screenshot-target`
 
 ```text
-`…` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`.
+`…` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`, or `on windows` and run `exact test windows`.
 ```
 
 ### `share-file-target`

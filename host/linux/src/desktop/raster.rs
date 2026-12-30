@@ -5,6 +5,7 @@ use exact_core_engine::ImageNodeRow;
 use exact_image_api::ImageSize;
 use exact_plan::RegionKind;
 use std::cell::OnceCell;
+use std::collections::HashSet;
 use std::sync::{atomic::Ordering::Relaxed, Arc, Mutex, Weak};
 
 #[derive(Clone)]
@@ -62,6 +63,8 @@ impl Loaded {
 const UNREAD: &str = "error";
 /// The most bytes of files that a window keeps to decode again. It reads the others again.
 const KEPT: usize = 32 * 1024 * 1024;
+/// The most bytes of pixels that a window's pictures hold together.
+const HELD: usize = 256 * 1024 * 1024;
 /// How many pictures a window loads at once.
 const LOADS: usize = 4;
 
@@ -225,6 +228,8 @@ pub(super) struct Cache {
     /// Reduced pictures whose box outgrew them, with that box, and their loads under way.
     small: HashMap<String, (u32, u32)>,
     growing: HashMap<String, u64>,
+    /// The nodes of pictures that can be shown larger than their box.
+    enlarged: HashSet<u32>,
     codec: heif::Codec,
 }
 
@@ -267,6 +272,7 @@ impl Cache {
             pending: 0,
             small: HashMap::new(),
             growing: HashMap::new(),
+            enlarged: HashSet::new(),
             codec: Default::default(),
         }
     }
@@ -429,8 +435,8 @@ impl Cache {
             _ => sum,
         });
         match image {
-            Some(p) if held + p.bytes <= 64 * 1024 * 1024 => State::Ready(Asset::Pixels(p)),
-            Some(_) => State::Failed("the window's pictures need more than 64 MiB".into()),
+            Some(p) if held + p.bytes <= HELD => State::Ready(Asset::Pixels(p)),
+            Some(_) => State::Failed("the window's pictures need more than 256 MiB".into()),
             None => State::Failed("the picture is damaged".into()),
         }
     }
@@ -626,6 +632,25 @@ impl Cache {
         is(&self.opening.source(row)) || is(stand_in(scene, row))
     }
 
+    /// Finds the pictures that a gesture or a transform can show larger than their box. They
+    /// keep every pixel.
+    pub fn enlarge(&mut self, surface: &backend::Surface<'_>, rows: &[ImageNodeRow]) {
+        let (scene, companion) = (surface.view.snapshot, surface.view.companion);
+        let enlarges = |&node: &u32| {
+            companion.nodes.get(&node).is_some_and(|meta| {
+                meta.has_gesture
+                    || meta.motion.as_ref().is_some_and(|motion| {
+                        motion.animation.is_some() || motion.scale.iter().any(|s| s.abs() > 1.)
+                    })
+            })
+        };
+        let above = |&node: &u32| scene.parent(node);
+        let grows = |row: &&ImageNodeRow| {
+            std::iter::successors(Some(row.node), above).any(|node| enlarges(&node))
+        };
+        self.enlarged = rows.iter().filter(grows).map(|row| row.node).collect();
+    }
+
     /// Whether the picture of `row` itself is ready.
     fn shows(&self, row: &ImageNodeRow) -> bool {
         let source = self.opening.source(row);
@@ -647,7 +672,17 @@ impl Cache {
         let source = self.opening.source(row);
         let device = |n: f32| (n * self.opening.scale.max(1) as f32).ceil() as i32;
         let size = (device(item.node.width), device(item.node.height));
-        let cover = needed(row.fit, size);
+        // The desktop shows an icon of the app at sizes of its own.
+        let fit = if self.enlarged.contains(&row.node) || source.starts_with(ICON) {
+            NONE
+        } else {
+            row.fit
+        };
+        let cover = needed(fit, size);
+        let shown = self.current.get(raster_key(&self.opening.aliases, &source));
+        if let (NONE, Some(State::Ready(Asset::Pixels(p)))) = (fit, shown) {
+            p.covers(fit, size);
+        }
         self.start(http, &source, cover, scratch);
         let stand_in = stand_in(scene, row);
         if !stand_in.is_empty() && !self.shows(row) {
@@ -686,7 +721,7 @@ impl Cache {
                 }
                 raster_key(&self.opening.aliases, &row.source).into()
             })
-            .collect::<std::collections::HashSet<_>>();
+            .collect::<HashSet<_>>();
         self.displayed.retain(|&(node, generation), _| {
             scene
                 .item(node)
@@ -797,11 +832,13 @@ fn encoded(file: Arc<Vec<u8>>, natural: (u32, u32)) -> State {
     })))
 }
 
+/// `object-fit: none`, which draws the file at its own size.
+const NONE: u32 = 4;
+
 /// The pixels of a file that a box of `w` by `h` device pixels can show.
 fn needed(fit: u32, (w, h): (i32, i32)) -> (u32, u32) {
     match fit {
-        // `none` draws the file at its own size.
-        4 => (u32::MAX, u32::MAX),
+        NONE => (u32::MAX, u32::MAX),
         _ => (w.max(0) as u32, h.max(0) as u32),
     }
 }

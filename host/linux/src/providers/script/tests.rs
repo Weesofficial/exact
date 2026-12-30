@@ -83,6 +83,16 @@ impl Driver {
     }
 
     fn with(module: &str, change: impl FnOnce(&mut ModuleSchema)) -> Self {
+        Self::open([module, IMPORT, BUNDLE], change, |entered, held| {
+            Box::new(Meter(entered, held))
+        })
+    }
+
+    fn open(
+        [module, import, bundle]: [&str; 3],
+        change: impl FnOnce(&mut ModuleSchema),
+        service: fn(mpsc::Sender<String>, mpsc::Receiver<()>) -> Box<dyn Service>,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
@@ -94,7 +104,7 @@ impl Driver {
                 r#"{"app":{"id":"test.meter","name":"Meter"},"packages":["local/meter"]}"#,
             ),
             ("app.contract", APP),
-            ("app.ts", IMPORT),
+            ("app.ts", import),
         ] {
             fs::write(root.join(file), text).unwrap();
         }
@@ -105,12 +115,12 @@ impl Driver {
         let (release, held) = mpsc::channel();
         let package = Package {
             schema,
-            open: Box::new(move || Box::new(Meter(entered, held))),
+            open: Box::new(move || service(entered, held)),
         };
         let grants = SessionGrants::default();
         let mut services =
             Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
-        let module = exact_js_ibex_compile::compile_module("app.ts", BUNDLE).unwrap();
+        let module = exact_js_ibex_compile::compile_module("app.ts", bundle).unwrap();
         services.run_script(&plan, module.bytes).unwrap();
         let mail = Arc::new(Mailbox::default());
         let (notify, ready) = mpsc::channel();
@@ -342,4 +352,87 @@ fn a_png_reaches_the_window_as_bytes_with_its_grant_in_the_foreground() {
     press(&mut calls, &mail);
     let refused = reply(&mail, &ready);
     assert!(refused.contains("clipboard.write"), "{refused}");
+}
+
+/// Sends a number, and four more once the test lets it. It says which ones went out and when the
+/// reader left.
+struct Counter(mpsc::Sender<String>, Option<mpsc::Receiver<()>>);
+
+impl Service for Counter {
+    fn invoke(&mut self, ctx: &Context, _: &str, _: &Fields) -> Result<Json, String> {
+        let sender: Sender<Json> = ctx.sender()?;
+        let (sent, closed) = (self.0.clone(), self.0.clone());
+        let held = self.1.take().unwrap();
+        sender.on_close(move || closed.send("closed".into()).unwrap());
+        thread::spawn(move || {
+            for number in 1..=5 {
+                if number == 2 {
+                    let _ = held.recv_timeout(LIMIT);
+                }
+                match sender.send(number.into()) {
+                    Ok(()) => sent.send(number.to_string()).unwrap(),
+                    Err(_) => return,
+                }
+            }
+        });
+        Ok(Json::Null)
+    }
+}
+
+#[test]
+fn a_stream_waits_for_app_ts_and_closes_with_the_call_that_reads_it() {
+    const MODULE: &str = "module:\n  stream counts: number lossless(1)\n";
+    const IMPORT: &str = r#"import { counts } from "local/meter";
+export async function label(word: string): Promise<string> {
+  for await (const count of counts()) return `${word} ${count}`;
+  return word;
+}
+"#;
+    // "leave" answers with the stream still open.
+    const BUNDLE: &str = r#"
+let resolve;
+function ask(op, text) {
+    return new Promise((done) => { resolve = done; ask.id = __exact_turn_host(op, text); });
+}
+export async function label(word) {
+    const seen = [...await ask("@stream local/meter#counts", "{}")];
+    const stream = ask.id;
+    if (word === "leave") return "saw " + seen;
+    while (true) {
+        const reply = await ask("@next", stream);
+        if (!reply.length) return "saw " + seen;
+        seen.push(...reply);
+    }
+}
+export function __exactLocalPump() {
+    const text = __exact_turn_host("poll", "");
+    if (!text) return false;
+    resolve(JSON.parse(text.slice(text.indexOf(":") + 2)));
+    return true;
+}
+"#;
+    let open = || {
+        Driver::open(
+            [MODULE, IMPORT, BUNDLE],
+            |_| {},
+            |events, held| Box::new(Counter(events, Some(held))),
+        )
+    };
+    let next = |d: &Driver| d.entered.recv_timeout(LIMIT).unwrap();
+
+    let mut d = open();
+    d.release.send(()).unwrap();
+    assert_eq!(d.asked("all").unwrap(), "saw 1,2,3,4,5");
+    assert_eq!([1; 5].map(|_| next(&d)).concat(), "12345");
+
+    let mut d = open();
+    assert_eq!(d.asked("leave").unwrap(), "saw 1");
+    assert_eq!([next(&d), next(&d)], ["1", "closed"]);
+
+    // The function waits for a second number when the page no longer wants its answer.
+    let mut d = open();
+    d.call(1, "all", false);
+    assert_eq!(next(&d), "1");
+    d.services.cancel(1);
+    assert_eq!(next(&d), "closed");
 }

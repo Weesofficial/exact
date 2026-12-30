@@ -62,3 +62,21 @@ fn a_range_needs_a_field() {
         "{message}"
     );
 }
+
+#[test]
+fn the_file_button_takes_filters_and_multiple_but_refuses_folders() {
+    let input = |folder: bool| {
+        view(&format!(
+            r#"input type="file" accept=".csv" multiple webkitdirectory={folder} aria-label="Import""#
+        ))
+    };
+    assert_eq!(
+        admit(&input(false), &App::default()).unwrap(),
+        Runner::Standard
+    );
+    let refusal = refused(&input(true));
+    assert!(
+        refusal.contains("webkitdirectory") && refusal.contains("multiple"),
+        "{refusal}"
+    );
+}

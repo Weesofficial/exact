@@ -40,7 +40,7 @@ pub(super) type Read = Box<dyn FnOnce() -> Option<Arc<Vec<u8>>> + Send>;
 pub(super) struct Load {
     pub source: String,
     pub serial: u64,
-    /// The device pixels that a large JPEG has to cover.
+    /// The device pixels that the picture has to cover, 0 along a side that is not known.
     pub cover: (u32, u32),
     pub codec: Codec,
     #[cfg(feature = "providers")]
@@ -103,6 +103,7 @@ impl Load {
                 };
                 match still {
                     Ok(still) => {
+                        let still = still.fitted(self.cover);
                         let again = still.more.then_some((bytes, self.cover));
                         Loaded::Ready(still.raster, still.natural, again)
                     }

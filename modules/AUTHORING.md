@@ -3537,8 +3537,9 @@ answer with 10 MB. In a release build on a busy Linux server, such a call took
 about 0.3 s, and one with 1 MB each way about 35 ms. On iOS, macOS and the web,
 where bytes cross as text, keep each of the two to about 1 MB, also for a
 provider in Swift. Keep a larger file in the folder that `context.data_dir()?`
-gives and pass its name. On Linux and Windows, a stream cannot carry `bytes`,
-and neither can an operation in `linux/lib.rs` or `windows/lib.rs`.
+gives and pass its name. An operation or a stream in `linux/lib.rs` or
+`windows/lib.rs` cannot carry `bytes`. On Linux and Windows, `app.ts` can also
+[read a stream of `bytes`](#read-a-stream-in-appts).
 
 A provider in Rust can [send a stream](#send-a-stream-from-rust) on iOS, macOS,
 Android, Linux and Windows, and not on the web. Views, published values and
@@ -3945,6 +3946,71 @@ component App:
       if current(message):
         text `${message.number}: ${message.text}`
 ```
+
+### Read a stream in `app.ts`
+
+On Linux and Windows, `app.ts` can read a stream of the app’s own module with
+`for await`. The values can be `bytes`, or records with `bytes` in them, which
+Contract cannot hold. This module sends binary messages:
+
+```text
+type Packet = { room: string, body: bytes }
+module:
+  stream packets(room: string): Packet lossless(8)
+```
+
+```rust
+use super::api::{Context, Operations, Packet, PacketsArgs, Sender};
+use std::thread;
+
+#[derive(Default)]
+pub struct Provider;
+
+impl Operations for Provider {
+    fn packets(
+        &mut self,
+        _: &Context,
+        args: PacketsArgs,
+        sender: Sender<Packet>,
+    ) -> Result<(), String> {
+        thread::spawn(move || {
+            for number in 0..13 {
+                let packet = Packet { room: args.room.clone(), body: vec![number; 100] };
+                if sender.send(packet).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(())
+    }
+}
+```
+
+```ts
+import { packets } from "local/link";
+
+export async function received(room: string): Promise<number> {
+  let size = 0;
+  for await (const { body } of packets({ room })) size += body.length;
+  return size; // 1300
+}
+```
+
+Contract shows the answer with
+`resource size = received("birds") as shape number`. The function answers once,
+so return when you have what the page needs.
+
+The loop takes one value at a time, and the policy of the stream decides what
+happens to the others. Each loop opens the stream anew. Leaving the loop, a
+return from the function or closing the page closes it, and then `send` fails
+and the `on_close` hooks run. The loop ends with the stream, also when no value
+came. If the provider answers with an `Err`, the loop throws an error with that
+text.
+
+One array can have at most 48 MiB, and must fit in the 64 MiB that `app.ts`
+has. A longer one makes the loop throw an error that names the limit, and closes
+the stream. iOS, macOS, Android and the web refuse to build an `app.ts` that
+imports a stream, and `exact test` cannot run such a loop.
 
 ### Approve Android library declarations
 

@@ -682,13 +682,15 @@ component Files(kinds: string, zip: bool):
         )
     };
     let dir = Folder::new();
-    // Windows refuses computed lists in both the source and a saved plan.
+    // A target without computed filters must give the same answer for a saved plan.
     let refused = |source: &str| {
         let input = dir.write("app.contract", source);
         let (plan, map) = contract::compile_path_mapped(&input).unwrap();
         [Some(&map), None].map(|map| {
-            contract::check_plan_target(&plan, "android", map, &input).unwrap();
-            let errors = contract::check_plan_target(&plan, "windows", map, &input).err();
+            for target in ["android", "windows"] {
+                contract::check_plan_target(&plan, target, map, &input).unwrap();
+            }
+            let errors = contract::check_plan_target(&plan, "tvos", map, &input).err();
             let errors = errors.unwrap_or_default();
             assert!(
                 errors

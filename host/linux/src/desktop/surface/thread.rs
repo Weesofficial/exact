@@ -87,6 +87,9 @@ struct State {
     closed: bool,
     /// The window has yet to paint the last picture.
     unpainted: bool,
+    /// When the surface draws again by itself. It is due while it has a turn.
+    #[cfg(any(test, feature = "surface-rest"))]
+    due: Option<u64>,
     /// Messages that the app has yet to hear.
     said: usize,
 }
@@ -189,6 +192,17 @@ impl Inbox {
     pub fn closed(&self) -> bool {
         self.state().closed
     }
+    /// Whether the window shows what the surface draws for all that it was passed, and the
+    /// surface asked for no picture within the next frame.
+    #[cfg(any(test, feature = "surface-rest"))]
+    pub fn resting(&self) -> bool {
+        let state = self.state();
+        // The period is zero until the window has painted a picture.
+        let soon = self.now() + state.period.max(16_666_667);
+        !(state.asked || state.unpainted)
+            && state.inputs.is_empty()
+            && state.due.is_none_or(|due| due > soon)
+    }
     pub fn push(&self, input: Input) {
         self.change(|state| {
             if state.closed {
@@ -232,6 +246,10 @@ impl Inbox {
     /// Sleeps until there is something to do, or until `due` when the surface can draw then.
     fn wait(&self, due: Option<u64>) -> Option<Turn> {
         let mut state = self.state();
+        #[cfg(any(test, feature = "surface-rest"))]
+        {
+            state.due = due;
+        }
         loop {
             if state.closed {
                 return None;
@@ -242,6 +260,10 @@ impl Inbox {
             if draws || !state.inputs.is_empty() {
                 let inputs = std::mem::take(&mut state.inputs);
                 state.messages = (0, 0);
+                #[cfg(any(test, feature = "surface-rest"))]
+                {
+                    state.due = Some(0);
+                }
                 // Whatever came in can ask for a draw.
                 state.asked = can.is_none();
                 // A read queued during this draw belongs to a later turn.
@@ -366,6 +388,48 @@ fn draw(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn a_surface_rests_once_the_window_shows_its_last_arguments() {
+    let inbox = Inbox::default();
+    inbox.push(Input::Args(vec![40]));
+    assert!(!inbox.resting());
+    inbox.resize(([1, 1], 1.));
+    assert!(inbox.wait(None).unwrap().draw.is_some());
+    // The turn took the arguments and has yet to draw them.
+    assert!(!inbox.resting());
+    inbox.state().unpainted = true;
+    inbox.state().due = None;
+    assert!(!inbox.resting());
+    inbox.painted(1);
+    assert!(inbox.resting());
+    inbox.push(Input::Args(vec![75]));
+    assert!(!inbox.resting());
+}
+
+#[cfg(test)]
+#[test]
+fn a_surface_with_a_picture_due_within_a_frame_does_not_rest() {
+    let rests = |due| {
+        let inbox = Inbox::default();
+        inbox.painted(16_666_667);
+        // The surface's thread returns from its wait at once.
+        inbox.close();
+        assert!(inbox.wait(due).is_none());
+        inbox.resting()
+    };
+    assert!(rests(None));
+    assert!(rests(Some(u64::MAX)));
+    for due in [0, 10_000_000] {
+        assert!(!rests(Some(due)));
+    }
+    // One that has yet to show its first picture.
+    let inbox = Inbox::default();
+    inbox.close();
+    assert!(inbox.wait(Some(inbox.now() + 10_000_000)).is_none());
+    assert!(!inbox.resting());
 }
 
 impl Inbox {

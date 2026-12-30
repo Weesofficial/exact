@@ -715,7 +715,7 @@ fn mac_signing_files_are_environment_failures() {
 #[cfg(windows)]
 #[test]
 #[ignore = "builds a Windows test program and a Rust surface"]
-fn seeded_windows_tap_reaches_the_rust_meter() {
+fn seeded_windows_drives_and_compares_the_rust_meter() {
     use std::fs;
     let checkout = contract::root::checkout();
     let source = checkout.join("apps/surface-meter");
@@ -754,6 +754,20 @@ test "missed surface":
   tap "high"
   expect text "level" == "Level 0.75"
   expect text "taps" == "Taps 1"
+test "same picture":
+  remember screenshot "meter" at 144 12 size 32 24 as before
+  tap "meter"
+  expect text "taps" == "Taps 1"
+  expect screenshot "meter" at 144 12 size 32 24 matches before
+test "moved bar":
+  remember screenshot "meter" at 144 12 size 32 24 as before
+  tap "meter"
+  expect text "taps" == "Taps 1"
+  tap "high"
+  expect screenshot "meter" at 144 12 size 32 24 matches before
+test "one pixel":
+  remember screenshot "meter" at 112 12 size 32 24 as edge
+  expect screenshot "meter" at 113 12 size 32 24 matches edge
 "#,
     )
     .unwrap();
@@ -770,9 +784,15 @@ test "missed surface":
     );
     assert_eq!(output.status.code(), Some(1), "{text}");
     assert!(
-        text.contains("2 tests, 1 failed")
+        text.contains("5 tests, 3 failed")
             && text.contains("missed surface")
             && text.contains("Taps 0")
+            && !text.contains("same picture")
+            // The bar passes the whole crop, from its first pixel.
+            && text.contains(r#""before" at crop pixel (0, 0)"#)
+            // It ends at 128, and the second crop starts one pixel later. The column is 14 on a
+            // display at 150%.
+            && text.contains(r#""edge" at crop pixel (1"#)
             && !text.contains("unknown"),
         "{text}"
     );
@@ -829,5 +849,66 @@ test "move":
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "builds a Windows test program on a private desktop"]
+fn seeded_windows_screenshot_has_the_native_field_until_it_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.contract"),
+        r##"component App:
+  state open = true
+  state words = "Hi"
+  action close:
+    open = false
+  view:
+    column background-color="#ffffff":
+      box width=200 height=40 testId="stage":
+        if open:
+          input value=words width=200 height=40 aria-label="Words" testId="field"
+      box width=200 height=40 testId="blank"
+      button "Close" press=close testId="close"
+      text (open ? "Open" : "Closed") testId="status"
+"##,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.test.contract"),
+        r#"test "closed":
+  tap "field"
+  tap "close"
+  expect text "status" == "Closed"
+  remember screenshot "blank" at 0 0 size 200 32 as blank
+  expect screenshot "stage" at 0 0 size 200 32 matches blank
+test "still open":
+  tap "field"
+  remember screenshot "blank" at 0 0 size 200 32 as blank
+  expect screenshot "stage" at 0 0 size 200 32 matches blank
+test "outside":
+  remember screenshot "blank" at 1 0 size 200 40 as blank
+"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["test", "windows", "app.test.contract"])
+        .current_dir(app)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert!(
+        text.contains("3 tests, 2 failed")
+            && text.contains("still open")
+            && text.contains("Keep the whole screenshot region")
+            && !text.contains("unknown"),
+        "{text}"
     );
 }

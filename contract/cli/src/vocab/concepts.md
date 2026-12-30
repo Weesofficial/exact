@@ -2729,7 +2729,7 @@ component App:
         text name
 ```
 
-- To send the file on iOS, macOS or Linux, pass its `path` to a function in `app.ts` that calls
+- To send the file on Android, iOS, macOS, Linux or Windows, pass its `path` to a function in `app.ts` that calls
   `fetch(url, { method: "PUT", exactBodyFrom: path })`, with the grant `fs.read app:/tmp`
   (`docs/site/pages/typescript.md#send-an-app-file`).
 - `app.ts` cannot read the bytes there. To compute a SHA-256 or read a header on iOS or macOS,
@@ -2737,4 +2737,4 @@ component App:
   (`modules/AUTHORING.md#hash-a-picked-file`).
 - On the web, `pickFiles(files)` in the page module receives the browser's `File` objects, which
   `crypto.subtle.digest` can hash (`web/DATA.md#trusted-browser-sources`).
-- Windows refuses `input type="file"`. Pick the file in a module there.
+- On Windows, use `multiple` to choose up to 64 files at once. The picker cannot choose a folder.

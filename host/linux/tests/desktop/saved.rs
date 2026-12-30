@@ -227,7 +227,7 @@ fn seeded_a_saved_picture_above_4_megapixels_loads() {
         .into_iter()
         .flatten()
     {
-        cache.start(&(), &key, (8, 8), &mut None);
+        cache.start(&(), &key, (w, h), &mut None);
         let Ok(Action::Image(url, serial, image)) = events.recv_timeout(LIMIT) else {
             panic!("{key:?} is not read")
         };

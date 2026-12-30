@@ -45,22 +45,14 @@ fn file_pickers_admit_an_error_action_on_a_file_input() {
         let files: Files = &[("app.contract", source), ("app.json", manifest)];
         run(&format!("exact check {host}"), files).0
     };
-    for host in ["android", "ios", "linux", "macos"] {
+    for host in ["android", "ios", "linux", "macos", "windows"] {
         let out = check(host);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
-    let out = check("windows");
-    assert!(
-        out.findings
-            .iter()
-            .any(|f| f.message == "Windows does not operate `file` controls yet."),
-        "{:?}",
-        out.findings
-    );
 }
 
 #[test]
-fn a_host_without_folders_or_a_computed_accept_names_what_works() {
+fn file_inputs_read_computed_filters_and_name_the_alternative_to_folders() {
     let check = |host: &str, attribute: &str| {
         let source = format!(
             r#"component App:
@@ -77,25 +69,19 @@ fn a_host_without_folders_or_a_computed_accept_names_what_works() {
         let files: Files = &[("app.contract", source.as_bytes())];
         run(&format!("exact check {host}"), files).0
     };
-    for host in ["android", "ios", "macos"] {
-        let out = check(host, "webkitdirectory=false");
-        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-    }
     for host in ["linux", "ios", "macos", "android", "windows"] {
-        for (attribute, message) in [
-            (
-                "webkitdirectory=true",
-                "cannot choose a folder in a file input. On Android",
-            ),
-            (
-                "accept=kinds",
-                "cannot read a computed `accept` in a file input. Remove the file input",
-            ),
+        for attribute in [
+            "webkitdirectory=false",
+            "accept=kinds",
+            "webkitdirectory=true",
         ] {
             let out = check(host, attribute);
-            if host == "windows" || (host == "android" && attribute == "webkitdirectory=true") {
+            if matches!(host, "android" | "windows") && attribute == "webkitdirectory=true" {
                 assert!(
-                    out.findings.iter().any(|f| f.message.contains(message)),
+                    out.findings
+                        .iter()
+                        .any(|f| f.message.contains("cannot choose a folder")
+                            && f.message.contains("multiple")),
                     "{host}: {:?}",
                     out.findings
                 );

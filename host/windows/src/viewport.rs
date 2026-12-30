@@ -122,6 +122,8 @@ impl Targets {
             choice: None,
             #[cfg(all(windows, feature = "tray"))]
             status: None,
+            #[cfg(all(windows, feature = "authored-tests"))]
+            hold: None,
             window: self.clone(),
             version: self.version.load(Ordering::Acquire),
         }

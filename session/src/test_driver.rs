@@ -501,7 +501,9 @@ pub(crate) fn host_requirement_at(test: &TestDecl) -> Option<(Span, String)> {
             | Step::TapRefusal {
                 form, modifiers, ..
             } => tap_requirement(form, modifiers)?,
-            Step::ScreenshotRegion { .. } => "a screenshot comparison. Run `exact test web`",
+            Step::ScreenshotRegion { .. } => {
+                "a screenshot comparison. Run `exact test web` or `exact test windows`"
+            }
             Step::Key {
                 phase, duration, ..
             } if phase.is_some() || duration.is_some() => "a key phase or held key",

@@ -1,6 +1,46 @@
-//! Radio groups and the list a select opens (LLP 1271.002 D5).
+//! Radio groups, selects and file inputs (LLP 1271.002 D5).
 use super::*;
-pub use exact_core_engine::forms::{Choice, Choices, MenuRow, OptionGroup};
+pub use exact_core_engine::forms::{Choice, Choices, FileInput, MenuRow, OptionGroup, Picker};
+
+impl<C: Calls, H: Http> Host<C, H> {
+    /// Take a file press without consuming a select's request.
+    pub fn take_file(&mut self) -> Option<(u32, Picker, FileInput)> {
+        let node = self.opened?;
+        if self.kind(node) != Some(Kind::File) {
+            return None;
+        }
+        self.opened = None;
+        Some((node, self.file_picker(node)?, self.engine.file_input(node)?))
+    }
+
+    pub fn file_picker(&self, node: u32) -> Option<Picker> {
+        let picker = self.engine.picker(node)?;
+        (picker.kind == Kind::File
+            && !picker.read_only
+            && self.enabled(node)
+            && !self.inert(node)
+            && self.displayed(node))
+        .then_some(picker)
+    }
+
+    #[cfg(feature = "app-http")]
+    pub fn register_file(
+        &self,
+        name: &str,
+        file: &Arc<std::fs::File>,
+        bytes: std::ops::Range<u64>,
+    ) {
+        self.calls.picked(name, file, bytes);
+    }
+
+    pub fn pick_files(&mut self, node: u32, value: Option<&str>) -> Result<bool, String> {
+        let heard = self.engine.pick_files(node, value)?;
+        if heard {
+            self.settle()?;
+        }
+        Ok(heard)
+    }
+}
 
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>

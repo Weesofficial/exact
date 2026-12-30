@@ -12,7 +12,7 @@ internal typealias KeyHit = PointerHit
 internal typealias KeyOwner = ExitOwner
 internal typealias KeyEditText = PillEditText
 
-internal val SceneNode.takesKeys get() = false
+internal inline val SceneNode.takesKeys get() = false
 internal val CanvasHitResult.keysId get() = 0
 internal fun CanvasHitResult.meetKeys(node: SceneNode) {}
 

@@ -171,3 +171,16 @@ fn android_and_a_desktop_draw_the_shapes_of_apple_and_no_transition() {
         }
     }
 }
+
+#[test]
+fn a_comma_in_a_dash_list_stands_between_two_lengths() {
+    let path = |list: &str| drawing(&format!("path d=\"M0 0H50\" stroke-dasharray=`{list}`"));
+    for list in ["4 ${2},", ", 4 ${2}", "4,, ${2}"] {
+        let refused = refusals(&path(list));
+        assert!(refused[0].what.contains("stroke-dasharray"), "{list}: {refused:?}");
+    }
+    for list in ["4 ${2}", "4, ${2}", "4 , ${2}"] {
+        let drawing = lowered(&path(list));
+        assert_eq!(drawing.record.nodes[0].shape.as_ref().unwrap().dashes, [4.0, 2.0], "{list}");
+    }
+}

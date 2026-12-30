@@ -458,20 +458,10 @@ fn a_rust_provider_answers_calls_and_streams() {
             assert!(api.contains(field), "{api}");
         }
     }
-    for (declaration, expected) in [
-        (
-            "  stream frames(from: string): Image lossless(3)\n",
-            "refuses `stream frames` of local/barcode. Send",
-        ),
-        (
-            "  stream frames(key: bytes): string lossless(3)\n",
-            "refuses `stream frames` of local/barcode. Send",
-        ),
-        (
-            "  async decode(image: bytes) -> string\n  value ready: boolean\n",
-            "refuses `value ready` of local/barcode. Declare",
-        ),
-    ] {
+    for (declaration, expected) in [(
+        "  async decode(image: bytes) -> string\n  value ready: boolean\n",
+        "refuses `value ready` of local/barcode. Declare",
+    )] {
         for target in [Target::Linux, Target::Windows] {
             let _ = generate(declaration, target);
             let schema = load(&app, ID, target).unwrap();
@@ -498,6 +488,21 @@ fn a_rust_provider_answers_calls_and_streams() {
             "fn codes(&mut self, context: &Context, args: CodesArgs, sender: Sender<Codes>) -> Result<(), String>;",
             "Operations::codes(self,context,args,context.sender()?).map(Json::from)",
             r#""codes" => &["from"],"#,
+        ] {
+            assert!(api.contains(part), "{api}");
+        }
+    }
+    for target in [
+        Target::Ios,
+        Target::Macos,
+        Target::Android,
+        Target::Linux,
+        Target::Windows,
+    ] {
+        let api = generate("  stream frames(key: bytes): Image lossless(3)\n", target).unwrap();
+        for part in [
+            "pub key: Vec<u8>,",
+            "args: FramesArgs, sender: Sender<Image>)",
         ] {
             assert!(api.contains(part), "{api}");
         }

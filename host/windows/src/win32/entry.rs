@@ -137,6 +137,10 @@ pub(super) fn publish<C: crate::Sources>(
             .is_none()
     };
     if notify {
+        #[cfg(feature = "authored-tests")]
+        {
+            display.view.installs += 1;
+        }
         unsafe { PostMessageW(Some(HWND(handle as _)), INSTALL, WPARAM(0), LPARAM(0)) }
             .map_err(|e| e.to_string())?;
     }

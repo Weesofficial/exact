@@ -13,6 +13,9 @@ mod line;
 pub(super) use line::Output as Outlet;
 pub type Sender<T> = line::TypedSender<T, Output>;
 
+/// Why a stream that ended with nothing to show has failed for the page.
+pub(super) const NO_VALUE: &str = "the stream ended without a value";
+
 /// What a stream's senders and the page share.
 pub(crate) struct Line {
     values: line::Line,
@@ -31,6 +34,13 @@ impl Line {
         let (first, values) = self.values.take();
         let values = values.iter().map(|value| from_json(value, &self.shape));
         (first, values.collect())
+    }
+
+    /// One value if any waits, for `app.ts`, which asks for each.
+    #[cfg(feature = "script-worker")]
+    pub fn pop(&self) -> Option<Result<Value, String>> {
+        let value = self.values.pop()?;
+        Some(from_json(&value, &self.shape))
     }
 
     /// The page reads no more. Call it without the session's lock: a hook can drop a sender.
@@ -107,7 +117,7 @@ impl line::Output for Output {
 impl Drop for Output {
     fn drop(&mut self) {
         let last = self.line.values.end();
-        let last = last.ok_or_else(|| "the stream ended without a value".into());
+        let last = last.ok_or_else(|| NO_VALUE.into());
         complete(&self.session, self.key, last);
     }
 }

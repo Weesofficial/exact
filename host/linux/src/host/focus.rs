@@ -74,7 +74,11 @@ impl<
 
     /// A button, or a box an author made pressable.
     pub(super) fn button(&self, node: u32) -> bool {
-        self.text_action(node) || matches!(self.kind(node), Some(Kind::Button | Kind::Pressable))
+        self.text_action(node)
+            || matches!(
+                self.kind(node),
+                Some(Kind::Button | Kind::Pressable | Kind::File)
+            )
     }
 
     pub(super) fn pressable(&self, node: u32) -> bool {

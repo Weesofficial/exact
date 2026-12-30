@@ -2,7 +2,6 @@
 use super::{Calls, Host, Http};
 use crate::paint::field_content;
 use crate::Rect;
-use exact_core_engine::CoreEngine;
 use exact_scene::{flag, Kind};
 
 impl<
@@ -43,14 +42,6 @@ impl<
     /// The value the app gives a field, if its page gives one.
     pub fn given_value(&self, node: u32) -> Option<&str> {
         self.companion.nodes.get(&node)?.value.as_deref()
-    }
-
-    /// Show `text` in a field whose draft the app does not hold.
-    pub fn show_draft(&mut self, node: u32, text: &str) {
-        if self.field_text(node) != text {
-            self.typed.insert(node, text.to_owned());
-            self.stale = true;
-        }
     }
 
     /// The focused field that takes text, if the page still shows one.

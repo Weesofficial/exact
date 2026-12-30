@@ -3,7 +3,7 @@
 
 use crate::{bundle_error, BuildError};
 use exact_module_schema::codegen::{declared_ids, id_type, typescript_id};
-use exact_module_schema::{FieldDecl, ModuleSchema, TypeRef};
+use exact_module_schema::{FieldDecl, ModuleSchema, StreamContract, StreamDecl, TypeRef};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -65,10 +65,19 @@ fn module(schema: &ModuleSchema, runtime: bool, encode: bool) -> String {
     let id = &schema.package_id;
     let mut text = String::new();
     let mut codec = bytes::Conversions::new(schema, encode);
+    // The root component hears an event.
+    let streams = schema.streams.iter().filter(|stream| {
+        id.starts_with("local/") && !matches!(stream.contract, StreamContract::Event { .. })
+    });
+    let streams: Vec<_> = streams.map(StreamDecl::call).collect();
     if runtime {
         text.push_str("import {invoke as $invoke} from '../local/_bridge';\n");
-        if schema.operations.iter().any(|op| codec.carries(op)) {
+        let mut calls = schema.operations.iter().chain(&streams);
+        if calls.any(|op| codec.carries(op)) {
             text.push_str("import {exchange as $exchange,encodeBytes as $encodeBytes,decodeBytes as $decodeBytes} from '../local/_bridge';\n");
+        }
+        if !streams.is_empty() {
+            text.push_str("import {stream as $stream} from '../local/_bridge';\n");
         }
     }
     for entity in declared_ids(schema) {
@@ -123,6 +132,21 @@ fn module(schema: &ModuleSchema, runtime: bool, encode: bool) -> String {
             )
             .unwrap();
             writeln!(text, "export {{ _{name} as {name} }};").unwrap();
+        }
+        for op in &streams {
+            let options = codec.args(&op.args);
+            let options_type = match op.args.is_empty() {
+                true => String::new(),
+                false => format!("options: {{ {} }}", fields(&op.args)),
+            };
+            let (name, item) = (&op.name, ty(&op.result));
+            let value = codec.value(&op.result);
+            writeln!(
+                text,
+                "function _{name}({options_type}): AsyncIterable<{item}> {{ return $stream('{id}#{name}',()=>({options}),(value:any)=>({value})); }}
+export {{ _{name} as {name} }};"
+            )
+            .unwrap();
         }
         codec.emit(schema, &mut text);
     }
@@ -189,7 +213,7 @@ export function __exactLocalPump():boolean {
 // A host that takes arrays keeps each one beside the text, which then holds its place. Encoding
 // a call and decoding its reply end before another call or reply can start.
 let beside=false;
-export function exchange(op:string, args:()=>unknown):Promise<any> {
+export function exchange(op:string, args:()=>unknown, sent?:(id:string)=>void):Promise<any> {
     try { __exact_turn_host("@open",""); beside=true; } catch { beside=false; }
     return new Promise((resolve,reject) => {
         let text;
@@ -200,8 +224,43 @@ export function exchange(op:string, args:()=>unknown):Promise<any> {
             if (beside) __exact_turn_host("@discard","");
             throw error;
         }
-        pending.set(__exact_turn_host(op,text),[resolve,reject]);
+        const id=__exact_turn_host(op,text);
+        pending.set(id,[resolve,reject]);
+        sent?.(id);
     });
+}
+// Each iterator opens the stream at its first `next` and asks for one value at a time, so the
+// others wait where `module.contract` says how many can. A reply without a value is the end.
+export function stream(op:string, args:()=>unknown, decode:(value:any)=>unknown):AsyncIterable<any> {
+    return { [Symbol.asyncIterator]() {
+        let opened="", asked="", ended=false;
+        let last:Promise<any>=Promise.resolve();
+        const close=() => {
+            if (ended) return;
+            ended=true;
+            if (opened) __exact_turn_host("@close",opened);
+            const pair=pending.get(asked);
+            pending.delete(asked);
+            pair?.[0]([]);
+        };
+        const step=async () => {
+            if (ended) return {done:true,value:undefined};
+            try {
+                const reply=await exchange(opened ? "@next" : "@stream "+op, opened ? () => +opened : args,
+                    (id) => { asked=id; opened||=id; });
+                if (reply.length) return {done:false,value:decode(reply[0])};
+                ended=true;
+                return {done:true,value:undefined};
+            } catch (error) {
+                close();
+                throw error;
+            }
+        };
+        return {
+            next: () => last=last.then(step,step),
+            return: async (value?:any) => { close(); return {done:true,value}; },
+        };
+    } };
 }
 "#;
 
@@ -265,6 +324,8 @@ export function invoke(op:string,args:unknown) {
 export function exchange(op:string,args:()=>unknown) {
     return invoke(op,args());
 }
+// The build refuses an import of a stream on the web.
+export const stream:any=undefined;
 "##;
 
 /// Bind a graph of admitted browser modules to a particular app root.

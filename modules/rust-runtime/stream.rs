@@ -125,6 +125,13 @@ impl Line {
         value
     }
 
+    /// One value if any waits, for a reader that asks for each.
+    pub fn pop(&self) -> Option<Json> {
+        let value = self.state().waiting.pop_front()?;
+        self.changed.notify_all();
+        Some(value)
+    }
+
     /// The page reads no more. Call it without a lock that a hook can need, such as the session's:
     /// a hook can drop a sender.
     pub fn close(&self) {

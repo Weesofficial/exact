@@ -728,6 +728,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         };
                         Some(turn)
                     };
+                    if !cfg!(feature = "uniform") {
+                        cache.enlarge(&surface, rows);
+                    }
                     cache.resolve(host.provider(), scene, rows, symbol_size)
                 };
                 #[cfg(feature = "canvas-trial")]

@@ -707,7 +707,7 @@ impl Node_Impl {
     /// Whether this select's menu is open.
     fn lists(&self) -> bool {
         #[cfg(feature = "controls")]
-        return self.root.targets.options.lock().unwrap().open == Some(self.id);
+        return self.root.targets.options.lock().unwrap().lists(self.id);
         #[cfg(not(feature = "controls"))]
         false
     }

@@ -190,7 +190,7 @@ const STATUS: &[PropId] = {
 
 /// The control types that the host draws and operates.
 const CONTROLS: &[&str] = &[
-    "button", "submit", "progress", "checkbox", "radio", "switch", "range", "select",
+    "button", "submit", "progress", "checkbox", "radio", "switch", "range", "select", "file",
 ];
 
 /// The single-line fields. Each edits plain text and differs in its keyboard.
@@ -608,6 +608,18 @@ impl Report<'_> {
                 let place = place.and_then(|v| PositionArea::from_name(v.as_str()?.trim()));
                 if place.is_none() {
                     self.refuse(PLACE.into(), Some(site));
+                }
+                continue;
+            }
+            if (binding.is_prop(PropId::Accept)
+                || binding.is_prop(PropId::Multiple)
+                || binding.is_prop(PropId::Webkitdirectory))
+                && exact_core_plan::file_input(self.plan, node)
+            {
+                if binding.is_prop(PropId::Webkitdirectory)
+                    && exact_core_plan::takes_folder(self.plan, node)
+                {
+                    self.refuse("Windows cannot choose a folder in a file input. Replace `webkitdirectory` with `multiple` to choose individual files.".into(), Some(site));
                 }
                 continue;
             }

@@ -624,9 +624,9 @@ mod tests {
 
     #[test]
     fn windows_rejects_an_unsupported_step_before_publishing_the_app() {
-        let suite = r#"test "crop"
+        let suite = r#"test "tree"
   tap "meter"
-  remember screenshot "meter" at 144 12 size 32 24 as before
+  expect tree has "meter"
 "#;
         let dir = folder(&[("app.contract", APP), ("app.test.contract", suite)]);
         let mut command = request(dir.path(), &[]);

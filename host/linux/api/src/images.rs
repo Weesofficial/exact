@@ -640,6 +640,68 @@ impl Raster {
     pub fn opaque_pixel([r, g, b]: [u8; 3]) -> [u8; 4] {
         u32::from_be_bytes([255, r, g, b]).to_ne_bytes()
     }
+
+    /// Each square of `side` pixels, at most 128, as its average. A color counts by its alpha,
+    /// so what a clear pixel hides stays hidden. The last column and row average what they have.
+    fn averaged(&self, side: usize) -> Self {
+        let line = self.width as usize * 4;
+        let [width, height] = [self.width, self.height].map(|n| n.div_ceil(side as u32));
+        let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+        // The sums down each column. A row of squares that is opaque fits in small ones, which
+        // take half the time.
+        let mut plain = vec![0u16; line];
+        let mut weighted = vec![0u32; line];
+        for rows in self.rgba.chunks(line * side) {
+            let lines = rows.len() / line;
+            if rows.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255) {
+                plain.fill(0);
+                for row in rows.chunks_exact(line) {
+                    for (sum, &byte) in plain.iter_mut().zip(row) {
+                        *sum += u16::from(byte);
+                    }
+                }
+                for square in plain.as_chunks::<4>().0.chunks(side) {
+                    let share = (1 << 24) / (square.len() * lines) as u32;
+                    let average = |sum| ((sum * share + (1 << 23)) >> 24) as u8;
+                    rgba.extend(across(square).map(average));
+                }
+                continue;
+            }
+            weighted.fill(0);
+            for row in rows.chunks_exact(line) {
+                let sums = weighted.as_chunks_mut::<4>().0.iter_mut();
+                for (sum, &[r, g, b, a]) in sums.zip(row.as_chunks::<4>().0) {
+                    let a = u32::from(a);
+                    let colors = [r, g, b].map(|color| u32::from(color) * a);
+                    for (sum, part) in sum.iter_mut().zip([colors[0], colors[1], colors[2], a]) {
+                        *sum += part;
+                    }
+                }
+            }
+            for square in weighted.as_chunks::<4>().0.chunks(side) {
+                let [r, g, b, a] = across(square);
+                let count = (square.len() * lines) as u32;
+                let [r, g, b] = [r, g, b].map(|sum| ((sum + a / 2) / a.max(1)) as u8);
+                rgba.extend([r, g, b, ((a + count / 2) / count) as u8]);
+            }
+        }
+        Self {
+            width,
+            height,
+            rgba,
+        }
+    }
+}
+
+/// The sum of each channel.
+fn across<T: Copy + Into<u32>>(pixels: &[[T; 4]]) -> [u32; 4] {
+    let mut sums = [0; 4];
+    for pixel in pixels {
+        for (sum, &part) in sums.iter_mut().zip(pixel) {
+            *sum += part.into();
+        }
+    }
+    sums
 }
 
 impl Checked {
@@ -748,6 +810,32 @@ impl Still {
             more: false,
             large: false,
         }
+    }
+
+    /// The picture with each square of pixels averaged to one, which still covers a box of
+    /// `cover` device pixels. A side of 0 is one that the layout does not know yet.
+    pub fn fitted(mut self, cover: (u32, u32)) -> Self {
+        let sides = [(self.raster.width, cover.0), (self.raster.height, cover.1)];
+        let known = sides.into_iter().filter(|side| side.1 > 0);
+        let most = known
+            .map(|(has, needs)| has / needs)
+            .min()
+            .unwrap_or(1)
+            .min(128);
+        if most > 1 {
+            // 2, 3, 4, 6, 8, 12 and so on, so a box that grows slowly asks for more only
+            // after a third.
+            let step = 1 << most.ilog2();
+            let half = step / 2;
+            let side = if most >= step + half {
+                step + half
+            } else {
+                step
+            };
+            self.raster = self.raster.averaged(side as usize);
+            self.more = true;
+        }
+        self
     }
 }
 

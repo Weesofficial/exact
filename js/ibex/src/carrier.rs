@@ -23,7 +23,7 @@ pub mod arrays;
 pub(crate) mod local;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use local::HostlessCarrier;
-pub use local::{LocalCall, LocalRequest};
+pub use local::{LocalCall, LocalRequest, CLOSE, NEXT};
 
 struct SourceSpec {
     params: Vec<TypesId>,
@@ -92,6 +92,8 @@ pub struct IbexAppCarrier {
     pub(crate) install_http: Option<Box<InstallHttp>>,
     services: Services,
     arrays: bool,
+    /// See [`IbexAppCarrier::with_local_streams`].
+    streams: bool,
 }
 
 /// A resource can call the same source as a mutation. Match both operands of each
@@ -232,6 +234,7 @@ impl IbexAppCarrier {
             install_http: None,
             services: Services::default(),
             arrays: false,
+            streams: false,
         })
     }
 
@@ -240,6 +243,15 @@ impl IbexAppCarrier {
     pub fn with_local_arrays(self) -> Self {
         Self {
             arrays: true,
+            ..self
+        }
+    }
+
+    /// A call can read the streams of the app's modules. The host answers the requests that
+    /// [`LocalRequest`] describes.
+    pub fn with_local_streams(self) -> Self {
+        Self {
+            streams: true,
             ..self
         }
     }
